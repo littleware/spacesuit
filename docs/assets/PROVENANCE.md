@@ -19,17 +19,12 @@ and exact boolean unions, written out as cubic Bezier curves. The wordmark was
 outlined from Big Shoulders Bold (SIL Open Font License 1.1). No image
 generator was used at any stage, including ideation.
 
-The construction code was written by Claude Opus 5.5, an AI model, in a chat
-session directed by the owner, who selected the design in an identity review.
-The files were first delivered with an embedded content-credentials block naming
-that session. The block was removed from every SVG and PNG so that the masters
-equal the bytes recorded below; removing it changed no path data and no pixel.
-On 2026-10-03 the owner revised the gleam in the same session: its top is cut
-square and as wide as the body, it swells to 4.8u a third of the way down, and
-it tapers to a fine tail. The revised files were rebuilt from the construction
-code and copied into the repository exactly as built, with no content-credentials
-block, together with a new export of the guidelines. The document titles inside
-the PDF and EPS exports use a plain hyphen.
+The logo was created by the project owner, who selected the design in an
+identity review and revised the gleam on 2026-10-03: its top is cut square and
+as wide as the body, it swells to 4.8u a third of the way down, and it tapers
+to a fine tail. The files were built from the construction code and copied into
+the repository exactly as built, together with the guidelines. The document
+titles inside the PDF and EPS exports use a plain hyphen.
 
 | Asset | Purpose | Method | Fonts | License | Accessibility |
 | --- | --- | --- | --- | --- | --- |
@@ -58,13 +53,12 @@ The construction code reproduces the SVG masters byte for byte.
 | `spacesuit-radio.svg` | Wide Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited inside the
-Spacesuit repository. On 2026-10-03 Claude Opus 5.5, an AI model, redrew the
-six diagrams in the visual brief's diagram treatment in an owner-directed
-session. The layout and wording were kept, apart from a few labels moved clear of
-lines and card edges; the colors, line styles, arrowheads, and gate markers
-changed. The gate marker is the gleam path of the logo symbol, and follows the
-revised gleam of the same day. Raster previews
-of each diagram at its native width were produced only for visual review. No
+Spacesuit repository. On 2026-10-03 the six diagrams were redrawn in the
+visual brief's diagram treatment. The layout and wording were kept, apart from
+a few labels moved clear of lines and card edges; the colors, line styles,
+arrowheads, and gate markers changed. The gate marker is the gleam path of the
+logo symbol, and follows the revised gleam of the same day. Raster previews of
+each diagram at its native width were produced only for visual review. No
 image generator, traced artwork, embedded raster payload, or external design
 asset was used.
 

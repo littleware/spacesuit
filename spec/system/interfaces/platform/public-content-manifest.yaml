@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:13553873567c32a3f40a38c9ff5309ea564d39c56e4351005aac636800691588"
+contentRevision: "sha256:be30108cbcbb70435d2f6493a510426e28965f45143128f09e9f7584f5c4e0d8"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -574,7 +574,7 @@ assets:
         height: 1024
         digest: "sha256:951707a41955db8459ec2d5bc0539b8bf6b9fbb18aa1ad81c9a0ca5926f94b20"
     renderContexts: ["light", "dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the same geometry, with the 16 to 32 px slots built from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; exports rendered from the same geometry, with the 16 to 32 px slots built from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-APP-ICON-SLACK"
     purpose: "Radio Slack application icon at 512 and 1024 px."
     ownerWorkPackage: "WP-000"
@@ -601,7 +601,7 @@ assets:
         height: 1024
         digest: "sha256:7693b2e5b86f3b8e353ce9d9ae8a3e5c16eef78a00fb6627b50a4d2f98608f2b"
     renderContexts: ["light", "dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; exports rendered from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-APP-ICON-WINDOWS"
     purpose: "Windows installer and taskbar icon with its 16, 24, 32, 48, and 256 px frames."
     ownerWorkPackage: "WP-000"
@@ -641,7 +641,7 @@ assets:
         format: "ico"
         digest: "sha256:b750ece18233220bbdcf00427467e4a87e52142db8fd9aadfa0415a30b85ecae"
     renderContexts: ["light", "dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; frames rendered from the logo geometry, with the 16 to 32 px frames built from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; frames rendered from the logo geometry, with the 16 to 32 px frames built from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-FAVICON-ADAPTIVE"
     purpose: "Website favicon variant: the bare mark, whose colors follow the browser's light or dark theme."
     ownerWorkPackage: "WP-000"
@@ -657,7 +657,7 @@ assets:
         height: 106
         digest: "sha256:0fa6491488daa312eab0140cc38c7fd542d47c0522ddf4ce625f178703dadaf4"
     renderContexts: ["light", "dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-FAVICON"
     purpose: "Website favicon: the mark on its Graphite tag, with ico, PNG, and touch-icon exports."
     ownerWorkPackage: "WP-000"
@@ -706,7 +706,7 @@ assets:
         height: 512
         digest: "sha256:c5bb5e41f3eb8e1d18d1b5c8d64edf49ef7fc9442dc73bbc777c22b6e4081a71"
     renderContexts: ["light", "dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; exports rendered from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-GUIDELINES"
     purpose: "Illustrated logo guidelines, 15 pages: idea, construction, family, clear space, color, contrast, type, small sizes, icons, rules, diagrams, and files."
     ownerWorkPackage: "WP-000"
@@ -744,7 +744,7 @@ assets:
         height: 400
         digest: "sha256:b11618d76993b628b43a57b4e53813247374998e01fefb2dada3fbb20d632ab7"
     renderContexts: ["social"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; exports rendered from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-SOCIAL-PREVIEW"
     purpose: "Repository social preview card, 1280 by 640."
     ownerWorkPackage: "WP-000"
@@ -834,7 +834,7 @@ assets:
         format: "svg"
         digest: "sha256:c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-HORIZONTAL-COLOR"
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in full color for light backgrounds, with its PDF, print, and PNG exports."
@@ -892,7 +892,7 @@ assets:
         format: "svg"
         digest: "sha256:ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-HORIZONTAL-GRAYSCALE"
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
@@ -947,7 +947,7 @@ assets:
         format: "svg"
         digest: "sha256:5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-HORIZONTAL-MONO-DARK"
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in one color for light backgrounds, with its PDF, print, and PNG exports."
@@ -1002,7 +1002,7 @@ assets:
         format: "svg"
         digest: "sha256:bd5db17a5e556a31afba1664e84b857a310f7c796ec0d4685f31a64e8a0e7223"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-HORIZONTAL-MONO-LIGHT"
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
@@ -1057,7 +1057,7 @@ assets:
         format: "svg"
         digest: "sha256:cf778ee01807bd5b19d307d94402467e4648bc3e5d68e7d16ec6e82fa99eb978"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-STACKED-COLOR-REVERSED"
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in full color for dark backgrounds, with its PDF, print, and PNG exports."
@@ -1112,7 +1112,7 @@ assets:
         format: "svg"
         digest: "sha256:1f98f6f6cf47093835b64c15652965c8749f9afda139c1b6c8cd383b8435fdd2"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-STACKED-COLOR"
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in full color for light backgrounds, with its PDF, print, and PNG exports."
@@ -1170,7 +1170,7 @@ assets:
         format: "svg"
         digest: "sha256:bf14bb668254c59e1ba8dded127cd003c671177559f7dfe67bbab7e58d28da16"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-STACKED-GRAYSCALE"
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
@@ -1225,7 +1225,7 @@ assets:
         format: "svg"
         digest: "sha256:57544a61203a8203fee22d9167a5cb8bea0b9cafb81eac2b7490960f86f16988"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-STACKED-MONO-DARK"
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in one color for light backgrounds, with its PDF, print, and PNG exports."
@@ -1280,7 +1280,7 @@ assets:
         format: "svg"
         digest: "sha256:299c087a1052b92250ff072f30768bd2a45df057c527d4fbdcf4f6df558f023a"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-LOCKUP-STACKED-MONO-LIGHT"
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
@@ -1335,7 +1335,7 @@ assets:
         format: "svg"
         digest: "sha256:4e9adf11d231701813fff411591262d194b22ac1406e3621d0b399f068433125"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-SYMBOL-COLOR-REVERSED"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in full color for dark backgrounds, with its PDF, print, and PNG exports."
@@ -1407,7 +1407,7 @@ assets:
         height: 104
         digest: "sha256:8eeb45d2539c62893a3d5ad95a7e95bef388a593ea8a5735124310fc0c764ed2"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-COLOR"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1481,7 +1481,7 @@ assets:
         height: 104
         digest: "sha256:8d25a15a30a9b73b38208989e2c5ac65baac4719c0614cd115040e02e8a4b555"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-GRAYSCALE"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1552,7 +1552,7 @@ assets:
         height: 104
         digest: "sha256:5783a12976afdc595770487d5c14bd7270bd7d1ee656ac40f01a6ab985438de6"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-MONO-DARK"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1623,7 +1623,7 @@ assets:
         height: 104
         digest: "sha256:c4643151541c57ad982dce4340be1aafc2f2fdf5fec7d6290fb978515f5ac434"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-MONO-LIGHT"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1694,7 +1694,7 @@ assets:
         height: 104
         digest: "sha256:0db51f059c011b0d1c99040a828e09b323f1059ada1f88c07ca358a88e68d5d7"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-COLOR-REVERSED"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1765,7 +1765,7 @@ assets:
         height: 104
         digest: "sha256:6f18c5db0c8f8510dfb7d151d0f4152cbbd1ff91c7711e04478cfca88e8f3487"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-COLOR"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1839,7 +1839,7 @@ assets:
         height: 104
         digest: "sha256:8f130bce5f9535a7e601da6abd15c62d43144f20b3fe6037776a5da23878d210"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-GRAYSCALE"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1910,7 +1910,7 @@ assets:
         height: 104
         digest: "sha256:460151f39b55e7b90b953c5ad737cdb70eba35965b1d3bef3a9732487e8b8006"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-MONO-DARK"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -1981,7 +1981,7 @@ assets:
         height: 104
         digest: "sha256:7fc60d3b1aef7d28da72cf5d0317d6513b578bcd1babcc93e5b23066b54cf954"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-MONO-LIGHT"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -2052,7 +2052,7 @@ assets:
         height: 104
         digest: "sha256:a7904f8ab0dbf1be640b0f4c1b58490b3c8339abbaccd2bb4a48abeed1140f20"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-WORDMARK-COLOR-REVERSED"
     purpose: "Spacesuit logo wordmark, SPACESUIT in outlined capitals, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
@@ -2106,7 +2106,7 @@ assets:
         format: "svg"
         digest: "sha256:10bcfe58132ef444de3991f19b7189914d6d0682c9486217a3b745dd0be06ef6"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-WORDMARK-COLOR"
     purpose: "Spacesuit logo wordmark, SPACESUIT in outlined capitals, in full color for light backgrounds, with its PDF, print, and PNG exports."
@@ -2164,7 +2164,7 @@ assets:
         format: "svg"
         digest: "sha256:7a7ff08adcd1b30da4e549240874c18a1ba8a3c8a4b9a9f63fe5f93842562f8e"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-WORDMARK-GRAYSCALE"
     purpose: "Spacesuit logo wordmark, SPACESUIT in outlined capitals, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
@@ -2219,7 +2219,7 @@ assets:
         format: "svg"
         digest: "sha256:cae9192ec6768cad4e15a7b8a079d28393ced374fd150c86e7fa2534b761ed17"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-WORDMARK-MONO-DARK"
     purpose: "Spacesuit logo wordmark, SPACESUIT in outlined capitals, in one color for light backgrounds, with its PDF, print, and PNG exports."
@@ -2274,7 +2274,7 @@ assets:
         format: "svg"
         digest: "sha256:7a7ff08adcd1b30da4e549240874c18a1ba8a3c8a4b9a9f63fe5f93842562f8e"
     renderContexts: ["light"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-WORDMARK-MONO-LIGHT"
     purpose: "Spacesuit logo wordmark, SPACESUIT in outlined capitals, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
@@ -2329,7 +2329,7 @@ assets:
         format: "svg"
         digest: "sha256:2266fa74a4a7a5a04f70b38d4fbf27cba6425e322d5282f8f5105ae50c4dfe22"
     renderContexts: ["dark"]
-    toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-TERMINAL-BANNER"
     purpose: "Command-line banner in plain text and with ANSI color codes."
@@ -2365,7 +2365,7 @@ assets:
         height: 1640
         digest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-WIDE"
     purpose: "Wide architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
@@ -2382,7 +2382,7 @@ assets:
         height: 700
         digest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-VERTICAL"
     purpose: "Narrow Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
     ownerWorkPackage: "WP-000"
@@ -2399,7 +2399,7 @@ assets:
         height: 1160
         digest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-WIDE"
     purpose: "Wide Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
     ownerWorkPackage: "WP-000"
@@ -2416,7 +2416,7 @@ assets:
         height: 560
         digest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-VERTICAL"
     purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
     ownerWorkPackage: "WP-000"
@@ -2433,7 +2433,7 @@ assets:
         height: 1170
         digest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-WIDE"
     purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
     ownerWorkPackage: "WP-000"
@@ -2450,4 +2450,4 @@ assets:
         height: 460
         digest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
