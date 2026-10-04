@@ -538,13 +538,14 @@ impl DockerRuntimeControllerService {
     }
 
     fn finish_collaboration_removal(&mut self) -> Result<(), HostControlError> {
-        let release = self
+        let deployment = self
             .backend
             .state
             .collaboration
             .as_ref()
-            .and_then(|d| d.release.clone())
             .ok_or_else(invalid)?;
+        let release = deployment.release.clone().ok_or_else(invalid)?;
+        let hub_removed = deployment.hub_removed;
         let path = self
             .backend
             .store
@@ -552,11 +553,13 @@ impl DockerRuntimeControllerService {
             .join("collaboration")
             .join(format!("{release}.json"));
         if path.try_exists().map_err(|e| storage_failure(&e))? {
-            let bundle = self.collaboration_bundle()?;
-            self.backend
-                .provider
-                .collaboration_payload(None, &bundle, &wire::Configuration::default(), 0)
-                .map_err(crate::lifecycle::effect_failure)?;
+            if !hub_removed {
+                let bundle = self.collaboration_bundle()?;
+                self.backend
+                    .provider
+                    .collaboration_payload(None, &bundle, &wire::Configuration::default(), 0)
+                    .map_err(crate::lifecycle::effect_failure)?;
+            }
             self.remove_collaboration_bundle(&release)?;
         }
         let root = self.backend.store.root.join("collaboration");

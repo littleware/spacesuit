@@ -192,7 +192,7 @@ if test -e "$directory"; then
       test "$(stat -c %u -- "$file")" = "$uid"
       test "$(stat -c %h -- "$file")" = 1
       case "$role:${file##*/}" in
-        hub:spacesuit-collaboration-worker) maximum=3145728;;
+        hub:spacesuit-collaboration-worker) maximum=16777216;;
         agent:spacesuit-collaborate) maximum=2097152;;
         agent:SKILL.md) maximum=32768;;
         *:descriptor.json) maximum=4096;;
@@ -467,17 +467,19 @@ impl DockerFoundationProvider {
             },
         ]);
         for (name, mode, bytes) in files {
-            let mut header = tar::Header::new_gnu();
-            header.set_entry_type(tar::EntryType::Regular);
-            header.set_size(bytes.len() as u64);
-            header.set_mode(mode);
-            header.set_uid(0);
-            header.set_gid(0);
-            header.set_mtime(0);
-            header.set_cksum();
-            archive
-                .append_data(&mut header, name, Cursor::new(&bytes))
-                .map_err(|_| provider_contract())?;
+            if configuration.enabled {
+                let mut header = tar::Header::new_gnu();
+                header.set_entry_type(tar::EntryType::Regular);
+                header.set_size(bytes.len() as u64);
+                header.set_mode(mode);
+                header.set_uid(0);
+                header.set_gid(0);
+                header.set_mtime(0);
+                header.set_cksum();
+                archive
+                    .append_data(&mut header, name, Cursor::new(&bytes))
+                    .map_err(|_| provider_contract())?;
+            }
             arguments.extend([
                 name.to_owned(),
                 wire::digest(&bytes),
@@ -485,7 +487,11 @@ impl DockerFoundationProvider {
                 format!("{mode:o}"),
             ]);
         }
-        let bytes = archive.into_inner().map_err(|_| provider_contract())?;
+        let bytes = if configuration.enabled {
+            archive.into_inner().map_err(|_| provider_contract())?
+        } else {
+            Vec::new()
+        };
         self.successful_docker_with_input(arguments, bytes, true)?;
         if let Some(resources) = resources {
             let template = String::from_utf8(
@@ -524,7 +530,11 @@ impl DockerFoundationProvider {
                     },
                     &wire::digest(skill.as_bytes()),
                 ]),
-                skill.into_bytes(),
+                if configuration.enabled {
+                    skill.into_bytes()
+                } else {
+                    Vec::new()
+                },
                 true,
             )?;
         }

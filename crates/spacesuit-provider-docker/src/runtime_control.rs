@@ -8033,6 +8033,9 @@ mod tests {
         let mut service = open_recovery_service(&root, &fake);
         assert_eq!(deployment(&service)["retryAt"], retry);
         fake.lock().unwrap().collaboration.agent_available = true;
+        // The Hub payload was already removed and that fact survived restart.
+        // Losing Hub access must not block the remaining local cache cleanup.
+        fake.lock().unwrap().collaboration.failure = Some("hub-stage");
         let environment = service
             .backend
             .state
@@ -8056,6 +8059,10 @@ mod tests {
         service.recover_collaboration_cleanup(0).unwrap();
         assert!(service.backend.state.collaboration.is_none());
         assert!(!root.join("docker/collaboration").exists());
+        assert_eq!(
+            fake.lock().unwrap().collaboration.failure,
+            Some("hub-stage")
+        );
         assert_eq!(service.backend.state.environments.len(), 1);
         drop(service);
         fs::remove_dir_all(root).unwrap();

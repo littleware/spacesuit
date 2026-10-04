@@ -73,11 +73,13 @@ remains unaccepted.
   - Five usable operations, correct native notification and retirement, one
     policy owner, provider-owned history, bounded failures and correct authority.
     Ordinary task conversations, client access and pending approvals survive.
-- Status: in progress. Replacement code, local Windows/Linux checks, both native
-  payload/resource cells and temporary Windows install/reinstall/uninstall are
-  complete. Actual manifest validation and installed usability remain unproven.
-  The current report records passing automated subsets, one unexplained parallel
-  fixture-launch failure and the remaining installed/manual cells.
+- Status: in progress: final installed cache cleanup exceeds its five-second
+  bound and must be resolved. The actual workspace manifest, installed
+  useful pair/group/owner exchanges, native notifications, project denials and
+  creator archive/delete closure are proved for the bounded owned fixtures.
+  Both native payload/resource cells and Windows package lifecycle pass. The
+  current report records the two installed fixes and distinguishes these passes
+  from T003's remaining fault, lifecycle and manual qualification cells.
 
 ### T003 - Qualify installed behavior and submit G11 evidence
 
@@ -102,4 +104,9 @@ remains unaccepted.
 - Definition of done:
   - All required current journeys have visible results and G11 has complete
     reviewable evidence. Unproven/manual cells are not passes; owner accepts gates.
-- Status: not started; depends on T002.
+- Status: partially qualified. Current Windows/Linux automated checks, both
+  native payload/resource cells, Windows packaging and the installed subsets in
+  the result report are complete. The per-case table explicitly retains missing
+  shared-service fault/uncertainty, exact lifecycle/client and privacy checks,
+  plus the owner-deferred physical MacBook and independent Slack actors. G11
+  remains unaccepted; no unexecuted cell is treated as a pass.
