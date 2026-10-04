@@ -115,6 +115,14 @@ fn registered() -> HubState {
     state
 }
 fn call_context() -> (CallContext, NativeToolCompletion, wire::Request, String) {
+    call_context_for(wire::Operation::Discover {
+        query: None,
+        cursor: None,
+    })
+}
+fn call_context_for(
+    operation: wire::Operation,
+) -> (CallContext, NativeToolCompletion, wire::Request, String) {
     let state = registered();
     let environment = state
         .environment(&id("environment-project").unwrap())
@@ -134,10 +142,7 @@ fn call_context() -> (CallContext, NativeToolCompletion, wire::Request, String) 
     .unwrap();
     let request = wire::Request {
         version: wire::VERSION,
-        operation: wire::Operation::Discover {
-            query: None,
-            cursor: None,
-        },
+        operation,
     };
     let challenge = wire::Challenge {
         kind: wire::RecordKind::Challenge,
@@ -332,6 +337,62 @@ fn challenged_completion_requires_every_current_native_source_coordinate() {
     let mut consumed = context;
     consumed.submitted = true;
     assert!(consumed.request(&completion, &executable, now()).is_err());
+}
+#[test]
+fn verified_completion_preserves_scope_denial_for_the_tool_result() {
+    let foreign = binding(&registered(), &id("neighbor").unwrap()).unwrap();
+    let conversation = wire::ReferenceData {
+        version: 1,
+        provider_kind: foreign.provider_kind.clone(),
+        tenant_id: foreign.tenant_id.clone(),
+        space_id: foreign.space_id.clone(),
+        kind: wire::ReferenceKind::Conversation,
+        object_id: "1700000000.000002".into(),
+        root_id: None,
+    }
+    .reference()
+    .unwrap();
+    let cursor = wire::CursorData::ProviderList {
+        version: 1,
+        space_hash: foreign.space_hash(),
+        configuration_generation: foreign.configuration_generation,
+        native_cursor: "next-page".into(),
+        state: wire::ListState::Open,
+    }
+    .encoded()
+    .unwrap();
+    for operation in [
+        wire::Operation::Read {
+            conversation,
+            cursor: None,
+            page_size: Some(1),
+        },
+        wire::Operation::Post {
+            to: vec![foreign.agent("native-other-task").unwrap()],
+            text: "question".into(),
+        },
+        wire::Operation::List {
+            cursor: Some(cursor),
+            page_size: Some(1),
+            state: Some(wire::ListState::Open),
+        },
+    ] {
+        let expected_code = if matches!(&operation, wire::Operation::List { .. }) {
+            wire::ErrorCode::StaleCursor
+        } else {
+            wire::ErrorCode::Unauthorized
+        };
+        let (context, completion, _, executable) = call_context_for(operation);
+        let request = context
+            .request(&completion, &executable, now())
+            .expect("verified native completion must reach scope-result handling");
+        let failure = wire::Failure::from(request.validate_scope(&context.binding).unwrap_err());
+        assert_eq!(failure.code, expected_code);
+        assert_eq!(failure.submission, wire::Submission::NotSubmitted);
+        let mut forged = completion;
+        forged.observation_connection = "e".repeat(32);
+        assert!(context.request(&forged, &executable, now()).is_err());
+    }
 }
 #[test]
 fn current_context_cannot_be_restored_from_history_or_a_different_connection() {

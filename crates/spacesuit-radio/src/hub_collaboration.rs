@@ -67,7 +67,6 @@ impl CallContext {
             &self.challenge,
         )
         .map_err(|_| error())?;
-        request.validate_scope(&self.binding).map_err(|_| error())?;
         Ok(request)
     }
 }
@@ -610,6 +609,11 @@ impl Collaboration {
         };
         let binding = context.binding.clone();
         self.contexts.get_mut(&call_id).ok_or_else(error)?.submitted = true;
+        // A verified native completion owns a result even when its requested
+        // scope is denied. Reject before native resolution or provider dispatch.
+        if let Err(failure) = request.validate_scope(&binding) {
+            return self.finish(config, &call_id, wire::Outcome::Error(failure.into()));
+        }
         let deadline = Instant::now() + CALL_DEADLINE;
         let eligible = self
             .observers
