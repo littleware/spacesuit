@@ -46,7 +46,7 @@ implementation. Its 2026-10-03 preparation qualified and validated the preceding
 candidate. On 2026-10-04 the owner selected companion agent channels/lobbies,
 native tool-output notification and soft closure with retained history, then
 authorized full implementation. T001 validated that amendment before T002;
-replacement implementation is in progress.
+replacement implementation is complete and installed qualification is partial.
 G11 remains unaccepted.
 WP-023 is separately deferred until after the initial release;
 it owns remote restart with fresh admission for default-deny environments and

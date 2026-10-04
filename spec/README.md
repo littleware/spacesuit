@@ -14,8 +14,8 @@ then requested its provider-owned redesign before further implementation.
 The 2026-10-03 preparation qualified and validated the earlier candidate. On
 2026-10-04 the owner selected private companion channels/lobbies, native tool-output
 notifications and history-preserving soft closure, and authorized full implementation.
-T001 validated that direct amendment before T002; replacement implementation is
-in progress. G11 acceptance is unclaimed.
+T001 validated that direct amendment before T002. Replacement implementation is
+complete; installed qualification remains partial. G11 acceptance is unclaimed.
 WP-018 remains inactive and optional.
 
 This directory is the single independently authored, tool-neutral definition

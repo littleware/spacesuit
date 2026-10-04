@@ -3,8 +3,8 @@
 ## Current replacement implementation (2026-10-04)
 
 The owner authorized full implementation of the updated WP-022 in
-[PR #169](https://github.com/littleware/spacesuit/pull/169). T002 implementation has one remaining reachable-cleanup timing failure. T003
-has passing installed and automated evidence below, with the
+[PR #169](https://github.com/littleware/spacesuit/pull/169). T002 implementation is
+complete. T003 has passing installed and automated evidence below, with the
 remaining cases explicitly partial or unexecuted. G11 remains unaccepted.
 One private companion channel/lobby per project, explicit provider discussions,
 native tool-output notifications and creator-owned soft closure are implemented.
@@ -12,9 +12,10 @@ Slack Lists remain deferred to [issue #173](https://github.com/littleware/spaces
 Dated sections below this current result describe earlier candidates.
 
 The current code/package revision is
-`b2172456d0ad4c8ff7c39cdba9a763b512bd32eb`. Windows CLI and the installation Hub
-run that revision. The Controller remains at `ab64ae6a31ac`; its production
-behavior is unchanged by the subsequent discovery/Hub-result fixes. Both owned
+`1aac79a87786a6c8d5e7e18b4c7a33961b82678e`. Windows CLI and the Controller run
+that revision. The installation Hub remains at `b2172456d0ad`, containing the
+qualified native-discovery and result-scope fixes. The final Controller-only
+amendment leaves the qualified worker/helper source inputs unchanged. Both owned
 environments use stock Codex 0.160.0. The primary retains environment/app-server
 generations 7/12 and the neighbor retains 3/4.
 
@@ -30,8 +31,8 @@ Two installed communication failures were reproduced and corrected:
   preserving their scope error for the result read. The Hub now records scope
   denial after authenticated command completion and before target lookup or
   provider dispatch. The regression failed before the fix; ten focused Hub
-  cases pass afterward. The installed neighbor's own list succeeds; its foreign
-  read/post return `unauthorized`, and its foreign cursor returns `stale_cursor`,
+  cases pass afterward. The installed neighbor's own list succeeds; its cross-project
+  read/post return `unauthorized`, and its cross-project continuation token returns `stale_cursor`,
   all `not_submitted`. All eight helper commands in that turn are actual
   `unifiedExecStartup` commands with exit 0. The earlier attempts returned
   `outcome_unknown`; they are failures, not passing denial evidence.
@@ -42,8 +43,8 @@ its local cache cleanup from that confirmation, including after restart and
 loss of Hub access, and sends no installation archive or skill body during
 removal. The strengthened recovery regression fails before the fix and all six
 collaboration deployment tests pass afterward. This removes demonstrated extra
-work; the exact cause of the earlier 16.5-second timing sample remains
-unconfirmed until final installed measurements.
+work. Two final installed cleanup samples pass the five-second bound below;
+the exact cause of the earlier 16.5-second sample remains unconfirmed.
 
 The same inspection found a remaining partial-installation check using the
 worker's removed three-MiB limit. It now uses the retained aggregate bundle
@@ -75,7 +76,8 @@ The two disabled fixtures' old registration/launch inputs were refreshed first.
 Only their 3,531-byte unsupported optional Hub namespace was retired, with an
 ownership-verified recoverable backup retained in the existing private state
 volume. Ordinary project state and all native/provider history were preserved.
-The three ordinary registered projects remain outside this test's mutations.
+All three ordinary project registrations retain their histories; the unrelated
+project remains outside this test's mutations.
 
 The bounded run used two owned companion channels, 19 of 24 permitted new Slack
 messages and three of 12 permitted status updates. Five owned native tasks
@@ -145,7 +147,7 @@ source mount because existing tests create owned fixtures under their crates.
 | `python -B packaging/collaboration/test_build_bundle.py` | Four cases pass, including assembly without rebuilding and rejection of missing/wrong-architecture artifacts. |
 | `cargo build --locked --release -p spacesuit-cli --bins`, Windows | Pass; exact source identity verified. |
 | `cargo build --locked --release -p spacesuit-radio --bin spacesuit-radio-hub -p spacesuit-provider-docker --bin spacesuit-runtime-controller`, Linux | Pass; executable sizes below. |
-| Trusted external specification tooling bootstrap | T001 passed before implementation (341848 ms); exact earlier `c58e7062cd61` candidate passed (385997 ms). Final trusted validation of this qualification amendment is pending. |
+| Trusted external specification tooling bootstrap | T001 passed before implementation (341848 ms); exact earlier `c58e7062cd61` candidate passed (385997 ms). Final `1aac79a` plus the four local qualification/lifecycle-summary amendments passes: exit 0, validator exit 0, 309370 ms, unchanged enforcement root. |
 
 One earlier default-concurrency Linux run failed to start a fault-fixture child;
 its cause is unconfirmed. All five fault cases passed in isolation, and the
@@ -157,10 +159,10 @@ The final specification command uses the trusted external bootstrap:
 
 ```text
 GITHUB_BASE_REF=eb2369396d4a1d317dc8eeda8a7cd93d30f877da
-python -X utf8 -I -B <trusted-bootstrap>/bootstrap.py --repo-root <candidate-checkout> --git-executable <trusted-git> --base-commit eb2369396d4a1d317dc8eeda8a7cd93d30f877da --head-commit b2172456d0ad4c8ff7c39cdba9a763b512bd32eb
+python -X utf8 -I -B <trusted-bootstrap>/bootstrap.py --repo-root <candidate-checkout> --git-executable <trusted-git> --base-commit eb2369396d4a1d317dc8eeda8a7cd93d30f877da --head-commit 1aac79a87786a6c8d5e7e18b4c7a33961b82678e
 ```
 
-This includes the local report/task qualification amendments. Its enforcement
+This includes the local qualification report/task and lifecycle-summary amendments. Its enforcement
 root remains
 `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
 
@@ -172,7 +174,10 @@ six-artifact bundle is byte-identical to the earlier qualified `c58e706` bundle:
 11,142,513 encoded / 8,355,862 decoded bytes, SHA-256
 `dd3265e8e8a01679854096cb22b723c105bc3892de1af62fd711fd89f26290c1`.
 Both ELF architectures, no dynamic loader, all modes, sizes and hashes pass the
-bundle verifier.
+bundle verifier. `git diff b217245 --exit-code --` against Cargo/toolchain,
+communication skill and all five payload source crates is empty after the
+Controller amendment. The same verified payload therefore ships in `1aac79a`;
+no redundant native payload build or hosted run was started.
 
 | Artifact | x86-64 bytes | ARM64 bytes | Retained ceiling |
 | --- | ---: | ---: | --- |
@@ -201,33 +206,36 @@ list through live TLS in 624.268 ms with peak RSS 3,272 KiB and one thread/three
 descriptors after the response. That eight-entry-page sample proves the TLS
 path, not maximum provider responses or failure load.
 
-| Executable at `b217245` | Bytes | Growth over exact main `eb2369396d4a` | Retained growth ceiling |
+| Current candidate executable | Bytes | Growth over exact main `eb2369396d4a` | Retained growth ceiling |
 | --- | ---: | ---: | ---: |
-| Windows CLI | 18,912,256 | 103,936 | 262,144 |
-| Windows setup | 949,248 | 3,584 | 16,384 |
-| Linux x86-64 Hub | 13,933,912 | 1,793,296 | 2,097,152 |
-| Linux x86-64 Controller | 21,468,200 | 455,960 | 524,288 |
+| Windows CLI (`1aac79a`) | 18,912,256 | 103,936 | 262,144 |
+| Windows setup (`1aac79a`) | 949,248 | 3,584 | 16,384 |
+| Linux x86-64 Hub (`b217245`) | 13,933,912 | 1,793,296 | 2,097,152 |
+| Linux x86-64 Controller (`1aac79a`) | 21,427,440 | 415,200 | 524,288 |
 
 The local Hub overlay is `spacesuit-radio-hub:wp022-b217245`; its executable
 SHA-256 is `7fcbf3db1315022fcccdb3789d913b712593fe0d09672d46ae4a25d868c304b2`.
 The freshly built Controller executable hash is
-`9aaff444d00ccb042cbe230f2599e3aae1df6a990ad7ed73806c37ae4bf9fa17`.
+`dc06b94ad65806adb5e5deffdd010c6dc9b1df54a88852054508c2f68e2d94e7`.
+Its local image `spacesuit-runtime-controller:wp022-1aac79a` was installed through
+`spacesuit radio remote-lifecycle enable --image`; Hub and Controller report
+healthy with both owned environment/app-server generations unchanged.
 These are candidate builds. Full release-image publication remains unclaimed,
 including the existing unrelated OS-notice baseline limitation.
 
-Windows packaging used the clean `b217245` checkout and verified bundle:
+Windows packaging used the clean `1aac79a` checkout and verified bundle:
 
 ```text
 SPACESUIT_COLLABORATION_BUNDLE=target/wp022-qualification/native-b217245/collaboration.bundle.json
-./packaging/windows/package.ps1 -OutputDirectory target/wp022-native-b217245-qualified
+./packaging/windows/package.ps1 -OutputDirectory target/wp022-native-1aac79a-qualified
 ```
 
 Only the process PATH selected existing cargo-about 0.9.2; environment variables
-were restored. The ZIP is 12,692,290 bytes, SHA-256
-`995b7b8631e54cdc42d7e8f959ad2fb5d173ef579536f125ef624486d6f4c321`.
+were restored. The ZIP is 12,692,285 bytes, SHA-256
+`5f3998951d5ee31a80d98a73e5e2f2d1fddfeaf4e7f2dadea80c8fe509ae7bfe`.
 All seven manifest files and compressed entries match, and exactly two
 first-party host executables are present. Two `spacesuit-setup install --root
-<fresh-owned-fixture>` runs took 2369.291 / 2693.722 ms; installed source and
+<fresh-owned-fixture>` runs took 2333.167 / 2693.629 ms; installed source and
 bundle identities match. Uninstall removed that root and restored user/machine
 PATH exactly. Ordinary `spacesuit-setup install` then updated the default CLI;
 its reported revision and installed bundle digest match the package.
@@ -235,16 +243,26 @@ its reported revision and installed bundle digest match the package.
 ## Final fixture disposition
 
 Primary disable completed reachable environment cleanup within a conservative
-2,964.542 ms from the last enabled observation, below 5,000 ms, while the shared
-worker continued serving the neighbor. The final neighbor disable stops the
-worker by 759.583 ms and reports zero
-pending cleanup by 2486.836 ms, but independent absence checks complete only at
-16,494.647 ms. This fails the five-second cleanup bound and remains under
-investigation. A subsequent diagnostic sample without a code change completed
-by 4,803.535 ms, so the first failure is not assigned a conjectured cause.
-Final measurements with the cleanup correction remain pending. Both native task
-histories and provider discussions are retained.
-No ordinary project was disabled, recreated or deleted.
+2,964.542 ms from the last enabled observation while the shared worker continued
+serving the neighbor. An earlier final-neighbor sample took 16,494.647 ms to
+confirm all files absent, failing the 5,000 ms bound despite reported cleanup
+counts reaching zero by 2486.836 ms. A diagnostic repeat before the code change
+completed by 4,803.535 ms; the original delay's precise cause is unconfirmed.
+
+With Controller `1aac79a`, two complete enable/disable repetitions pass:
+4,116.383 and 4,107.238 ms, including independent absence checks for the agent
+helper/skill, Hub payload, Controller cache and empty inbox. Worker absence is
+observed by 1824.532 / 1279.967 ms, and pending cleanup reaches zero by
+2371.964 / 2382.269 ms. These are conservative wall-clock bounds from the last
+enabled observation, not merely the command's exit time.
+
+Both fixtures finish disabled with zero pending files/cleanup and no worker.
+Their ownership markers, helpers, skills and inbox files are absent; provider
+bindings/history remain. The two retained project metadata records measure
+883 / 884 bytes against the 8 KiB bound, and process inventory confirms zero
+collaboration workers. Native generations and all three ordinary Radio
+registrations are preserved. The unrelated project was not changed. No
+ordinary project was disabled, recreated or deleted.
 
 ## Historical reopened design review (2026-10-03)
 

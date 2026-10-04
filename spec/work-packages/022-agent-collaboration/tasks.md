@@ -73,8 +73,8 @@ remains unaccepted.
   - Five usable operations, correct native notification and retirement, one
     policy owner, provider-owned history, bounded failures and correct authority.
     Ordinary task conversations, client access and pending approvals survive.
-- Status: in progress: final installed cache cleanup exceeds its five-second
-  bound and must be resolved. The actual workspace manifest, installed
+- Status: implementation complete. Final installed cleanup passes its
+  five-second bound in two repetitions. The actual workspace manifest, installed
   useful pair/group/owner exchanges, native notifications, project denials and
   creator archive/delete closure are proved for the bounded owned fixtures.
   Both native payload/resource cells and Windows package lifecycle pass. The
