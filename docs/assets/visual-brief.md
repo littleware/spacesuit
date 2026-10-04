@@ -1,5 +1,10 @@
 # Spacesuit visual brief
 
+This is the single brand reference for Spacesuit: the logo, its colors and
+type, which file to use for which job, and the language of the diagrams. Every
+brand file lives in this directory. How each file was made is recorded in
+[`PROVENANCE.md`](PROVENANCE.md).
+
 ## Communication goal
 
 Show a serious, self-contained development system that gives Codex the tools
@@ -11,11 +16,25 @@ punitive, toy-like, militarized, or falsely invulnerable.
 
 ## Metaphor
 
-The core form is a compact suit helmet and collar: a capable working volume
-with a bright visor and one controlled tether. Larger diagrams extend that
-language with authenticated connections and visible gates for host, network,
-engine, and external-target resources. The suit is a life-support work system
-rather than an astronaut mascot or security shield.
+**Clipped in.** The one piece of gear that lets you work somewhere hard, and
+its gate only opens on your say.
+
+The logo is a carabiner, the tether, whose gate is drawn as a gleam of light,
+so on dark backgrounds the same loop also reads as a helmet.
+
+- **Equipped.** A carabiner is the most basic, most trusted piece of equipment
+  for working where you otherwise could not. Climbers, riggers, and
+  spacewalkers are all clipped in. Equip your agents.
+- **Control.** The gate is the deliberate opening: one strong closed loop with
+  exactly one way through, which opens only when you open it. Set the rules.
+- **Contact.** A carabiner exists to keep you attached. Spacewalkers stay
+  tethered to the station; your agent stays clipped to you over Radio.
+- **Continuity.** The tether moves with you. Wherever you pick up, you are
+  still connected to the same work.
+
+Larger diagrams extend that language with authenticated connections and visible
+gates for host, network, engine, and external-target resources. The suit is a
+life-support work system rather than an astronaut mascot or security shield.
 
 ## Graphic language
 
@@ -29,63 +48,178 @@ rather than an astronaut mascot or security shield.
 - Diagrams use crisp fields and strokes without gradients, glow, filters,
   shadow effects, decorative stars, or generic AI imagery.
 
-## Mark construction
+## Logo
 
-The primary mark uses five large shapes: helmet silhouette, light rim, dark
-visor, cyan visor reflection, and lime collar signal. One secondary cyan tether
-meets a compact lime half-port on the lower-left shell contour. The port is a
-deliberate three-sided form with no hidden fourth edge: its body sits beneath
-the shell while its open outline follows the local tangent and overlaps beneath
-the contour for a seamless edge. The tether enters along the corresponding
-normal rather than forcing an axis-aligned connector onto a curved surface. It
-stays behind the helmet, never enters the face opening, and remains visually
-subordinate to the five-shape core.
+The symbol is one carabiner set at -30 degrees. Its body is a closed loop with
+a single gap, and the gate that fills the gap is a flat gleam shape. The
+wordmark is SPACESUIT in capitals. The symbol reads as the same shape in one
+color, so no part of its meaning depends on color.
 
-There are no additional sockets, decorative stars, orbit rings, circuitry, or
-status-light clusters. The mark never appears inside explanatory diagrams;
-their shared palette, connection geometry, and boundary shapes carry the
-identity instead.
+| Layout | Use |
+| --- | --- |
+| `symbol` | Carabiner with the gleam gate. `color` and `grayscale` put it on the Graphite visor tag; the other colorways are the bare mark. |
+| `symbol-small` | Small cut for 16 to 24 px: heavier body, blunter gleam, wider gaps. |
+| `wordmark` | SPACESUIT in Big Shoulders Bold capitals, outlined. |
+| `lockup-horizontal` | Primary logo for a README or site header. |
+| `lockup-stacked` | Square and tall spaces. |
 
-The silhouette must remain recognizable at 16 px and in a single color. Color
-adds hierarchy but does not carry the helmet or collar meaning. The supplied
-color SVG has a transparent background and is optimized for cloud or other
-light surfaces. Place it on a cloud backing field when it appears on deep-space
-or similarly dark surfaces so the complete outer silhouette remains visible.
-The dark-theme placement asset repeats the canonical geometry without change
-over one cloud rounded-square field; it is a presentation variant, not a second
-mark.
+Each layout comes in five colorways: `color` (light backgrounds),
+`color-reversed` (dark backgrounds), `mono-dark` (one color on light),
+`mono-light` (one color, reversed, on dark), and `grayscale`.
 
-## Palette
+File names follow `spacesuit-<layout>-<colorway>[-<size>].<ext>`. Favicons keep
+their standard web names so they can be dropped into a site unchanged.
 
-| Token | Value | Purpose |
+### Which file for which job
+
+| Job | Use |
+| --- | --- |
+| Website, docs, README | `logo/svg/spacesuit-lockup-horizontal-color.svg` on light, `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` on dark |
+| Slides, office documents, video | `logo/png/` at twice the display size (1024 or 2048) |
+| Offset print | the `-cmyk.pdf` or `-cmyk.eps` file in `logo/print/` |
+| Screen printing, T-shirts, stickers | the `-color-spot.pdf` file in `logo/print/` (Pantone separations) |
+| Embroidery, engraving | `logo/svg/spacesuit-symbol-mono-dark.svg`, given to the embroidery digitizer |
+| macOS app and disk image | `logo/app-icon/macos/` (`.icns`, `.iconset`, 1024 px master) |
+| Windows installer and taskbar | `logo/app-icon/windows/spacesuit-app-icon-windows.ico` |
+| Radio Slack app | `logo/app-icon/slack/` (512 or 1024 px) |
+| Browser tab | `logo/favicon/` |
+| Profile avatars | `logo/social/spacesuit-avatar-400x400.png` (safe inside a circular crop) |
+| Repository social preview, Open Graph | `logo/social/` |
+| Command-line banner | `logo/terminal/` |
+
+### Folders
+
+| Folder | Contents |
+| --- | --- |
+| `logo/svg/` | Masters and the editable source of record. Clean SVG paths, no raster images, no external references, text outlined. RGB. |
+| `logo/pdf/` | Vector PDF of every SVG master (RGB). |
+| `logo/print/` | CMYK PDF and EPS (FOGRA39) of every SVG master, plus spot-color PDFs with Pantone separations. |
+| `logo/png/` | Transparent PNGs. Symbols at 16, 32, 48, 64, 128, 256, 512, 1024, and 2048 px; lockups and wordmarks from 64 to 2048 px wide. |
+| `logo/app-icon/` | macOS (1024 px master on the macOS grid, `.icns`, `.iconset`, SVG, PDF), Windows (`.ico` with 16, 24, 32, 48, and 256 px, plus PNGs), and Slack (512 and 1024 px, SVG). |
+| `logo/favicon/` | `favicon.svg`, `favicon-adaptive.svg` (follows the browser's light or dark theme), `favicon.ico` (16, 32, 48), PNGs, `apple-touch-icon.png`, and 192 and 512 px icons. |
+| `logo/social/` | Repository social preview 1280 by 640, Open Graph 1200 by 630, and avatar 400 by 400 (PNG and SVG) with a circular-crop safe area. |
+| `logo/terminal/` | `banner.txt` (plain text) and `banner.ansi` (with color codes) for command-line banners. |
+| `logo/guidelines/` | The illustrated logo guidelines (PDF, 15 pages). |
+
+`favicon.svg` is the mark on its Graphite tag, which reads on light and dark
+tabs alike. For the bare mark that follows the browser's theme instead, link
+`favicon-adaptive.svg`. For the repository social preview, upload
+`logo/social/spacesuit-github-social-preview-1280x640.png` in the repository
+settings, and point `og:image` at
+`logo/social/spacesuit-open-graph-1200x630.png`.
+
+### Clear space and minimum sizes
+
+X is the height of the letter S in the wordmark (in a lockup) or one quarter of
+the symbol height (symbol alone). Keep X clear on all sides.
+
+| Element | Minimum on screen | Minimum in print |
 | --- | --- | --- |
-| Deep space | `#09111F` | Primary dark field |
-| Panel | `#14233A` | Environment and terminal surfaces |
-| Oxygen cyan | `#4CD7E8` | Trusted connection and focus |
-| Signal lime | `#B8F05A` | Verified or ready state |
-| Warning coral | `#FF786B` | Explicit risk or denied transition |
-| Cloud | `#F5F8FC` | Light text and light-context field |
-| Slate | `#91A4BE` | Secondary text and inactive lines |
+| Symbol | 16 px (small cut up to 24 px) | 5 mm |
+| Horizontal lockup | 120 px wide | 28 mm wide |
+| Stacked lockup | 64 px wide | 16 mm wide |
+| Wordmark | 72 px wide | 18 mm wide |
 
+### Small sizes
+
+Use the small cut from 16 to 24 px and the master from 32 px up. In browser
+tabs and on Windows the mark sits on the Graphite visor tag.
+
+- The body grows from 4u to 5.2u. The gleam's top grows with it, its widest
+  point from 4.8u to 5.76u, and its tail from r 0.45u to r 0.9u, so the tail
+  never drops below one pixel at 16 px.
+- The gaps at the ends of the gate grow from 1.25u to 2.1u, so the opening
+  survives anti-aliasing.
+- The loop is slightly wider (17u by 12u) to keep the inside open.
+- Favicons and the 16 to 32 px Windows and macOS icon slots are built from the
+  small cut.
+
+### Rules
+
+- Use the Graphite visor tag on light backgrounds and the bare mark (yellow
+  shell, white gleam) on dark backgrounds.
+- Never set the yellow mark, yellow text, or yellow line art on white
+  (1.56:1).
+- Keep the -30 degree angle; align by the bounding box.
+- Never close the gate, join it to the body, or add details inside the loop: no
+  visor outline, prompt, second highlight, or radio waves.
+- The gleam is always a flat shape: white on dark, the body's color in
+  one-color work. No stretching, recoloring outside the palette, outlines,
+  gradients, glows, or shadows.
+
+## Color
+
+The palette is named High-vis.
+
+| Color | HEX | RGB | CMYK (FOGRA39) | Nearest Pantone | On `#FFFFFF` | On `#0D1117` | Use |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Tether Yellow | `#FFC72C` | 255 199 44 | 4 24 88 0 | 123 C (delta E 0.0) | 1.56:1 | 12.13:1 | The shell. Mark color on dark grounds and on the visor tag; the field for social cards, stickers, and slides. |
+| Graphite | `#1F2022` | 31 32 34 | 80 70 58 81 | Neutral Black C (delta E 1.1) | 16.30:1 | 1.16:1 | The visor: the tag and the app icon. Mark and wordmark on light grounds. |
+| Glint White | `#FFFFFF` | 255 255 255 | 0 0 0 0 | none: unprinted paper, or opaque white ink on dark stock | 1.00:1 | 18.92:1 | The gleam, and only the gleam: on dark grounds and on the visor tag. |
+| Chalk | `#F4F1EA` | 244 241 234 | 5 5 9 0 | 9224 C (delta E 3.8) | 1.13:1 | 16.78:1 | Wordmark on dark grounds; light surfaces. |
+
+Proportion: Tether Yellow 40%, Graphite 40%, Chalk 15%, Glint White 5%. Yellow
+is the shell and the field for big moments. Graphite is the visor: the tag, the
+app icon, and text on light. Glint White is only ever the gleam. Chalk is text
+on dark. Never use yellow text or yellow line art on white.
+
+One supporting color sits outside the logo: Stop red `#D83A2E`, used in
+diagrams only, for a denied transition.
+
+CMYK values are ICC conversions from sRGB to FOGRA39 (ISO Coated v2), relative
+colorimetric with black-point compensation. Pantone references are the nearest
+Solid Coated match by CIEDE2000 against published sRGB equivalents. Confirm
+both against a physical Pantone guide and a press proof before printing.
+
+Contrast is WCAG 2 relative-luminance contrast. Graphics need at least 3:1.
 Shapes, labels, and line styles carry meaning in addition to color.
 
 ## Typography
 
-Use the reader's system sans-serif and monospace stacks. No bundled font or
-external font dependency is part of the identity. The wordmark is ordinary
-text, not a custom glyph that impairs accessibility.
+- **Wordmark:** Big Shoulders Bold (Patric King and The Big Shoulders Project
+  Authors), SIL Open Font License 1.1. Set in capitals, tracked +46/1000 em,
+  and outlined.
+- **Supporting type:** Inter Regular, Medium, and SemiBold (SIL Open Font
+  License 1.1) for text and interface work; Big Shoulders Bold for short
+  display lines in capitals.
+- **Documentation and diagrams:** the reader's system sans-serif and monospace
+  stacks, so a diagram lays out the same on every machine.
+
+The logo files contain outlines only, so no font is needed to use them. No
+asset links to a font, and only the guidelines PDF embeds font subsets.
 
 ## Tone
 
-Precise, optimistic, and workmanlike. Avoid fear-based security imagery,
-padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
+Precise, optimistic, and workmanlike: a real tool developers already trust with
+their weight, with no AI magic. Avoid fear-based security imagery, padlocks as
+the sole metaphor, exaggerated armor, or claims of invulnerability.
 
-## Asset family
+## Diagrams
 
-- `spacesuit-mark.svg`: scalable helmet, collar, port, and controlled-tether
-  mark.
-- `spacesuit-mark-dark.svg`: the unchanged mark geometry on a cloud
-  rounded-square backing for dark-theme placement.
+| Element | Treatment |
+| --- | --- |
+| Panel | Chalk `#F4F1EA` fill with a Graphite `#1F2022` outline |
+| Connection | Graphite `#1F2022` line |
+| Allowed opening | The brand gate: a small Tether Yellow `#FFC72C` gleam outlined in Graphite, set into a break in the line like the carabiner's gate |
+| Denied transition | Stop red `#D83A2E`, dashed |
+| Closed or reviewed gate | A Stop red bar across a Stop red dashed line, in place of the gleam |
+| Verified or ready light | Tether Yellow dot outlined in Graphite |
+| Policy flow | Graphite dotted line |
+| Provider boundary | Panel with a dashed Graphite outline |
+| Label | Graphite `#1F2022` text; secondary text is Graphite at 72% opacity |
+| Warning label | Graphite text with a Stop red dashed underline |
+
+Every diagram sits on an opaque Chalk field, so it reads the same on light and
+dark pages. Graphite on Chalk is 14.45:1 and secondary text is 6.03:1. Stop red
+on Chalk is 4.08:1, enough for a line but not for small text, which is why a
+warning label stays Graphite and carries the red as an underline. Tether Yellow
+on Chalk is 1.38:1, so yellow never appears without its Graphite outline.
+Dashes mean denial and dots mean policy, so line style carries the meaning
+without color.
+
+The mark never appears inside explanatory diagrams; their shared palette,
+connection geometry, and boundary shapes carry the identity instead.
+
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control,
   the local official Codex path, Slack-first Radio, and the equipped Spacesuit
   environment.
@@ -116,11 +250,17 @@ the same canonical thread; simultaneous presence is not guaranteed.
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
 
+## Motion
+
+Video intro: the gate swings open, the carabiner clips onto the wordmark, and
+the gate snaps shut and catches the light.
+
 ## Rendering and accessibility
 
-- Primary mark checks run at 16, 24, 32, 64, 128, the 360 px README placement,
-  and 2000 px seam-inspection size on light backgrounds and with the required
-  cloud backing field on dark backgrounds.
+- The symbol is reviewed at 16, 24, 32, and 48 px. The small cut is used from
+  16 to 24 px.
+- Every SVG master carries the title `Spacesuit`.
+- The contrast of every key part of an app icon or favicon is at least 3:1.
 - Primary diagram text uses strong light/dark contrast and no external font.
   The vertical documentation compositions keep essential labels readable at
   narrow sizes; the SVG description and adjacent Markdown alt text carry the
@@ -129,3 +269,17 @@ documentation, terminal, and release surfaces.
   the adjacent prose.
 - Markdown alt text describes meaning rather than repeating filenames.
 - No external image, stylesheet, font, script, or raster payload is embedded.
+  The one style block is in `logo/favicon/favicon-adaptive.svg`, where it
+  switches the mark's colors with the browser theme.
+
+## Trademark and license
+
+- A formal trademark clearance search is still required before registration,
+  in every market where Spacesuit will be used.
+- The logo uses no elements, colors, or lettering associated with other brands
+  or with any space agency, and implies no affiliation or endorsement.
+- These files are licensed with the repository under Apache-2.0. Apache-2.0
+  grants no permission to use the Spacesuit name or logo as trademarks beyond
+  describing the origin of the work (section 6).
+- Big Shoulders and Inter are licensed under the SIL Open Font License 1.1. The
+  logo files are outlined artwork and contain no font software.

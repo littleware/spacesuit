@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-10-03'
 spec_ref: spec/work-packages/000-formal-specification-baseline/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -112,6 +112,52 @@ same checkout as the implementation, with no separate specification fetch or
 revision pin. ADR-001 and `spec/README.md` define the current storage policy.
 Earlier local-only, undecided-storage, and private-migration sections below
 record their historical phases and do not govern the restored tracked tree.
+
+## Owner-directed brand identity amendment (2026-10-03)
+
+The owner selected a new logo, a carabiner whose gate is drawn as a gleam of
+light, and directed that Spacesuit keep one consistent brand in one location.
+The logo package lives in `docs/assets/logo/`, the README header uses it, and
+`docs/assets/visual-brief.md` and `docs/assets/PROVENANCE.md` are the single
+brand reference and provenance index. The owner also directed that the public
+content interface place no limit on asset file types.
+`IFC-PLATFORM-PUBLIC-CONTENT-001` version 2.0.0 records an export's format as
+an open lowercase name and admits `@` in a path, and the manifest declares
+every logo file with its digest.
+
+### Approach
+
+1. Move the delivered logo package to `docs/assets/logo/`, remove the embedded
+   content-credentials block from its SVG and PNG files so the masters equal
+   their recorded digests, and remove the helmet mark files.
+2. Fold the logo rules into `docs/assets/visual-brief.md` and the logo
+   provenance into `docs/assets/PROVENANCE.md`; point the README header and the
+   documentation index at the single location.
+3. Revise the interface to 2.0.0, declare every logo file in the manifest, and
+   recompute `contentRevision` with the algorithm in the interface. The
+   recomputation also corrects the digests of the two architecture diagrams,
+   which had drifted from their files.
+4. Redraw the six diagrams in the brief's diagram treatment.
+
+### Verification
+
+- `spec/system/interfaces/platform/schema.json` validates the manifest.
+- Every declared source and export digest equals the SHA-256 of the bytes Git
+  stores, and every non-page file under `docs/assets/` is declared.
+- `contentRevision` equals the value computed from the declared paths.
+- `./bin/spec-tools validate` passes.
+
+### Open items
+
+- `docs/assets/logo/guidelines/spacesuit-logo-guidelines.pdf` is a rendered
+  document whose source is outside the repository. Resolved on 2026-10-03: it
+  was exported again from that source with the `docs/assets/logo/` location and
+  plain punctuation, together with the owner's revised gleam, and its editable
+  HTML source now ships with the delivered logo package.
+- Owner decision, 2026-10-03: the taglines on the social cards and the terminal
+  banner stay as delivered for now. They are not the closed identity strings of
+  INV-2a; the owner will revise those strings with the coming README and
+  documentation changes.
 
 
 ## Summary of approach
