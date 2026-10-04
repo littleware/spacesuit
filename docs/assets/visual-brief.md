@@ -182,7 +182,7 @@ Shapes, labels, and line styles carry meaning in addition to color.
   License 1.1) for text and interface work; Big Shoulders Bold for short
   display lines in capitals.
 - **Documentation and diagrams:** the reader's system sans-serif and monospace
-  stacks, with Inter named first where it is installed.
+  stacks, so a diagram lays out the same on every machine.
 
 The logo files contain outlines only, so no font is needed to use them. No
 asset links to a font, and only the guidelines PDF embeds font subsets.
@@ -201,7 +201,20 @@ the sole metaphor, exaggerated armor, or claims of invulnerability.
 | Connection | Graphite `#1F2022` line |
 | Allowed opening | The brand gate: a small Tether Yellow `#FFC72C` gleam outlined in Graphite, set into a break in the line like the carabiner's gate |
 | Denied transition | Stop red `#D83A2E`, dashed |
-| Label | Graphite `#1F2022` text |
+| Closed or reviewed gate | A Stop red bar across a Stop red dashed line, in place of the gleam |
+| Verified or ready light | Tether Yellow dot outlined in Graphite |
+| Policy flow | Graphite dotted line |
+| Provider boundary | Panel with a dashed Graphite outline |
+| Label | Graphite `#1F2022` text; secondary text is Graphite at 72% opacity |
+| Warning label | Graphite text with a Stop red dashed underline |
+
+Every diagram sits on an opaque Chalk field, so it reads the same on light and
+dark pages. Graphite on Chalk is 14.45:1 and secondary text is 6.03:1. Stop red
+on Chalk is 4.08:1, enough for a line but not for small text, which is why a
+warning label stays Graphite and carries the red as an underline. Tether Yellow
+on Chalk is 1.38:1, so yellow never appears without its Graphite outline.
+Dashes mean denial and dots mean policy, so line style carries the meaning
+without color.
 
 The mark never appears inside explanatory diagrams; their shared palette,
 connection geometry, and boundary shapes carry the identity instead.

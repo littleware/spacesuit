@@ -53,21 +53,25 @@ The construction code reproduces the SVG masters byte for byte.
 | `spacesuit-radio.svg` | Wide Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited inside the
-Spacesuit repository. Raster previews at full README width, 720 px, and true
-360 px mobile width were produced only for visual quality review. No image
-generator, traced artwork, embedded raster payload, or external design asset
-was used.
+Spacesuit repository. On 2026-10-03 Claude Opus 5.5, an AI model, redrew the
+six diagrams in the visual brief's diagram treatment in an owner-directed
+session. The layout and wording were kept, apart from a few labels moved clear of
+lines and card edges; the colors, line styles, arrowheads, and gate markers
+changed. The gate marker is the gleam path of the logo symbol. Raster previews
+of each diagram at its native width were produced only for visual review. No
+image generator, traced artwork, embedded raster payload, or external design
+asset was used.
 
 ## Canonical sources
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `0932a7a7aaf2ce037530fb1772a4f9410e416bcdb09f89bdab05fcd1a4b0a3ba` |
-| `spacesuit-architecture-vertical.svg` | `ab916ffc918c3fc3f31c5fe9ba8533c2957134564f1ee6c9b88e9df90906ff77` |
-| `spacesuit-hero.svg` | `a2209eec3bb678c0f881edcd0f772402ec0081ef3b58acf83cbe7969ab14a6c0` |
-| `spacesuit-hero-vertical.svg` | `8c245334242948f966043fa5509d6e4d5f426f0ce8bba811f56dc7fb1c46c0fa` |
-| `spacesuit-radio.svg` | `20359c57233568126b454ed71bd447e4fa772e7cd4be07008f9e3436c351d60f` |
-| `spacesuit-radio-vertical.svg` | `6aa2798a11e59e034713eda925aa807da75ca24fc87121643b80f43d43cc5cf6` |
+| `spacesuit-architecture.svg` | `742ed2dba78ee224830f415ed2df2b4111d7722cdfb631dbd2a9ce68fe56f0f2` |
+| `spacesuit-architecture-vertical.svg` | `9a291671cce0a577bc954437ec1c30bf423c6aa39a51e3f2eabefefa10be535c` |
+| `spacesuit-hero.svg` | `5c6de5835d839f55e48ef47ba09749422466bc94f57f97797e542e072c21fecf` |
+| `spacesuit-hero-vertical.svg` | `39375d90404889ba34a9a1c9251015a4c293bd0debd437b7653cdc4dca6e4aa8` |
+| `spacesuit-radio.svg` | `a93698678c673dbc052a05e4ffd611b3f6ebe4617b537bdcdc5c877348ada065` |
+| `spacesuit-radio-vertical.svg` | `35393a9f58e77f38ae2404add090611cbc3eaf36ec819f72f75ac0c50a35799b` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `54f9778ae4d8d0035db3003e289e02104da37f0f7ac4d99c66964774328e6843` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `3af57c2a0ff9d3b6223aeb34c91cc5228ddd51122560f33178a0cf5cf81ea78e` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `873037756d1eb4936e7b3fc715620c01cc2186122b12422e42cb6d20262aa5ee` |

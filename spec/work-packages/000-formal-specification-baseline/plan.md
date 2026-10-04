@@ -149,7 +149,6 @@ every logo file with its digest.
 
 ### Open items that need the owner
 
-- The six diagrams still use the previous palette until step 4 is complete.
 - `docs/assets/logo/guidelines/spacesuit-logo-guidelines.pdf` is a rendered
   document whose source is outside the repository. It names the earlier
   `docs/brand/` location and uses em dashes, so it needs a new export.
