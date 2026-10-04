@@ -144,8 +144,8 @@ file was removed to conceal the failure.
 
 The bounded correction makes fresh removal of an already absent **exact derived
 owned attachment path** succeed, retaining all root/identity, link, special-file
-and ownership checks. The owner approved this behavior on 2026-10-03. No record
-is manually cleared, and installed recovery remains required.
+and ownership checks. The owner approved this behavior on 2026-10-03. Installed
+recovery is qualified below without manually clearing any record.
 
 ### Owner-approved attachment-removal amendment (2026-10-03)
 
@@ -191,11 +191,69 @@ Automated validation of the compatible amendment:
   explicitly with `--ignored --exact` as UID 10001 passes and preserves the file.
 - `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`,
   `cargo fmt --all -- --check` and `git diff --check` pass.
+- The [macOS Intel/Apple Silicon Rust workflow]([historical workflow run])
+  passes at `fb0fce8be66ffe15ec247b776b0c430d75993180`. The first Intel attempt
+  failed in the existing `absent_cleanup_resumes_after_the_operation_record_boundary`
+  test with an environment-state lock conflict. One rerun passes without a
+  source change. Native packaging inputs are unchanged and were not rebuilt.
 
 The collaboration payload sources and their build inputs are byte-identical to
-`418f1f7`; the installed bundle is unchanged. Compatible installed qualification
-and endpoint rollback remain pending. The installed CLI, Hub and Controller stay
-at `418f1f7`, and no other project's compute or history needs replacement.
+`418f1f7`; the installed bundle is unchanged. The installed CLI, Hub and Controller
+stay at `418f1f7`. Only the owned test environment receives the rebuilt endpoint;
+no other project's compute or history is replaced.
+
+Compatible endpoint qualification at `fb0fce8` uses
+`cargo build --locked --release -p spacesuit-agent-session` with Rust 1.94.1 and
+the existing development base. A hardened, network-free disposable image check
+stages a seven-byte attachment, removes it and submits a fresh removal through
+the unchanged v3 wire format. The prior endpoint returns `SES_FILE`; the corrected
+endpoint returns the existing success response. Unsupported-protocol rejection
+before filesystem and app-server effects also passes in the session regression.
+
+The ordinary installed `spacesuit launch --project <owned-test-project> --format json`
+then replaces the environment while retaining its workspace and Codex home. The
+unmodified Hub clears the previously stuck receipt through the corrected endpoint:
+`cleanupPending=false`, with zero receipts, rooms, messages and guards. No state
+record is edited and no agent input is replayed. Collaboration remains disabled,
+the worker and payload are absent, and the approval marker remains absent.
+
+All three history prefixes and both workspace files match their pre-update SHA-256
+fingerprints. Native Codex 0.153.4 reopens B's same conversation through
+`spacesuit launch --project <owned-test-project> --connect -- --no-alt-screen resume <same-task-id>`
+and completes one recall-only input with no commands, file edits or peer messages.
+It correctly recalls the Boolean-input correction and six previously passing tests.
+Managed rollback to the prior endpoint and restoration of the corrected endpoint
+both reach `ready`. The three task IDs and all five file fingerprints, including
+the new turn's history prefix, survive both replacements. Native history also
+reopens after rollback. The Hub and Controller stay healthy throughout.
+
+Two qualification interruptions remain visible. The first test image included an
+extra label in the reserved ownership namespace; exact ownership validation rejected
+it before copying storage. The predecessor retained all five verified files. The
+test image label was corrected, only the empty candidate was removed, and ordinary
+managed launch completed the transfer. Windows SSH file publication then failed
+while the test project's existing connection was open; closing that exact connection
+allowed launch to complete. The first native reconnect after rollback also failed
+with socket error 10054; one retry reopened the preserved history. These observations
+do not qualify uninterrupted attachment or the earlier pending-approval client case.
+
+This amendment changes twelve authored files: `crates/spacesuit-agent-session/src/files.rs`,
+`crates/spacesuit-agent-session/tests/session.rs`,
+`spec/modules/environment/requirements/fr/FR-ENVIRONMENT-005-RADIO-SESSION.md`,
+`spec/modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md`,
+`spec/modules/environment/testcases/contract/TC-CON-ENVIRONMENT-002.md`,
+`spec/modules/radio/testcases/contract/TC-CON-RADIO-004.md`,
+`spec/system/architecture/adr/ADR-022.md`,
+`spec/system/interfaces/environment/IFC-ENVIRONMENT-RADIO-SESSION-001.md`, and
+`spec.md`, `plan.md`, `tasks.md` in `spec/work-packages/022-agent-collaboration/`,
+plus this result report. The wire schema, shared protocol constant and client are
+unchanged. No generated file or disposable image/probe is added to the PR.
+
+Final trusted full specification validation passes with exact main as base,
+head `fb0fce8be66ffe15ec247b776b0c430d75993180` plus these three qualification
+report/plan/task amendments, `GITHUB_BASE_REF=main` and the unchanged enforcement
+root: exit zero in **303,116 ms**. Schema and trace checks also pass after recording
+that outcome. No production source changed after the qualified endpoint build.
 
 ### Recovery after the reported owner denial (2026-10-03)
 
@@ -267,8 +325,9 @@ substitute for unexecuted installed boundary/target cases.
 
 ### Current D1 acceptance disposition
 
-Every row below refers to candidate `418f1f7`, the native Windows 10 host and
-x86-64 Linux containers unless another target is stated. Partial rows include
+Every row below refers to candidate `418f1f7`, with the qualified `fb0fce8`
+environment endpoint where stated, the native Windows 10 host and x86-64 Linux
+containers unless another target is stated. Partial rows include
 the narrower passed observations without claiming the complete case.
 
 | Case | Direct testcase | Disposition and remaining evidence |
@@ -277,7 +336,7 @@ the narrower passed observations without claiming the complete case.
 | D1-A02 | TC-ACC-RADIO-004 | Partial: same tasks, verified activation, one child and real native request/receipt pass; initial activation while another client is attached was not observed. |
 | D1-A03 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: only the owned project is enabled and automated disabled/cross-project denial passes; copied-helper denial in a second live project remains. |
 | D1-A04 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: real release-child two-project sharing and isolated activation/recovery pass; two live installed projects were not enabled. |
-| D1-A05 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed installed receipt cleanup: worker/agent payload removal is observed within 1,668.523 ms and Hub payload is absent, but one absent receipt cannot settle on retry. Real-child fixture cleanup passes in 74 ms. |
+| D1-A05 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: worker/agent payload removal is observed within 1,668.523 ms and Hub payload is absent. The corrected endpoint settles the retained absent receipt with the unchanged v3 Hub; all cleanup state is empty. A fresh complete timed disable with that endpoint remains. Real-child fixture cleanup passes in 74 ms. |
 | D1-A06 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: parent revocation and Controller restart/cleanup regressions pass; active shared-service fault injection is outside the approved test scope. |
 | D1-A07 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: installed stale-generation denial, same-task current discovery and changed-policy group denial pass with consumed receipts; uncertain-delivery preservation is automated, not a live uncertain-input observation. |
 | D1-A08 | TC-SEC-RADIO-005 | Partial: integrity, ownership, link, argument/frame and source-attribution denial tests pass; the complete installed denial matrix remains. |
@@ -288,7 +347,7 @@ the narrower passed observations without claiming the complete case.
 | D1-A13 | TC-CON-RADIO-004 | Partial: exact settlement, no replay/overtaking, retained task guards and deletion regressions pass; all installed lost-acknowledgement/update/expiry boundaries remain. |
 | D1-A14 | TC-CON-RADIO-004 | Partial: actual-child compatible replacement, interrupted staging/removal and automated unsupported-state denial pass; installed incompatible-state and interrupted upgrade cells remain. |
 | D1-A15 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed pending-client cell: owner advice preserves C's pending approval, but both tested native clients fail to resume that pending history. After the reported Deny and interrupted turn, the same task reopens and completes one new native input without resend; this recovery does not qualify the failed pending case. |
-| D1-A16 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: stable task IDs survive installed Hub/Controller/helper replacement, and version/reconnect/deletion regressions pass; room-preserving installed Codex update and unavailable-environment recovery remain. |
+| D1-A16 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: stable task IDs survive installed Hub/Controller/helper replacement and endpoint upgrade/rollback/restoration; all three histories and both workspace files retain their verified prefixes. Version/reconnect/deletion regressions pass; room-preserving installed Codex update and the complete unavailable-environment recovery cell remain. |
 | D1-A17 | TC-ACC-RADIO-004 | Partial: direct useful fix/reply, group fanout, owner attribution, mirror-first order, ordinary workflow wording and subsequent task recovery pass; real non-owner and crossed-project/thread controls, outage/restart cells and the failed pending-client case remain. |
 | D1-A18 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: current bundle/core sizes and native x86-64 bounded-state/idle/replacement/cleanup metrics pass; native ARM and the complete installed overload/disk/latency inventory remain. |
 
@@ -705,16 +764,17 @@ at that point; the later owner-authorized maintenance window superseded it.
 
 ## Acceptance still required
 
-- Obtain owner direction on the proposed environment-session v4 removal
-  semantics, then resolve and qualify the reproduced receipt-cleanup failure.
-  Current native payloads are absent, but one cleanup record remains pending.
+- Measure a fresh complete final disable with the corrected v3 endpoint. The
+  reproduced absent-receipt failure is repaired and its retained cleanup settles;
+  this recovery does not provide a new complete-disable latency measurement.
 - Complete the remaining D1-A17 controls after the successful corrected
   direct/group/owner exchange: real non-owner rejection, second live project,
   crossed thread/project input, and installed outage/restart/expiry boundaries.
   The owner has no second human principal; automated wrong-owner checks are
   not a replacement for that live observation.
-- Resolve the failed supported-client pending-approval resume case and verify
-  recovery after the real owner uses the pending decision's control (D1-A15).
+- Resolve the failed supported-client pending-approval resume case (D1-A15).
+  Recovery after the reported Deny is observed, but the complete pending case
+  and a separate accepted-denial receipt remain unqualified.
 - Prove an installed Codex update preserves already existing rooms, membership,
   receipts and delivery ordering (D1-A16); the observed update preceded rooms.
 - Native ARM and physical macOS container runtime cells; emulation and hosted
@@ -723,16 +783,18 @@ at that point; the later owner-authorized maintenance window superseded it.
 - Complete installed lifecycle/fault matrix across D1-A01 through D1-A18,
   including compatible replacement, every durable crash boundary, unavailable
   environment recovery and ordinary installed Radio regression journeys.
-- Final complete specification validation and G11 owner review. This concise
-  contribution preserves partial evidence without declaring those cases passed.
+- Finish remaining acceptance work, rerun affected validation and obtain G11
+  owner review. This contribution preserves partial evidence without declaring
+  the remaining cases passed.
 
 At handoff, collaboration is disabled on the owned test project and both shared
-services are healthy on `418f1f7`. Task histories and the real pending approval
-are preserved. The owner must use the approval's actual Deny control before
-recovery and retirement of that test environment can be completed. The fixture,
-its temporary test interpreter and environment are retained for that recovery;
-all isolated deployment/resource test containers and extra native clients are
-closed. The physical MacBook follow-up remains deferred.
+services are healthy on `418f1f7`. The corrected `fb0fce8` environment endpoint is
+restored after rollback qualification, cleanup is settled, all three task histories
+and both fixture files are preserved, and no approval is pending. The disposable
+test environment is retained for the remaining acceptance work. Its temporary
+interpreter lived outside the retained storage and was not carried through
+replacement. All isolated deployment/resource test containers and extra native
+clients are closed. The physical MacBook follow-up remains deferred.
 
 Disposable probes, model fixtures, raw logs and build caches stay ignored. Only
 the bounded aggregate outcomes above are retained as authored evidence; no user

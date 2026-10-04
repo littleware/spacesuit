@@ -55,7 +55,7 @@ does not establish installed-product acceptance.
 | D3 participants/context | Implemented; installed qualification pending | One collaboration agent per existing project/Codex task; stable discovery, membership, receipts, deduplication and ordering through updates. Task identity, reconnect, retry and deletion regression tests pass. Dispatch uses the task's current agent, with no separate process identity. Installed Codex-update acceptance remains pending. |
 | D4 room lifecycle | Implemented; qualification in progress | Direct/group consultation/sustained rooms, membership generations, FIFO snapshots, limits, TTL, deduplication and uncertainty holds are implemented. Complete fault and live acceptance cases. |
 | D5 agent interaction | Implemented; installed acceptance pending | Actual stock 0.160.0 command attribution, separate helper receipts, active-turn advisory input and pending-approval preservation passed isolated fixture probes. Live useful-model and supported-client/host cells remain required. |
-| D6 integration contracts | Implemented; compatible cleanup qualification pending | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Durable driver/provider records retain their versions. Environment IFC revision 3.0.1 clarifies exact absent-attachment removal while retaining wire version 3.0.0; qualify the updated endpoint with the unmodified Hub. |
+| D6 integration contracts | Implemented; compatible cleanup recovery qualified | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Durable driver/provider records retain their versions. Environment IFC revision 3.0.1 clarifies exact absent-attachment removal while retaining wire version 3.0.0. The corrected endpoint settles installed pending cleanup with the unmodified Hub; endpoint rollback preserves tasks, history and workspace. |
 
 ## Hub-worker and deployment boundaries
 
@@ -168,18 +168,20 @@ principal and the separate MacBook runtime cells remain required follow-ups.
 
 Installed testing at `418f1f7` now proves the corrected native receipt path,
 useful direct advice/reply, group fanout, real owner input and changed-policy
-denial. It also exposes two failures: native-client resume with a pending
-approval, and receipt cleanup after a file is already absent. The owner approved
-the bounded removal correction on 2026-10-03. Preserve its wire compatibility;
-it does not require matching product releases. Validate the bounded
-amendment before implementation, exercise fresh requests/reconnect/lost responses
-and unsafe-path controls, then rebuild the base/project endpoint and qualify it
-with the unmodified supported v3 Hub. Prove that the retained receipt cleanup
-settles without manual state clearing, preserve history and qualify unsupported
-wire-version rejection and endpoint rollback.
+denial. It exposed native-client resume failure with a pending approval and
+receipt cleanup failure after a file was already absent. The owner approved the
+bounded removal correction on 2026-10-03. Trusted full amendment validation and
+fresh-request/reconnect/lost-response, unsafe-path, storage-error and unsupported
+wire-version regressions pass. The corrected `fb0fce8` endpoint retains wire v3
+and settles the installed receipt with the unchanged `418f1f7` Hub; no record is
+manually cleared. Managed endpoint rollback and restoration preserve the three
+task identities, all history prefixes and both workspace files. A native client
+reopens the same history and completes one recall-only turn. The report retains
+the observed SSH publication and reconnect interruptions; uninterrupted attachment,
+the pending-approval case and fresh complete-disable timing remain unqualified.
 This adds no process, dependency, store or Runtime Controller contract change.
-The result report records the proposal and each D1 disposition. Collaboration
-is disabled while ordinary Radio and the test
+The result report records the correction and each D1 disposition. Collaboration
+is disabled with cleanup settled while ordinary Radio and the test
 histories remain available. After the owner reported Deny on 2026-10-03, the
 approval is no longer pending and the same native task completes a new turn;
 the earlier failure while approval was pending remains unqualified.

@@ -92,10 +92,14 @@ MacBook run is deferred to the owner. Installed verification is in progress.
     projection or provider-owned routing identity. Only the declared optional
     container child and bounded agent command invocations are added; no host
     executable, new container/service/store or client-access barrier exists.
-- Remaining: qualify the updated endpoint with the installed v3 Hub for the
-  owner-approved 2026-10-03 compatible removal correction; resolve the receipt-cleanup and pending
-  approval/client failures. Complete the prepared-launch/Controller-recovery/
-  Codex-update interactions and remaining installed cases in plan steps 1 and 3-5.
+- Verified: the owner-approved compatible removal correction settles installed
+  pending cleanup with the unmodified v3 Hub. Managed endpoint upgrade, rollback
+  and restoration preserve all three task histories and both fixture files;
+  native same-task history and a new recall-only turn are observed.
+- Remaining: resolve the pending-approval client failure, qualify uninterrupted
+  attachment and measure a fresh complete final disable. Complete the
+  prepared-launch/Controller-recovery/Codex-update interactions and remaining
+  installed cases in plan steps 1 and 3-5.
   Useful direct/group/owner exchanges pass; end-to-end completion is not claimed.
 
 ### T003 - Qualify and submit G11
