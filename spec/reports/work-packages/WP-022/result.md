@@ -12,7 +12,7 @@ amendment passed with exit 0 in 341848 ms. The exact source/trust inputs and
 command are in research.md. T002 replacement implementation is in progress.
 The native primitive screen in research.md passed idle/active/approval-waiting
 tool-output and lifecycle-event checks. Installed replacement behavior remains
-unproven. Current local resource samples appear below; G11 remains unaccepted.
+unproven. Current native resource results appear below; G11 remains unaccepted.
 Dated results below the current implementation section are historical.
 
 Early replacement checks on 2026-10-04:
@@ -22,7 +22,7 @@ Early replacement checks on 2026-10-04:
   worker result correlation and native-notification authority.
 - `cargo test --locked -p spacesuit-collaboration`: five provider-neutral tests
   passed, including useful read/reply, discovery continuation, paging, closure
-  and uncertain publication. Linux-only helper file checks are still pending.
+  and uncertain publication. The subsequent full Linux run covers helper files.
 - `python -X utf8 -I -B packaging/collaboration/build_bundle.py --output
   target/wp022-qualification/collaboration-v3-early.bundle.json`: the first real
   provider-linked x86-64 static build completed, but assembly rejected the worker
@@ -34,20 +34,33 @@ Early replacement checks on 2026-10-04:
   optimization build was stopped and its compiler changes withdrawn. This early
   measurement does not establish installed resource or behavior acceptance.
 
-Replacement implementation checks on 2026-10-04, at `12a176a0` plus the
-current worktree changes:
+Replacement implementation checks on 2026-10-04 cover the product code committed
+as `ab64ae6a31acefdb898a87d4321ab3118622caa4`. Candidate
+`c58e7062cd6100a20938d8f700c98b90bbafcb5e` adds only the native payload-build
+workflow and its assembly check; production source is unchanged.
 
 | Command / target | Observed result |
 | --- | --- |
-| `cargo test --workspace --all-targets`, native Windows | Pass, exit 0. |
-| `cargo clippy --workspace --all-targets -- -D warnings`, native Windows | Pass after correcting the reported conditional style issues. |
+| `cargo test --locked --workspace --all-targets --quiet`, native Windows | Pass, exit 0, including 387 Radio, 275 core, 225 Docker-provider and 161 CLI tests. Existing manual tests remain ignored. |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings`, native Windows; `cargo fmt --all -- --check` | Pass, exit 0. |
 | `cargo test -p spacesuit-provider-docker collaboration --lib`, native Windows | Six pass. Using the real Hub response first reproduced three cleanup failures; explicitly serializing `pendingFiles` fixed the producer/consumer mismatch. |
-| `cargo test --locked -p spacesuit-radio collaboration --lib`, Linux x86-64 | 41 pass: native observation/notification, provider HTTP, Hub authority and worker faults. The subsequent companion Socket Mode regression is assigned to the full workspace run. |
+| `cargo test --locked -p spacesuit-radio collaboration --lib`, Linux x86-64 | 41 pass: native observation/notification, provider HTTP, Hub authority and worker faults. The subsequent full workspace run also passes the companion Socket Mode regression. |
 | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, Linux x86-64 | Pass after correcting one additional Unix-only conditional style issue. |
 | `cargo test --locked --workspace --all-targets --all-features -- --test-threads=8`, Linux x86-64 | Pass, exit 0, including 508 Radio, 276 core, 227 Docker-provider, 161 CLI, eight communication-protocol, five communication-policy and three helper tests. Existing manual tests remain ignored. |
 | `cargo test -p spacesuit-radio native_catalog_continuation_has_no_aggregate_task_cap --lib`, native Windows | Pass; 1,032 distinct tasks across 129 pages, without retained task membership. |
-| `python -B packaging/collaboration/test_build_bundle.py` | Three tests pass. |
-| Trusted external specification tooling bootstrap, same base/head/anchor as T001 | Pass, exit 0, validator exit 0, 357627 ms after the cleanup-response correction; preceding implementation passes took 361316 and 409616 ms. |
+| `python -B packaging/collaboration/test_build_bundle.py` | Four tests pass, including assembly without another build and rejection of a missing helper or wrong ARM architecture. |
+| Trusted external specification tooling bootstrap | Pass, exit 0, validator exit 0: 352684 ms at `ab64ae6a31ac`, then 385997 ms at exact candidate `c58e7062cd61`. |
+
+The final specification command uses the trusted external bootstrap, not the
+candidate's copy:
+
+```text
+GITHUB_BASE_REF=eb2369396d4a1d317dc8eeda8a7cd93d30f877da
+python -X utf8 -I -B <trusted-bootstrap>/bootstrap.py --repo-root <candidate-checkout> --git-executable <trusted-git> --base-commit eb2369396d4a1d317dc8eeda8a7cd93d30f877da --head-commit c58e7062cd6100a20938d8f700c98b90bbafcb5e
+```
+
+Its enforcement root remains
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
 
 Linux checks use Rust 1.94.1 on the native x86-64 Docker host. The targeted run
 used `rust:1.94.1-alpine`; the passing full suite and final strict Clippy used
@@ -68,55 +81,105 @@ Its cause is unconfirmed. All five worker fault tests passed in isolation; the
 complete final suite passed with eight test threads, including all 508 Radio
 tests. No production guard or fixture assertion was weakened for that rerun.
 
-Final payload assembly and remaining native resource cells are pending. No new
-installed or Slack write outcome is inferred from these checks. The existing
-candidate workflow now has a resource-only selection for its payload and native
-Linux resource jobs; it skips Windows packaging and image work. Workflow YAML
-parses locally. The updated manifest declaration awaits provider validation;
-research.md records the conflicting upstream references and the unavailable
-validation surfaces.
+The resource-only candidate workflow passed at `c58e7062cd61` in
+[run 37201173551]([historical workflow run]).
+Both payload pairs were built on their native Linux architecture, assembled into
+the same verified closed bundle, and measured on native x86-64 and ARM64 runners.
+Windows jobs and all image/publication steps were skipped. The original
+[emulated build]([historical workflow run])
+hit its 40-minute job timeout without a compiler error or a resource result.
+Its extended-timeout retry was cancelled in favor of the native build matrix;
+the redundant local emulated ARM build was stopped after the native bundle was
+verified. Neither cancelled build is a qualification pass. The native matrix
+keeps the compiler, release flags, artifact set and resource limits unchanged.
 
-Provisional release builds from those worktree bytes passed:
+Release builds passed:
 `cargo build --locked --release -p spacesuit-cli --bins` on Windows and
 `cargo build --locked --release -p spacesuit-provider-docker --bin
 spacesuit-runtime-controller -p spacesuit-radio --bin spacesuit-radio-hub` in
-`rust:1.94.1-bookworm` using the existing Linux build cache. These are size
-measurements, not a released or installed candidate.
+`rust:1.94.1-bookworm` using the existing Linux build cache. Windows embeds
+source `c58e7062cd61`; the prepared Hub/Controller embed `ab64ae6a31ac` and contain
+the same final production source. These are candidate builds, not a release.
 
 | Executable | Bytes | Growth over exact main `eb2369396d4a` | Retained growth ceiling |
 | --- | ---: | ---: | ---: |
 | Windows CLI | 18,912,256 | 103,936 | 262,144 |
 | Windows setup | 949,248 | 3,584 | 16,384 |
-| Linux x86-64 Hub | 13,931,760 | 1,791,144 | 2,097,152 |
-| Linux x86-64 Controller | 21,468,256 | 456,016 | 524,288 |
+| Linux x86-64 Hub | 13,931,576 | 1,790,960 | 2,097,152 |
+| Linux x86-64 Controller | 21,468,280 | 456,040 | 524,288 |
 
-The current x86-64 static worker is 3,457,920 bytes and the helper is 1,012,408
-bytes. With that exact pair, `qualify_resources.measure(root, "x86-64", False)`
-passed in the native Linux x86-64 Docker runtime using the existing resource
-profile: Python 3.13 image digest
+The prepared local images `spacesuit-radio-hub:wp022-ab64ae6` and
+`spacesuit-runtime-controller:wp022-ab64ae6` passed help and fresh-state health
+checks in disposable containers with read-only roots, dropped capabilities and
+no network. Their executable SHA-256 values are
+`ab607bf5eee0d6ddcf6bc774e873a91d155937d2c9a1794109e43e16a3986011`
+(Hub) and `a9c5cc178154726de9af7929417d507d60254b5531e218cba68a94196382cb7b`
+(Controller). These local overlays reuse the existing owned candidate base;
+full image publication remains unclaimed, including the existing OS-notice
+baseline issue. The shared installation was not upgraded.
+
+The final data bundle contains exactly six artifacts, totals 11,142,513 bytes
+(8,355,862 decoded bytes), and has SHA-256
+`dd3265e8e8a01679854096cb22b723c105bc3892de1af62fd711fd89f26290c1`.
+Both ELF architectures, absence of a dynamic loader, modes, sizes and hashes
+passed the bundle verifier. The x86-64 executable hashes exactly match the
+previously measured local build.
+
+| Artifact | x86-64 bytes | ARM64 bytes | Retained ceiling |
+| --- | ---: | ---: | --- |
+| Worker | 3,457,920 | 2,953,576 | Measured; no separate binary-size cap. |
+| Helper | 1,012,408 | 921,736 | 2 MiB per target. |
+| Skill | 5,111 | 5,111 | 32 KiB per target. |
+| Complete encoded bundle | 11,142,513 across both targets | — | 16 MiB. |
+
+Both native resource jobs ran
+`python -B /qualification/qualify_resources.py --bundle
+/payload/collaboration.bundle.json --version 0.1.0` with Python image digest
 `sha256:5024f48ba9441d4b13a95d3945abc6365538e3a31109833367a1923523c6efed`,
 read-only root, UID/GID 10001, dropped capabilities, no network, 32 MiB executable
-state tmpfs, 4 MiB inbox tmpfs and read-only script/payload mounts. The invocation
-imports the existing function from `/qualification/qualify_resources.py`, copies
-the two measured executables to an owned temporary directory and prints only
-its returned counters. The container removes that directory on exit.
+state tmpfs, 4 MiB inbox tmpfs and read-only script/payload mounts. Each job
+verified the whole bundle before executing its architecture's two binaries.
+Temporary executables and inbox files were removed on exit.
 
-| Current native x86-64 resource check | Observed result |
-| --- | ---: |
-| Idle worker RSS / CPU ticks / context switches in one second | 972 KiB / 0 / 0 |
-| Idle worker threads / file descriptors | 1 / 3 |
-| Twenty bounded 5,579-byte worker IPC requests with unavailable fixture credentials | Peak 1,436 KiB; maximum 1.049 ms |
-| Twenty real helper readiness/challenge/result cycles, 40,818-byte result | Peak 1,116 KiB; maximum request 253.209 ms; maximum result 6.664 ms |
-| Worker shutdown | 1.282 ms |
-| One actual worker provider-list request through live TLS | Confirmed `conversations` result in 624.268 ms; peak 3,272 KiB; 1 thread / 3 descriptors after response |
+| Native resource check | x86-64 | ARM64 |
+| --- | ---: | ---: |
+| Idle worker RSS | 984 KiB | 816 KiB |
+| Idle CPU ticks / context switches in one second | 0 / 0 | 0 / 0 |
+| Idle worker threads / file descriptors | 1 / 3 | 1 / 3 |
+| Twenty bounded 5,579-byte worker IPC requests with unavailable fixture credentials | Peak 1,544 KiB; maximum 0.367 ms | Peak 1,276 KiB; maximum 0.540 ms |
+| Twenty real helper readiness/challenge/result cycles, 40,818-byte result | Peak 1,164 KiB; maximum request 251.241 ms; maximum result 1.989 ms | Peak 1,024 KiB; maximum request 265.249 ms; maximum result 1.618 ms |
+| Worker shutdown | 1.131 ms | 1.154 ms |
 
-The last row uses only the existing owned private fixture and the Hub's existing
-state/credential volumes mounted read-only in one disposable worker container.
+A separate actual x86-64 worker provider-list request through live TLS returned
+`conversations` in 624.268 ms, with peak RSS 3,272 KiB and one thread/three
+descriptors after the response. It uses only the existing owned private fixture
+and the Hub's existing state/credential volumes mounted read-only in one
+disposable worker container.
 The single v3 `list` request has page size eight and state `all`; it exercises
 authentication, private-channel validation and history without provider writes.
 Only numeric counters and the outcome kind are retained. This is a provider/TLS
 resource sample, not a maximum-provider-response or installed journey pass.
-ARM64, final bundle assembly and installed replacement behavior remain pending.
+
+The native Windows package built from the clean `c58e7062cd61` checkout using
+that exact CI bundle:
+
+```text
+SPACESUIT_COLLABORATION_BUNDLE=target/wp022-qualification/native-c58e706/collaboration.bundle.json
+./packaging/windows/package.ps1 -OutputDirectory target/wp022-native-c58e706-qualified
+```
+
+Only the process PATH temporarily selected the existing cargo-about 0.9.2 tool;
+the packaging environment was restored afterward. The ZIP is 12,692,287 bytes
+with SHA-256
+`4f8bd1df993395f59d7198f3adc2ad5d8f83dad47db844f7af420cbb5e9b2352`.
+All seven manifest hashes and corresponding compressed archive entries passed;
+the package contains the existing two first-party host executables. Running
+`spacesuit-setup install --root <fresh-owned-fixture>` twice took 2215.522 and
+2702.335 ms. Both installed instances reported the exact source revision and
+bundle digest, with only `spacesuit` installed as a host command.
+`spacesuit-setup uninstall --root <same-fixture>` removed the complete owned
+root and restored user and machine PATH exactly. This temporary installation
+did not replace the user's existing CLI or shared services.
 
 Current testcase disposition is deliberately narrower than a full acceptance
 claim. Passing automated subsets do not qualify the unexecuted installed cases.
@@ -126,24 +189,45 @@ claim. Passing automated subsets do not qualify the unexecuted installed cases.
 | C01, C04, C12 | Closed request/worker/auxiliary schema checks, UTF-8 and frame rejection, crossed cursor/result checks, bounded context accounting, filtered provider pages and 1,032-task native pagination pass. Exhaustive installed limit/flood measurements remain unproven. |
 | C02, C03, C05, C11, C13 | The neutral fixture and Slack HTTP adapter pass query correlation, provider-owned question/read/reply, creator/address checks and separate notification outcomes. Native catalogs include unattached top-level tasks and export only allowed descriptors. Installed discovery and stable-task update remain unproven. |
 | C06, C07, C08, C09 | Split readiness, exact challenged completion, expired/reconnected/consumed contexts, immutable result files, revocation and uncertain writes have passing focused tests. Installed startup/reconnect, crash-boundary and in-flight revocation journeys remain unproven. |
-| C10, C14, C15 | Real child exit/hang/malformed/stale-result tests, cancellable SSH pipe deadlines, Controller cleanup/restart, opaque unsupported state and exact owned setup recovery pass. Shared-service responsiveness and setup against the real replacement app remain unproven. |
+| C10, C14, C15 | Real child exit/hang/malformed/stale-result tests, cancellable SSH pipe deadlines, Controller cleanup/restart, opaque unsupported state and exact owned setup recovery pass. The candidate Hub also preserved a RAM-only copy of actual retained state and rejected activation for the exact unsupported-state reason. Shared-service responsiveness and setup against the real replacement app remain unproven. |
 | C16, C17, C18 | Reference-only notification/uncertainty, positive retirement versus incomplete catalogs, reconciliation progress and peer-only projection tests pass. The stock native primitive screen passes; installed useful notification, closure and client presentation remain unproven. |
 | S01, S02, S03, S04 | Current source-coordinate, exact helper command/challenge, replay and crossed reference/cursor tests pass. Installed adversarial completion and permission-change cases remain unproven. |
 | S05, S06, S12, S13, S14 | App/root/owner identity, companion Socket Mode interception, native-target checks, internal-locator filtering and peer-output separation tests pass. Independent live Slack actor and cross-client controls remain unproven. |
 | S07, S09, S10 | Owned-file/link/immutability checks, worker faults/busy, current context limits, cancellation and rate-limit handling pass in automated fixtures. Installed outage, abuse and cleanup timing remain unproven. |
 | S08, S11 | Source inspection shows typed outcomes and no content logging in the new communication path. Live sentinel checks and the replacement's installed network/process/credential inventory are still required. |
 | A01–A15, A17–A20 | Not executed against the replacement installation. Prior candidate and primitive passes do not transfer. |
-| A16 | Partial: provisional default-binary sizes, native x86-64 IPC/helper measurements and one read-only live TLS sample pass their measured limits. Final bundle, native ARM64 and installed lifecycle measurements remain required. |
+| A16 | Partial: final default-binary sizes, both native payload/IPC/helper cells, the complete bundle, Windows package lifecycle and one read-only live TLS sample pass their measured limits. Installed service lifecycle, failure-load and other claimed host/client cells remain required. |
 
 Read-only installation preflight found three ordinary registered projects and
 an unsupported 3,531-byte optional namespace containing only the two disabled
 owned test projects. No worker, pending cleanup or retained mirrors was recorded;
 the Controller's optional namespace is absent. The plan requires explicit owner
 disposition before retiring those old optional records. No live state was changed.
+The candidate Hub was then run against a RAM-only copy of the actual 15,822-byte
+Hub state in a disposable no-network container with the source volume mounted
+read-only. `admin-once status` reported ready with three ordinary projects.
+For each owned fixture, `get-collaboration` reported unsupported retained state,
+disabled collaboration and no running worker. Valid disabled
+`configure-collaboration` calls round-tripped the entire JSON state unchanged;
+enabled calls rejected specifically because explicit disposition was required.
+The container and copied state were removed on exit. This proves the retained
+state boundary without upgrading the installation.
+
+Both owned fixture YAML files now omit their obsolete disabled `allow_group`
+setting. Their Controller registration and applied-launch headers still contain
+it; the three ordinary registration headers have no collaboration settings.
+Before a shared Controller upgrade, the two owned definitions and applied
+launch inputs must be refreshed through ordinary product registration/launch
+while the old Controller can still read them. Re-registration alone does not
+refresh retained launch inputs. No Controller state file was edited.
 The primary owned environment reports stock Codex 0.160.0; its neighbor reports
 0.157.0, which is outside the replacement's qualified native observer tuple and
 must remain visibly unavailable until deliberately updated. The prepared Slack
 manifest still awaits actual app-editor validation as described in research.md.
+The prepared shared upgrade/explicit old-state disposition and actual manifest
+validation await owner input. The preceding 12-post live-write budget is fully
+spent; declare a new bounded run before any replacement acceptance writes.
+No replacement provider-write or installed useful exchange is claimed.
 
 ## Historical reopened design review (2026-10-03)
 

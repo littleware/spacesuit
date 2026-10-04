@@ -73,10 +73,11 @@ remains unaccepted.
   - Five usable operations, correct native notification and retirement, one
     policy owner, provider-owned history, bounded failures and correct authority.
     Ordinary task conversations, client access and pending approvals survive.
-- Status: in progress. Replacement code and local Windows/Linux checks are
-  complete; final payload qualification, actual manifest validation and installed
-  usability remain unproven. The current report records passing automated
-  subsets, one unexplained parallel fixture-launch failure and remaining cells.
+- Status: in progress. Replacement code, local Windows/Linux checks, both native
+  payload/resource cells and temporary Windows install/reinstall/uninstall are
+  complete. Actual manifest validation and installed usability remain unproven.
+  The current report records passing automated subsets, one unexplained parallel
+  fixture-launch failure and the remaining installed/manual cells.
 
 ### T003 - Qualify installed behavior and submit G11 evidence
 
