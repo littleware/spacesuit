@@ -147,14 +147,16 @@ every logo file with its digest.
 - `contentRevision` equals the value computed from the declared paths.
 - `./bin/spec-tools validate` passes.
 
-### Open items that need the owner
+### Open items
 
 - `docs/assets/logo/guidelines/spacesuit-logo-guidelines.pdf` is a rendered
   document whose source is outside the repository. It names the earlier
-  `docs/brand/` location and uses em dashes, so it needs a new export.
-- The social cards and the terminal banner carry taglines that are not the
-  closed identity strings of INV-2a. The owner decides whether to adopt them in
-  the contract or to export the cards with the existing strings.
+  `docs/brand/` location and uses em dashes, so it needs a new export. A search
+  of the owner's computer on 2026-10-03 found no copy of the source.
+- Owner decision, 2026-10-03: the taglines on the social cards and the terminal
+  banner stay as delivered for now. They are not the closed identity strings of
+  INV-2a; the owner will revise those strings with the coming README and
+  documentation changes.
 
 
 ## Summary of approach
