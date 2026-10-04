@@ -3,12 +3,12 @@ id: TC-ACC-RADIO-004
 aliases: []
 type: testcase
 level: acceptance
-title: Exchange direct, group, and optional owner messages through Hub rooms
+title: Prove useful discovery and explicit provider question and reply
 status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-02'
+updated: '2026-10-04'
 verifies:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
@@ -19,99 +19,66 @@ use_case_refs: [UC-AGENT-COLLABORATION-001]
 automated_by: []
 ---
 
-# TC-ACC-RADIO-004: Exchange direct, group, and optional owner messages through Hub rooms
+# TC-ACC-RADIO-004: Useful provider-owned collaboration
 
 ## Preconditions
 
-- The owner activated WP-022 implementation on 2026-10-01 without G10/T001
-  sequencing. Exact protocol/target/footprint bounds are frozen before claiming
-  acceptance. Run supported installed
-  release/host/backend cells for both Linux payload architectures; unqualified
-  cells stay explicit. This draft claims none passed.
-- One registered project has at least three current independently addressable
-  agents, authenticated environment Radio sessions, one Hub-owned two-agent
-  direct room, one Hub-owned selected-member group room, and one private Slack
-  communication channel containing the Hub-authored mirror thread for each
-  room. A second project and non-owner Slack principal are available as
-  negative controls.
+Use one app and one installation Hub with at least two registered projects and
+multiple existing environments/tasks in the selected project. At least one task
+must be a native-client task without a Slack control attachment. Keep another
+supported client attached and preserve a pending native approval for lifecycle
+checks. Use owned private provider fixtures and declare the bounded live-write
+budget before the run. Never export raw conversations or private identifiers.
 
-## Steps
+Use the replacement installed release, exact stock Codex versions/capabilities,
+both Linux payload architectures and the claimed supported host/backend/client
+cells. Primitive probes and old-model passes do not qualify this product.
 
-1. Give agent B an existing useful coding task. Agent A uses the selected skill
-   and actual native command to send one bounded piece of advice in the direct
-   room with exact members A and B, then consumes its separate admission receipt.
-2. Confirm the Hub derives B from current room membership, only B receives one
-   source-attributed logical input, and the exact private Slack mirror visibly
-   attributes A before recipient dispatch. Verify B can use the advice in its
-   ongoing task, preserving its task/history, and explicitly reply to A. Record
-   admission, mirror publication, input acceptance and useful model outcome
-   separately; a successful API response is not the last of these.
-3. Agent A sends a unique bounded text message to a group room containing exact
-   members A, B, and C. Confirm B and C each receive one source-attributed input,
-   A receives no echo, and no non-member or other-project agent receives it.
-4. From the exact route-owner Slack principal, post a bounded ordinary message
-   in that group room's mirror. Confirm A, B, and C each receive one clearly
-   human-attributed input. Confirm the owner is not added as an agent member and
-   no owner control, membership, or authority mutation occurs.
-5. Attempt the same mirror post from the non-owner principal and from another
-   room/project thread; require visible closed rejection and zero agent input.
-6. Restart the Hub between acceptance and per-recipient delivery, reconnect
-   one environment session, and repeat one message without duplicate or crossed
-   recipient input.
-7. Send text describing a plan, assignment, vote, review, QA, rework, and
-   handoff and confirm it stays ordinary content with no workflow state,
-   special control, tally, or delivery rule.
-8. Let a message expire during a bounded outage and verify the typed terminal
-   per-recipient result and transient-content cleanup. Attempt a cross-project
-   room and recipient and verify WP-022 has no operation that enables either.
+## Required journeys
 
-## Expected results
+| Case | User-visible proof |
+| --- | --- |
+| A01 default-off | Existing ordinary work and Mission Control work; there is no collaboration child, observer, helper/skill exposure or periodic provider activity. Bundle bytes alone grant nothing. |
+| A02 hot enable | Enable the exact project while a task is busy, another client is connected and an approval is pending. Existing task/history/approval survive; the optional tool becomes usable without image/task restart or idle wait. |
+| A03 discover | A posts a query, the worker publishes current local metadata without a model turn, and A explicitly reads the provider responses. Include native unattached tasks and known/unknown model observations across environments. |
+| A04 larger catalog/history | Use small page sizes to force multiple actual native/provider pages. Continue through empty filtered pages and repeated parent records; no hidden count cutoff or false complete census. |
+| A05 useful pair | A asks B a concrete bounded question; B is notified through native tool output, reads and replies through tools, and A receives notification, reads and uses the answer. The owner sees that same companion discussion while both direct user conversations remain separate. Include a recipient without a Slack attachment. |
+| A06 group and owner | A addresses B and C in one discussion. B/C receive reference-only tool notifications and explicitly read/reply; the owner adds human text with correct attribution. A fourth authorized project task may read it. Direct user conversations and pending approvals remain intact; no private-member ACL is asserted. |
+| A07 project isolation | Another project's task attempts the same refs/addresses/cursors and is denied. Its own ordinary Radio work continues. |
+| A08 absent recipient | Stop/disconnect B before A posts. Provider success stays distinct from B's unavailable notification. Restore B and explicitly read retained history; no local delivery replay occurs. |
+| A09 uncertain write | Lose a provider acknowledgement after possible submission. Return outcome_unknown. Restart worker/Hub and inspect provider history to prove no automatic duplicate post; a separate result read has no side effect. |
+| A10 native startup/reconnect | Start the helper before observer subscription, then complete its challenge and read the provider result. Reconnect after another challenge and prove the stale completion cannot authorize a post. No fabricated upstream event substitutes. |
+| A11 source/permission failure | Revoke channel access, archive/remove a root, or make one task source unavailable. Return explicit error/partial observation; never a false empty roster or reconstructed history. |
+| A12 hot disable | Disable during a provider outage and in-flight call. New calls are denied immediately, reachable owned cleanup settles within its bound, inaccessible cleanup stays visible, and task history/approvals/clients and other projects survive. |
+| A13 optional child | Kill/hang the worker and inject malformed/stale output. Collaboration fails boundedly; ordinary Radio/admin remain responsive. Recovery does not replay writes. |
+| A14 stable task/update | Update Codex and recover the existing task. Its public identity and provider history references remain usable without agent migration or roster reconstruction. |
+| A15 shared-channel safety | Type control-like owner prose inside a collaboration thread before and after disablement. It remains content and causes no Radio/Controller action. Positive controls in ordinary Radio still work. |
+| A16 footprint | Measure native worker/helper RSS and binary/bundle/default-binary growth, installed generations, process/thread/FD inventory, current call/file limits and cleanup. Compare actual values to the frozen ceilings. |
+| A17 fixed placement | Enable/re-enable existing projects and preserve one ordinary channel/direct thread per task. Reuse exactly one owned private companion channel and one lobby per project; repeated queries stay in that lobby and separate discussions have separate roots. |
+| A18 archive/delete | Archive and delete creator tasks through supported native clients; automatically show their discussions as closed, exclude them from active listings and stop notifications while retaining history. Retire only B and prove A/C's shared discussion stays open. No duplicate Slack action by the user is required. |
+| A19 retirement outage | Interrupt provider access and restart the Hub during retirement; recover the exact closure without replaying conversation posts or notifications. Positive archived and deleted cases pass; unloaded tasks and incomplete/unavailable catalogs never close a discussion. |
+| A20 notification/client continuity | Exercise idle, active and approval-waiting recipient input with another native client connected. Verify tool-output items, no fabricated user messages, preserved approval, same native task and explicit peer reply destination. Lose a native acknowledgement and prove no automatic second input. |
 
-- Hub-owned direct and group rooms carry messages with exact source
-  attribution, current membership-derived recipients, per-recipient
-  idempotency, and one owner-visible private Slack mirror per room.
-- Optional owner participation is clearly human-attributed and reaches only
-  current room agent members; it creates no control or membership authority.
-- Restart/outage behavior is bounded and terminal/expired local content is
-  removed.
-- Cross-project delivery remains default-deny. No mission, task, assignment,
-  vote, review, QA, rework, handoff, integration, workspace, migration,
-  collaboration storage system, or authority state exists.
+## Supported cells and manual work
 
-## Test data
+Native Windows and Linux automated checks are required. Qualify both x86-64 and
+ARM64 Linux payloads in the supported runtimes; distinguish cross-compilation,
+emulation and native measurement. The owner-deferred physical MacBook run and
+independent owner/non-owner Slack negative control remain manual until executed.
+Do not replace those cells with source inspection or an unrelated hosted run.
 
-- Stable and duplicate room/member labels; direct and group membership
-  generations; owner and wrong-owner Slack principals; exact and crossed
-  mirror attachments; duplicate/reordered messages; Hub/session restarts;
-  provider outages; content at size/TTL bounds; and a second project.
+No federation acceptance is claimed. A future multi-Hub package must separately
+prove one-app ingress routing and combined Mission Control as well as discovery
+and provider messages.
 
-## Evidence / observability
+## Expected result and evidence
 
-- Redacted room/membership/source/recipient traces, private-mirror receipts,
-  human-participation attribution, per-recipient delivery counts, restart and
-  expiry outcomes, transient-state cleanup, cross-project rejection, and
-  zero-orchestration/migration/store inspection without message content.
+A/B and group exchanges demonstrate actual useful reads and replies in provider
+history. Native notifications are tool output, never user prompts. Same-project privacy, one-app scope,
+hot lifecycle and honest uncertainty hold under failures.
 
-## Installed lifecycle acceptance (issue #91 mapping)
-
-Use the numeric limits and exact errors frozen by T001. Each row is a required
-Given/When/Then case; the D1-A labels are issue-local references, not artifact IDs.
-
-| Cases | Given / when | Required observable result |
-| --- | --- | --- |
-| D1-A01 | Inspect a normal installation/default binaries and images, first with Radio off, then ordinary Radio on, without enabling collaboration. | Full installed bundle exists; exclusive code/dependencies are excluded; no collaboration runtime copies, skills, state, UI or periodic work; baseline launch/Radio journeys pass. |
-| D1-A02 | Enable a valid project with existing active conversations and another connected client. | Verified target staging, one worker, exact eligible exposure and actual request/receipt on the same conversations; no extra download/build/rebuild/authentication/restart or eager agents/rooms. |
-| D1-A03 | Enable one project while a neighbor remains disabled. | The neighbor gets no exposure, state, discovery or permission; copied helper/skill cannot authenticate it. |
-| D1-A04 | Concurrently enable two projects, retry interrupted activation, then disable one. | One authoritative worker and deduplicated owned payloads; the second project continues under its own configuration. |
-| D1-A05, D1-A06 | Disable the last project or Radio during pending work/provider loss, interrupt cleanup and restore the responsible lifecycle component. | Immediate fencing; bounded local cleanup/reaping independent of provider reconnect; unreachable allocations visibly pending then collected; installed bundle, histories and delivery guards preserved. |
-| D1-A07 | Re-enable changed configuration on the same conversations and replay old commands/receipts/replies. | Fresh generation/exposure works; old authority stays revoked and uncertain delivery is neither replayed nor forgotten. |
-| D1-A09 | Stage/run/remove in the actual hardened Hub and existing agent containers in each supported target cell. | Success within existing mount/UID/capability constraints; no Hub engine access or container recreation; unsupported cells fail explicitly. |
-| D1-A15 | Send advisory input during active work and a pending approval while another supported client connects/reads/resumes. | Same work/history and pending decision preserved; no cancellation, approval resolution, idle barrier or disconnect requirement. |
-| D1-A16 | Update Codex or replace/reconnect the agent process for an existing task; register/delete environments while enabled, including one unavailable environment. | The same task keeps its agent ID, rooms, receipts, deduplication and delivery order through updates. Current routes determine readiness/delivery. A different task never inherits membership; unavailable tasks remain visible and no false global success is reported. |
-| D1-A17 | Run the direct/group/optional-owner journey above against live Slack. | Useful peer outcome, mirror-first agent publication, exact recipients/attribution, separate receipt/delivery facts, bounded room collection and preserved histories. |
-| D1-A18 | Measure never-enabled, enabled-idle, bounded overload, replacement and final-cleanup states. | Every frozen installation/core/runtime/disk/latency budget holds with measured values and methods; only expressly retained material remains. |
-
-D1-A08 and D1-A10 through D1-A14 are additionally specified in the security and
-contract tests. Provider-independent fixtures do not replace live acceptance.
-Retain concise redacted counts, dispositions, timing/byte/process inventories
-and useful-outcome facts; no user content, raw transcript or bulk probe corpus.
+Record one concise result table with exact source/runtime identifiers, commands,
+case verdicts, measured resources and remaining manual cells in the existing
+WP-022 report. Keep provider content, prompts, credentials, raw native IDs,
+private paths and bulk artifacts out. G11 remains unaccepted until all mandatory
+current-contract evidence is complete and reviewed.

@@ -26,9 +26,10 @@ history, messages, views, interactions, and files. It requires ordinary
 outbound DNS resolution and outbound TCP 443 from the Hub to Slack, but no
 Spacesuit-hosted endpoint, public DNS record, inbound network setup, port
 forward, or VPN.
-Steady-state ingress is driven by pushed Socket Mode envelopes. History is not
-polled as a work source and is read only during bounded reconnect/gap
-reconciliation.
+Ordinary steady-state ingress is driven by pushed Socket Mode envelopes.
+History is not polled as a work source. Reads serve bounded reconnect/gap
+reconciliation, explicit collaboration tools and parent classification for an
+otherwise unattached control-like reply. None is a periodic discovery listener.
 
 The adapter emits strict provider v5 work and owner-request records and accepts
 only provider coordinates at its service port. Native modal triggers, view IDs,
@@ -40,11 +41,34 @@ grammars remain unchanged.
 
 ## Public interfaces
 
-Interface v7 adds the optional WP-022 mirror publication and ordinary owner
-input calls. They use only immutable provider coordinates, bounded inert text,
-stable opaque publication/event identity and original provider timestamps.
-The Hub retains all room membership and recipient authority. Existing work v5
-and owner-interaction v6 record formats are preserved.
+Interface v8 defines optional scoped WP-022 discovery, list, read, post and reply
+calls. Provider roots/messages are the conversations, with supported typed
+metadata and native app/space checks. One fixed lobby holds queries and correlated
+automatic worker responses, without a local directory. A post confirms provider
+acceptance; the Hub reports native tool-output notification separately. Existing work v5
+and owner-interaction v6 records are preserved.
+
+Preserve the existing private project/task channel and provision one private
+companion agent channel/lobby per enabled project through owned setup and the
+same app/scopes. Bot-authored collaboration roots
+cannot create ordinary Radio task attachments. Before interpreting an unattached
+human reply as a lifecycle/resume/control intent, check the native parent in that
+authorized channel. An app-authored collaboration root remains inert before and
+after disablement; unavailable or ambiguous classification cannot authorize
+control. Otherwise unbound app-authored roots with missing/invalid metadata are
+also inert; a dropped-metadata post cannot become an owner-control surface.
+Known Radio roots retain their existing checks. Preserve other input semantics. Use one shared
+provider client, no additional Socket Mode connection or local root directory.
+Companion-channel messages never enter ordinary task/control normalization.
+Native archive/delete closes creator-owned discussions through idempotent
+chat.update status/metadata updates, preserves history and excludes them from
+active listings. Provider limitations do not authorize task channels or deletion.
+
+The supplied manifest declares the supported spacesuit_collaboration metadata
+event schema where supported/required. Existing seven bot scopes suffice for the
+qualified workspace-local app; metadata is read explicitly through the Web API,
+not subscribed to as a new event stream. Other app distribution classes and
+provider adapters require separate rate/capability qualification.
 
 - Provides `IFC-RADIO-PROVIDER-001` to the Radio core.
 - Consumes the enabled installation/provider registration plus two

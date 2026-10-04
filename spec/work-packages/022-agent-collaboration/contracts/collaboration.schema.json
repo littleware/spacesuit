@@ -1,0 +1,1751 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:collaboration:3.0.0",
+  "title": "Provider-owned collaboration tools and private worker records",
+  "description": "All serialized record and text byte ceilings in collaboration.md also apply; JSON Schema character maxima alone do not enforce UTF-8 bytes.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Request"
+    },
+    {
+      "$ref": "#/$defs/WorkerCall"
+    },
+    {
+      "$ref": "#/$defs/WorkerResult"
+    },
+    {
+      "$ref": "#/$defs/Challenge"
+    },
+    {
+      "$ref": "#/$defs/Ticket"
+    },
+    {
+      "$ref": "#/$defs/ToolResult"
+    }
+  ],
+  "$defs": {
+    "AgentRef": {
+      "type": "string",
+      "pattern": "^agent:v1:[A-Za-z0-9_-]{43}:[A-Za-z0-9_-]{43}$"
+    },
+    "Ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "Opaque provider object locator; validated against the current authoritative project binding.",
+      "pattern": "^provider:v1:[A-Za-z0-9_-]+$"
+    },
+    "Cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192,
+      "description": "Opaque closed pagination data; never a permission, credential, URL or arbitrary provider method.",
+      "pattern": "^cursor:v1:[A-Za-z0-9_-]+$"
+    },
+    "CallId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Also bounded to 4096 UTF-8 bytes."
+    },
+    "Model": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "description": "Observed selected model: at most 96 UTF-8 bytes and 98 bytes as a JSON string including quotes; null means unknown or unrepresentable."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "model"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "model": {
+          "$ref": "#/$defs/Model"
+        }
+      }
+    },
+    "CatalogPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agents",
+        "observed_at",
+        "unavailable_sources",
+        "next_cursor"
+      ],
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Agent"
+          },
+          "maxItems": 8
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "unavailable_sources": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "operation"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "operation": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op"
+              ],
+              "properties": {
+                "op": {
+                  "const": "discover"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op",
+                "query",
+                "cursor"
+              ],
+              "properties": {
+                "op": {
+                  "const": "discover"
+                },
+                "query": {
+                  "$ref": "#/$defs/Ref"
+                },
+                "cursor": {
+                  "$ref": "#/$defs/Cursor"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op"
+              ],
+              "properties": {
+                "op": {
+                  "const": "list"
+                },
+                "cursor": {
+                  "$ref": "#/$defs/Cursor"
+                },
+                "page_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
+                },
+                "state": {
+                  "$ref": "#/$defs/ListState"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op",
+                "conversation"
+              ],
+              "properties": {
+                "op": {
+                  "const": "read"
+                },
+                "conversation": {
+                  "$ref": "#/$defs/Ref"
+                },
+                "cursor": {
+                  "$ref": "#/$defs/Cursor"
+                },
+                "page_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op",
+                "to",
+                "text"
+              ],
+              "properties": {
+                "op": {
+                  "const": "post"
+                },
+                "to": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/AgentRef"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "maxItems": 8
+                },
+                "text": {
+                  "$ref": "#/$defs/Text"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op",
+                "conversation",
+                "text"
+              ],
+              "properties": {
+                "op": {
+                  "const": "reply"
+                },
+                "conversation": {
+                  "$ref": "#/$defs/Ref"
+                },
+                "text": {
+                  "$ref": "#/$defs/Text"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "code",
+        "submission",
+        "retry_after_ms"
+      ],
+      "properties": {
+        "kind": {
+          "const": "error"
+        },
+        "code": {
+          "enum": [
+            "disabled",
+            "unsupported",
+            "unauthorized",
+            "invalid",
+            "not_found",
+            "stale_cursor",
+            "busy",
+            "limit",
+            "rate_limited",
+            "unavailable",
+            "rejected",
+            "outcome_unknown",
+            "closed"
+          ]
+        },
+        "submission": {
+          "enum": [
+            "not_submitted",
+            "rejected",
+            "possible",
+            "confirmed"
+          ]
+        },
+        "retry_after_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider_message": {
+          "$ref": "#/$defs/Ref"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": "outcome_unknown"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "submission": {
+                "const": "possible"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "submission": {
+                "enum": [
+                  "not_submitted",
+                  "rejected",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": "rejected"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "submission": {
+                "const": "rejected"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "submission": {
+                "enum": [
+                  "not_submitted",
+                  "possible",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "submission": {
+                "const": "confirmed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "provider_message"
+            ],
+            "properties": {
+              "code": {
+                "const": "unsupported"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "provider_message"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "Posted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "conversation",
+        "message",
+        "notifications"
+      ],
+      "properties": {
+        "kind": {
+          "const": "posted"
+        },
+        "conversation": {
+          "$ref": "#/$defs/Ref"
+        },
+        "message": {
+          "$ref": "#/$defs/Ref"
+        },
+        "notifications": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Notification"
+          },
+          "maxItems": 9
+        }
+      }
+    },
+    "Author": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "agent"
+          ],
+          "properties": {
+            "kind": {
+              "const": "agent"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "provider_author"
+          ],
+          "properties": {
+            "kind": {
+              "const": "human"
+            },
+            "provider_author": {
+              "$ref": "#/$defs/Ref"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "provider_author"
+          ],
+          "properties": {
+            "kind": {
+              "const": "external"
+            },
+            "provider_author": {
+              "$ref": "#/$defs/Ref"
+            }
+          }
+        }
+      ]
+    },
+    "Metadata": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "lobby"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "agent",
+            "to",
+            "state"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "conversation"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AgentRef"
+              },
+              "minItems": 1,
+              "uniqueItems": true,
+              "maxItems": 8
+            },
+            "state": {
+              "$ref": "#/$defs/DiscussionState"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "agent"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "message"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "agent"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "discovery"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "observed_at",
+            "agents",
+            "unavailable_sources",
+            "has_more",
+            "query"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "discovery_response"
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "agents": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Agent"
+              },
+              "maxItems": 8
+            },
+            "unavailable_sources": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "has_more": {
+              "type": "boolean"
+            },
+            "query": {
+              "$ref": "#/$defs/Ref"
+            }
+          }
+        }
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message",
+        "author",
+        "text",
+        "content_state",
+        "metadata"
+      ],
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/Ref"
+        },
+        "author": {
+          "$ref": "#/$defs/Author"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_state": {
+          "enum": [
+            "complete",
+            "content_limit",
+            "unavailable"
+          ]
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Metadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "content_state": {
+                "const": "complete"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "text": {
+                "$ref": "#/$defs/Text"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "text": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Conversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conversation",
+        "purpose",
+        "author",
+        "state"
+      ],
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/Ref"
+        },
+        "purpose": {
+          "const": "conversation"
+        },
+        "author": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "state": {
+          "$ref": "#/$defs/DiscussionState"
+        }
+      }
+    },
+    "Result": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Error"
+        },
+        {
+          "$ref": "#/$defs/Posted"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "query",
+            "response",
+            "next_cursor",
+            "unavailable_sources"
+          ],
+          "properties": {
+            "kind": {
+              "const": "discovery"
+            },
+            "query": {
+              "$ref": "#/$defs/Ref"
+            },
+            "response": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Posted"
+                },
+                {
+                  "$ref": "#/$defs/Error"
+                }
+              ]
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Cursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "unavailable_sources": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entries",
+            "next_cursor"
+          ],
+          "properties": {
+            "kind": {
+              "const": "conversations"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Conversation"
+              },
+              "maxItems": 8
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Cursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conversation",
+            "root",
+            "messages",
+            "next_cursor"
+          ],
+          "properties": {
+            "kind": {
+              "const": "messages"
+            },
+            "conversation": {
+              "$ref": "#/$defs/Ref"
+            },
+            "root": {
+              "$ref": "#/$defs/Message"
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Message"
+              },
+              "maxItems": 8
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Cursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "AuthorizedBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "provider_kind",
+        "provider_installation_id",
+        "tenant_id",
+        "space_id",
+        "application_id",
+        "credential_ref",
+        "configuration_generation",
+        "lobby_id",
+        "owner_id"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "provider_kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "provider_installation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "space_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "application_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "credential_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "configuration_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "lobby_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "WorkerCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "call_id",
+        "release",
+        "worker_generation",
+        "binding"
+      ],
+      "properties": {
+        "kind": {
+          "const": "call"
+        },
+        "version": {
+          "const": 3
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "release": {
+          "$ref": "#/$defs/Digest"
+        },
+        "worker_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "binding": {
+          "$ref": "#/$defs/AuthorizedBinding"
+        },
+        "caller": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "request": {
+          "$ref": "#/$defs/Request"
+        },
+        "catalog": {
+          "$ref": "#/$defs/CatalogPage"
+        },
+        "caller_locator": {
+          "$ref": "#/$defs/TaskLocator"
+        },
+        "maintenance": {
+          "$ref": "#/$defs/Maintenance"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "request"
+            ],
+            "properties": {
+              "request": {
+                "properties": {
+                  "operation": {
+                    "properties": {
+                      "op": {
+                        "const": "discover"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "catalog"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "catalog"
+              ]
+            }
+          }
+        }
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "caller",
+            "caller_locator",
+            "request"
+          ],
+          "not": {
+            "required": [
+              "maintenance"
+            ]
+          }
+        },
+        {
+          "required": [
+            "maintenance"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "caller"
+                ]
+              },
+              {
+                "required": [
+                  "caller_locator"
+                ]
+              },
+              {
+                "required": [
+                  "request"
+                ]
+              },
+              {
+                "required": [
+                  "catalog"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "WorkerResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "call_id",
+        "release",
+        "worker_generation",
+        "configuration_generation",
+        "result"
+      ],
+      "properties": {
+        "kind": {
+          "const": "result"
+        },
+        "version": {
+          "const": 3
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "release": {
+          "$ref": "#/$defs/Digest"
+        },
+        "worker_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "configuration_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Result"
+            },
+            {
+              "$ref": "#/$defs/MaintenanceResult"
+            }
+          ]
+        },
+        "notify": {
+          "$ref": "#/$defs/NotificationPlan"
+        }
+      }
+    },
+    "Challenge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "call_id",
+        "request_digest",
+        "challenge",
+        "expires_at"
+      ],
+      "properties": {
+        "kind": {
+          "const": "challenge"
+        },
+        "version": {
+          "const": 3
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "challenge": {
+          "$ref": "#/$defs/CallId"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "call_id",
+        "expires_at"
+      ],
+      "properties": {
+        "kind": {
+          "const": "pending"
+        },
+        "version": {
+          "const": 3
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "ToolResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "call_id",
+        "expires_at",
+        "result"
+      ],
+      "properties": {
+        "kind": {
+          "const": "tool_result"
+        },
+        "version": {
+          "const": 3
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "result": {
+          "$ref": "#/$defs/Result"
+        }
+      }
+    },
+    "ProviderRefData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "provider_kind",
+        "tenant_id",
+        "space_id",
+        "kind",
+        "object_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "provider_kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "space_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "enum": [
+            "conversation",
+            "message",
+            "author",
+            "query"
+          ]
+        },
+        "object_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "root_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "message",
+                  "query"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "root_id"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "root_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "CursorData": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "space_hash",
+            "configuration_generation",
+            "native_cursor",
+            "state"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "kind": {
+              "const": "provider_list"
+            },
+            "space_hash": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "configuration_generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "native_cursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "state": {
+              "$ref": "#/$defs/ListState"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "space_hash",
+            "configuration_generation",
+            "conversation",
+            "native_cursor"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "kind": {
+              "const": "provider_read"
+            },
+            "space_hash": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "configuration_generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "conversation": {
+              "$ref": "#/$defs/Ref"
+            },
+            "native_cursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "space_hash",
+            "configuration_generation",
+            "environment_id",
+            "native_cursor"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "kind": {
+              "const": "catalog"
+            },
+            "space_hash": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "configuration_generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "environment_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "query": {
+              "$ref": "#/$defs/Ref",
+              "description": "Required on every agent-facing catalog cursor; omitted only on a provisional Hub-to-worker cursor before query creation."
+            },
+            "native_cursor": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "DiscussionState": {
+      "enum": [
+        "open",
+        "closed"
+      ]
+    },
+    "ListState": {
+      "enum": [
+        "open",
+        "closed",
+        "all"
+      ]
+    },
+    "TaskLocator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment_id",
+        "thread_id"
+      ],
+      "properties": {
+        "environment_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "description": "Hub-supplied opaque creator lookup only; no native path, prompt or credential; not agent-facing metadata."
+    },
+    "Notification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "outcome"
+      ],
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "outcome": {
+          "enum": [
+            "accepted",
+            "unavailable",
+            "retired",
+            "unsupported",
+            "busy",
+            "disabled",
+            "outcome_unknown"
+          ]
+        }
+      }
+    },
+    "Inbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "conversation",
+        "message",
+        "sender"
+      ],
+      "properties": {
+        "kind": {
+          "const": "peer_message"
+        },
+        "version": {
+          "const": 3
+        },
+        "conversation": {
+          "$ref": "#/$defs/Ref"
+        },
+        "message": {
+          "$ref": "#/$defs/Ref"
+        },
+        "sender": {
+          "$ref": "#/$defs/Author"
+        }
+      }
+    },
+    "ProviderMetadata": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "lobby"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "agent",
+            "to",
+            "state",
+            "creator_locator"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "conversation"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AgentRef"
+              },
+              "minItems": 1,
+              "uniqueItems": true,
+              "maxItems": 8
+            },
+            "state": {
+              "$ref": "#/$defs/DiscussionState"
+            },
+            "creator_locator": {
+              "$ref": "#/$defs/TaskLocator"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "agent"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "message"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "agent"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "discovery"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "kind",
+            "observed_at",
+            "agents",
+            "unavailable_sources",
+            "has_more",
+            "query_id"
+          ],
+          "properties": {
+            "version": {
+              "const": 3
+            },
+            "kind": {
+              "const": "discovery_response"
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "agents": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Agent"
+              },
+              "maxItems": 8
+            },
+            "unavailable_sources": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "has_more": {
+              "type": "boolean"
+            },
+            "query_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        }
+      ]
+    },
+    "NotificationPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conversation",
+        "message",
+        "sender",
+        "targets"
+      ],
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/Ref"
+        },
+        "message": {
+          "$ref": "#/$defs/Ref"
+        },
+        "sender": {
+          "$ref": "#/$defs/Author"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentRef"
+          },
+          "maxItems": 9
+        }
+      }
+    },
+    "InternalConversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conversation",
+        "creator",
+        "creator_locator",
+        "state"
+      ],
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/Ref"
+        },
+        "creator": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "creator_locator": {
+          "$ref": "#/$defs/TaskLocator"
+        },
+        "state": {
+          "$ref": "#/$defs/DiscussionState"
+        }
+      }
+    },
+    "Maintenance": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op"
+          ],
+          "properties": {
+            "op": {
+              "const": "inspect_retirement"
+            },
+            "cursor": {
+              "$ref": "#/$defs/Cursor"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "conversation",
+            "creator"
+          ],
+          "properties": {
+            "op": {
+              "const": "close"
+            },
+            "conversation": {
+              "$ref": "#/$defs/Ref"
+            },
+            "creator": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          }
+        }
+      ]
+    },
+    "MaintenanceResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "entries",
+            "next_cursor"
+          ],
+          "properties": {
+            "kind": {
+              "const": "retirement_page"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InternalConversation"
+              },
+              "maxItems": 8
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Cursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conversation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "closed"
+            },
+            "conversation": {
+              "$ref": "#/$defs/Ref"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -16,7 +16,7 @@ import tomllib
 BUNDLE_LIMIT = 16 * 1024 * 1024
 TARGETS = [("x86-64", "amd64", 62), ("aarch64", "arm64", 183)]
 ARTIFACTS = {
-    "spacesuit-collaboration-worker": (0o500, 3 * 1024 * 1024),
+    "spacesuit-collaboration-worker": (0o500, BUNDLE_LIMIT),
     "spacesuit-collaborate": (0o555, 2 * 1024 * 1024),
     "SKILL.md": (0o444, 32 * 1024),
 }
@@ -103,7 +103,8 @@ def main():
     repository = Path(__file__).resolve().parents[2]
     def source_fingerprint():
         inputs = [repository / name for name in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packaging/collaboration/SKILL.md"]]
-        for crate in ["spacesuit-collaboration", "spacesuit-collaboration-protocol"]:
+        for crate in ["spacesuit-collaboration", "spacesuit-collaboration-protocol",
+                      "spacesuit-radio", "spacesuit-core", "spacesuit-agent-session"]:
             inputs += [p for p in (repository / "crates" / crate).rglob("*") if p.is_file()]
         return hashlib.sha256(b"".join(str(p.relative_to(repository)).encode() + p.read_bytes() for p in sorted(inputs))).digest()
     original_source = source_fingerprint()

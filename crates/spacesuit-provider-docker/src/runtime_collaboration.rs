@@ -1,5 +1,5 @@
-//! Deployment ownership in the existing Controller state. The Hub remains
-//! the sole owner of room, admission, and delivery metadata.
+//! Deployment ownership in the existing Controller state. The provider owns
+//! communication history; the Hub owns transport authority and bindings.
 use super::*;
 use serde_json::json;
 use spacesuit_collaboration_protocol::{
@@ -7,8 +7,8 @@ use spacesuit_collaboration_protocol::{
     payload::{Bundle, Descriptor},
 };
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(try_from = "serde_json::Value", into = "serde_json::Value")]
 pub(super) struct DeploymentState {
     release: Option<String>,
     pending_release: Option<String>,
@@ -20,6 +20,86 @@ pub(super) struct DeploymentState {
     cursor: Option<Id>,
     project_cursor: Option<Id>,
     projects: BTreeMap<Id, Project>,
+    unsupported: Option<serde_json::Value>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CurrentDeployment {
+    version: u32,
+    release: Option<String>,
+    pending_release: Option<String>,
+    pending_configuration: Option<PendingConfiguration>,
+    garbage_release: Option<String>,
+    removing: bool,
+    hub_removed: bool,
+    retry_at: u64,
+    cursor: Option<Id>,
+    project_cursor: Option<Id>,
+    projects: BTreeMap<Id, Project>,
+}
+impl std::fmt::Debug for DeploymentState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeploymentState")
+            .field("supported", &self.unsupported.is_none())
+            .field("projects", &self.projects.len())
+            .finish_non_exhaustive()
+    }
+}
+impl TryFrom<serde_json::Value> for DeploymentState {
+    type Error = &'static str;
+    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
+        if !serde_json::to_vec(&value)
+            .is_ok_and(|bytes| bytes.len() as u64 <= MAX_BACKEND_STATE_BYTES)
+        {
+            return Err("collaboration namespace exceeds the existing state bound");
+        }
+        let state = if value.get("version").and_then(serde_json::Value::as_u64) == Some(3) {
+            let current: CurrentDeployment =
+                serde_json::from_value(value).map_err(|_| "collaboration deployment is invalid")?;
+            Self {
+                release: current.release,
+                pending_release: current.pending_release,
+                pending_configuration: current.pending_configuration,
+                garbage_release: current.garbage_release,
+                removing: current.removing,
+                hub_removed: current.hub_removed,
+                retry_at: current.retry_at,
+                cursor: current.cursor,
+                project_cursor: current.project_cursor,
+                projects: current.projects,
+                unsupported: None,
+            }
+        } else {
+            Self {
+                unsupported: Some(value),
+                ..Self::default()
+            }
+        };
+        state
+            .validate()
+            .map_err(|_| "collaboration deployment is invalid")?;
+        Ok(state)
+    }
+}
+impl From<DeploymentState> for serde_json::Value {
+    fn from(state: DeploymentState) -> Self {
+        state.unsupported.unwrap_or_else(|| {
+            serde_json::to_value(CurrentDeployment {
+                version: 3,
+                release: state.release,
+                pending_release: state.pending_release,
+                pending_configuration: state.pending_configuration,
+                garbage_release: state.garbage_release,
+                removing: state.removing,
+                hub_removed: state.hub_removed,
+                retry_at: state.retry_at,
+                cursor: state.cursor,
+                project_cursor: state.project_cursor,
+                projects: state.projects,
+            })
+            .expect("deployment metadata is serializable")
+        })
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -39,6 +119,25 @@ struct Project {
 }
 impl DeploymentState {
     pub(super) fn validate(&self) -> Result<(), HostControlError> {
+        if let Some(value) = &self.unsupported {
+            return if self.projects.is_empty()
+                && self.release.is_none()
+                && self.pending_release.is_none()
+                && self.pending_configuration.is_none()
+                && self.garbage_release.is_none()
+                && !self.removing
+                && !self.hub_removed
+                && self.retry_at == 0
+                && self.cursor.is_none()
+                && self.project_cursor.is_none()
+                && serde_json::to_vec(value)
+                    .is_ok_and(|bytes| bytes.len() as u64 <= MAX_BACKEND_STATE_BYTES)
+            {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
         if self.projects.len() > wire::MAX_PROJECTS
             || self
                 .release
@@ -132,6 +231,25 @@ impl DockerRuntimeControllerService {
         incoming: Option<&Bundle>,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
         configuration.validate().map_err(|_| invalid())?;
+        if self
+            .backend
+            .state
+            .collaboration
+            .as_ref()
+            .is_some_and(|d| d.unsupported.is_some())
+        {
+            if configuration.enabled {
+                return Err(HostControlError::backend_rejected(
+                    "retained unsupported collaboration data requires explicit disposition before activation",
+                ));
+            }
+            return Ok(DockerControllerAdminResponse::CollaborationConfigured {
+                enabled: false,
+                generation: 0,
+                ready_environments: 0,
+                cleanup_pending: 1,
+            });
+        }
         if self
             .backend
             .state
@@ -588,6 +706,15 @@ impl DockerRuntimeControllerService {
     /// Called by the existing serialized service-recovery pass. One owned
     /// destination per pass, including later starts and compute replacement.
     pub(super) fn reconcile_collaboration(&mut self) -> Result<(), HostControlError> {
+        if self
+            .backend
+            .state
+            .collaboration
+            .as_ref()
+            .is_some_and(|d| d.unsupported.is_some())
+        {
+            return Ok(());
+        }
         self.collect_collaboration_bundle()?;
         let Some(deployment) = self.backend.state.collaboration.as_ref() else {
             let root = self.backend.store.root.join("collaboration");
@@ -757,13 +884,13 @@ impl DockerRuntimeControllerService {
             .backend
             .provider
             .collaboration_hub("get-collaboration", json!({ "projectId": project_id }))?;
-        if value_u64(&status, "pendingContent")? != 0
+        if value_u64(&status, "pendingFiles")? != 0
             || status
                 .get("workerRunning")
                 .and_then(serde_json::Value::as_bool)
                 != Some(false)
         {
-            // A reachable Hub is still reaping its child or collecting content.
+            // A reachable Hub is still reaping its child or removing owned transport files.
             // Retry promptly; transport/storage failures retain the five-second
             // backoff committed before the attempt above.
             let mut state = self.backend.state.clone();
@@ -801,7 +928,7 @@ impl DockerRuntimeControllerService {
             .backend
             .provider
             .collaboration_hub("get-collaboration", json!({ "projectId": project_id }))?;
-        if value_u64(&status, "pendingContent")? != 0
+        if value_u64(&status, "pendingFiles")? != 0
             || status
                 .get("workerRunning")
                 .and_then(serde_json::Value::as_bool)

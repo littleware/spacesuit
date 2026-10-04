@@ -6,8 +6,12 @@
 
 mod attachment;
 mod codex_command_catalog;
+mod collaboration_provider;
 #[cfg(unix)]
 mod collaboration_worker;
+pub use collaboration_provider::{
+    CollaborationProvider, CollaborationRoot, SlackCollaborationProvider,
+};
 mod contract;
 mod controller;
 mod driver;
@@ -15,13 +19,16 @@ mod driver_contract;
 mod environment_session;
 mod error;
 mod hub;
+#[cfg(unix)]
+pub use hub::load_collaboration_credentials;
 mod hub_collaboration_state;
 #[cfg(unix)]
 mod hub_ssh;
 mod hub_state;
 pub use hub_collaboration_state::{
-    CollaborationEnvironment, CollaborationMirror, CollaborationMirrorRepair, CollaborationProject,
-    CollaborationRegistration, HubCollaborationState,
+    CollaborationEnvironment, CollaborationFiles, CollaborationProject,
+    CollaborationReconciliation, CollaborationRegistration, CompanionBinding, CompanionSetup,
+    CompanionSetupPhase, HubCollaborationState,
 };
 mod lifecycle;
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -71,14 +78,13 @@ pub use driver::{
 };
 pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
-    AdvisoryInput, AdvisoryInputOutcome, DRIVER_CONTRACT_VERSION, DriverArchitecture,
-    DriverAttachmentInput, DriverAuxiliaryVersion, DriverBinding, DriverCommand,
-    DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope, DriverModelOption,
-    DriverModelServiceTier, DriverOperationState, DriverPreflightErrorCode,
+    DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverBinding,
+    DriverCommand, DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
+    DriverModelOption, DriverModelServiceTier, DriverOperationState, DriverPreflightErrorCode,
     DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
     DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
     DriverThreadOperation, DriverThreadRecord, DriverThreadState, ExistingDriverThreadBinding,
-    InnerApprovalCapability, InteractiveQuestion, NativeCommandCompletion, NewDriverThreadBinding,
+    InnerApprovalCapability, InteractiveQuestion, NewDriverThreadBinding,
     PendingDriverRouteBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
     accepted_driver_compatibility,
 };

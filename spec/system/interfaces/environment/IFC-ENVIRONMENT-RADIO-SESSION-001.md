@@ -8,11 +8,11 @@ module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
 updated: '2026-10-03'
-version: 3.0.1
+version: 4.0.0
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: 2.x
+breaking_change_from: 3.x
 deprecation_date: null
 ---
 
@@ -24,8 +24,10 @@ deprecation_date: null
   identity, generation, body, result, and error headers. The framing body is
   raw bytes of the exact declared length and is never JSON/base64 encoded.
 - This specification revision preserves wire version `3.0.0` in both handshake
-  headers. The compatible cleanup correction does not require matching product
-  releases or a coordinated Hub/environment upgrade.
+  headers. Revision 4 explicitly permits scoped collaboration tool data in the
+  existing opaque attachment bytes; it changes no framing, operation, schema or
+  endpoint behavior. Neither this data-policy change nor the compatible cleanup
+  correction requires a coordinated Hub/environment upgrade.
 
 ## Contract definition
 
@@ -88,8 +90,13 @@ The transport authentication and forced command select one
   per-result bounds remain, but successful traffic never exhausts a cumulative
   response count or byte allowance. Sequence overflow fails before effects.
   Reconnect starts a new sequence and never implies app-server command replay.
-- INV-9: Provider IDs, credentials, messages, lifecycle requests, engine data,
-  and Kubernetes credentials never cross this contract.
+- INV-9: Provider credentials, acquisition URLs, lifecycle requests, engine data
+  and Kubernetes credentials never cross this contract. With current project
+  collaboration permission, existing owned attachment bytes may contain its
+  bounded challenge, result, opaque provider references and explicitly requested
+  provider message/metadata content. These are inert tool data, never routing or
+  runtime authority. The Hub enforces that permission and the narrower WP-022
+  limits before staging; the endpoint does not become a provider client.
 - INV-10: Environment output is untrusted. Typed errors and observations do
   not establish Hub routing, authorization, lifecycle, completion, or
   enforcement health independently.
@@ -115,6 +122,13 @@ The transport authentication and forced command select one
 | `SES_LIMIT` | A frozen frame/file/count/aggregate bound was exceeded. | No |
 
 ## Compatibility notes
+
+Contract revision 4 makes the preceding data-policy exception explicit. The
+existing v3 endpoint already treats verified attachment bodies as opaque bytes;
+it needs no new operation, provider awareness, capability handshake or rebuild.
+This semantic revision is not wire v4. Unsupported actual wire versions still
+fail before effects. Ordinary Radio attachment recovery is unchanged; an
+expired collaboration call is never restored as a provider write.
 
 Wire version `3.0.0` preserves sequential requests, one retained response and
 verified attachment restaging. The compatible removal correction returns the

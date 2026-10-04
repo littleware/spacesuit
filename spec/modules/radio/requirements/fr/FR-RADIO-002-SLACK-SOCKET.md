@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-10-03'
 derived_from: [HLR-PLATFORM-007]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
@@ -28,7 +28,7 @@ NAT or port-forward configuration, webhook receiver, or Spacesuit-hosted OAuth
 redirect service. Ordinary outbound DNS resolution and outbound TCP 443 access
 to Slack endpoints are required. The shipped manifest SHALL declare exactly
 the bot-token scopes `groups:history`, `app_mentions:read`, `chat:write`,
-`files:read`, and `files:write`; the app-level token SHALL have exactly
+`files:read`, `files:write`, `groups:read`, and `groups:write`; the app-level token SHALL have exactly
 `connections:write`; and v1 SHALL request no user-token scope. Provider
 credentials and provider file acquisition SHALL remain inside the Hub. Before becoming
 online, and again after credential replacement, the adapter SHALL prove exact

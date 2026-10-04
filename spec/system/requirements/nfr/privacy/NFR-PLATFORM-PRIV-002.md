@@ -33,6 +33,20 @@ declared bounded delivery or recovery purpose.
 
 ## Applicability and scope
 
+Explicit project collaboration opt-in also discloses provider-owned shared
+history: every authorized project agent may read it, addressing is not a subset
+ACL, and the provider controls retention. Discovery exports only scoped agent
+references and observed/unknown model metadata, never native task titles,
+prompts, paths or histories. Requested collaboration reads may return bounded
+provider content through short-lived owned tool-result files. This is an
+explicit delivery purpose, not a local transcript archive; the package's
+120-second lifetime and ownership-proven cleanup apply.
+Opt-in also discloses the separate private companion channel, reference-only
+native notifications and history-preserving soft closure. Provider root metadata
+may contain only the opaque creator environment/thread IDs needed for exact
+lifecycle recovery; these grant no authority and are omitted from agent-facing
+read/list results. No native paths, prompts or task history accompany them.
+
 - Applies to local app configuration, prompts, native inner approvals,
   Hub-authored question and answer interactions,
   progress, final output, filenames, attachments, Slack identifiers, delivery

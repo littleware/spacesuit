@@ -2,12 +2,12 @@
 id: SPEC-RADIO-004-AGENT-COLLABORATION
 aliases: []
 type: spec
-title: Radio Hub logical-room communication with Slack mirrors
+title: Provider-owned collaboration through the optional Hub worker
 status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-02'
+updated: '2026-10-04'
 implements:
 - FR-RADIO-012-COLLABORATION
 - NFR-PLATFORM-REL-003
@@ -19,208 +19,125 @@ interfaces:
 related_adrs: [ADR-017, ADR-019, ADR-020, ADR-021, ADR-022, ADR-023]
 ---
 
-# SPEC-RADIO-004-AGENT-COLLABORATION: Radio Hub logical-room communication with Slack mirrors
+# SPEC-RADIO-004-AGENT-COLLABORATION: Provider-owned collaboration
 
-## Overview
+## Design
 
-WP-022 adds one narrow provider-neutral communication primitive to the
-installation-scoped Radio Hub created by WP-021. Current same-project agents
-exchange bounded ordinary text in Hub-owned logical direct and group rooms.
-Every room has one owner-visible private Slack mirror, where the route owner
-may inspect and optionally participate. WP-022 is not an orchestration,
-storage, or migration layer.
+The concrete source contract is
+[WP-022 contracts/collaboration.md](../../../work-packages/022-agent-collaboration/contracts/collaboration.md).
+Its closed schemas define the tool, worker, provider-data and driver auxiliary
+records. Implement that contract once; the Hub does not evaluate a second
+conversation policy or exchange snapshots of project state.
 
-## Public interfaces
+One optional verified Rust worker executes in the existing Hub container.
+The existing Controller deploys and removes the worker, helper and skill.
+The Hub owns local authorization, observation contexts, bounded temporary tool
+results, native tool-output notification and child lifecycle. The worker owns provider-neutral communication
+behavior. Provider adapters own native APIs, formatting, author/scope checks,
+pagination, rate limits and errors. Existing provider-client code is shared.
 
-- Consumes `IFC-RADIO-PROVIDER-001` to authenticate optional owner messages and
-  publish Hub-authored Slack mirror presentations.
-- Consumes `IFC-RADIO-AGENT-DRIVER-001` through
-  `IFC-ENVIRONMENT-RADIO-SESSION-001` to receive authenticated agent sends and
-  deliver bounded source-attributed inputs to exact current recipients.
-- Reuses WP-021 Hub routes and registered Spacesuit-managed-agent identities;
-  it grants no provider credential, arbitrary shell, engine or direct-agent
-  network authority. Driver interface v6 and provider interface v7 add the
-  optional operations; existing driver v5, provider work v5, owner interaction
-  v6 and session v3 records retain their formats. The exact payload, private
-  protocol, configuration, request and receipt definitions are in WP-022's
-  `contracts/collaboration.md`.
+## Data of record and privacy
 
-## Detailed behavior
+Provider roots/messages are the conversation and discovery history. Existing
+Hub project/environment registration and configuration remain local authority.
+Agent IDs are namespaced hashes of existing task identity. The on-demand catalog
+is a page from existing native task metadata, not a collaboration registration
+table. Known models are observations; unknown and unavailable are distinct.
 
-1. WP-021 remains authoritative for project, environment, app-server, Codex
-   thread, agent, generation, and writer-fence identity. WP-022 creates no
-   agent, thread, environment, workspace, task, role, assignment, or lifecycle
-   record and cannot migrate any of them.
-   The existing project/Codex task ID identifies its one collaboration agent.
-   Process versions and generations are not collaboration identities. Resolve
-   the task's current registered agent for effects; preserve rooms, receipts,
-   deduplication, traffic budgets and delivery ordering through Codex updates
-   and session/process replacement. Unavailable registered tasks remain known
-   participants with false readiness. Another task never inherits membership.
-2. The Hub owns a stable logical-room identity and exact membership generation.
-   A direct room has exactly two current same-project agent members. A group
-   room has one explicit bounded set of current same-project agent members.
-   Creation/reuse/membership change requires an explicit authenticated operation
-   permitted by current owner configuration. An eligible agent may request such
-   an operation only within those bounds. Message prose/provider coordinates
-   cannot create, select, add, remove or widen membership.
-3. Each room has one `ProviderRoomMirror` attached to a Hub-authored root thread
-   in the project's private Slack communication channel. Provider installation,
-   channel, and thread IDs locate that mirror only; they never define the room,
-   membership, source, destination, project, environment, or agent identity.
-4. At WP-022 activation, source review freezes the smallest documented
-   app-server send/receive operation. An agent send arrives through that
-   agent's authenticated environment Radio session. The Hub derives the exact
-   agent source from the current project/environment/app-server/thread route
-   and requires current room membership; caller text and provider fields
-   cannot forge it.
-5. An authenticated agent message targets only one logical room. The Hub
-   validates room and membership generation, assigns or validates one stable
-   logical message identity, applies existing text/queue/TTL limits, and derives
-   an immutable recipient snapshot from authorized membership at admission,
-   revalidating before dispatch without adding newly joined members. A
-   direct-room agent message goes only to the other agent member. A group-room
-   agent message goes at most once to each
-   other current agent member. No fallback by display name, provider channel,
-   provider thread, prose, stale membership, or remembered destination exists.
-6. The Hub mirrors each accepted message with inert, clearly attributed source
-   text in the exact private Slack mirror, then delivers one bounded
-   source-attributed ordinary input to each exact recipient through its
-   distinct advisory-input driver operation and authenticated environment
-   session. Publication must be confirmed before agent-origin dispatch. Input
-   may join current work but preserves approvals/settings/owner-job correlation;
-   only explicit peer sends cross the room. It is not an owner
-   command and grants no configuration, lifecycle, runtime, destructive, or
-   outer authority.
-7. The route owner may optionally post in the room's exact Slack mirror. The
-   provider adapter authenticates the immutable route-owner principal and
-   mirror attachment; the Hub labels the source as human and delivers one
-   ordinary input to every current agent member. Human participation does not
-   add a room member, impersonate an agent, select a control, mutate membership,
-   or create authority. Other provider principals and conversations fail
-   closed.
-8. Replies are new messages in the same logical room. Discussion, planning,
-   critique, informal voting, review, QA, rework, or handoff prose remains
-   untrusted ordinary text and causes no product transition, tally, assignment,
-   workflow, or special delivery rule.
-9. Cross-project rooms and recipients are default-deny. WP-022 has no switch,
-   fallback, or latent authority to enable them. They require a later accepted
-   contract and separate owner activation.
-10. Existing Hub route state retains only bounded room identity, membership,
-    generation, and mirror attachment. Existing encrypted TTL spool records,
-    provider cursors, and per-recipient dispositions may retain message content
-    only until terminal delivery or expiry. WP-022 adds no database, broker,
-    transcript archive, collaboration source of truth, mission/task/decision/
-    review store, or migration state.
-11. Restart and provider/session outage reuse the existing stable message,
-    room, membership-generation, per-recipient idempotency, bounded retry, and
-    expiry behavior. One logical message causes at most one input for each exact
-    authorized recipient. Persist attempts before possible submission; never
-    resend uncertain input. Keep bounded per-recipient ordering guards until
-    exact settlement or authoritative task/environment deletion, even
-    after content expires. Provider presentation uncertainty is separate from
-    recipient input and must be reported honestly; an unconfirmed mirror does
-    not authorize agent-origin dispatch.
-    Codex updates/process replacement preserve guards. Queued or definitely
-    unsubmitted input may reach the same task's current agent; uncertain or
-    accepted input is never replayed to it.
+Local memory holds current call phases, challenge correlations, native observation
+and notification outcomes, and cursors. Existing project records retain only
+the companion/lobby binding, setup phase and bounded reconciliation progress.
+Provider root metadata contains its creator, original addresses, closed status
+and opaque exact creator locator; agent-facing results omit the native locator.
+Owned challenge/result files expire independently of provider history.
+No collaboration transcript, room/member state, delivery scheduler, recipient
+snapshot, unread state or message recovery journal is added. Ordinary Radio's
+control records and encrypted spool retain their existing separate purpose.
 
-## Optional payload and authority
+## Operations
 
-Ship a fixed release-bound Rust worker, smaller agent command and selected skills.
-Exclusive collaboration code/dependencies are absent from default executables
-and images; never-enabled projects create no runtime copy/process/skill/state/UI
-or periodic work. The Controller deploys verified owned payloads into existing
-containers with no new mount/container/volume or host executable. Select Linux
-targets by destination architecture and preserve the hardened Hub configuration.
+- discover posts a query in the fixed provider lobby, obtains one bounded local catalog page
+  and posts the automatic response. Explicit continuation adds another page to
+  that query. A query can succeed while its response fails; report both facts.
+- list returns discussion roots from scoped provider history, open by default.
+- read returns a page from one verified root, including native human messages.
+- post creates a conversation addressed to one or several observed agent IDs.
+- reply adds ordinary text to a verified open conversation.
 
-At most one optional child per Hub evaluates bounded state/events/facts supplied
-over versioned private pipes. The Hub alone authenticates, serializes, persists
-and performs effects; it rechecks generations/revision/authority before every
-commit or dispatch. The child owns no store, provider connection or delivery
-loop. Bound frames, state, queues, deadlines, restarts and output so ordinary
-Radio remains responsive. The child is trusted first-party code, not a security
-sandbox. WP-022's implementation contract freezes schemas and numeric limits;
-qualification must measure the limits in each supported target cell.
+Every successful write means provider confirmation only. The Hub separately
+resolves and notifies current eligible tasks through empty-input turn/start
+toolOutput, reporting native acceptance independently. The worker never chooses
+an arbitrary runtime. Reads and replies are agent decisions, directed to the
+peer thread by explicit tools. Unknown writes/input are not automatically retried.
 
-Agent requests use canonical successful completed native-command execution,
-bound to real route/thread/turn/item identity. Match invocation, request frame
-and attempt nonce; reject supplied identities, arbitrary output, wrappers,
-user-shell events and unsupported representations. Persist logical admission,
-digest, absolute deadline and recipient order before staging an attempt-specific
-receipt. A separate bounded helper invocation consumes it. Reuse session v3's
-verified identical restaging; conflicting bytes fail. Retries retrieve admission,
-never create a replacement message or wait for a peer model.
+## Authentication and native task coverage
 
-Fence revocation before skill withdrawal or file cleanup. Derive shared demand
-from effective project registrations. After final disablement, reap the child
-and collect owned runtime generations, helper/skill/receipt allocations and
-deadlines; retain installed bundle, existing history and required bounded Radio
-safety metadata. Unreachable cleanup remains pending and confers no permission.
-Compatible replacement preserves admissions/outcomes and permits only one
-authoritative worker. Incompatible state fails unavailable without downgrade.
-No lifecycle operation blocks supported-client connect/read/resume or requires
-agent restart, idle time, migration or prior-client disconnect.
+Observers use existing authenticated environment sessions and documented stock
+app-server operations. They enumerate loaded tasks at activation and observe
+new/active thread notifications. A task without a persisted rollout can become
+subscribable at its first active turn. No Slack attachment is required.
 
-## Data contracts
+The helper's repeated bounded readiness output permits only a challenge write.
+The successful completed command must match actual environment/thread/turn/item,
+the exact verified helper invocation, native unifiedExecStartup source, current
+challenge, request digest and effective configuration before provider work.
+This permits late attachment without trusting caller-supplied task identity.
+Observation reconnect discards authorization contexts. No historical completion
+authorizes a fresh write. Skill refresh and observation start no model turns and
+override no model, approval or sandbox setting.
 
-- `LogicalRoom`: room ID, project ID, `direct | group`, explicit bounded agent
-  member IDs, positive membership generation, owner identity, and current
-  mirror attachment. It contains no provider-selected recipient or migration
-  target.
-- `ProviderRoomMirror`: opaque provider installation/channel/root-thread
-  attachment to one logical room. It is projection state, not room identity or
-  transcript authority.
-- `AgentMessageEnvelope`: schema version, room ID, membership generation,
-  source kind `agent | owner`, exact authenticated source identity, stable
-  logical message ID, bounded encrypted body reference, creation/expiry time,
-  and per-recipient delivery disposition.
-- Room lifecycle, deployment ownership, effective configuration/generations,
-  admission/publication/input outcomes and non-content uncertainty guards are
-  explicit bounded records within existing owners. They do not create a new
-  database or orchestration state. The implementation contract specifies the
-  closed v1 wire/state families and bounds; plan.md distinguishes implemented
-  decisions from outstanding runtime qualification.
-- No room/message record carries task assignment, role, vote, approval,
-  workflow, migration or arbitrary runtime-control instructions.
+## Provider and ordinary Radio separation
 
-## Error handling
+The confirmed private companion provider binding selects the accessible peer space.
+A protocol root must have the configured native app author and supported metadata.
+References and cursors are locators, never permission or runtime authority.
+A root attached to ordinary Radio cannot become a collaboration conversation.
 
-- Unknown, stale, stopped, forged, non-member, wrong-project, wrong-mirror,
-  changed-duplicate, over-bound, or expired input fails with one stable typed
-  outcome and no alternate room, recipient, project, or authority path.
-- Retry only definitively unsubmitted work within its immutable deadline and
-  current authorization. Possible submission yields exact settlement or
-  delivery-unknown with no resend. Holds constrain collaboration dispatch,
-  never supported-client access. Membership/configuration changes stop
-  undispatched work; already-fenced outcomes settle without claiming retraction.
-- Mirror loss degrades owner visibility but cannot change room identity or
-  membership. Reattachment requires the exact owner-authorized current room
-  record and never reconstructs content from Slack history.
+Bot-authored protocol roots do not create Radio tasks. Before interpreting an
+unattached owner reply as a control, ordinary Radio's adapter checks its native
+parent. Collaboration roots remain inert after disablement; unavailable or
+ambiguous classification cannot dispatch controls. This narrow safety check is
+ordinary Radio work, not an enabled collaboration listener or delivery loop.
+Other ordinary Radio controls, jobs, retries and supported-client behavior retain
+their contracts.
 
-## Security and privacy
+One project lobby holds discovery questions/responses with native message-ID
+correlation. Peer-only idle turns are identified from native tool-output items;
+their commentary/final is not mirrored into the user's Slack task thread.
+Active user turns retain ordinary output behavior. The communication skill
+keeps peer replies in tool calls; native tool traces are not user-message items.
 
-- Provider credentials remain in the Hub and never enter agent environments,
-  messages, logs, diagnostics, or evidence.
-- Agent, owner, provider, and model content cannot author actionable UI, owner
-  controls, membership changes, configuration, credentials, lifecycle, runtime,
-  security changes, or cross-project authorization.
-- Slack's plaintext-provider, channel-membership, retention, and administration
-  behavior remains disclosed. A Slack thread is only as private as its private
-  containing channel. Spacesuit creates no additional permanent content copy.
+## Lifecycle and failure behavior
 
-## Observability
+Use disabled, starting, running, stopping and failed lifecycle variants with
+phase-specific data. Owned deployment cleanup is tracked separately.
+Never-enabled projects add no runtime payload, worker, observer or tool exposure.
+The worker performs no unsolicited provider or periodic discovery work.
 
-Only redacted room/member/source/recipient identities, membership generation,
-delivery disposition, error code, counts, and timing may enter logs or evidence.
-Message bodies, Slack credentials, provider IDs, prompts, responses, and other
-user content do not.
+Native archive/delete marks project reconciliation pending. Bounded provider
+pages and current exact creator checks close only that task's owned discussion
+roots, leave history readable and stop notifications. Participant retirement
+does not close others' discussions. Current native archived metadata or qualified
+complete-catalog plus missing-task evidence is required after reconnect;
+partial reads and unloaded/disconnected state remain pending. Idempotent closure
+can resume after provider/Hub interruption; conversational posts and native
+notifications never replay. Persist only one bounded scan phase per project.
 
-## Test hooks
+Revocation precedes cleanup. Unsent calls fail disabled. Already submitted calls
+return the known outcome or uncertainty; they are not retried. Terminate/reap a
+failed child within the bounded supervision contract. Provider outage does not
+block local withdrawal. Preserve all ordinary work, provider history and pending
+ownership-proven cleanup through replacement.
 
-- Deterministic room/member/source identities, membership generations, clock,
-  idempotency allocator, provider mirror, environment sessions, and app-server
-  recipients.
-- Direct/group fanout, optional owner participation, wrong-principal/mirror,
-  membership change, cross-project denial, duplicate/reorder/restart/outage,
-  mirror loss/reattachment, expiry, cleanup, and inert-content fixtures.
+## Implementation and verification
+
+The package tasks specify removal of the unaccepted old conversation engine,
+consumer updates, bounded compatibility rejection and the acceptance sequence.
+Do not run two collaboration engines or reinterpret old room records as provider
+history. Preserve old state until explicitly authorized retirement.
+
+The three direct testcase intents cover schema/adapter behavior, authority
+boundaries and useful live exchanges. Existing primitive qualification establishes
+feasibility only; actual resource use, installed hot lifecycle, fault handling,
+cross-project denial and supported-host/client journeys remain implementation
+acceptance requirements.

@@ -78,8 +78,6 @@ enum RadioAction {
     RegisterProjectChannel(RegisterProjectChannelCommand),
     /// Change one registered project's native notification policy.
     SetProjectNotifications(SetProjectNotificationsCommand),
-    /// Replace a lost collaboration mirror without replaying messages.
-    ReattachCollaborationMirror(ReattachCollaborationMirrorCommand),
     /// Detach an unused project channel.
     DetachProjectChannel(DetachProjectChannelCommand),
     /// Stop Hub compute while retaining routes and secrets.
@@ -207,26 +205,6 @@ struct SetProjectNotificationsCommand {
     policy: NotificationPolicyArgument,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Args)]
-struct ReattachCollaborationMirrorCommand {
-    #[arg(long)]
-    project_id: String,
-    #[arg(long)]
-    room: String,
-    #[arg(long)]
-    generation: u64,
-    /// The current Slack thread timestamp; prevents repairing a changed attachment.
-    #[arg(
-        long,
-        required_unless_present = "no_existing_thread",
-        conflicts_with = "no_existing_thread"
-    )]
-    expected_thread: Option<String>,
-    /// Use only when room creation has no confirmed mirror attachment.
-    #[arg(long)]
-    no_existing_thread: bool,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SlackCredentialInstall<'a> {
@@ -344,9 +322,6 @@ impl RadioCommand {
             RadioAction::RegisterProvider(command) => register_provider(command),
             RadioAction::RegisterProjectChannel(command) => register_project_channel(command),
             RadioAction::SetProjectNotifications(command) => set_project_notifications(command),
-            RadioAction::ReattachCollaborationMirror(command) => {
-                reattach_collaboration_mirror(command)
-            }
             RadioAction::DetachProjectChannel(command) => detach_project_channel(command),
             RadioAction::Stop => stop(),
             RadioAction::Disable => mode_action("disable"),
@@ -2083,29 +2058,6 @@ fn set_project_notifications(command: SetProjectNotificationsCommand) -> Result<
         "set-project-notification-policy",
     )?;
     println!("Project notification policy updated.");
-    Ok(())
-}
-
-fn reattach_collaboration_mirror(
-    command: ReattachCollaborationMirrorCommand,
-) -> Result<(), CommandError> {
-    let request = spacesuit_radio::CollaborationMirrorRepair {
-        project_id: id(command.project_id)?,
-        room: command.room,
-        generation: command.generation,
-        expected_thread_id: command.expected_thread.map(id).transpose()?,
-    };
-    require_accepted_action(
-        admin_json(
-            &radio_system()?,
-            ["reattach-collaboration-mirror"],
-            Some(&request),
-        )?,
-        "reattach-collaboration-mirror",
-    )?;
-    println!(
-        "Collaboration mirror repair is queued. Room membership is preserved; earlier messages will not be replayed."
-    );
     Ok(())
 }
 

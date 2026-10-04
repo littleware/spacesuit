@@ -246,19 +246,15 @@ uses the project's existing provider and owner configuration.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `false` | Permit same-project peer communication. |
-| `allow_direct` | `true` | Permit two-member direct rooms. |
-| `allow_group` | `true` | Permit explicitly selected groups of two to eight members. |
-| `allow_membership_changes` | `true` | Permit current members to change group membership. |
-| `allow_close` | `true` | Permit current members to close rooms. |
-| `allow_owner_messages` | `true` | Deliver the configured owner's ordinary Slack mirror replies. |
+| `enabled` | `false` | Permit same-project communication in a private companion channel. |
 | `instructions` | Empty | Additional communication context, at most 4096 UTF-8 bytes. |
 
 Unknown fields and oversized instructions are rejected. Configuration changes
-advance the project's generation and revoke stale work; new members never
-receive earlier admitted messages. Disabling parent Radio revokes collaboration
-and later enabling Radio alone does not reactivate it. An explicit project
-refresh is required. See the [collaboration guide](../guides/radio-and-slack.md#optional-agent-collaboration).
+advance the project's generation and revoke stale calls. Discussion content and
+metadata are retained by the provider. Notifications can wake idle peers and
+consume model usage. Disabling parent Radio revokes collaboration; enabling
+Radio alone does not reactivate it. An explicit project refresh is required.
+See the [collaboration guide](../guides/radio-and-slack.md#optional-agent-collaboration).
 
 ## Invocation overrides
 

@@ -22,6 +22,7 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+spacesuit-radio = { path = "../spacesuit-radio" }
 serde_yaml_ng.workspace = true
 spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 

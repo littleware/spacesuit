@@ -1,6 +1,7 @@
-//! Bounded private child transport. The default Hub contains no room policy.
+//! Bounded private request/result transport for the optional provider worker.
 use spacesuit_collaboration_protocol::{
-    self as wire, Correlation, Error, Evaluate, Proposal,
+    self as protocol, Error,
+    communication::{self as wire, WorkerCall, WorkerResult},
     payload::{Descriptor, WORKER_NAME},
 };
 use std::{
@@ -13,22 +14,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-const DEADLINE: Duration = Duration::from_secs(2);
+const DEADLINE: Duration = Duration::from_secs(30);
 const REAP_GRACE: Duration = Duration::from_secs(1);
 
 pub(crate) struct Worker {
     child: Child,
-    requests: Option<SyncSender<Evaluate>>,
-    replies: Receiver<Result<Proposal, Error>>,
+    requests: Option<SyncSender<WorkerCall>>,
+    replies: Receiver<Result<WorkerResult, Error>>,
     reader: Option<JoinHandle<()>>,
-    pending: Option<(Correlation, Instant)>,
+    pending: Option<(WorkerCall, Instant)>,
     stopping: bool,
 }
 
 impl Worker {
-    pub(crate) fn start(root: &Path, descriptor: &Descriptor) -> Result<Self, Error> {
+    pub(crate) fn start(
+        root: &Path,
+        secrets_root: &Path,
+        descriptor: &Descriptor,
+    ) -> Result<Self, Error> {
         descriptor.validate()?;
-        if descriptor.target.architecture != wire::payload::Architecture::current()? {
+        if descriptor.target.architecture != protocol::payload::Architecture::current()? {
             return Err(Error::Unavailable);
         }
         let directory = root.join("collaboration").join(&descriptor.release);
@@ -36,6 +41,8 @@ impl Worker {
         verify_worker(root, &directory, &executable, descriptor)?;
         let mut child = Command::new(&executable)
             .env_clear()
+            .arg("--secrets-root")
+            .arg(secrets_root)
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -49,7 +56,7 @@ impl Worker {
             let _ = child.wait();
             return Err(Error::Unavailable);
         };
-        let (requests, incoming) = mpsc::sync_channel::<Evaluate>(1);
+        let (requests, incoming) = mpsc::sync_channel::<WorkerCall>(1);
         let (outgoing, replies) = mpsc::sync_channel(1);
         let reader = match thread::Builder::new()
             .name("spacesuit-collaboration-pipe".into())
@@ -58,7 +65,7 @@ impl Worker {
                     let result = wire::write_frame(&mut input, &request)
                         .map_err(|_| Error::Unavailable)
                         .and_then(|()| {
-                            wire::read_frame::<Proposal>(&mut output)
+                            wire::read_frame::<WorkerResult>(&mut output)
                                 .map_err(|_| Error::Invalid)?
                                 .ok_or(Error::Unavailable)
                         });
@@ -85,28 +92,24 @@ impl Worker {
         })
     }
 
-    pub(crate) fn submit(&mut self, request: Evaluate) -> Result<(), Error> {
-        if self.stopping || self.pending.is_some() {
+    pub(crate) fn submit(&mut self, request: WorkerCall, deadline: Instant) -> Result<(), Error> {
+        if self.stopping || self.pending.is_some() || deadline <= Instant::now() {
             return Err(Error::Unavailable);
         }
-        if wire::canonical(&request)?.len() > wire::MAX_FRAME {
-            return Err(Error::Limit);
-        }
-        // Unsolicited/extra output can never be accepted as another proposal.
+        request.validate()?;
         if !matches!(self.replies.try_recv(), Err(TryRecvError::Empty)) {
             return Err(Error::Invalid);
         }
-        let correlation = request.correlation.clone();
         self.requests
             .as_ref()
             .ok_or(Error::Unavailable)?
-            .try_send(request)
+            .try_send(request.clone())
             .map_err(|_| Error::Unavailable)?;
-        self.pending = Some((correlation, Instant::now() + DEADLINE));
+        self.pending = Some((request, deadline.min(Instant::now() + DEADLINE)));
         Ok(())
     }
 
-    pub(crate) fn poll(&mut self) -> Result<Option<Proposal>, Error> {
+    pub(crate) fn poll(&mut self) -> Result<Option<WorkerResult>, Error> {
         if self
             .child
             .try_wait()
@@ -119,18 +122,10 @@ impl Worker {
             return Ok(None);
         };
         match self.replies.try_recv() {
-            Ok(Ok(proposal)) => {
-                if &proposal.correlation != expected
-                    || proposal.state.version != wire::WORKER_VERSION
-                    || !(expected.state_revision..=expected.state_revision.saturating_add(1))
-                        .contains(&proposal.state.revision)
-                    || proposal.actions.len() > 1
-                    || proposal.state.validate_bounds().is_err()
-                {
-                    return Err(Error::Invalid);
-                }
+            Ok(Ok(result)) => {
+                result.validate_for(expected).map_err(|_| Error::Invalid)?;
                 self.pending = None;
-                Ok(Some(proposal))
+                Ok(Some(result))
             }
             Ok(Err(error)) => Err(error),
             Err(TryRecvError::Disconnected) => Err(Error::Unavailable),
@@ -229,7 +224,7 @@ fn verify_worker(
     file.take(artifact.bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::Unavailable)?;
-    if bytes.len() as u64 != artifact.bytes || wire::digest(&bytes) != artifact.sha256 {
+    if bytes.len() as u64 != artifact.bytes || protocol::digest(&bytes) != artifact.sha256 {
         return Err(Error::Conflict);
     }
     Ok(())
@@ -238,13 +233,13 @@ fn verify_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::payload::{Architecture, Artifact, COMMAND_NAME, SKILL_NAME, Target};
     use std::{
         fmt::Write as _,
         os::unix::fs::{PermissionsExt, symlink},
         path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
     };
-    use wire::payload::{Architecture, Artifact, COMMAND_NAME, SKILL_NAME, Target};
 
     // TC-CON-RADIO-004 / TC-SEC-RADIO-005: exercise the real private child
     // transport with bounded faulty peers, without a release build dependency.
@@ -267,8 +262,8 @@ mod tests {
             }
             writeln!(script, "'\n{ending}").unwrap();
             let descriptor = Descriptor {
-                version: wire::VERSION,
-                release: wire::digest(script.as_bytes()),
+                version: protocol::payload::VERSION,
+                release: protocol::digest(script.as_bytes()),
                 target: Target {
                     architecture: Architecture::current().unwrap(),
                     artifacts: [
@@ -279,7 +274,7 @@ mod tests {
                     .into_iter()
                     .map(|(name, mode, bytes)| Artifact {
                         name: name.into(),
-                        sha256: wire::digest(bytes),
+                        sha256: protocol::digest(bytes),
                         bytes: bytes.len() as u64,
                         mode,
                     })
@@ -298,7 +293,7 @@ mod tests {
         }
 
         fn start(&self) -> Worker {
-            Worker::start(&self.root, &self.descriptor).unwrap()
+            Worker::start(&self.root, &self.root, &self.descriptor).unwrap()
         }
     }
     impl Drop for Fixture {
@@ -307,50 +302,49 @@ mod tests {
         }
     }
 
-    fn request() -> Evaluate {
-        Evaluate {
-            correlation: Correlation {
-                version: wire::WORKER_VERSION,
-                release: "a".repeat(64),
-                worker_generation: 1,
-                request_sequence: 1,
+    fn request() -> WorkerCall {
+        WorkerCall {
+            kind: wire::RecordKind::Call,
+            version: wire::VERSION,
+            call_id: "c".repeat(32),
+            release: "a".repeat(64),
+            worker_generation: 1,
+            binding: wire::Binding {
+                project_id: "project".into(),
+                provider_kind: "fixture".into(),
+                provider_installation_id: "installation".into(),
+                tenant_id: "tenant".into(),
+                space_id: "space".into(),
+                application_id: "app".into(),
+                credential_ref: "credential".into(),
                 configuration_generation: 1,
-                state_revision: 0,
+                lobby_id: "lobby".into(),
+                owner_id: "owner".into(),
             },
-            state: wire::State::default(),
-            facts: wire::Facts {
-                project: "project".into(),
-                configuration: wire::Configuration {
-                    enabled: true,
-                    ..Default::default()
-                },
-                configuration_generation: 1,
-                participants: Vec::new(),
-                mirror_ready: false,
-                now: 1000,
-            },
-            event: wire::Event::Drive,
+            caller: None,
+            caller_locator: None,
+            request: None,
+            catalog: None,
+            maintenance: Some(wire::Maintenance::InspectRetirement { cursor: None }),
         }
     }
-
-    fn proposal() -> Proposal {
-        Proposal {
-            correlation: request().correlation,
-            state: wire::State {
-                revision: 1,
-                ..Default::default()
-            },
-            actions: Vec::new(),
-            deadline: None,
-            failure: None,
-        }
+    fn proposal() -> WorkerResult {
+        request().response(
+            wire::WorkerOutcome::Maintenance(wire::MaintenanceResult::RetirementPage {
+                entries: Vec::new(),
+                next_cursor: None,
+            }),
+            None,
+        )
     }
-
-    fn poll(worker: &mut Worker) -> Result<Proposal, Error> {
-        let deadline = Instant::now() + DEADLINE + REAP_GRACE;
+    fn submit(worker: &mut Worker) -> Result<(), Error> {
+        worker.submit(request(), Instant::now() + Duration::from_millis(250))
+    }
+    fn poll(worker: &mut Worker) -> Result<WorkerResult, Error> {
+        let deadline = Instant::now() + REAP_GRACE;
         loop {
-            if let Some(proposal) = worker.poll()? {
-                return Ok(proposal);
+            if let Some(result) = worker.poll()? {
+                return Ok(result);
             }
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(5));
@@ -374,12 +368,12 @@ mod tests {
         wire::write_frame(&mut output, &expected).unwrap();
         let fixture = Fixture::new(&output, "IFS= read -r pending");
         let mut worker = fixture.start();
-        worker.submit(request()).unwrap();
-        assert_eq!(worker.submit(request()), Err(Error::Unavailable));
+        submit(&mut worker).unwrap();
+        assert_eq!(submit(&mut worker), Err(Error::Unavailable));
         assert_eq!(poll(&mut worker).unwrap(), expected);
         assert!(!worker.busy());
         reap(&mut worker);
-        assert_eq!(worker.submit(request()), Err(Error::Unavailable));
+        assert_eq!(submit(&mut worker), Err(Error::Unavailable));
     }
 
     #[test]
@@ -395,21 +389,20 @@ mod tests {
         ] {
             let fixture = Fixture::new(&output, ending);
             let mut worker = fixture.start();
-            worker.submit(request()).unwrap();
+            submit(&mut worker).unwrap();
             assert!(poll(&mut worker).is_err());
             reap(&mut worker);
         }
     }
 
     #[test]
-    fn stale_generation_sequence_and_state_cannot_be_committed() {
+    fn crossed_call_release_or_generation_never_returns_a_result() {
         for mutate in [
-            |p: &mut Proposal| p.correlation.worker_generation += 1,
-            |p: &mut Proposal| p.correlation.request_sequence += 1,
-            |p: &mut Proposal| p.correlation.configuration_generation += 1,
-            |p: &mut Proposal| p.correlation.release = "b".repeat(64),
-            |p: &mut Proposal| p.state.revision += 1,
-            |p: &mut Proposal| p.state.version += 1,
+            |p: &mut WorkerResult| p.worker_generation += 1,
+            |p: &mut WorkerResult| p.call_id = "e".repeat(32),
+            |p: &mut WorkerResult| p.configuration_generation += 1,
+            |p: &mut WorkerResult| p.release = "b".repeat(64),
+            |p: &mut WorkerResult| p.version += 1,
         ] {
             let mut invalid = proposal();
             mutate(&mut invalid);
@@ -417,7 +410,7 @@ mod tests {
             wire::write_frame(&mut output, &invalid).unwrap();
             let fixture = Fixture::new(&output, "IFS= read -r pending");
             let mut worker = fixture.start();
-            worker.submit(request()).unwrap();
+            submit(&mut worker).unwrap();
             assert_eq!(poll(&mut worker), Err(Error::Invalid));
             reap(&mut worker);
         }
@@ -428,9 +421,9 @@ mod tests {
         let fixture = Fixture::new(&[], "IFS= read -r pending");
         let mut worker = fixture.start();
         let started = Instant::now();
-        worker.submit(request()).unwrap();
+        submit(&mut worker).unwrap();
         assert_eq!(poll(&mut worker), Err(Error::Unavailable));
-        assert!(started.elapsed() >= DEADLINE);
+        assert!(started.elapsed() >= Duration::from_millis(250));
         reap(&mut worker);
     }
 
@@ -443,21 +436,21 @@ mod tests {
             .join(&fixture.descriptor.release)
             .join(WORKER_NAME);
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(Worker::start(&fixture.root, &fixture.descriptor).is_err());
+        assert!(Worker::start(&fixture.root, &fixture.root, &fixture.descriptor).is_err());
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
         let link = fixture.root.join("linked-worker");
         fs::hard_link(&executable, &link).unwrap();
-        assert!(Worker::start(&fixture.root, &fixture.descriptor).is_err());
+        assert!(Worker::start(&fixture.root, &fixture.root, &fixture.descriptor).is_err());
         fs::remove_file(&link).unwrap();
         fs::rename(&executable, &link).unwrap();
         symlink(&link, &executable).unwrap();
-        assert!(Worker::start(&fixture.root, &fixture.descriptor).is_err());
+        assert!(Worker::start(&fixture.root, &fixture.root, &fixture.descriptor).is_err());
         fs::remove_file(&executable).unwrap();
         fs::rename(&link, &executable).unwrap();
         let mut descriptor = fixture.descriptor.clone();
         descriptor.target.artifacts[0].sha256 = "b".repeat(64);
         assert!(matches!(
-            Worker::start(&fixture.root, &descriptor),
+            Worker::start(&fixture.root, &fixture.root, &descriptor),
             Err(Error::Conflict)
         ));
     }

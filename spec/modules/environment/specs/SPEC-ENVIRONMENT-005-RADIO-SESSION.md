@@ -76,6 +76,13 @@ attachment/result operations over one framed byte stream.
 
 ## Data contract
 
+The optional collaboration consumer uses the same opaque attachment bytes for
+bounded challenge/result files and explicitly requested provider content and
+references. The Hub checks current project permission and the stricter WP-022
+limits. The endpoint gains no provider protocol, credential or runtime-control
+authority. IFC revision 4 documents this exception while retaining the exact
+v3 wire schema and the compatible absent-attachment removal semantics.
+
 The stream uses a four-byte unsigned big-endian header length followed by a
 strict JSON header and the declared binary body. Header, body, aggregate,
 operation, and queue limits are frozen in the IFC schema. Every request has one

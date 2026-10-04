@@ -65,6 +65,11 @@ pub trait CodexDriverPort {
 
     fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError>;
 
+    /// Native input classification only; ordinary driver event records stay unchanged.
+    fn peer_only_turn(&self, _thread: &crate::OpaqueRef, _target: &TurnTarget) -> bool {
+        false
+    }
+
     fn restore_after_app_server_restart(
         &mut self,
         _thread_ref: Option<&crate::OpaqueRef>,
@@ -177,6 +182,9 @@ pub trait CodexDriverPort {
 }
 
 impl CodexDriverPort for NativeCodexDriver {
+    fn peer_only_turn(&self, thread: &crate::OpaqueRef, target: &TurnTarget) -> bool {
+        Self::peer_only_turn(self, thread, target)
+    }
     fn restore_result_drop(
         &mut self,
         command_id: &RadioId,
@@ -2436,6 +2444,14 @@ impl<D: CodexDriverPort> RadioController<D> {
             } => {
                 self.ensure_active_target(target)?;
                 self.core.clear_observed_turn(target)?;
+                if event
+                    .thread_ref
+                    .as_ref()
+                    .is_some_and(|thread| self.driver.peer_only_turn(thread, target))
+                {
+                    self.state_store.write(&self.core)?;
+                    return Ok(Vec::new());
+                }
                 output = Some((
                     if *outcome == DriverTerminalOutcome::Succeeded {
                         OutboundPresentation::Final {
@@ -3317,6 +3333,7 @@ mod tests {
         staging_error: Option<RadioError>,
         staged_attachments: usize,
         removed_attachments: usize,
+        peer_only: bool,
     }
 
     impl FakeDriver {
@@ -3330,6 +3347,7 @@ mod tests {
                 staging_error: None,
                 staged_attachments: 0,
                 removed_attachments: 0,
+                peer_only: false,
             }
         }
 
@@ -3343,6 +3361,7 @@ mod tests {
                 staging_error: None,
                 staged_attachments: 0,
                 removed_attachments: 0,
+                peer_only: false,
             }
         }
 
@@ -3356,6 +3375,7 @@ mod tests {
                 staging_error: None,
                 staged_attachments: 0,
                 removed_attachments: 0,
+                peer_only: false,
             }
         }
 
@@ -3369,11 +3389,15 @@ mod tests {
                 staging_error: None,
                 staged_attachments: 0,
                 removed_attachments: 0,
+                peer_only: false,
             }
         }
     }
 
     impl CodexDriverPort for FakeDriver {
+        fn peer_only_turn(&self, _thread: &crate::OpaqueRef, _target: &TurnTarget) -> bool {
+            self.peer_only
+        }
         fn request_user_input_qualified(&self) -> bool {
             true
         }
@@ -5718,6 +5742,98 @@ mod tests {
                 .active_turn()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn peer_terminal_preserves_approval_and_clears_active_state_without_a_user_final() {
+        for peer_only in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let state_path = root.path().join("peer-observed-state");
+            let thread = opaque("native-peer-thread");
+            let target = TurnTarget::new(opaque("native-peer-turn-id"), 1).unwrap();
+            let observation = id("observation:peer-turn");
+            let mut driver = FakeDriver::active();
+            driver.peer_only = peer_only;
+            for (sequence, event) in [
+                DriverEvent::ActiveTurnObserved {
+                    turn: target.clone(),
+                },
+                DriverEvent::InnerApprovalRequest {
+                    target: target.clone(),
+                    request_ref: opaque("native-peer-approval"),
+                    text: BoundedText::new("Approve this native action?").unwrap(),
+                },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                driver.pending.push_back(
+                    DriverEventEnvelope::new_thread(
+                        observation.clone(),
+                        sequence as u64,
+                        &driver_route(),
+                        thread.clone(),
+                        1,
+                        event,
+                        timestamp(),
+                    )
+                    .unwrap(),
+                );
+            }
+            let mut controller = RadioController::create(
+                crate::RadioCore::new(binding()),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(root.path().join("peer-spool"), &keys, true).unwrap(),
+                root.path().join("peer-staging"),
+                driver,
+            )
+            .unwrap();
+            let pending = controller.pump(timestamp()).unwrap();
+            assert!(pending.iter().any(|event| matches!(
+                event.presentation,
+                OutboundPresentation::InnerApproval { .. }
+            )));
+            assert!(controller.core().active_turn().is_some());
+            controller.driver.pending.push_back(
+                DriverEventEnvelope::new_thread(
+                    observation,
+                    2,
+                    &driver_route(),
+                    thread,
+                    1,
+                    DriverEvent::Terminal {
+                        target,
+                        outcome: DriverTerminalOutcome::Succeeded,
+                        text: BoundedText::new("Native result text").unwrap(),
+                        error_code: None,
+                    },
+                    timestamp(),
+                )
+                .unwrap(),
+            );
+            let output = controller.pump(timestamp()).unwrap();
+            assert_eq!(
+                output
+                    .iter()
+                    .filter(|event| matches!(
+                        event.presentation,
+                        OutboundPresentation::Final { .. }
+                    ))
+                    .count(),
+                usize::from(!peer_only)
+            );
+            assert!(controller.core().active_turn().is_none());
+            assert!(
+                RadioStateStore::open(&state_path)
+                    .unwrap()
+                    .read()
+                    .unwrap()
+                    .unwrap()
+                    .active_turn()
+                    .is_none()
+            );
+        }
     }
 
     #[test]

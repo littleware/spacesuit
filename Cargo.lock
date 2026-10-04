@@ -1594,8 +1594,10 @@ name = "spacesuit-collaboration"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",
+ "serde",
  "serde_json",
  "spacesuit-collaboration-protocol",
+ "spacesuit-radio",
 ]
 
 [[package]]
@@ -1603,6 +1605,8 @@ name = "spacesuit-collaboration-protocol"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "jiff",
+ "jsonschema",
  "serde",
  "serde_json",
  "sha2",
@@ -1644,6 +1648,7 @@ dependencies = [
  "spacesuit-agent-session",
  "spacesuit-collaboration-protocol",
  "spacesuit-core",
+ "spacesuit-radio",
  "tar",
  "tungstenite",
  "ureq",
@@ -1662,6 +1667,7 @@ dependencies = [
  "jiff",
  "jsonschema",
  "keyring-core",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

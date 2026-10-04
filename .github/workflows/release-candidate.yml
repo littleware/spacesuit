@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: false
+      collaboration_resources_only:
+        description: Build the fixed payload and measure it on native Linux runners only
+        required: false
+        type: boolean
+        default: false
       codex_release:
         description: Use latest, or pin one official Codex release as tags/rust-vX.Y.Z
         required: false
@@ -45,9 +50,9 @@ jobs:
       codex_release: ${{ steps.codex.outputs.release }}
     steps:
       - name: Reject incompatible build selections
-        if: ${{ inputs.windows_only && inputs.publish_image }}
+        if: ${{ (inputs.windows_only && inputs.publish_image) || (inputs.collaboration_resources_only && (inputs.windows_only || inputs.publish_image)) }}
         run: |
-          echo "Windows-only prechecks cannot publish images." >&2
+          echo "Resource-only checks cannot select Windows packaging or image publication; Windows-only prechecks cannot publish images." >&2
           exit 1
 
       - name: Check out the requested revision
@@ -74,7 +79,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Resolve one official Codex release for both architectures
-        if: ${{ !inputs.windows_only }}
+        if: ${{ !inputs.windows_only && !inputs.collaboration_resources_only }}
         id: codex
         shell: bash
         env:
@@ -123,6 +128,7 @@ jobs:
 
   windows-checks:
     name: Hosted Windows checks (not native Windows 10 qualification)
+    if: ${{ !inputs.collaboration_resources_only }}
     needs: source
     runs-on: windows-2025
     timeout-minutes: 25
@@ -151,7 +157,7 @@ jobs:
           exit $LASTEXITCODE
 
   build-platforms:
-    name: Build candidate images on native ${{ matrix.architecture }}
+    name: Qualify native ${{ matrix.architecture }} payload and selected images
     if: ${{ !inputs.windows_only }}
     needs: [source, collaboration-payload]
     runs-on: ${{ matrix.runner }}
@@ -175,6 +181,7 @@ jobs:
           persist-credentials: false
 
       - name: Derive unique candidate tags
+        if: ${{ !inputs.collaboration_resources_only }}
         id: identity
         shell: bash
         env:
@@ -196,6 +203,7 @@ jobs:
           printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Docker Buildx
+        if: ${{ !inputs.collaboration_resources_only }}
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
       - name: Download the verified collaboration payload
@@ -219,6 +227,7 @@ jobs:
           docker run --rm --network none --read-only --user 10001:10001 \
             --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --tmpfs /run/spacesuit/radio:rw,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=4m \
             --tmpfs /var/lib/spacesuit/state:rw,exec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=32m \
             --mount "type=bind,src=$GITHUB_WORKSPACE/packaging/collaboration,dst=/qualification,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/collaboration-resource-input,dst=/payload,readonly" \
@@ -227,7 +236,7 @@ jobs:
             --bundle /payload/collaboration.bundle.json --version "$PRODUCT_VERSION"
 
       - name: Authenticate to GHCR when publishing
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        if: ${{ !inputs.collaboration_resources_only && (github.event_name == 'push' || inputs.publish_image) }}
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
@@ -235,6 +244,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build the pinned Chainguard development image
+        if: ${{ !inputs.collaboration_resources_only }}
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -252,6 +262,7 @@ jobs:
             CODEX_RELEASE=${{ needs.source.outputs.codex_release }}
 
       - name: Build the containerized Radio Hub image
+        if: ${{ !inputs.collaboration_resources_only }}
         id: radio-hub-build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -267,6 +278,7 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Build the containerized Runtime Controller image
+        if: ${{ !inputs.collaboration_resources_only }}
         id: runtime-controller-build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -282,6 +294,7 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Verify native candidate executables and fresh SSH identity
+        if: ${{ !inputs.collaboration_resources_only }}
         shell: bash
         env:
           BASE_IMAGE: ${{ steps.identity.outputs.tags }}
@@ -385,7 +398,7 @@ jobs:
 
   image:
     name: Assemble and scan every candidate platform
-    if: ${{ !inputs.windows_only }}
+    if: ${{ !inputs.windows_only && !inputs.collaboration_resources_only }}
     needs:
       - source
       - build-platforms
@@ -584,6 +597,7 @@ jobs:
 
   windows-package:
     name: Build and verify the unsigned Windows package precheck
+    if: ${{ !inputs.collaboration_resources_only }}
     needs:
       - source
       - windows-checks

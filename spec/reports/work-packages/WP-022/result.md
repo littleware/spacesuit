@@ -1,5 +1,182 @@
 # WP-022 implementation and qualification result
 
+## Accepted replacement implementation (2026-10-04)
+
+The owner authorized full implementation of the updated WP-022 in PR #169.
+The selected design uses one private companion channel/lobby per project,
+separate peer discussions, native tool-output notification and creator-owned
+soft closure after native archive/delete with Slack history retained. Slack
+Lists are deferred to [issue #173](https://github.com/littleware/spacesuit/issues/173).
+T001 completed before production edits: trusted full validation of the final
+amendment passed with exit 0 in 341848 ms. The exact source/trust inputs and
+command are in research.md. T002 replacement implementation is in progress.
+The native primitive screen in research.md passed idle/active/approval-waiting
+tool-output and lifecycle-event checks. Installed replacement behavior remains
+unproven. Current local resource samples appear below; G11 remains unaccepted.
+Dated results below the current implementation section are historical.
+
+Early replacement checks on 2026-10-04:
+
+- `cargo test --locked -p spacesuit-collaboration-protocol communication`: eight
+  passed, covering closed schemas, source challenges, scoped references/pages,
+  worker result correlation and native-notification authority.
+- `cargo test --locked -p spacesuit-collaboration`: five provider-neutral tests
+  passed, including useful read/reply, discovery continuation, paging, closure
+  and uncertain publication. Linux-only helper file checks are still pending.
+- `python -X utf8 -I -B packaging/collaboration/build_bundle.py --output
+  target/wp022-qualification/collaboration-v3-early.bundle.json`: the first real
+  provider-linked x86-64 static build completed, but assembly rejected the worker
+  at 3,441,536 bytes against its 3,145,728-byte ceiling. The helper was 1,012,408
+  bytes against 2,097,152. No bundle was emitted and ARM was not attempted.
+  The owner then rejected that inherited worker-size cap as an implementation
+  blocker. The contract now requires measured worker size without a separate
+  cap; aggregate bundle and input-safety bounds remain. The speculative size
+  optimization build was stopped and its compiler changes withdrawn. This early
+  measurement does not establish installed resource or behavior acceptance.
+
+Replacement implementation checks on 2026-10-04, at `12a176a0` plus the
+current worktree changes:
+
+| Command / target | Observed result |
+| --- | --- |
+| `cargo test --workspace --all-targets`, native Windows | Pass, exit 0. |
+| `cargo clippy --workspace --all-targets -- -D warnings`, native Windows | Pass after correcting the reported conditional style issues. |
+| `cargo test -p spacesuit-provider-docker collaboration --lib`, native Windows | Six pass. Using the real Hub response first reproduced three cleanup failures; explicitly serializing `pendingFiles` fixed the producer/consumer mismatch. |
+| `cargo test --locked -p spacesuit-radio collaboration --lib`, Linux x86-64 | 41 pass: native observation/notification, provider HTTP, Hub authority and worker faults. The subsequent companion Socket Mode regression is assigned to the full workspace run. |
+| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, Linux x86-64 | Pass after correcting one additional Unix-only conditional style issue. |
+| `cargo test --locked --workspace --all-targets --all-features -- --test-threads=8`, Linux x86-64 | Pass, exit 0, including 508 Radio, 276 core, 227 Docker-provider, 161 CLI, eight communication-protocol, five communication-policy and three helper tests. Existing manual tests remain ignored. |
+| `cargo test -p spacesuit-radio native_catalog_continuation_has_no_aggregate_task_cap --lib`, native Windows | Pass; 1,032 distinct tasks across 129 pages, without retained task membership. |
+| `python -B packaging/collaboration/test_build_bundle.py` | Three tests pass. |
+| Trusted external specification tooling bootstrap, same base/head/anchor as T001 | Pass, exit 0, validator exit 0, 357627 ms after the cleanup-response correction; preceding implementation passes took 361316 and 409616 ms. |
+
+Linux checks use Rust 1.94.1 on the native x86-64 Docker host. The targeted run
+used `rust:1.94.1-alpine`; the passing full suite and final strict Clippy used
+`rust:1.94.1-bookworm` with the existing Cargo/target cache volumes. The full
+suite needs a writable source mount because existing core tests create owned
+fixtures under the crate. Initial read-only runs failed those fixture writes.
+The full suite then exposed an unnecessary provider-parent lookup in ordinary
+lifecycle controls. Removing it restored ordinary controls; companion messages
+are intercepted before control parsing and their parent is validated before
+peer notification. Both paths pass together. Three actual child-pipe tests prove
+stalled reads, partial response bodies, blocked writes, configuration cancellation
+and reaping within the existing bounded optional SSH path. The final strict Linux
+Clippy also passes after this correction.
+
+The subsequent default-concurrency Linux run passed 507 Radio tests but failed
+while starting one fault-fixture child (`Worker::start` returned `Unavailable`).
+Its cause is unconfirmed. All five worker fault tests passed in isolation; the
+complete final suite passed with eight test threads, including all 508 Radio
+tests. No production guard or fixture assertion was weakened for that rerun.
+
+Final payload assembly and remaining native resource cells are pending. No new
+installed or Slack write outcome is inferred from these checks. The existing
+candidate workflow now has a resource-only selection for its payload and native
+Linux resource jobs; it skips Windows packaging and image work. Workflow YAML
+parses locally. The updated manifest declaration awaits provider validation;
+research.md records the conflicting upstream references and the unavailable
+validation surfaces.
+
+Provisional release builds from those worktree bytes passed:
+`cargo build --locked --release -p spacesuit-cli --bins` on Windows and
+`cargo build --locked --release -p spacesuit-provider-docker --bin
+spacesuit-runtime-controller -p spacesuit-radio --bin spacesuit-radio-hub` in
+`rust:1.94.1-bookworm` using the existing Linux build cache. These are size
+measurements, not a released or installed candidate.
+
+| Executable | Bytes | Growth over exact main `eb2369396d4a` | Retained growth ceiling |
+| --- | ---: | ---: | ---: |
+| Windows CLI | 18,912,256 | 103,936 | 262,144 |
+| Windows setup | 949,248 | 3,584 | 16,384 |
+| Linux x86-64 Hub | 13,931,760 | 1,791,144 | 2,097,152 |
+| Linux x86-64 Controller | 21,468,256 | 456,016 | 524,288 |
+
+The current x86-64 static worker is 3,457,920 bytes and the helper is 1,012,408
+bytes. With that exact pair, `qualify_resources.measure(root, "x86-64", False)`
+passed in the native Linux x86-64 Docker runtime using the existing resource
+profile: Python 3.13 image digest
+`sha256:5024f48ba9441d4b13a95d3945abc6365538e3a31109833367a1923523c6efed`,
+read-only root, UID/GID 10001, dropped capabilities, no network, 32 MiB executable
+state tmpfs, 4 MiB inbox tmpfs and read-only script/payload mounts. The invocation
+imports the existing function from `/qualification/qualify_resources.py`, copies
+the two measured executables to an owned temporary directory and prints only
+its returned counters. The container removes that directory on exit.
+
+| Current native x86-64 resource check | Observed result |
+| --- | ---: |
+| Idle worker RSS / CPU ticks / context switches in one second | 972 KiB / 0 / 0 |
+| Idle worker threads / file descriptors | 1 / 3 |
+| Twenty bounded 5,579-byte worker IPC requests with unavailable fixture credentials | Peak 1,436 KiB; maximum 1.049 ms |
+| Twenty real helper readiness/challenge/result cycles, 40,818-byte result | Peak 1,116 KiB; maximum request 253.209 ms; maximum result 6.664 ms |
+| Worker shutdown | 1.282 ms |
+| One actual worker provider-list request through live TLS | Confirmed `conversations` result in 624.268 ms; peak 3,272 KiB; 1 thread / 3 descriptors after response |
+
+The last row uses only the existing owned private fixture and the Hub's existing
+state/credential volumes mounted read-only in one disposable worker container.
+The single v3 `list` request has page size eight and state `all`; it exercises
+authentication, private-channel validation and history without provider writes.
+Only numeric counters and the outcome kind are retained. This is a provider/TLS
+resource sample, not a maximum-provider-response or installed journey pass.
+ARM64, final bundle assembly and installed replacement behavior remain pending.
+
+Current testcase disposition is deliberately narrower than a full acceptance
+claim. Passing automated subsets do not qualify the unexecuted installed cases.
+
+| Cases | Current evidence and remaining work |
+| --- | --- |
+| C01, C04, C12 | Closed request/worker/auxiliary schema checks, UTF-8 and frame rejection, crossed cursor/result checks, bounded context accounting, filtered provider pages and 1,032-task native pagination pass. Exhaustive installed limit/flood measurements remain unproven. |
+| C02, C03, C05, C11, C13 | The neutral fixture and Slack HTTP adapter pass query correlation, provider-owned question/read/reply, creator/address checks and separate notification outcomes. Native catalogs include unattached top-level tasks and export only allowed descriptors. Installed discovery and stable-task update remain unproven. |
+| C06, C07, C08, C09 | Split readiness, exact challenged completion, expired/reconnected/consumed contexts, immutable result files, revocation and uncertain writes have passing focused tests. Installed startup/reconnect, crash-boundary and in-flight revocation journeys remain unproven. |
+| C10, C14, C15 | Real child exit/hang/malformed/stale-result tests, cancellable SSH pipe deadlines, Controller cleanup/restart, opaque unsupported state and exact owned setup recovery pass. Shared-service responsiveness and setup against the real replacement app remain unproven. |
+| C16, C17, C18 | Reference-only notification/uncertainty, positive retirement versus incomplete catalogs, reconciliation progress and peer-only projection tests pass. The stock native primitive screen passes; installed useful notification, closure and client presentation remain unproven. |
+| S01, S02, S03, S04 | Current source-coordinate, exact helper command/challenge, replay and crossed reference/cursor tests pass. Installed adversarial completion and permission-change cases remain unproven. |
+| S05, S06, S12, S13, S14 | App/root/owner identity, companion Socket Mode interception, native-target checks, internal-locator filtering and peer-output separation tests pass. Independent live Slack actor and cross-client controls remain unproven. |
+| S07, S09, S10 | Owned-file/link/immutability checks, worker faults/busy, current context limits, cancellation and rate-limit handling pass in automated fixtures. Installed outage, abuse and cleanup timing remain unproven. |
+| S08, S11 | Source inspection shows typed outcomes and no content logging in the new communication path. Live sentinel checks and the replacement's installed network/process/credential inventory are still required. |
+| A01–A15, A17–A20 | Not executed against the replacement installation. Prior candidate and primitive passes do not transfer. |
+| A16 | Partial: provisional default-binary sizes, native x86-64 IPC/helper measurements and one read-only live TLS sample pass their measured limits. Final bundle, native ARM64 and installed lifecycle measurements remain required. |
+
+Read-only installation preflight found three ordinary registered projects and
+an unsupported 3,531-byte optional namespace containing only the two disabled
+owned test projects. No worker, pending cleanup or retained mirrors was recorded;
+the Controller's optional namespace is absent. The plan requires explicit owner
+disposition before retiring those old optional records. No live state was changed.
+The primary owned environment reports stock Codex 0.160.0; its neighbor reports
+0.157.0, which is outside the replacement's qualified native observer tuple and
+must remain visibly unavailable until deliberately updated. The prepared Slack
+manifest still awaits actual app-editor validation as described in research.md.
+
+## Historical reopened design review (2026-10-03)
+
+The owner clarified that direct user/task conversations must stay separate from
+peer discussions, addressed agents require notification, and native task archive
+or deletion must automatically drive provider retirement through the Hub. T001
+is reopened; T002 is on hold. The package's redesign.md records the unmet behavior
+and provider limitations. The validation below remains evidence for the preceding
+candidate, not acceptance of these corrections. No runtime or provider changes
+are part of this review; G11 remains unaccepted.
+
+## Previous redesign preparation (2026-10-03)
+
+The owner replaced the earlier room/delivery target with one-Hub, one-app
+provider-owned communication and requested completion of pre-implementation
+qualification. The revised requirements, interfaces, schemas, plan and testcase
+intents are in the WP-022 package. `research.md` records private Slack history/
+metadata/pagination and stock Codex native-task/challenge/source qualification.
+The selected helper uses a request followed by a result read; a universal
+single-command result was rejected because late observers miss command starts.
+
+Trusted full specification validation passed for this canonical amendment:
+exit 0, 343806 ms, with the exact source/trust tuple and commands in the package's
+research.md. T001 preparation was complete at that handoff. Closed schema checks and 25 positive/
+negative record cases passed; the disposable native probe was removed after
+recording its digest and concise outcomes.
+No replacement production code, installation upgrade, PR change or gate
+acceptance is claimed. T002 was the subsequent implementation task; G11 remains
+unaccepted. Preserve the dated evidence below, but do not treat its old-model
+passes or earlier merge direction as authorization to continue that design.
+
+## Historical candidate and qualification
+
 Implementation is published in [PR 169](https://github.com/littleware/spacesuit/pull/169).
 Qualification is partial; this report does not claim G11 acceptance. The owner's
 2026-10-01 direction activates implementation without the former G10/T001

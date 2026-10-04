@@ -8,8 +8,10 @@ rust-version.workspace = true
 
 [dependencies]
 getrandom.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
+spacesuit-radio = { path = "../spacesuit-radio" }
 
 [[bin]]
 name = "spacesuit-collaboration-worker"

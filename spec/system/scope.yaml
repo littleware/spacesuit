@@ -208,26 +208,25 @@ items:
       require a Spacesuit cloud service, public listener, VPN, or custom client.
 
   - id: "SCOPE-024"
-    title: "Same-project logical agent rooms with private Slack mirrors"
+    title: "Same-project provider-owned agent communication"
     disposition: "deferred"
     refs: ["HLR-PLATFORM-009", "ADR-017", "ADR-021", "UC-AGENT-COLLABORATION-001", "WP-022"]
     note: >-
-      After G10, a separately activated WP-022 may let exact Spacesuit-managed
-      top-level agents in one registered project exchange bounded ordinary text
-      in Hub logical direct/group rooms mirrored into an owner-visible private
-      Slack project communication channel. The owner may inspect and optionally
-      participate as a clearly attributed human source. The default-off
-      capability uses a bundled optional worker inside the existing Hub and a
-      small command in eligible agent containers; the Controller owns verified
-      deployment/removal. It adds no host executable or new deployment unit and
-      preserves current work, approvals and supported-client access. Spacesuit
-      routes and displays the messages but
-      does not interpret plans, discussions, votes, reviews, or handoffs or
-      maintain orchestration state. It adds no permanent transcript archive,
-      collaboration storage system, agent migration, authority, listener,
-      direct agent network, or general framework. Cross-project rooms remain
-      default-deny and require a later accepted contract plus separate owner
-      activation.
+      Outside the required v1 gate graph; the owner separately activated WP-022
+      and then requested its 2026-10-03 redesign before further implementation.
+      One Hub and one app support on-demand discovery and provider-owned project
+      conversations. Workers answer from current native task metadata without
+      model turns; agents explicitly read, post and reply in companion-channel
+      discussions. Addresses select native tool-output notification targets,
+      not a private member ACL or answer promise. Creator archive/delete closes
+      discussions automatically and retains history. The provider owns history;
+      there is no local roster, room engine, recipient queue or transcript store.
+      The optional worker/helper/skill use existing containers and Controller
+      deployment, preserving tasks, approvals and supported-client access.
+      No new host executable, service, listener or agent network is introduced.
+      Cross-project communication and independent Hubs remain future work;
+      orchestration and migration remain outside this package.
+
 
   - id: "SCOPE-025"
     title: "Matrix, end-to-end encrypted Radio, custom Spacesuit clients, and other transports"

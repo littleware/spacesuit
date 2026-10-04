@@ -241,8 +241,19 @@ pub enum HubAdminResult {
         ready_environments: usize,
         #[serde(rename = "cleanupPending")]
         cleanup_pending: usize,
-        #[serde(rename = "pendingContent")]
-        pending_content: usize,
+        #[serde(rename = "pendingFiles")]
+        pending_files: usize,
+        #[serde(rename = "bindingReady")]
+        binding_ready: bool,
+        #[serde(rename = "setupPhase")]
+        setup_phase: Option<crate::CompanionSetupPhase>,
+        #[serde(rename = "reconciliationPending")]
+        reconciliation_pending: bool,
+        #[serde(rename = "reconciliationPages")]
+        reconciliation_pages: u64,
+        failure: Option<spacesuit_collaboration_protocol::communication::ErrorCode>,
+        #[serde(rename = "unsupportedRetainedState")]
+        unsupported_retained_state: bool,
         #[serde(rename = "workerRunning")]
         worker_running: bool,
     },
@@ -334,7 +345,6 @@ enum AdminAction {
     SetCollaborationPayload,
     RegisterCollaborationEnvironment,
     GetCollaboration,
-    ReattachCollaborationMirror,
     DetachProjectChannel,
     RegisterEnvironment,
     SetDefaultEnvironment,
@@ -366,7 +376,6 @@ impl AdminAction {
             "set-collaboration-payload" => Ok(Self::SetCollaborationPayload),
             "register-collaboration-environment" => Ok(Self::RegisterCollaborationEnvironment),
             "get-collaboration" => Ok(Self::GetCollaboration),
-            "reattach-collaboration-mirror" => Ok(Self::ReattachCollaborationMirror),
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
             "register-environment" => Ok(Self::RegisterEnvironment),
             "set-default-environment" => Ok(Self::SetDefaultEnvironment),
@@ -401,7 +410,6 @@ impl AdminAction {
             Self::SetCollaborationPayload => "set-collaboration-payload",
             Self::RegisterCollaborationEnvironment => "register-collaboration-environment",
             Self::GetCollaboration => "get-collaboration",
-            Self::ReattachCollaborationMirror => "reattach-collaboration-mirror",
             Self::DetachProjectChannel => "detach-project-channel",
             Self::RegisterEnvironment => "register-environment",
             Self::SetDefaultEnvironment => "set-default-environment",
@@ -427,7 +435,6 @@ impl AdminAction {
                 | Self::SetCollaborationPayload
                 | Self::RegisterCollaborationEnvironment
                 | Self::GetCollaboration
-                | Self::ReattachCollaborationMirror
                 | Self::DetachProjectChannel
                 | Self::RegisterEnvironment
                 | Self::SetDefaultEnvironment
@@ -445,7 +452,6 @@ impl AdminAction {
                 | Self::RetireEnvironmentCredential
                 | Self::GetProjectSetup
                 | Self::GetCollaboration
-                | Self::ReattachCollaborationMirror
         )
     }
 }
@@ -946,82 +952,85 @@ impl HubSlackRouter {
             SlackRouteReceive::Delivery(routed) => routed,
         };
         let delivery_id = routed.delivery_id().clone();
-        let project = match authorize_provider_project(state, routed.candidate()) {
-            Ok(project) => project,
-            Err(error) if !error.retryable => {
-                self.shared
-                    .borrow_mut()
-                    .connection
-                    .acknowledge(&delivery_id)?;
-                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(mirror) = state
-            .collaboration()
-            .and_then(|m| {
-                m.mirrors.values().find(|mirror| {
-                    mirror.provider_registration_id == project.provider_registration_id
-                        && mirror.conversation_id == routed.candidate().conversation_id
-                        && mirror.provider_thread_id == routed.candidate().provider_thread_id
-                })
+        if let Some((project_id, companion)) = state.collaboration().and_then(|metadata| {
+            metadata.projects.iter().find_map(|(project, record)| {
+                record
+                    .binding
+                    .as_ref()
+                    .filter(|binding| binding.conversation_id == routed.candidate().conversation_id)
+                    .map(|binding| (project.clone(), binding.clone()))
             })
-            .cloned()
-        {
-            let owner = state
-                .provider(&project.provider_registration_id)
-                .map(|p| &p.owner_user_id);
-            let enabled = state.mode().enabled()
+        }) {
+            let candidate = routed.candidate();
+            let provider = state.provider(&companion.provider_registration_id);
+            let authorized = provider.is_some_and(|provider| {
+                provider.identity() == candidate.provider
+                    && provider.owner_user_id == candidate.owner_user_id
+            }) && state.project(&project_id).is_some_and(|project| {
+                project.provider_registration_id == companion.provider_registration_id
+                    && project
+                        .authorized_principals
+                        .contains(&candidate.owner_user_id)
+            }) && state.mode().enabled()
                 && !state.mode().panic_locked()
                 && state
                     .collaboration()
-                    .and_then(|m| m.projects.get(&project.project_id))
-                    .is_some_and(|p| {
-                        p.configuration.enabled && p.configuration.allow_owner_messages
-                    })
-                && state
-                    .collaboration()
-                    .is_some_and(|m| !m.mirror_repairs.contains_key(&mirror.room));
+                    .and_then(|m| m.projects.get(&project_id))
+                    .is_some_and(|p| p.configuration.enabled)
+                && !candidate.is_new_root;
             let message = routed.collaboration_message();
-            if !enabled || owner != Some(&routed.candidate().owner_user_id) || message.is_err() {
+            if !authorized || message.is_err() {
                 self.acknowledge(&delivery_id)?;
                 return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
             }
-            let (event_id, text) = message?;
-            let expiry = routed
+            let (event_id, message) = message?;
+            let expires_at = routed
                 .input_timestamp()?
                 .ok_or_else(|| {
                     radio_error(
                         RadioErrorCode::Authority,
                         false,
-                        "room input timestamp is missing",
+                        "companion input timestamp is missing",
                     )
                 })?
                 .instant()
                 .as_second()
-                .max(0) as u64;
-            let expiry = expiry.saturating_add(spacesuit_collaboration_protocol::MAX_TTL);
-            if expiry <= jiff::Timestamp::now().as_second().max(0) as u64 {
+                .max(0) as u64
+                + spacesuit_collaboration_protocol::communication::MAX_CONTEXT_SECONDS;
+            if expires_at <= jiff::Timestamp::now().as_second().max(0) as u64 {
                 self.acknowledge(&delivery_id)?;
                 return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
             }
             let mut shared = self.shared.borrow_mut();
-            if shared.collaboration_incoming.len() < 32 {
+            if shared.collaboration_incoming.len() < 32
+                && !shared
+                    .collaboration_incoming
+                    .iter()
+                    .any(|queued| queued.event_id == event_id)
+            {
                 shared
                     .collaboration_incoming
                     .push_back(collaboration::OwnerMessage {
-                        project: project.project_id,
-                        room: mirror.room,
-                        mirror_thread: mirror.provider_thread_id,
+                        project: project_id,
+                        channel: companion.conversation_id,
+                        root: candidate.provider_thread_id.clone(),
+                        message,
                         event_id,
                         delivery_id,
-                        text,
-                        expires_at: expiry,
+                        expires_at,
                     });
             }
-            // Acknowledge only after the collaboration state commits admission.
+            // Admission is persisted before acknowledgement or native input.
             return Ok(HubSlackPumpStep::Idle);
         }
+        let project = match authorize_provider_project(state, routed.candidate()) {
+            Ok(project) => project,
+            Err(error) if !error.retryable => {
+                self.acknowledge(&delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+            }
+            Err(error) => return Err(error),
+        };
         if let Some(job) = state.creation_for_root(
             &project.provider_registration_id,
             &routed.candidate().conversation_id,
@@ -11164,13 +11173,23 @@ impl HubRuntime {
                     enabled,
                     ready_environments,
                     cleanup_pending,
-                    pending_content: metadata.map_or(0, |m| {
-                        m.policy
-                            .projects
-                            .values()
-                            .map(|p| p.messages.iter().filter(|m| !m.body_removed).count())
-                            .sum()
+                    pending_files: metadata.map_or(0, |m| {
+                        m.files
+                            .iter()
+                            .filter(|f| f.project_id == project_id)
+                            .count()
                     }),
+                    binding_ready: project.is_some_and(|p| p.binding.is_some()),
+                    setup_phase: project.and_then(|p| p.setup.as_ref().map(|s| s.phase)),
+                    reconciliation_pending: project.is_some_and(|p| p.reconciliation.pending),
+                    reconciliation_pages: project.map_or(0, |p| p.reconciliation.pages_completed),
+                    failure: project.and_then(|p| {
+                        p.setup
+                            .as_ref()
+                            .and_then(|s| s.failure)
+                            .or(p.reconciliation.failure)
+                    }),
+                    unsupported_retained_state: metadata.is_some_and(|m| !m.supported()),
                     worker_running: metadata.is_some_and(|m| m.worker_release.is_some()),
                 },
                 false,
@@ -11179,12 +11198,6 @@ impl HubRuntime {
         }
         let mut next = self.state.clone();
         match action {
-            AdminAction::ReattachCollaborationMirror => {
-                next.request_collaboration_mirror_repair(
-                    decode_body(body)?,
-                    jiff::Timestamp::now().as_second().max(0) as u64,
-                )?;
-            }
             AdminAction::SetCollaborationPayload => {
                 next.set_collaboration_payload(decode_body(body)?)?;
             }
@@ -11318,6 +11331,33 @@ fn decode_body<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, HubRuntim
 
 #[cfg(unix)]
 struct HubSecretStore(PathBuf);
+
+/// The verified child receives this root only from its trusted supervisor.
+/// Agent/IPC requests select an opaque credential reference, never a path.
+#[cfg(unix)]
+pub fn load_collaboration_credentials(
+    secrets_root: &Path,
+    credential_ref: &str,
+) -> Result<SlackCredentials, RadioError> {
+    let denied = || {
+        radio_error(
+            RadioErrorCode::ProviderUnauthorized,
+            false,
+            "collaboration credential is unavailable",
+        )
+    };
+    if !secrets_root.is_absolute() {
+        return Err(denied());
+    }
+    let metadata = fs::symlink_metadata(secrets_root).map_err(|_| denied())?;
+    use std::os::unix::fs::MetadataExt;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() || metadata.mode() & 0o077 != 0 {
+        return Err(denied());
+    }
+    HubSecretStore(secrets_root.to_owned())
+        .load_slack(&RadioId::new(credential_ref.to_owned())?)
+        .map_err(|_| denied())
+}
 
 #[cfg(unix)]
 impl HubSecretStore {
@@ -12035,7 +12075,8 @@ fn run_live_worker(
     let mut observed_state_revision = 0;
     let mut observed_configuration_revision = 0;
     let mut live = None::<HubLiveSlack>;
-    let mut collaboration = collaboration::Collaboration::default();
+    let mut collaboration =
+        collaboration::Collaboration::new(Arc::clone(&live_configuration_revision));
     let mut next_live_retry = Instant::now();
     while !stopping.load(Ordering::SeqCst) {
         if provider_connection_dirty.swap(false, Ordering::SeqCst) {
@@ -12094,7 +12135,12 @@ fn run_live_worker(
         } else {
             live = None;
         }
-        let _ = collaboration.step(&mut runtime, live.as_mut(), &config);
+        let _ = collaboration.step(
+            &mut runtime,
+            live.as_mut(),
+            &config,
+            observed_configuration_revision,
+        );
         let connection_required = slack_connection_required(&runtime.state);
         if !connection_required {
             live = None;

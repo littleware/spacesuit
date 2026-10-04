@@ -1,780 +1,576 @@
-//! TC-CON-RADIO-004 / TC-SEC-RADIO-005: independently reject unsafe proposals.
+//! TC-CON-RADIO-004 / TC-SEC-RADIO-005: current authority and bounded transport.
 use super::*;
+use crate::driver::collaboration::{CompletionKind, ExecutionSource, ReadinessKind};
+use crate::{DriverRouteBinding, TurnTarget};
+use protocol::payload::{Architecture, Artifact, Descriptor, Target};
+use std::os::unix::fs::{PermissionsExt, symlink};
 
-fn registered_tasks() -> HubState {
+fn descriptor() -> Descriptor {
+    Descriptor {
+        version: protocol::payload::VERSION,
+        release: "a".repeat(64),
+        target: Target {
+            architecture: Architecture::X86_64,
+            artifacts: [
+                ("spacesuit-collaboration-worker", 0o500),
+                ("spacesuit-collaborate", 0o555),
+                ("SKILL.md", 0o444),
+            ]
+            .into_iter()
+            .map(|(name, mode)| Artifact {
+                name: name.into(),
+                sha256: "b".repeat(64),
+                bytes: 1,
+                mode,
+            })
+            .collect(),
+        },
+    }
+}
+fn registered() -> HubState {
     let mut state = HubState::new();
     state.local_enable();
     state
         .register_provider(crate::HubProviderRegistration {
             provider_registration_id: id("provider").unwrap(),
             provider_kind: id("slack").unwrap(),
-            installation_id: id("installation").unwrap(),
+            installation_id: crate::slack_transport::test_slack_installation_id(
+                &id("tenant").unwrap(),
+                &id("app").unwrap(),
+            ),
             tenant_id: id("tenant").unwrap(),
-            application_id: id("application").unwrap(),
+            application_id: id("app").unwrap(),
             owner_user_id: id("owner").unwrap(),
-            credential_ref: id("provider-credential").unwrap(),
+            credential_ref: id("credential").unwrap(),
         })
         .unwrap();
-    state
-        .register_project(crate::HubProjectRoute {
-            project_id: id("project").unwrap(),
-            display_name: Some("Project".into()),
-            project_channel_registration_id: id("project-channel").unwrap(),
-            provider_registration_id: id("provider").unwrap(),
-            conversation_id: id("channel").unwrap(),
-            default_environment_id: None,
-            notification_policy: crate::ProjectNotificationPolicy::NeedsAttention,
-            authorized_principals: [id("owner").unwrap()].into(),
-        })
-        .unwrap();
-    state
-        .bind_environment(
-            None,
-            HubEnvironmentRoute {
-                project_id: id("project").unwrap(),
-                environment_id: id("environment").unwrap(),
-                session_name: None,
-                route_generation: 1,
-                environment_generation: 1,
-                app_server_instance_id: id("app-server").unwrap(),
-                app_server_process_generation: 1,
-                plan_fingerprint: Digest::of_text("plan"),
-                driver_compatibility: crate::AcceptedDriverCompatibility::new(
-                    "0.150.0",
-                    Digest::of_text("runtime"),
-                    crate::DriverArchitecture::LinuxAmd64,
-                    crate::RequestUserInputCapability::UnsupportedFailVisible,
-                )
-                .unwrap(),
-                session: crate::HubEnvironmentSessionRoute {
-                    host: id("environment.internal").unwrap(),
-                    port: 22,
-                    user: id("spacesuit").unwrap(),
-                    credential_ref: id("environment-credential").unwrap(),
-                },
-            },
-        )
-        .unwrap();
-    for name in ["source", "recipient"] {
+    for name in ["project", "neighbor"] {
         state
-            .bind_thread(
-                id("project").unwrap(),
-                id("environment").unwrap(),
-                id(&format!("thread-{name}")).unwrap(),
-                id(&format!("driver-{name}")).unwrap(),
-                None,
-                1,
-                1,
-                crate::RadioFence::new(1).unwrap(),
+            .register_project(crate::HubProjectRoute {
+                project_id: id(name).unwrap(),
+                display_name: Some(format!("Project {name}")),
+                project_channel_registration_id: id(&format!("registration-{name}")).unwrap(),
+                provider_registration_id: id("provider").unwrap(),
+                conversation_id: id(&format!("channel-{name}")).unwrap(),
+                default_environment_id: None,
+                notification_policy: crate::ProjectNotificationPolicy::NeedsAttention,
+                authorized_principals: [id("owner").unwrap()].into(),
+            })
+            .unwrap();
+        state
+            .configure_collaboration(crate::CollaborationRegistration {
+                project_id: id(name).unwrap(),
+                configuration: protocol::Configuration {
+                    enabled: true,
+                    instructions: String::new(),
+                },
+                descriptor: Some(descriptor()),
+            })
+            .unwrap();
+        let environment = HubEnvironmentRoute {
+            project_id: id(name).unwrap(),
+            environment_id: id(&format!("environment-{name}")).unwrap(),
+            session_name: None,
+            route_generation: 1,
+            environment_generation: 1,
+            app_server_instance_id: id(&format!("server-{name}")).unwrap(),
+            app_server_process_generation: 1,
+            plan_fingerprint: Digest::of_text(name),
+            driver_compatibility: crate::AcceptedDriverCompatibility::new(
+                "0.160.0",
+                Digest::of_text("runtime"),
+                crate::DriverArchitecture::LinuxAmd64,
+                crate::RequestUserInputCapability::UnsupportedFailVisible,
             )
+            .unwrap(),
+            session: crate::HubEnvironmentSessionRoute {
+                host: id("environment.internal").unwrap(),
+                port: 22,
+                user: id("spacesuit").unwrap(),
+                credential_ref: id(&format!("session-credential-{name}")).unwrap(),
+            },
+        };
+        state.bind_environment(None, environment.clone()).unwrap();
+        state
+            .register_collaboration_environment(crate::CollaborationEnvironment {
+                project_id: id(name).unwrap(),
+                environment_id: environment.environment_id,
+                environment_generation: 1,
+                configuration_generation: 1,
+                descriptor: descriptor(),
+                ready: true,
+                cleanup_pending: false,
+            })
             .unwrap();
     }
-    // Identity remains observable in internal facts while deployment is unavailable.
-    state
-        .replace_collaboration(HubCollaborationState {
-            projects: BTreeMap::from([(
-                id("project").unwrap(),
-                crate::CollaborationProject {
-                    configuration: wire::Configuration::default(),
-                    generation: 1,
-                    descriptor: None,
-                    cleanup_pending: false,
-                    refresh: 1,
-                },
-            )]),
-            ..Default::default()
-        })
-        .unwrap();
+    let mut metadata = state.collaboration().unwrap().clone();
+    for (name, project) in &mut metadata.projects {
+        project.binding = Some(CompanionBinding {
+            provider_registration_id: id("provider").unwrap(),
+            conversation_id: id(&format!("companion-{name}")).unwrap(),
+            lobby_id: id("1700000000.000001").unwrap(),
+        });
+    }
+    state.replace_collaboration(metadata).unwrap();
     state
 }
-
-#[test]
-fn codex_updates_preserve_task_identity_and_unknown_delivery_history() {
-    let mut state = registered_tasks();
-    let before = facts(&state, None, &id("project").unwrap()).unwrap();
-    assert_eq!(before.participants.len(), 2);
-    assert!(before.participants.iter().all(|p| !p.ready));
-    let task = before.participants[0].clone();
-    let guard = wire::Guard {
-        participant: task.clone(),
-        message: "a".repeat(64),
-        attempt: "b".repeat(64),
-    };
-    let mut metadata = state.collaboration().unwrap().clone();
-    metadata.policy.guards.push(guard.clone());
-    state.replace_collaboration(metadata).unwrap();
-    let mut current = state
-        .environment(&id("environment").unwrap())
-        .unwrap()
-        .clone();
-    current.route_generation += 1;
-    current.environment_generation += 1;
-    current.app_server_process_generation += 1;
-    current.app_server_instance_id = id("updated-app-server").unwrap();
-    current.driver_compatibility = crate::AcceptedDriverCompatibility::new(
-        "0.160.0",
-        Digest::of_text("updated-runtime"),
-        crate::DriverArchitecture::LinuxAmd64,
-        crate::RequestUserInputCapability::UnsupportedFailVisible,
+fn call_context() -> (CallContext, NativeToolCompletion, wire::Request, String) {
+    let state = registered();
+    let environment = state
+        .environment(&id("environment-project").unwrap())
+        .unwrap();
+    let route = DriverRouteBinding::new(
+        id("observer").unwrap(),
+        id("project").unwrap(),
+        environment.environment_id.clone(),
+        1,
+        id("session").unwrap(),
+        1,
+        environment.app_server_instance_id.clone(),
+        1,
+        environment.plan_fingerprint.clone(),
+        environment.driver_compatibility.digest().unwrap(),
     )
     .unwrap();
-    state.bind_environment(Some(1), current.clone()).unwrap();
-    state = serde_json::from_slice(&wire::canonical(&state).unwrap()).unwrap();
-    let after = facts(&state, None, &id("project").unwrap()).unwrap();
-    assert_eq!(before.participants, after.participants);
-    assert!(task.same_task(&task_participant(&current, &task.thread, true).unwrap()));
-    assert_ne!(after.participants[0].id, after.participants[1].id);
-    assert_eq!(state.collaboration().unwrap().policy.guards, vec![guard]);
-    let before_cleanup = state.clone();
-    assert!(
-        state
-            .retire_deleted_collaboration_environment(
-                &id("project").unwrap(),
-                &id("environment").unwrap(),
-            )
-            .is_err()
-    );
-    assert_eq!(state, before_cleanup);
+    let request = wire::Request {
+        version: wire::VERSION,
+        operation: wire::Operation::Discover {
+            query: None,
+            cursor: None,
+        },
+    };
+    let challenge = wire::Challenge {
+        kind: wire::RecordKind::Challenge,
+        version: wire::VERSION,
+        call_id: "b".repeat(32),
+        request_digest: request.digest().unwrap(),
+        challenge: "c".repeat(32),
+        expires_at: now() + 120,
+    };
+    let source = NativeToolReadiness {
+        contract_version: AuxiliaryVersion::Value,
+        kind: ReadinessKind::Value,
+        route: route.clone(),
+        thread_ref: OpaqueRef::new("native-source-task").unwrap(),
+        target: TurnTarget::new(OpaqueRef::new("native-source-turn").unwrap(), 1).unwrap(),
+        item_ref: id("source-item").unwrap(),
+        observation_connection: "d".repeat(32),
+        call_id: challenge.call_id.clone(),
+        request_digest: challenge.request_digest.clone(),
+    };
+    let executable = descriptor().command_path();
+    let completion = NativeToolCompletion {
+        contract_version: AuxiliaryVersion::Value,
+        kind: CompletionKind::Value,
+        route,
+        thread_ref: source.thread_ref.clone(),
+        target: source.target.clone(),
+        item_ref: source.item_ref.clone(),
+        observation_connection: source.observation_connection.clone(),
+        source: ExecutionSource::Value,
+        exit_code: 0,
+        command: format!(
+            "/bin/bash -lc '{executable} request {}'",
+            request.encoded().unwrap()
+        ),
+        output: format!(
+            "{}\n{}\n{}\n",
+            wire::readiness(&challenge.call_id, &challenge.request_digest).unwrap(),
+            challenge.confirmation().unwrap(),
+            String::from_utf8(wire::canonical(&challenge.ticket()).unwrap()).unwrap()
+        ),
+    };
+    let context = CallContext {
+        source,
+        binding: binding(&state, &id("project").unwrap()).unwrap(),
+        release: descriptor().release,
+        refresh: 1,
+        challenge,
+        submitted: false,
+        _lease: Arc::<NativeContextBudget>::default().acquire().unwrap(),
+    };
+    (context, completion, request, executable)
+}
+struct Fixture {
+    root: PathBuf,
+    config: HubConfig,
+}
+fn restore(state: &HubState) -> HubState {
+    let fixture = Fixture::new();
+    let store = HubStateStore::open(&fixture.config.state_root).unwrap();
+    store.write(state).unwrap();
+    store.read().unwrap().unwrap()
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("ss-communication-{}", nonce().unwrap()));
+        fs::create_dir(&root).unwrap();
+        let config = HubConfig::new(
+            root.join("state"),
+            root.join("secrets"),
+            root.join("run/hub.sock"),
+        )
+        .unwrap();
+        ensure_private_directory(&config.state_root).unwrap();
+        ensure_private_directory(&config.secrets_root).unwrap();
+        Self { root, config }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).unwrap();
+    }
 }
 
 #[test]
-fn only_confirmed_task_deletion_retires_that_tasks_hold() {
-    let mut state = registered_tasks();
-    let tasks = facts(&state, None, &id("project").unwrap())
-        .unwrap()
-        .participants;
-    let guards = tasks
-        .iter()
-        .map(|participant| wire::Guard {
-            participant: participant.clone(),
-            message: "a".repeat(64),
-            attempt: "b".repeat(64),
-        })
-        .collect::<Vec<_>>();
-    let mut metadata = state.collaboration().unwrap().clone();
-    metadata.policy.guards = guards.clone();
-    state.replace_collaboration(metadata).unwrap();
-    let task = state
-        .thread(&id(&tasks[0].thread).unwrap())
+fn native_environment_eligibility_does_not_depend_on_an_ordinary_thread_attachment() {
+    let mut state = registered();
+    let environment = state
+        .environment(&id("environment-project").unwrap())
         .unwrap()
         .clone();
-    let mut saturated = state.clone();
-    let mut full = saturated.collaboration().unwrap().clone();
-    full.policy.revision = u64::MAX;
-    saturated.replace_collaboration(full).unwrap();
-    let before = saturated.clone();
-    assert!(
-        saturated
-            .tombstone_thread(
-                &task.codex_thread_id,
-                &task.driver_route_id,
-                1,
-                2,
-                task.radio_fence,
-                crate::ThreadLifecycle::Deleted,
-            )
-            .is_err()
-    );
-    assert_eq!(saturated, before);
-    assert!(
-        state
-            .retire_deleted_collaboration_task(&task.project_id, &task.codex_thread_id)
-            .is_err()
-    );
+    assert_eq!(state.thread_routes().count(), 0);
+    assert!(deployed(&state, &environment));
     state
-        .tombstone_thread(
-            &task.codex_thread_id,
-            &task.driver_route_id,
-            1,
-            2,
-            task.radio_fence,
-            crate::ThreadLifecycle::Archived,
-        )
+        .set_environment_ready(&environment.project_id, &environment.environment_id, false)
         .unwrap();
-    assert_eq!(state.collaboration().unwrap().policy.guards, guards);
+    assert!(!deployed(&state, &environment));
     state
-        .tombstone_thread(
-            &task.codex_thread_id,
-            &task.driver_route_id,
-            1,
-            2,
-            task.radio_fence,
-            crate::ThreadLifecycle::Deleted,
-        )
+        .set_environment_ready(&environment.project_id, &environment.environment_id, true)
         .unwrap();
+    let mut advanced = environment;
+    advanced.environment_generation += 1;
+    assert!(!deployed(&state, &advanced));
+    let own = binding(&state, &id("project").unwrap()).unwrap();
+    let neighbor = binding(&state, &id("neighbor").unwrap()).unwrap();
+    assert_ne!(
+        own.agent("same-native-task").unwrap(),
+        neighbor.agent("same-native-task").unwrap()
+    );
+    let request = wire::Request {
+        version: wire::VERSION,
+        operation: wire::Operation::Post {
+            to: vec![neighbor.agent("native-other-task").unwrap()],
+            text: "question".into(),
+        },
+    };
+    assert!(request.validate_scope(&own).is_err());
+}
+#[test]
+fn binding_requires_exact_current_registration_and_a_distinct_companion() {
+    let state = registered();
     assert_eq!(
-        state.collaboration().unwrap().policy.guards,
-        vec![guards[1].clone()]
+        binding(&state, &id("project").unwrap()).unwrap().space_id,
+        "companion-project"
     );
-    let restored: HubState = serde_json::from_slice(&wire::canonical(&state).unwrap()).unwrap();
-    assert_eq!(restored, state);
+    for crossed in ["provider", "conversation"] {
+        let mut candidate = state.clone();
+        let mut metadata = candidate.collaboration().unwrap().clone();
+        let companion = metadata
+            .projects
+            .get_mut(&id("project").unwrap())
+            .unwrap()
+            .binding
+            .as_mut()
+            .unwrap();
+        if crossed == "provider" {
+            companion.provider_registration_id = id("different-provider").unwrap();
+        } else {
+            companion.conversation_id = id("channel-project").unwrap();
+        }
+        candidate.replace_collaboration(metadata).unwrap();
+        assert!(binding(&candidate, &id("project").unwrap()).is_err());
+    }
 }
-
 #[test]
-fn idle_and_fully_disabled_collaboration_schedule_no_periodic_work() {
-    let mut collaboration = Collaboration::default();
-    assert_eq!(collaboration.wait_bound(), None);
-    collaboration.due.insert(id("project").unwrap(), now());
-    assert_eq!(collaboration.wait_bound(), None);
-    collaboration.retry_at = Some(Instant::now() + Duration::from_secs(5));
-    assert!(collaboration.wait_bound().unwrap() > Duration::from_secs(4));
-    collaboration.exhausted = true;
-    assert_eq!(collaboration.wait_bound(), None);
-}
-
-#[test]
-fn retired_unknown_history_does_not_keep_a_disabled_worker_alive() {
-    let (input, _) = fixture();
-    let mut metadata = HubCollaborationState {
-        policy: input.state,
-        ..Default::default()
-    };
-    let project = metadata.policy.projects.get_mut("project").unwrap();
-    project.rooms[0].closed = true;
-    project.messages[0].recipients[0].disposition = wire::Delivery::Unknown;
-    assert!(disabled_settled(&metadata));
-    metadata
-        .policy
-        .projects
-        .get_mut("project")
-        .unwrap()
-        .messages[0]
-        .recipients[0]
-        .disposition = wire::Delivery::Attempting;
-    assert!(!disabled_settled(&metadata));
-}
-
-#[test]
-fn confirmed_environment_deletion_retires_only_its_tasks_delivery_holds() {
-    let (input, _) = fixture();
-    let original = input.facts.participants[1].clone();
-    let mut neighbor = original.clone();
-    neighbor.environment = "neighbor-environment".into();
-    neighbor.thread = "neighbor-task".into();
-    neighbor.id = "neighbor-agent".into();
-    let mut foreign = original.clone();
-    foreign.project = "foreign".into();
-    let guard = |participant: Participant| wire::Guard {
-        participant,
-        message: "a".repeat(64),
-        attempt: "b".repeat(64),
-    };
-    let metadata = HubCollaborationState {
-        policy: wire::State {
-            guards: vec![
-                guard(original.clone()),
-                guard(neighbor.clone()),
-                guard(foreign.clone()),
-            ],
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut state = HubState::new();
-    state.replace_collaboration(metadata).unwrap();
-    state
-        .retire_deleted_collaboration_environment(
-            &id("project").unwrap(),
-            &id(&original.environment).unwrap(),
-        )
-        .unwrap();
+fn challenged_completion_requires_every_current_native_source_coordinate() {
+    let (context, completion, request, executable) = call_context();
     assert_eq!(
-        state.collaboration().unwrap().policy.guards,
-        vec![guard(neighbor), guard(foreign)]
+        context.request(&completion, &executable, now()).unwrap(),
+        request
     );
-}
-
-fn fixture() -> (wire::Evaluate, wire::Proposal) {
-    let participant = |name: &str| Participant {
-        id: name.into(),
-        project: "project".into(),
-        environment: format!("env-{name}"),
-        thread: format!("thread-{name}"),
-        description: String::new(),
-        ready: true,
-    };
-    let source = participant("source");
-    let recipient = participant("recipient");
-    let room = wire::Room {
-        id: "a".repeat(64),
-        kind: wire::RoomKind::Direct,
-        scope: wire::RoomScope::Consultation,
-        members: vec![source.clone(), recipient.clone()],
-        generation: 1,
-        created_at: 1000,
-        touched_at: 1000,
-        expires_at: 1500,
-        mirror: wire::Publication::Confirmed,
-        closed: false,
-    };
-    let message = wire::Message {
-        id: "b".repeat(64),
-        request_id: "request".into(),
-        room: room.id.clone(),
-        room_generation: 1,
-        source: wire::Source::Agent {
-            participant: source.clone(),
-        },
-        body_ref: "c".repeat(64),
-        body_digest: wire::digest(b"Advice"),
-        created_at: 1000,
-        expires_at: 1400,
-        position: 1,
-        mirror: wire::Publication::Confirmed,
-        recipients: vec![wire::Recipient {
-            participant: recipient.clone(),
-            disposition: wire::Delivery::Queued,
-            attempts: 0,
-            last_attempt_at: 0,
-            attempt: None,
-        }],
-        body_removed: false,
-    };
-    let project = wire::ProjectState {
-        configuration_generation: 1,
-        rooms: vec![room],
-        messages: vec![message.clone()],
-        next_position: 1,
-        ..wire::ProjectState::default()
-    };
-    let state = wire::State {
-        revision: 4,
-        projects: BTreeMap::from([("project".into(), project)]),
-        ..wire::State::default()
-    };
-    let facts = wire::Facts {
-        project: "project".into(),
-        configuration: wire::Configuration {
-            enabled: true,
-            ..wire::Configuration::default()
-        },
-        configuration_generation: 1,
-        participants: vec![source, recipient.clone()],
-        mirror_ready: true,
-        now: 1100,
-    };
-    let input = wire::Evaluate {
-        correlation: wire::Correlation {
-            version: wire::WORKER_VERSION,
-            release: "d".repeat(64),
-            worker_generation: 1,
-            request_sequence: 2,
-            configuration_generation: 1,
-            state_revision: 4,
-        },
-        state,
-        facts,
-        event: Event::Drive,
-    };
-    let attempt = "e".repeat(64);
-    let mut proposal = wire::Proposal {
-        correlation: input.correlation.clone(),
-        state: input.state.clone(),
-        deadline: Some(1400),
-        failure: None,
-        actions: vec![Action::Deliver {
-            message: message.id,
-            recipient,
-            attempt: attempt.clone(),
-            body_ref: message.body_ref,
-            source: message.source,
-        }],
-    };
-    proposal.state.revision = 5;
-    let next = &mut proposal.state.projects.get_mut("project").unwrap().messages[0].recipients[0];
-    next.disposition = wire::Delivery::Attempting;
-    next.attempts = 1;
-    next.last_attempt_at = 1100;
-    next.attempt = Some(attempt);
-    (input, proposal)
-}
-
-#[test]
-fn worker_cannot_rewrite_admitted_content_identity_deadline_or_snapshot() {
-    let (input, proposal) = fixture();
-    validate_proposal(&input, &proposal, &input.facts).unwrap();
-    for field in [
-        "body",
-        "expiry",
-        "source",
-        "snapshot",
-        "position",
-        "project",
-        "correlation",
+    for boundary in [
+        "environment",
+        "route",
+        "thread",
+        "turn",
+        "generation",
+        "item",
+        "connection",
+        "exit",
+        "command",
+        "nonce",
     ] {
-        let mut forged = proposal.clone();
-        let message = &mut forged.state.projects.get_mut("project").unwrap().messages[0];
-        match field {
-            "body" => message.body_ref = "f".repeat(64),
-            "expiry" => message.expires_at += 1,
-            "source" => message.source = wire::Source::Owner,
-            "snapshot" => message.recipients[0].participant.thread = "another-thread".into(),
-            "position" => message.position += 1,
-            "project" => {
-                forged
-                    .state
-                    .projects
-                    .insert("other".into(), input.state.projects["project"].clone());
+        let mut crossed = completion.clone();
+        match boundary {
+            "environment" => crossed.route.environment_id = id("environment-neighbor").unwrap(),
+            "route" => crossed.route.agent_session_connection_generation += 1,
+            "thread" => crossed.thread_ref = OpaqueRef::new("native-other-task").unwrap(),
+            "turn" => crossed.target.turn_ref = OpaqueRef::new("native-other-turn").unwrap(),
+            "generation" => crossed.target.turn_generation += 1,
+            "item" => crossed.item_ref = id("different-item").unwrap(),
+            "connection" => crossed.observation_connection = "e".repeat(32),
+            "exit" => crossed.exit_code = 1,
+            "command" => crossed.command = "echo copied output".into(),
+            "nonce" => {
+                crossed.output = crossed
+                    .output
+                    .replace(&context.challenge.challenge, &"f".repeat(32))
             }
-            "correlation" => forged.correlation.request_sequence += 1,
             _ => unreachable!(),
         }
         assert!(
-            validate_proposal(&input, &forged, &input.facts).is_err(),
-            "{field}"
+            context.request(&crossed, &executable, now()).is_err(),
+            "{boundary}"
         );
     }
+    assert!(
+        context
+            .request(&completion, &executable, context.challenge.expires_at)
+            .is_err()
+    );
+    let mut consumed = context;
+    consumed.submitted = true;
+    assert!(consumed.request(&completion, &executable, now()).is_err());
+}
+#[test]
+fn current_context_cannot_be_restored_from_history_or_a_different_connection() {
+    let (context, _, _, _) = call_context();
+    assert!(!context_current(&registered(), &BTreeMap::new(), &context));
+    let mut disabled = registered();
+    disabled.local_disable();
+    disabled.local_enable();
+    assert!(binding(&disabled, &id("project").unwrap()).is_err());
+    assert!(
+        disabled.collaboration().unwrap().projects[&id("project").unwrap()]
+            .binding
+            .is_some()
+    );
+}
+#[test]
+fn owner_event_admission_is_durable_scoped_and_idempotent() {
+    let mut state = registered();
+    let provider = id("provider").unwrap();
+    let channel = id("companion-project").unwrap();
+    let event = id("owner-event").unwrap();
+    let digest = Digest::of_text("provider-coordinates");
+    assert!(
+        state
+            .remember_event(&provider, &channel, event.clone(), digest.clone())
+            .unwrap()
+    );
+    let mut restored = restore(&state);
+    assert!(
+        !restored
+            .remember_event(&provider, &channel, event.clone(), digest)
+            .unwrap()
+    );
+    assert!(
+        restored
+            .remember_event(&provider, &channel, event, Digest::of_text("crossed"))
+            .is_err()
+    );
+    assert!(
+        restored
+            .remember_event(
+                &provider,
+                &id("foreign-channel").unwrap(),
+                id("other-event").unwrap(),
+                Digest::of_text("coords")
+            )
+            .is_err()
+    );
+}
+#[test]
+fn transport_cleanup_removes_only_exact_owned_single_link_files() {
+    let fixture = Fixture::new();
+    let call = "a".repeat(32);
+    assert!(transport_path(&fixture.config, "../outside", false).is_err());
+    let path = transport_path(&fixture.config, &call, false).unwrap();
+    let outside = fixture.root.join("foreign");
+    fs::write(&outside, b"retain").unwrap();
+    symlink(&outside, &path).unwrap();
+    assert!(remove_transport(&fixture.config, &path).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"retain");
+    fs::remove_file(&path).unwrap();
+    fs::hard_link(&outside, &path).unwrap();
+    assert!(remove_transport(&fixture.config, &path).is_err());
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, b"challenge").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(remove_transport(&fixture.config, &path).is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    remove_transport(&fixture.config, &path).unwrap();
+    assert!(!path.exists());
+    remove_transport(&fixture.config, &path).unwrap();
+    assert_eq!(fs::read(&outside).unwrap(), b"retain");
 }
 
 #[test]
-fn owner_mirror_repair_cannot_change_room_identity_or_membership() {
-    let (mut input, mut proposal) = fixture();
-    let room = input.state.projects["project"].rooms[0].id.clone();
-    input.event = Event::ReattachMirror {
-        room: room.clone(),
-        generation: 1,
-    };
-    proposal.state = input.state.clone();
-    proposal.state.revision += 1;
-    proposal.state.projects.get_mut("project").unwrap().rooms[0].mirror =
-        wire::Publication::Attempting;
-    proposal.state.projects.get_mut("project").unwrap().messages[0].recipients[0].disposition =
-        wire::Delivery::Revoked;
-    proposal.actions = vec![Action::CreateMirror { room }];
-    validate_proposal(&input, &proposal, &input.facts).unwrap();
-    let mut crossed = proposal.clone();
-    crossed.state.projects.get_mut("project").unwrap().rooms[0]
-        .members
-        .swap(0, 1);
-    assert!(validate_proposal(&input, &crossed, &input.facts).is_err());
-    let mut crossed = proposal;
-    crossed.state.projects.get_mut("project").unwrap().rooms[0].generation += 1;
-    assert!(validate_proposal(&input, &crossed, &input.facts).is_err());
-}
-
-#[test]
-fn worker_cannot_resend_a_persisted_attempt_or_clear_an_unsettled_hold() {
-    let (mut input, proposal) = fixture();
-    input.state = proposal.state.clone();
-    input.correlation.state_revision = input.state.revision;
-    let mut replay = proposal.clone();
-    replay.correlation = input.correlation.clone();
-    replay.state.revision += 1;
-    assert!(validate_proposal(&input, &replay, &input.facts).is_err());
-
-    let (mut input, mut proposal) = fixture();
-    let guard = wire::Guard {
-        participant: input.facts.participants[1].clone(),
-        message: "b".repeat(64),
-        attempt: "f".repeat(64),
-    };
-    input.state.guards.push(guard.clone());
-    proposal.actions.clear();
-    proposal.state = input.state.clone();
-    proposal.state.revision += 1;
-    proposal.state.guards.clear();
-    assert!(validate_proposal(&input, &proposal, &input.facts).is_err());
-    proposal.state.guards.push(guard);
-    validate_proposal(&input, &proposal, &input.facts).unwrap();
-}
-
-#[test]
-fn metadata_rejects_duplicate_destinations_and_escaping_content_references() {
-    let (input, _) = fixture();
-    let mut duplicate = input.state.clone();
-    let recipients = &mut duplicate.projects.get_mut("project").unwrap().messages[0].recipients;
-    recipients.push(recipients[0].clone());
-    assert!(duplicate.validate_bounds().is_err());
-    let mut escaping = input.state;
-    escaping.projects.get_mut("project").unwrap().messages[0].body_ref = "../other".into();
-    assert!(escaping.validate_bounds().is_err());
-}
-
-/// TC-ACC-RADIO-004 D1-A04/A05 and TC-CON-RADIO-004 D1-A10/A13/A14:
-/// execute the release child through the production Hub loop, including crash
-/// exhaustion, explicit refresh and compatible replacement without a provider.
-#[test]
-#[ignore = "requires SPACESUIT_COLLABORATION_TEST_BUNDLE built for the current Linux architecture"]
-fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
-    use std::os::unix::fs::PermissionsExt;
-    use wire::payload::{Architecture, Bundle, WORKER_NAME};
-    let bundle_path = std::env::var("SPACESUIT_COLLABORATION_TEST_BUNDLE")
-        .expect("provide the verified release bundle");
-    let bundle: Bundle = serde_json::from_slice(&fs::read(bundle_path).unwrap()).unwrap();
-    bundle.validate().unwrap();
-    let architecture = Architecture::current().unwrap();
-    let mut descriptor = bundle.descriptor(architecture).unwrap();
-    let root =
-        std::env::temp_dir().join(format!("ss-collaboration-release-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let config = HubConfig::new(
-        root.join("state"),
-        root.join("secrets"),
-        root.join("run/hub.sock"),
-    )
-    .unwrap();
-    let mut runtime = HubRuntime::open(&config).unwrap();
-    let directory = config
-        .state_root
-        .join("collaboration")
-        .join(&descriptor.release);
-    fs::create_dir_all(&directory).unwrap();
-    for path in [config.state_root.join("collaboration"), directory.clone()] {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let executable = directory.join(WORKER_NAME);
-    fs::write(&executable, bundle.file(architecture, WORKER_NAME).unwrap()).unwrap();
-    fs::set_permissions(executable, fs::Permissions::from_mode(0o500)).unwrap();
-    let mut next = runtime.state.clone();
-    next.local_enable();
-    next.register_provider(crate::HubProviderRegistration {
-        provider_registration_id: id("provider").unwrap(),
-        provider_kind: id("slack").unwrap(),
-        installation_id: id("installation").unwrap(),
-        tenant_id: id("tenant").unwrap(),
-        application_id: id("application").unwrap(),
-        owner_user_id: id("owner").unwrap(),
-        credential_ref: id("credential").unwrap(),
-    })
-    .unwrap();
-    for name in ["project", "neighbor"] {
-        next.register_project(crate::HubProjectRoute {
-            project_id: id(name).unwrap(),
-            display_name: Some(name.to_owned()),
-            project_channel_registration_id: id(&format!("route-{name}")).unwrap(),
-            provider_registration_id: id("provider").unwrap(),
-            conversation_id: id(&format!("channel-{name}")).unwrap(),
-            default_environment_id: None,
-            notification_policy: crate::ProjectNotificationPolicy::NeedsAttention,
-            authorized_principals: [id("owner").unwrap()].into(),
-        })
-        .unwrap();
-        next.configure_collaboration(crate::CollaborationRegistration {
-            project_id: id(name).unwrap(),
-            descriptor: Some(descriptor.clone()),
-            configuration: wire::Configuration {
-                enabled: true,
-                ..Default::default()
-            },
-        })
-        .unwrap();
-    }
-    runtime.commit(next).unwrap();
-    let mut collaboration = Collaboration::default();
-    let startup = Instant::now();
-    while collaboration.recovered.len() < 2 || collaboration.pending.is_some() {
-        assert!(startup.elapsed() < Duration::from_secs(5));
-        collaboration.step(&mut runtime, None, &config).unwrap();
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(collaboration.generation, 1);
-    assert_eq!(collaboration.starts.len(), 1);
-    assert_eq!(collaboration.wait_bound(), None);
-
-    // Retained uncertainty must outlive both worker crashes and replacement.
-    let (input, _) = fixture();
-    let guard = wire::Guard {
-        participant: input.facts.participants[1].clone(),
-        message: "d".repeat(64),
-        attempt: "e".repeat(64),
-    };
-    let mut metadata = runtime.state.collaboration().unwrap().clone();
-    metadata.policy.guards.push(guard.clone());
-    let mut next = runtime.state.clone();
-    next.replace_collaboration(metadata).unwrap();
-    runtime.commit(next).unwrap();
-    for failure in 1..=RESTART_LIMIT {
-        let stopped = Instant::now();
-        while !collaboration.worker.as_mut().unwrap().stop() {
-            assert!(stopped.elapsed() < Duration::from_secs(1));
-            thread::sleep(Duration::from_millis(5));
+fn companion_socket_messages_never_become_ordinary_task_inputs_or_controls() {
+    use std::net::{TcpListener, TcpStream};
+    use tungstenite::{Message, WebSocket, protocol::Role};
+    for (feature_enabled, owner, text, accepted) in [
+        (true, "owner", "stop".to_owned(), true),
+        (true, "owner", "&lt;".repeat(wire::MAX_TEXT), true),
+        (true, "different-owner", "stop".to_owned(), false),
+        (false, "owner", "stop".to_owned(), false),
+    ] {
+        let fixture = Fixture::new();
+        let mut runtime = HubRuntime::open(&fixture.config).unwrap();
+        let mut state = registered();
+        if !feature_enabled {
+            state.local_disable();
         }
-        assert!(collaboration.step(&mut runtime, None, &config).is_err());
-        assert_eq!(collaboration.starts.len(), failure);
-        assert!(collaboration.wait_bound().unwrap() > Duration::from_millis(500));
-        let recovered = Instant::now();
-        loop {
-            assert!(recovered.elapsed() < Duration::from_secs(5));
-            collaboration.step(&mut runtime, None, &config).unwrap();
-            if collaboration.exhausted
-                || (collaboration.recovered.len() == 2 && collaboration.pending.is_none())
-            {
-                break;
+        runtime.commit(state).unwrap();
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        http.set_nonblocking(true).unwrap();
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (server, _) = socket.accept().unwrap();
+        let mut server = WebSocket::from_raw_socket(server, Role::Server, None);
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http.local_addr().unwrap(),
+            crate::SlackAuthIdentity {
+                team_id: id("tenant").unwrap(),
+                bot_user_id: id("bot-user").unwrap(),
+                bot_id: id("bot").unwrap(),
+            },
+            id("app").unwrap(),
+        ));
+        let observed = RadioTimestamp::new(jiff::Timestamp::now().to_string()).unwrap();
+        server
+            .send(Message::text(
+                serde_json::json!({"type":"hello","connection_info":{"app_id":"app"}}).to_string(),
+            ))
+            .unwrap();
+        router
+            .route_once(
+                observed.clone(),
+                &mut runtime.state,
+                &runtime.store,
+                &BTreeMap::new(),
+                &runtime.mission_control_correlations,
+                None,
+            )
+            .unwrap();
+        server.send(Message::text(serde_json::json!({
+            "type":"events_api","envelope_id":"owner-delivery","payload":{
+                "api_app_id":"app","team_id":"tenant","event":{
+                    "type":"message","user":owner,"channel":"companion-project",
+                    "thread_ts":"1700000000.000001","ts":format!("{}.000002",now()),"text":text
+                }
             }
-            thread::sleep(Duration::from_millis(5));
+        }).to_string())).unwrap();
+        let step = router
+            .route_once(
+                observed,
+                &mut runtime.state,
+                &runtime.store,
+                &BTreeMap::new(),
+                &runtime.mission_control_correlations,
+                None,
+            )
+            .unwrap();
+        if accepted {
+            assert!(matches!(step, HubSlackPumpStep::Idle));
+            let shared = router.shared.borrow();
+            assert_eq!(shared.collaboration_incoming.len(), 1);
+            let queued = &shared.collaboration_incoming[0];
+            assert_eq!(queued.project, id("project").unwrap());
+            assert_eq!(queued.root, id("1700000000.000001").unwrap());
+        } else {
+            assert!(matches!(step, HubSlackPumpStep::PermanentlyRejected { .. }));
+            assert!(router.shared.borrow().collaboration_incoming.is_empty());
         }
-        assert_eq!(
-            runtime.state.collaboration().unwrap().policy.guards,
-            vec![guard.clone()]
+        assert_eq!(router.queued_deliveries(), 0);
+        assert_eq!(runtime.state.thread_routes().count(), 0);
+        assert_eq!(runtime.state.mode().enabled(), feature_enabled);
+        assert!(
+            matches!(http.accept(),Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
         );
     }
-    assert!(collaboration.exhausted);
-    assert!(collaboration.worker.is_none());
-    assert_eq!(collaboration.generation, RESTART_LIMIT as u64);
-    assert_eq!(collaboration.wait_bound(), None);
-
-    // An explicit same-configuration refresh restores availability without
-    // silently changing the project's permission generation.
-    let mut next = runtime.state.clone();
-    assert_eq!(
-        next.configure_collaboration(crate::CollaborationRegistration {
-            project_id: id("project").unwrap(),
-            descriptor: Some(descriptor.clone()),
-            configuration: wire::Configuration {
-                enabled: true,
-                ..Default::default()
-            },
-        })
-        .unwrap(),
-        1
-    );
-    runtime.commit(next).unwrap();
-    let refreshed = Instant::now();
-    while collaboration.worker.is_none()
-        || collaboration.recovered.len() < 2
-        || collaboration.pending.is_some()
-    {
-        assert!(refreshed.elapsed() < Duration::from_secs(5));
-        collaboration.step(&mut runtime, None, &config).unwrap();
-        thread::sleep(Duration::from_millis(5));
+}
+#[test]
+fn disable_settles_completed_transport_cleanup_and_keeps_provider_history_binding() {
+    let fixture = Fixture::new();
+    let mut runtime = HubRuntime::open(&fixture.config).unwrap();
+    let mut state = registered();
+    state.local_disable();
+    let mut metadata = state.collaboration().unwrap().clone();
+    for deployment in metadata.environments.values_mut() {
+        deployment.cleanup_pending = false;
     }
-    assert!(!collaboration.exhausted);
-    assert_eq!(collaboration.starts.len(), 1);
-
-    let mut compatible = bundle.clone();
-    compatible
-        .manifest
-        .release_version
-        .push_str("+compatible-test");
-    descriptor = compatible.descriptor(architecture).unwrap();
-    let replacement = config
-        .state_root
-        .join("collaboration")
-        .join(&descriptor.release);
-    fs::create_dir(&replacement).unwrap();
-    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
-    let executable = replacement.join(WORKER_NAME);
-    fs::write(
-        &executable,
-        compatible.file(architecture, WORKER_NAME).unwrap(),
-    )
-    .unwrap();
-    fs::set_permissions(executable, fs::Permissions::from_mode(0o500)).unwrap();
-    let mut next = runtime.state.clone();
-    next.set_collaboration_payload(descriptor.clone()).unwrap();
-    runtime.commit(next).unwrap();
-    let replaced = Instant::now();
-    while collaboration.release.as_deref() != Some(&descriptor.release)
-        || collaboration.recovered.len() < 2
-        || collaboration.pending.is_some()
-    {
-        assert!(replaced.elapsed() < Duration::from_secs(5));
-        collaboration.step(&mut runtime, None, &config).unwrap();
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(collaboration.generation, RESTART_LIMIT as u64 + 2);
-    assert_eq!(collaboration.starts.len(), 1);
-    assert_eq!(
-        runtime.state.collaboration().unwrap().policy.guards,
-        vec![guard]
-    );
-
-    let mut next = runtime.state.clone();
-    next.configure_collaboration(crate::CollaborationRegistration {
-        project_id: id("project").unwrap(),
-        descriptor: Some(descriptor.clone()),
-        configuration: wire::Configuration::default(),
-    })
-    .unwrap();
-    runtime.commit(next).unwrap();
-    let changed = Instant::now();
-    while runtime.state.collaboration().unwrap().policy.projects["project"].configuration_generation
-        != 2
-        || collaboration.pending.is_some()
-    {
-        assert!(changed.elapsed() < Duration::from_secs(5));
-        collaboration.step(&mut runtime, None, &config).unwrap();
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(collaboration.generation, RESTART_LIMIT as u64 + 2);
-    assert!(collaboration.worker.is_some());
-    assert!(
-        runtime.state.collaboration().unwrap().projects[&id("neighbor").unwrap()]
-            .configuration
-            .enabled
-    );
-
-    // An in-flight input must become a durable hold before terminal body removal.
-    let (_, proposal) = fixture();
-    let mut metadata = runtime.state.collaboration().unwrap().clone();
-    let mut retained = proposal.state.projects["project"].clone();
-    retained.configuration_generation = 1;
-    for member in &mut retained.rooms[0].members {
-        member.project = "neighbor".into();
-    }
-    if let wire::Source::Agent { participant } = &mut retained.messages[0].source {
-        participant.project = "neighbor".into();
-    }
-    for recipient in &mut retained.messages[0].recipients {
-        recipient.participant.project = "neighbor".into();
-    }
-    retained.rooms[0].expires_at = now() + 300;
-    retained.messages[0].expires_at = now() + 300;
-    let reference = retained.messages[0].body_ref.clone();
-    metadata.policy.projects.insert("neighbor".into(), retained);
-    let mut next = runtime.state.clone();
-    next.replace_collaboration(metadata).unwrap();
-    next.local_disable();
-    runtime.commit(next).unwrap();
+    state.replace_collaboration(metadata).unwrap();
+    runtime.commit(state).unwrap();
+    let mut collaboration = Collaboration::default();
     collaboration
-        .save_body(
-            &config,
-            &id("neighbor").unwrap(),
-            &reference,
-            "Advice",
-            now() + 300,
-        )
+        .step(&mut runtime, None, &fixture.config, 0)
         .unwrap();
-    let disabled = Instant::now();
-    loop {
-        assert!(disabled.elapsed() < Duration::from_secs(5));
-        collaboration.step(&mut runtime, None, &config).unwrap();
-        if collaboration.worker.is_none()
-            && runtime
-                .state
-                .collaboration()
-                .unwrap()
-                .policy
-                .projects
-                .values()
-                .all(|p| p.messages.is_empty())
-        {
-            break;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(
-        runtime.state.collaboration().unwrap().policy.guards.len(),
-        2
-    );
-    assert!(
-        !config
-            .state_root
-            .join("controllers/collaboration-v1")
-            .exists()
-    );
-    assert!(
-        !config
-            .secrets_root
-            .join("radio-content-keys/collaboration-v1.key")
-            .exists()
-    );
+    assert!(collaboration.observers.is_empty());
+    assert!(collaboration.contexts.is_empty());
+    assert!(collaboration.worker.is_none());
     assert_eq!(collaboration.wait_bound(), None);
-    println!(
-        "release-worker: shared=1; restart-budget=3; refresh=pass; replacement=pass; provider=absent; final-cleanup-ms={}; retained-unknown-guards=2",
-        disabled.elapsed().as_millis()
+    let restored = runtime.store.read().unwrap().unwrap();
+    assert!(
+        restored
+            .collaboration()
+            .unwrap()
+            .projects
+            .values()
+            .all(|p| !p.cleanup_pending && p.binding.is_some())
     );
-    drop(collaboration);
-    drop(runtime);
-    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn retirement_progress_and_provider_rate_limit_survive_bounded_steps() {
+    let fixture = Fixture::new();
+    let mut runtime = HubRuntime::open(&fixture.config).unwrap();
+    runtime.commit(registered()).unwrap();
+    let project = id("project").unwrap();
+    let own = binding(&runtime.state, &project).unwrap();
+    let mut metadata = runtime.state.collaboration().unwrap().clone();
+    let progress = &mut metadata.projects.get_mut(&project).unwrap().reconciliation;
+    progress.pending = true;
+    progress.rescan = false;
+    runtime.state.replace_collaboration(metadata).unwrap();
+    let mut collaboration = Collaboration::default();
+    collaboration.scans.insert(
+        project.clone(),
+        Scan {
+            entries: vec![],
+            next_cursor: None,
+            index: 0,
+            check: None,
+            binding: own,
+        },
+    );
+    collaboration
+        .request_reconciliation(&mut runtime, &project)
+        .unwrap();
+    assert!(
+        runtime.state.collaboration().unwrap().projects[&project]
+            .reconciliation
+            .rescan
+    );
+    let failure = wire::Failure {
+        retry_after_ms: Some(90_000),
+        ..wire::Failure::new(wire::ErrorCode::RateLimited)
+    };
+    collaboration
+        .retirement_failure(&mut runtime, &project, &failure)
+        .unwrap();
+    let progress = &runtime.state.collaboration().unwrap().projects[&project].reconciliation;
+    assert!(progress.pending);
+    assert_eq!(progress.failure, Some(wire::ErrorCode::RateLimited));
+    let delay = collaboration.retry[&format!("retirement:{project}")]
+        .0
+        .saturating_duration_since(Instant::now());
+    assert!(delay > Duration::from_secs(89));
+    assert!(delay <= Duration::from_secs(90));
+    assert!(
+        restore(&runtime.state).collaboration().unwrap().projects[&project]
+            .reconciliation
+            .pending
+    );
 }

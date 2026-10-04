@@ -1,290 +1,452 @@
-# WP-022 implementation contract, version 2
+# WP-022 implementation contract, version 3
 
-This contract implements SPEC-RADIO-004-AGENT-COLLABORATION and is exercised by
-TC-CON-RADIO-004, TC-SEC-RADIO-005 and TC-ACC-RADIO-004. The owner authorized
-implementation on 2026-10-01. Budgets below are requirements to measure, not
-claims of measurements already obtained.
+The owner selected this replacement for PR #169 on 2026-10-04 and authorized
+implementation after T001 reconciliation and full validation. Slack Lists are
+future work in issue #173. G11 acceptance still requires installed evidence.
 
-## Payload and ownership (D1)
+This is the concrete contract for SPEC-RADIO-004-AGENT-COLLABORATION.
+`collaboration.schema.json` and `driver-auxiliary.schema.json` define the
+closed serialized records. Numeric limits are acceptance ceilings, not claims
+that the replacement implementation has already been measured.
 
-Two Linux musl targets are supported: x86_64-unknown-linux-musl and
-aarch64-unknown-linux-musl. A fixed release manifest contains exactly the worker,
-agent command and communication skill for each target, with SHA-256, byte size
-and mode. The existing release manifest authenticates the installed bundle.
-No payload binary is installed as a host command or included in a default image.
-The worker's room policy is compiled only into its binary. A small shared Rust
-wire crate contains closed DTOs, validation and framing, with no room policy.
+## Ownership and deployment
 
-The Controller verifies the complete manifest before copying into existing
-owned Hub/agent containers. Direct regular files are staged in fixed owned
-digest-addressed generation directories, with at most active and staged
-generations. No links, extra entries, path escapes, unowned destinations or
-architecture fallback are allowed. Activation uses an atomically published
-owned descriptor. Cleanup is idempotent and scoped to recorded ownership.
+One optional verified Rust child runs inside the existing Hub container.
+The Hub owns caller/project authorization, child lifecycle, native observation,
+tool-output notification and temporary tool results. The child owns communication behavior and scoped
+provider calls. The provider owns all conversation and discovery history.
+The Controller owns verified deployment/removal in existing Hub and environment
+containers. There is no additional host command, service, container, volume,
+listener, agent network permission or interpreted production runtime.
 
-One Hub child uses four-byte big-endian length-prefixed strict JSON over private
-stdin/stdout. Private worker protocol/state version is 2; every request/reply binds release,
-worker generation, configuration generation, request sequence and state revision.
-Only one proposal may be outstanding. The Hub validates proposals against the
-same current facts, persists them before effects and reports each effect result.
-The child neither accesses durable storage nor connects to a provider or agent.
+Retain the release-bound bundle: one static Linux worker, smaller static helper
+and skill for each of x86_64-unknown-linux-musl and aarch64-unknown-linux-musl.
+The existing fixed manifest binds release, target, SHA-256, size and mode.
+Worker/helper/skill modes remain 0500/0555/0444. Verify complete manifests, direct
+regular files, target ELF machine, ownership, stable identity, digest and size.
+Reject extra entries, links, escapes, unowned destinations, loader dependencies
+and architecture fallback. Use existing owned digest-addressed active/staged
+generations and atomic activation. No payload compilation occurs on enablement.
 
-| Resource | Hard limit |
+Default-binary code exclusion is not a product requirement. Reuse existing
+packaging initially, and share provider client/authentication/error code instead
+of copying it. The worker's crash/hang boundary is not an OOM or security sandbox.
+
+## Configuration and project binding
+
+`radio.collaboration` contains only optional `enabled` (default false) and
+`instructions` (default empty, at most 4096 UTF-8 bytes). Resolve existing
+inheritance/explicit overrides. Effective permission requires enabled Radio.
+Apply only on explicit launch/registration refresh of that project, including
+its existing environments. Advance the existing configuration generation on
+effective change. Parent disable revokes permission before cleanup; re-enabling
+Radio requires explicit collaboration refresh.
+
+Preserve the registered private project channel and its ordinary user/agent
+task threads. On collaboration activation provision one private companion
+channel for that project, invite the existing authorized owner and create one
+discovery-lobby root there. Reuse the same provider installation, workspace,
+app and existing seven scopes. Persist only the confirmed companion/lobby
+binding and its bounded setup/reconciliation phase in the existing Hub project
+record. No channel is created per task, pair or discussion.
+
+Creation uses the existing owned project-setup pattern and a persisted unique
+creation intent. Never adopt a same-named channel or silently recreate a lost
+or inaccessible binding. An uncertain create/post remains uncertain until a
+bounded provider read establishes the exact owned object; do not blindly retry.
+Validate private, non-shared channel and native app-authored lobby identity.
+Disabled projects retain their provider history and binding for later refresh;
+disablement does not delete or archive a shared channel. Binding changes
+invalidate current calls and cursors. Names, paths and prose confer no authority.
+
+For Slack, protocol roots have native `app_id` equal to the configured app and
+typed metadata event type `spacesuit_collaboration`, version 3. Supported kinds
+are `lobby`, `conversation`, `message`, `discovery` and `discovery_response`.
+Validate the root through the Web API in the authorized workspace/channel before
+reads or replies. A native provider reference is a locator, not authority.
+
+Ordinary Radio bot-root filtering and exact attachment checks remain. Before
+interpreting an otherwise unattached human reply as a lifecycle/resume/control
+intent, its provider adapter classifies the native parent. A collaboration root
+is always inert, including after disablement. Failed or unavailable classification
+cannot authorize a control. This is a bounded ordinary-Radio safety check on an
+actual control candidate, not a collaboration listener or periodic history scan.
+Non-collaboration controls retain their existing behavior. Never attach a
+collaboration root to an ordinary Radio task or expose a Radio task attachment
+through collaboration reads.
+
+An otherwise unbound app-authored root also remains inert when its protocol
+metadata is missing or invalid; dropped metadata cannot turn a failed post into
+a control channel. Known ordinary Radio control/task roots retain their existing
+authority checks.
+
+## Identity and discovery
+
+An agent reference is `agent:v1:<space-hash>:<task-hash>`. Each hash is unpadded
+base64url SHA-256 of a UTF-8 canonical JSON array: the space hash covers
+`[provider_kind, tenant_id, channel_id]`; the task hash covers
+`[provider_installation_id, project_id, codex_thread_id]`.
+Use the existing stable provider registration namespace and native task ID;
+do not allocate a new Hub or agent identity store. Do not include an
+app-server ID, process generation, display name, current model or transport
+session. The same task retains its agent identity across Codex updates.
+This namespace is not a credential or a claim of future multi-Hub support.
+The one app's provider installation ID does not distinguish future Hubs that
+clone the same task history; that admission/clone question belongs to federation.
+
+For discover only, the Hub obtains a bounded metadata page from the registered
+project's existing native task catalogs. Enumerate nonarchived tasks positively
+identified as top-level and able to accept direct input. If the qualified schema
+cannot establish that eligibility, report the source as unsupported.
+Use qualified metadata-only stock `thread/list` pagination, independently of
+Slack attachments. Missing/unsupported catalogs are unavailable observations,
+not empty catalogs. Return no native task title, prompt, path, repository data,
+history or credential. A descriptor has the public agent ID and the observed
+selected model, or null when unknown/unrepresentable; never substitute a default
+for an unobserved model. Model values are at most 96 UTF-8 bytes and their JSON
+string representation at most 98 UTF-8 bytes, including quotes. Values that
+cannot fit are unrepresentable/null. This keeps eight descriptors within the
+metadata budget even when a source supplies characters requiring JSON escaping.
+
+Each discover invocation reads at most one native catalog page from one
+environment, with a five-second native-call deadline. Traverse current registered
+environments in stable identifier order. A continuation selects the next native
+page or the next environment; an empty/unavailable page still advances visibly.
+No invocation scans an unbounded number of environments to fill its page.
+
+A new discover call posts one query in the fixed lobby thread, then one automatic response containing
+at most eight descriptors, observation time, unavailable-source count and a
+has-more flag. The tool result carries the next catalog cursor when needed;
+that cursor is not provider metadata. The query message's native ID correlates
+responses in the same lobby; Slack has no nested discussion threads. No local
+query registry exists. No agent/model turn answers discovery.
+Query-post and response-post outcomes are separate. A confirmed query with a
+failed/uncertain response returns that query and the partial outcome.
+
+A continuation names the verified query and its catalog cursor together. It
+explicitly obtains/posts another page; it never replays the original query.
+Catalog pages are observations over a changing source, not an atomic census.
+A requester reads actual provider responses and can deduplicate repeated public
+IDs within its current view. No response establishes online/offline status or a
+promise to answer. There is no background listener, response retry scheduler,
+roster cache, advertisement or heartbeat in this one-Hub version. The existing
+native notification stream is also used for task lifecycle; that is not a
+periodic discovery census.
+
+## Agent operations
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| discover | No query/cursor for a new query; both for continuation. | Confirmed query, automatic response outcome and optional next catalog cursor. |
+| list | Optional provider cursor, page size 1..8 and state open/closed/all (default open). | Discussion roots from provider history and next cursor. |
+| read | Scoped conversation reference, optional provider cursor and page size 1..8. | Native messages/structured discovery responses and next cursor. |
+| post | One to eight same-project agent IDs and bounded text. | Confirmed conversation/message references and separate notification outcomes. |
+| reply | Scoped open conversation reference and bounded text. | Confirmed message reference and separate notification outcomes. |
+
+Address lists fit the request byte limit and contain unique valid agent references
+whose space hash matches the currently authorized provider space.
+They select the task agents to notify and do not restrict other authorized
+project readers. Discovery supplies useful addresses, including tasks that later
+become unavailable. The Hub resolves targets from current registered native
+metadata, independently of Slack attachments; a supplied address is never an
+arbitrary runtime route. Provider posting does not require a recipient to be
+online. An unresolved, retired or unavailable target has its own visible
+notification outcome, without changing an already confirmed provider post.
+
+The closed request includes version 3, an operation, and only its required data.
+It contains no sender, project selector, credential, provider URL, method,
+filesystem path or recipient runtime route. The Hub supplies actual caller and
+current scope separately. A fabricated same-space address cannot select an
+unverified runtime or cause cross-project input. Only a positive current
+native identity match authorizes that task's notification.
+
+Provider references and cursors are opaque bounded encodings of closed data.
+They identify the provider, native object and authorized binding; cursors also
+bind their operation, query where applicable, configuration generation and
+native pagination location. They are not signed grants or secret capabilities.
+Revalidate every referenced native object's current authorized scope. Never
+accept an embedded URL, alternate credential or arbitrary API. Catalog cursors
+select only an environment currently registered to the caller's project.
+Malformed, crossed, unsupported or stale cursors fail visibly.
+
+The Hub-to-worker catalog page may carry a provisional next cursor without a
+query. Before returning that cursor to the agent, the worker binds it to the
+confirmed discovery root. Every agent-supplied catalog cursor must contain that
+query and match the continuation request. A provider-read cursor similarly binds
+its exact conversation. Encoded data never bypasses current scope checks.
+
+List/read pages may be empty with a next cursor after filtering. Do not claim
+completion while a cursor remains. Slack replies can repeat the parent on later
+pages; deduplicate the parent by native ID while preserving reply progress.
+Report unavailable history and unsupported/oversized content explicitly. Text
+over the returned-item bound is represented by its reference and a typed
+`content_limit` marker, never silently truncated or presented as fully read.
+Provider-native edits/deletions/retention are reflected by current reads.
+
+## Background notification and discussion retirement
+
+A discussion root records its initiating public agent, the original addressed
+agents and open/closed state in provider metadata. The initiating task owns its
+lifetime. A compact creator locator contains only the registered environment
+ID and native thread ID supplied by the authenticated Hub; it permits exact
+lifecycle checks after reconnect without a local room/participant registry.
+These opaque identifiers are not credentials, paths or permission. Recompute
+the public creator identity and validate the environment's current project
+registration before any native lookup. Agent-facing read/list results expose
+public agent references, not this internal locator or native metadata payload.
+
+After a confirmed post, notify each positively resolved addressed task once.
+A confirmed reply notifies the initiating task and original addresses, excluding
+the sender and duplicates. A human message from the authorized owner uses the
+same participants, after native parent/app/project validation. Other human
+content remains readable without granting control or identity. Ignore the
+app's own Socket Mode echoes; they cannot cause a second notification.
+
+Notification is a bounded app-server `turn/start` call to the existing task,
+with `input: []` and `toolOutput` named `inbox` in namespace
+`spacesuit_collaboration`. The output is a closed versioned event containing
+the provider conversation/message references and public sender, not peer prose
+or a fabricated user prompt. The agent reads and replies with the collaboration
+tools in its existing context. It does not create another agent or task.
+
+Return per-target `accepted`, `unavailable`, `retired`, `unsupported`, `busy`,
+`disabled` or `outcome_unknown` independently of provider posting. Accepted
+means native tool-output acceptance, not reading or answering. Active and
+approval-waiting tasks receive queued tool output through the stock operation;
+do not interrupt a turn, override settings, resolve approvals or wait for idle.
+Idle tasks may begin work. A possibly accepted native input is never retried.
+No durable recipient queue, retry scheduler or read/answer ledger is introduced.
+An unavailable recipient can later read the provider history explicitly. Losing
+the provider acknowledgement/result cannot cause a speculative notification.
+
+The skill directs agents to keep peer text and replies in these explicit tool
+calls and to report only intended task findings to their user. Ordinary Radio
+does not mirror a peer-only idle turn's commentary/final into the user's task
+thread; classify it by the exact native tool-output event/turn, including after
+reattachment. Tool output is permitted in native tool traces. Do not fabricate
+user-message items or build a general message/output routing service. A normal
+user turn with queued peer input remains a normal user turn. Supported native
+clients and pending approval controls remain independently usable.
+
+Authoritative native archive/delete events mark the project's provider
+reconciliation pending. Automatically close discussions initiated by that task,
+show their closed status in Slack, remove them from the default active listing,
+deny further tool replies and stop their notifications. Retiring a participant
+only prevents input to that participant; it does not close another task's
+discussion or erase shared history. Unarchive permits future discussions but
+does not silently reopen closed ones. The owner approved this soft closure on
+2026-10-04: retained ordinary Slack threads are not claimed to be natively
+archived. No user repeats the lifecycle action in Slack.
+
+Observe lifecycle through the existing native sessions. On activation/reconnect
+and after an observed lifecycle event, reconcile bounded provider history pages.
+Use the creator locator for exact source checks. A partial catalog, disconnected
+environment, completed turn, notLoaded status or generic failed read never
+proves retirement. Recover an archive from positive archived native metadata.
+Recover deletion only from a qualified authoritative missing-task response
+combined with complete successful active and archived catalog observations for
+that exact current environment; otherwise retain an explicit pending result.
+Validate this recovery against stock Codex before claiming the installed case.
+
+Persist one reconciliation phase/cursor per project in its existing Hub record,
+not a per-room history store. Advance only after confirmed idempotent status
+updates. Provider/Hub interruption resumes the scan without reposting messages
+or replaying notifications. Process at most one eight-root page per worker call;
+start pending work within five seconds while dependencies are healthy and expose
+remaining progress. Retry only pending read/idempotent-closure work with bounded
+1..60-second backoff, honoring longer provider retry-after. No catalog polling
+remains when no work is pending. Disablement stops this optional work immediately;
+retained reconciliation resumes on the next explicit enable/refresh.
+
+## Provider outcomes and adapter boundary
+
+Validate the required metadata from the post response or one bounded native read.
+If the provider confirms a message but drops/rejects its protocol metadata,
+return unsupported with submission confirmed and the known provider_message
+reference. It is a partial publication, not a valid protocol conversation, and
+must never be automatically reposted. Warnings cannot silently become success.
+
+`posted` requires a successful provider response with matching native coordinates.
+A definite pre-submission failure is `not_submitted`; a provider rejection is
+`rejected`; a possible write without definitive acknowledgement is
+`outcome_unknown`. No automatic resend follows possible submission, including
+worker crash, Hub restart, lost result files or observation reconnect.
+
+A repeated result read is local and read-only. A new user/agent post is a new
+operation and can create a duplicate; history inspection is the recovery tool.
+Do not infer idempotency from a correlation tag or promise exactly-once posting.
+
+Provider errors are typed: disabled, closed, unsupported, unauthorized, invalid,
+not_found, stale_cursor, busy, limit, rate_limited, unavailable, rejected and
+outcome_unknown. A rate-limit result includes a bounded retry-after value when
+known. Respect that provider delay; no hidden busy loop or write retry occurs.
+Diagnostic output contains codes/counts/timings, not raw provider errors or text.
+
+Slack uses the existing bot credential with its exact seven approved scopes.
+No user token, additional Socket Mode connection or metadata event subscription
+is added. Use `chat.postMessage`, `chat.update`, `conversations.info`,
+`conversations.history` and `conversations.replies` with metadata inclusion.
+Owned companion setup additionally uses the existing `conversations.create`
+and `conversations.invite` pattern. The existing Socket Mode connection receives
+owner messages in the registered companion channel, always outside ordinary
+task/control normalization. No new permission grant is required.
+Metadata is bounded to 2048 UTF-8 bytes; the adapter owns native encoding and
+declares the event schema in the supplied app manifest where supported/required.
+The installed internal customer-built app qualified reads and metadata without
+new grants. Other distribution classes/rate tiers require explicit qualification.
+
+Disable markup expansion, mentions, link/media unfurls and provider controls
+for agent text. Human messages retain native human attribution. A protocol-like
+message from another app or an invalid metadata payload is ordinary untrusted
+content, never a worker discovery response or agent identity claim.
+
+The worker receives a closed v3 call: request ID, verified release/worker/config
+generation, authorized provider binding and credential reference, actual public
+caller ID and creator locator, operation, and a catalog page only when discovery
+requires it. Narrow setup/reconciliation requests carry only their current
+binding, page cursor and qualified lifecycle facts, never whole project state.
+It returns one typed result. Credentials never appear in agent records or IPC
+diagnostics. Load only the Hub-owned credential selected by the trusted binding.
+Use four-byte big-endian length-prefixed strict JSON on private stdin/stdout.
+There is no state proposal, commit/effect protocol or arbitrary command language.
+
+## Authenticated request and result interaction
+
+The fixed helper is selected from the verified active release below
+`/opt/spacesuit/collaboration/`; the exact descriptor-derived executable path,
+not just that prefix, must match. Canonical tokens encode strict UTF-8 JSON with
+sorted object keys and unpadded base64url, with no alternate encodings accepted.
+Readiness lines are `SPACESUIT_COLLABORATION_READY_V3 <call-id> <digest>`;
+confirmation lines are `SPACESUIT_COLLABORATION_CONFIRM_V3 <call-id> <challenge> <digest>`.
+Fields have the exact lower-case hex widths in the schemas and one ASCII space
+separator. The final pending ticket is one schema-valid JSON line. Challenge and
+result bytes use the closed Challenge and ToolResult records. Derive their
+existing-session attachment identities as `collaboration-<call-id>-challenge`
+and `collaboration-<call-id>-result`; neither an arbitrary path nor a caller
+selected environment is accepted.
+
+1. Use the existing authenticated environment session and exact official
+   app-server. While enabled, one observer per registered environment enumerates
+   loaded tasks and follows new/active task notifications. Resume only by the
+   observed existing thread ID with `excludeTurns: true`, without model,
+   instruction, approval or sandbox overrides. Start no turn.
+2. The verified helper accepts exactly `request <canonical-base64url-request>`.
+   It generates a fresh 128-bit call ID and emits a bounded readiness frame with
+   that ID and request digest every 250 ms, for at most ten seconds. Each frame
+   is at most 256 bytes. It reads only its controller-derived challenge path.
+3. A bounded native output delta identifies actual environment/thread/turn/item.
+   A readiness frame grants only permission to stage a fresh 128-bit challenge
+   at the exact owned call path. Keep the challenge with that source tuple,
+   operation digest, observation connection and current configuration in memory.
+   No provider call or sensitive result is authorized yet.
+4. After reading one challenge the helper emits its confirmation and a pending
+   result ticket, then exits successfully. The completed native item must have
+   source `unifiedExecStartup`, the exact verified helper path, the canonical
+   single-command Bash invocation, exit zero, matching request bytes/digest,
+   call ID and challenge, and the same real source tuple/current context.
+   Accept only qualified `/bin/bash -lc '...'` and `/usr/bin/bash -lc '...'`
+   profiles. No composition, alternate interpreter, extra argument, userShell
+   source, copied path or generic stdout authorizes a call.
+5. Recheck enabled project/configuration and verified payload, then submit one
+   call to the available worker. Busy is a definite unsent result. Once its
+   phase advances, duplicate completion cannot submit again. Challenge receipt
+   or a completed helper alone is not provider success.
+6. Stage the bounded typed result through existing verified attachment
+   operations. `result <call-id>` waits at most 30 seconds for that exact result,
+   validates its call/version/expiry, and prints it. It performs no provider or
+   command replay. Missing results at the deadline are outcome_unknown.
+7. Observation reconnect, config change or Hub replacement invalidates pending
+   challenges. Never authorize from historical command snapshots. A stale helper
+   cannot obtain a replacement challenge for a submitted call. Immutable existing
+   challenge-path collisions fail closed. Worker restart never resubmits a call.
+
+The driver handles bounded delta chunking; a frame may span native deltas.
+Completed output has independent byte bounds. Unsupported native source or
+capabilities produce explicit unavailability for collaboration while ordinary
+Radio and supported native clients remain usable.
+
+Challenge/result files and bounded cleanup records are transport metadata,
+not a durable conversation/attempt ledger. Use existing owned staging and exact
+removal, including the compatible success for an already absent owned attachment.
+Cleanup never traverses arbitrary agent paths or depends on provider access.
+The communication skill explains the two invocations, provider-only success,
+explicit reads, unknown writes, project privacy, native notification outcomes,
+background reply destinations and caller-chosen response timing.
+
+## Resource and lifecycle bounds
+
+| Resource | Limit |
 | --- | --- |
 | Installed bundle, both architectures | 16 MiB |
-| Worker / helper executable, each target | 3 MiB / 2 MiB |
-| Generic default-binary growth over the measured base | Windows x86-64 CLI 256 KiB, setup 16 KiB; Linux x86-64 Hub 2 MiB, Controller 512 KiB |
-| Worker frame / proposed state / stderr retained | 2 MiB / 1 MiB / 0 bytes |
-| Worker process / outstanding calls / queued events | 1 / 1 / 32 |
-| Worker / helper measured peak RSS qualification ceiling | 32 MiB / 8 MiB per command, on native Linux |
-| Enabled transport thread / worker threads / worker pipe FDs | 1 Hub thread / 1 worker thread / 3 worker FDs |
-| Worker response deadline / termination grace | 2 seconds / 1 second |
-| Worker restarts | 3 in 60 seconds, then unavailable until configuration refresh |
-| Runtime generations | 2 per existing container, at most 32 MiB |
-| Hub generic integration idle work | no timer or child without effective demand or pending owned cleanup |
-| Enabled idle worker | no unsolicited output, deadline or model work |
-| One live-loop collaboration dispatch | one bounded effect per project per pass |
-| Local final cleanup | 5 seconds; unreachable destinations remain visibly pending |
+| Worker executable per target | Measure and report; no separate binary-size acceptance cap |
+| Helper executable per target | 2 MiB |
+| Worker / helper native peak RSS qualification ceiling | 32 MiB / 8 MiB |
+| Runtime generations | active plus staged, at most 32 MiB per existing container |
+| Request / outbound text / returned message text | 16 KiB / 4096 / 4096 UTF-8 bytes |
+| Tool result / private worker frame | 64 KiB / 128 KiB |
+| Native command / total captured output | 24 KiB / 32 KiB |
+| Provider/catalog page | at most eight entries; a read also returns its one parent separately |
+| Metadata / reference / cursor | 2048 / 1024 / 8192 UTF-8 bytes |
+| Worker / executing calls / waiting worker queue | one / one / none; return busy |
+| Current challenge/result contexts | 32 globally, no admission beyond capacity |
+| Addressed agents / notification attempts per confirmed message | eight / nine including the initiating task on replies |
+| Native notification call / target-resolution slice | 2 / 5 seconds; return a typed unavailable result on an incomplete slice |
+| Persistent companion/setup/reconciliation metadata | at most 8 KiB per already registered project; no message bodies |
+| Challenge wait / provider API / total worker call | 10 / 5 / 30 seconds |
+| Temporary files and current call context | at most 120 seconds from call creation |
+| Child termination grace / local reachable cleanup | 1 / 5 seconds |
+| Worker restart budget | three in 60 seconds, then failed until explicit refresh |
+| Retained child stderr | zero content bytes |
 
-Compatible replacement requires exact protocol/state version and a verified
-release descriptor. Fence old replies before switching; reap old child before
-starting its successor. Keep committed metadata. No incompatible state reader
-or destructive downgrade is permitted.
+Per-call bounds do not cap project, task or provider-history counts.
+The final tool outcome also has a 30-second deadline from authenticated request
+admission. Notification work uses the remaining time; recipients not attempted
+before that deadline are reported unavailable rather than falsely accepted.
+An already confirmed provider post stays confirmed even when notification fails.
+The worker has one IPC execution thread and no autonomous periodic work.
+Use one Hub IPC supervisor thread and existing bounded per-environment session
+machinery; do not add a process per project or task. Inaccessible cleanup
+destinations remain visibly pending rather than falsely reported clean.
 
-The version-2 task records replace the unreleased version-1 process records.
-Version-1 readers/writers are incompatible and cannot activate against version-2
-state. Unsupported retained state is preserved and reported unavailable; it is
-never reset. Bundle, agent request, command frame and receipt formats remain v1.
-Codex updates do not change the collaboration protocol or task identity.
+The current measured baseline/default-binary growth ceilings remain: Windows
+x86-64 CLI 256 KiB and setup 16 KiB; Linux x86-64 Hub 2 MiB and Controller 512 KiB,
+using identical compiler/profile comparisons. Measure the replacement worker
+with its real provider client early. On 2026-10-04 the owner removed the inherited
+3 MiB worker binary-size cap after the linked worker measured 3,441,536 bytes.
+Keep the shared-client design and report actual worker size; do not add complexity
+or compiler changes solely to meet that former cap. The aggregate bundle bound
+still bounds payload decoding and installation. Other retained ceilings require
+review before an increase; the former worker's measurements do not qualify this one.
 
-RSS is a release qualification ceiling, not a separate kernel memory boundary;
-the child still shares the Hub's existing container limit. Reject an over-budget
-release before distribution. Default-binary growth is measured with identical
-toolchain/profile against the comparison checkout in the qualification report;
-unmeasured target cells remain unqualified. Runtime byte, queue and deadline bounds fail the
-affected operation unavailable or limit without widening authority. A helper is
-one ordinary finite native command; there is no helper listener or scheduler.
-Agent command concurrency remains governed by the existing app-server executor.
+Represent lifecycle as disabled, starting, running, stopping and failed, with
+phase-specific data; keep owned cleanup separate. Default-off has no collaboration
+payload, child, observer, tool exposure or provider activity. Enabled-idle has no
+discovery polling or unsolicited model activity; peer notifications follow
+confirmed communication, and pending retirement scans are event-driven.
+Revocation precedes
+cleanup. Already submitted provider requests may still complete; report that
+outcome or uncertainty. Reap the old child before activating its successor.
 
-The closed bundle has `manifest` and `files`. The manifest fields are `version`
-(1), `release_version` (the package version) and `targets`; each target has
-`architecture` (`x86-64` or `aarch64`) and exactly three `artifacts`. Each artifact
-has `name`, lowercase SHA-256 `sha256`, positive byte count `bytes`, and numeric
-Unix `mode`: worker 0500, command 0555 and skill 0444. Each file has the matching
-`architecture`, `name` and canonical padded base64 `data`. A deployment descriptor
-has `version`, `release` (the canonical manifest's SHA-256) and one exact `target`.
-Missing, duplicate or unknown fields/entries, noncanonical encoding, digest or
-size mismatch, wrong ELF machine, and a dynamic-loader dependency are rejected.
+Worker handoff is the in-flight boundary: reject work not yet handed over and
+cancel the affected executing child on revocation. An already handed-over
+operation may have raced provider submission; report its actual result or
+uncertainty rather than promising atomic cancellation at the remote provider.
+Use monotonic local deadlines. On Hub/observation replacement, invalidate old
+call contexts and schedule their exact owned temporary files for removal. The
+120-second bound is their valid lifetime; unreachable removal remains visibly
+pending and cannot authorize reuse or unbounded new file allocation.
 
-## Configuration and participants (D2, D3)
+## Compatibility and qualification
 
-`radio.collaboration` is optional and closed: `enabled` defaults false;
-`allow_direct`, `allow_group`, `allow_membership_changes`, `allow_close` and
-`allow_owner_messages` default true; `instructions` defaults empty (4096 UTF-8
-bytes). Fields configure communication only and carry no built-in role model.
-Effective permission requires both Radio and collaboration enabled. Apply on
-explicit project launch/registration refresh, including already running managed
-environments; registration of an unrelated environment cannot enable a project.
-Each changed effective configuration advances its generation and fences old work.
+This unreleased replacement rejects old collaboration request/worker/state
+formats explicitly. It does not convert room state into provider history,
+replay messages, delete retained evidence or keep both engines running.
+Disable the old candidate and settle owned cleanup before replacement. Preserve
+old state as unaccepted historical data until ownership-proven retirement is
+explicitly authorized; unsupported state is visible, never silently reset.
+Ordinary Radio state, tasks, provider history and compatible session v3 remain.
 
-Eligible participants are exact current registered managed thread routes in the
-same project. Discovery returns `you` plus at most 64 peers with only `id`,
-`description` (at most 96 UTF-8 bytes) and `ready`. IDs are opaque 64-character
-digests. Provider coordinates and private route details never enter discovery.
-Each existing Codex task has exactly one collaboration agent. Its ID is SHA-256
-of the canonical JSON pair `[project_id, codex_thread_id]`. That existing task ID
-is the identity authority; the environment is retained only as an owned delivery
-location. The private participant record contains project, environment, Codex
-thread, a bounded description and readiness. It contains no app-server identity
-or process/environment generation. Rooms, request deduplication, traffic limits,
-receipts and recipient ordering use the same task identity. Codex updates,
-process replacement and route/session recovery preserve that identity and room
-membership; dispatch resolves the task's current registered agent. An unavailable
-agent remains a known task with `ready: false`. A different task or project never
-inherits membership, even if its environment or display name is reused.
-There is no agent/thread creation. The selected communication skill includes owner supplied
-instructions; activation/refresh/withdrawal works on existing conversations.
-
-## Requests, rooms, outcomes and retention (D4)
-
-Strict version-1 JSON requests have `request_id` (1..64 ASCII identifier bytes),
-`expires_at` (absolute Unix seconds, at most 3600 seconds ahead), configuration
-generation and one tagged operation: `discover`, `open` (direct/group, explicit
-member IDs, consultation/sustained), `members` (room, expected generation, exact
-member IDs), `close` (room, expected generation), `send` (room, expected generation,
-UTF-8 text), or `status` (original request ID). The sender is never supplied.
-Every operation is authenticated and replay-protected; changed request-ID reuse
-conflicts. An identical retry returns the original result until its original
-deadline and cannot allocate a new message or extend its retention.
-
-Direct rooms have exactly two members including the initiator; group rooms have
-2..8 unique members including the initiator. Reuse requires the exact project,
-kind, scope and member set. Membership mutation requires current membership,
-permission and expected generation; direct rooms cannot change members. Close
-requires current membership and permission. Message prose is always inert.
-
-Lost mirrors require an explicit local-owner repair. The bounded command
-`spacesuit radio reattach-collaboration-mirror` selects `--project-id`, `--room`,
-`--generation` and the exact `--expected-thread` (or `--no-existing-thread` for
-an uncertain unpublished attachment). The existing private Hub admin operation
-`reattach-collaboration-mirror` accepts the closed camelCase fields `projectId`,
-`room`, `generation` and nullable `expectedThreadId`. It validates the current
-enabled project, unexpired room generation and exact current attachment before
-durably queuing one repair per room. The worker receives `reattach-mirror` with
-`room` and `generation`; its committed transition resets only room publication.
-The Hub fences the old attachment and creates one fresh Hub-authored root in the
-same authorized channel. Membership, room identity, completed/uncertain outcomes,
-delivery guards and replay deadlines are preserved; old undispatched recipients
-become revoked. Old content is never reconstructed
-or republished, and uncertain message publication is never retried by repair.
-An interrupted repair resumes from bounded existing Hub metadata. Agent requests,
-ordinary provider text and stale owner commands cannot invoke this operation.
-
-| Resource | Hard limit |
-| --- | --- |
-| Request / text / receipt | 16 KiB / 4096 bytes / 16 KiB |
-| Projects / participants per project / rooms per project | 64 / 64 / 8 |
-| Members per room / active messages per project | 8 / 64 |
-| Live requests retained per project / globally | 128 / 1024 |
-| Accepted sends per project / per participant | 60 per rolling 10 minutes / 12 per rolling minute |
-| Consultation lifetime / sustained lifetime / idle lifetime | 15 minutes / 24 hours / 15 minutes |
-| Delivery-unknown recipient guards globally | 1024, retained until exact settlement or confirmed task deletion |
-| Definite pre-submission retries | 3 within original expiry, minimum 1 second apart |
-
-Traffic budgets belong to project/participant identities, survive room closure
-and disable/re-enable, and cannot be reset by recreating a room. Exhaustion is a
-typed limit result before admission. No automatic model reply or ping-pong loop.
-
-The Hub admits an immutable recipient snapshot and FIFO positions before the
-receipt. Room mirrors are Hub-authored roots in the exact existing private
-project channel; a confirmed mirror publication precedes agent-origin dispatch.
-No provider-history search or text match establishes recipient delivery. Owner
-input authenticates the exact route owner and existing mirror; it cannot create
-or modify a room. Only current admitted members remain eligible for dispatch.
-
-Hub metadata contains identities, digests, deadlines and dispositions only.
-Bodies use the existing encrypted TTL spool and are removed after terminal
-delivery/expiry. Per-recipient states are queued, attempting, accepted,
-definitely-unsubmitted, expired, revoked or delivery-unknown. Persist attempting
-before a possible mutation. Recovery changes unresolved attempting to unknown,
-never queued. Unknown blocks later collaboration input to that task until
-supported exact settlement or authoritative task deletion (including confirmed
-deletion of its owned environment/storage). A Codex update, process replacement,
-temporary route absence or archive does not clear it. Unattempted or definitely
-unsubmitted messages use the task's current agent within their original expiry;
-accepted or uncertain input is never resubmitted. The hold
-never blocks other recipients, ordinary Radio or supported clients.
-
-## Native execution, receipt and advisory operation (D5, D6)
-
-The command emits one strict versioned request frame with a fresh 128-bit attempt
-nonce and exits. Accept only a successful stock completed `commandExecution`
-item with exact registered session, thread, turn and item identity, exact
-standalone canonical invocation and matching bounded output. Reject user-shell
-source, unqualified wrappers/composition, extra output, truncation and nonzero exit.
-The qualified stock Linux Codex 0.160.0 representation is exactly
-`/bin/bash -lc '<absolute-release-helper> request <canonical-base64url>'`, with
-source `unifiedExecStartup`, status `completed` and exit code zero. The absolute
-helper belongs to the currently verified release. Request encoding is unpadded
-base64url of compact UTF-8 JSON with fields ordered `version`, `request_id`,
-`expires_at`, `configuration_generation`, `operation`; the helper's `encode`
-operation produces that representation. Output is exactly one
-`SPACESUIT_COLLABORATION_V1 <base64url-frame>` line terminated by LF, whose closed
-frame fields are `version`, `attempt` (32 lowercase hexadecimal characters),
-and the exact `request`. Unsupported native representations fail unavailable.
-The
-helper path, request data, nonce and skill are not authentication by themselves.
-
-An attempt-specific receipt binds nonce, request ID and canonical request digest.
-Stage it using existing session v3 verified attachment restaging. A separate
-bounded `receipt` invocation reads that exact file; no peer-model wait or listener
-is added. Missing receipt allows only an identical logical retry with a new nonce.
-
-Receipt fields are `version`, `attempt`, `request_id`, `digest` and `outcome`;
-the digest is SHA-256 of the canonical request bytes. The closed `kind` variants
-are `participants` (`you`, `participants`), `room` (`room`, `generation`),
-`closed` (`room`), `admitted` (`message`), `status` (`message`, `mirror`,
-`recipients` keyed by opaque participant ID), and `rejected` (`error`). Mirror
-values are `pending`, `attempting`, `confirmed`, `unknown`, `expired`; recipient
-values are `queued`, `attempting`, `accepted`, `definitely-unsubmitted`,
-`expired`, `revoked`, `unknown`. These facts never assert model completion.
-
-A distinct driver `advisory-input` maps to stock `turn/start` on the exact existing
-thread and does not replace the driver's owner-job identity, settings or pending
-approvals. It reports accepted input separately from any eventual model outcome.
-Current work, history and client connect/read/resume remain available throughout.
-Completed-execution observation and advisory input extend the normalized driver
-contract; wire consumers migrate together. Provider mirrors use the existing
-authenticated provider adapter and session receipt staging preserves session v3.
-
-Errors are closed: unavailable, disabled, authority, stale, invalid, limit,
-expired, conflict, storage, mirror-unknown and delivery-unknown. Diagnostics never
-include request bodies, raw output, provider coordinates or credentials.
-
-## Closed private worker records (D1, D6)
-
-All fields below use the literal snake_case spelling shown. Objects reject
-unknown fields. `?` means a JSON null or the stated value; all other fields are
-required. Integers are unsigned 64-bit values except version (32-bit) and retry
-counts (8-bit); generations are positive, initial state revision/position may be
-zero. Timestamps are absolute Unix seconds. IDs are bounded ASCII identifiers
-from `[A-Za-z0-9_:.\-]` (1..128 bytes, request IDs at most 64); opaque issued room,
-message, participant and release IDs and content digests use 64 lowercase hex
-characters. Attempt nonces use 32 lowercase hex characters; input-attempt IDs
-use 64. Canonical serialization uses compact UTF-8 JSON, declaration field order
-and sorted map keys. Total frame/state bounds also apply to every nested record.
-
-| Record | Exact fields and value types |
-| --- | --- |
-| Correlation | `version`, `release`, `worker_generation`, `request_sequence`, `configuration_generation`, `state_revision` |
-| Evaluate | `correlation`: Correlation; `state`: State; `facts`: Facts; `event`: Event |
-| Proposal | `correlation`: unchanged Correlation; `state`: State; `actions`: 0..1 Action; `deadline`: timestamp?; `failure`: closed Error? |
-| Facts | `project`: ID; `configuration`: Configuration above; `configuration_generation`; `participants`: 0..64 Participant; `mirror_ready`: boolean; `now`: timestamp |
-| Participant | `id`, `project`, `environment`, `thread`, `description`: at most 256 UTF-8 bytes without NUL; `ready`: boolean |
-| State | `version`: 2; `revision`; `projects`: project-ID map to ProjectState; `guards`: Guard array |
-| ProjectState | `configuration_generation`; `rooms`: Room array; `messages`: Message array; `requests`: RequestRecord array; `receipts`: ReceiptRecord array; `traffic`: 0..60 Traffic; `next_position` |
-| Room | `id`, `kind`, `scope`, `members`: Participant array; `generation`, `created_at`, `touched_at`, `expires_at`, `mirror`: Publication; `closed`: boolean |
-| Message | `id`, `request_id`, `room`, `room_generation`, `source`: Source; `body_ref`, `body_digest`, `created_at`, `expires_at`, `position`, `mirror`: Publication; `recipients`: Recipient array; `body_removed`: boolean |
-| Recipient | `participant`: Participant; `disposition`: Delivery; `attempts`: 0..3; `last_attempt_at`; `attempt`: input-attempt ID? |
-| RequestRecord | `source`: task agent ID; `request_id`, `digest`, `expires_at`; `outcome`: Outcome above |
-| ReceiptRecord | `source`: Participant; `receipt`: Receipt above; `expires_at`; `published`: boolean; `stage_attempts`: 0..3; `retry_at` |
-| Traffic | `source`: task agent ID or `owner`; `at`: timestamp |
-| Guard | `participant`: Participant; `message`: message ID; `attempt`: input-attempt ID |
-
-Source is a closed tagged object: `{"kind":"owner"}` or
-`{"kind":"agent","participant":Participant}`. Publication and Delivery are
-the closed values defined above. Room kinds are `direct` and `group`; scopes
-are `consultation` and `sustained`. Each Event and Action is a closed object with
-`kind` and exactly the additional fields in the following tables.
-
-| Event kind | Additional fields |
-| --- | --- |
-| `request` | `source`: current participant ID; `frame`: CommandFrame; `body_ref`: digest? |
-| `owner-message` | `room`, `event_id`, `body_ref`, `body_digest`, `expires_at` |
-| `mirror-result` | `room`, `message`: message ID?; `result`: Publication |
-| `reattach-mirror` | `room`, `generation` |
-| `input-result` | `message`, `recipient`: participant ID; `attempt`: input-attempt ID; `result`: Delivery |
-| `receipt-result`, `receipt-removed`, `receipt-unavailable` | `attempt`: receipt nonce |
-| `body-removed` | `message` |
-| `recover`, `drive` | none |
-
-| Action kind | Additional fields |
-| --- | --- |
-| `stage-receipt`, `remove-receipt` | `source`: Participant; `receipt`: Receipt |
-| `create-mirror` | `room` |
-| `publish` | `room`, `message`, `body_ref`, `source`: Source |
-| `deliver` | `message`, `recipient`: Participant; `attempt`, `body_ref`, `source`: Source |
-| `remove-body` | `message`, `body_ref` |
-
-The Hub alone constructs authenticated facts/events and owns provider coordinates,
-body bytes and effects. Records require unique room/message/request identities,
-valid same-project tasks, bounded unique members/recipients, monotonic FIFO
-positions, valid lifetimes and consistent attempt/disposition pairs. The Hub
-rechecks exact correlation, current configuration/membership and action selectors
-before commit and again before dispatch. A proposal may retain or advance its
-expected state revision once; it cannot modify unrelated projects, widen an
-admitted recipient snapshot, invent an owner event or clear an uncertainty guard
-without exact settlement. Confirmed task/environment deletion is applied by the
-existing Hub lifecycle owner, independently of the optional worker.
-Faults leave the last committed state authoritative. `failure` is an operation
-result, never permission to execute an uncommitted or unrelated action.
+Primitive qualification is in research.md. Installed provider exchanges, all
+supported host/client/architecture cells, hot lifecycle, native coverage,
+wrong-project denial, resource ceilings and fault recovery remain mandatory
+implementation acceptance. G11 is unaccepted.

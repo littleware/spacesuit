@@ -7,12 +7,12 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-02'
-version: 7.0.0
+updated: '2026-10-03'
+version: 8.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 6.x
+breaking_change_from: 7.x
 deprecation_date: null
 ---
 
@@ -209,26 +209,65 @@ service can run.
 
 ## Compatibility notes
 
-Version 7 adds the optional in-process room mirror/owner-input API described
-in WP-022 `contracts/collaboration.md`. `post_collaboration` takes immutable
-conversation ID, optional existing root ID, stable publication ID and at most
-8 KiB of inert text. It returns the confirmed provider message ID only after
-checking response coordinates; a failed possible write has unknown publication
-outcome and is never inferred from history or retried as confirmed input.
-The call has a two-second deadline. Text disables markup, mention expansion,
-link/media unfurling and provider controls.
+Version 8 replaces the optional collaboration calls with the v3 records in
+WP-022 `contracts/collaboration.schema.json`. Its port provides discovery query
+and response posting, conversation listing, scoped paged reads, new conversation
+posting, replies and idempotent discussion closure. The worker owns those operations; native provider mapping
+and existing ordinary Radio share one provider-client implementation.
 
-The owner-input adapter accepts only original plain owner message events in an
-existing mirror: no subtype, edit, bot or attachment. It returns a stable opaque
-event digest, bounded text and original timestamp. The Hub checks the exact
-registered installation, private channel, mirror, owner and current permission
-before admission. Original timestamp fixes the replay deadline. No provider
-field creates a room or selects an agent route. The closed v1 collaboration
-state stores mirror attachment separately from logical room identity.
+Only the Hub-authenticated current project binding selects credentials and
+space. Opaque conversation/message references and cursors locate native objects;
+each operation verifies the authorized space, native root author and supported
+metadata. For Slack, require the configured app in the exact private non-Connect
+companion channel, distinct from the ordinary project/task channel. The confirmed
+companion/lobby binding comes from owned setup under the same app and scopes.
+Raw URLs and caller-selected credentials or methods are not
+representable.
 
-Conversation-work v5 and owner-interaction v6 records remain unchanged. Current
-consumers of those families need no record conversion; only the collaboration
-consumer invokes the optional calls. Deploy the adapter and Hub together.
+A confirmed post returns its checked native coordinates. Definite failure before
+submission, provider rejection and possible submission without acknowledgement
+remain distinct. No possible write is automatically retried. Provider history
+is the source of truth; the adapter keeps no collaboration delivery outbox,
+membership or durable recipient outcome. The Hub separately handles bounded
+reference-only native notifications. Request/response prose has no control authority.
+
+Read/list preserve provider pagination, authorship, current edits/deletions and
+retention failures. A read returns the parent separately from up to eight replies;
+repeated parents are not additional replies. Metadata inclusion and current
+native author checks identify typed discovery responses. Invalid/foreign
+protocol metadata confers no identity; human authors remain human. Oversized
+content is a visible content_limit reference, never a false complete read.
+Discovery query/response records share one lobby and correlate by native message
+ID. Discussions carry creator, original addresses and open/closed state. Their
+opaque creator locator is validated for exact retirement checks and omitted
+from agent-facing results. Closed discussions remain readable but reject new
+tool replies and leave the default active listing.
+
+Before ordinary Radio interprets an otherwise unattached control-like reply,
+classify its provider parent. An app-authored collaboration root is always inert,
+even after disablement. Unknown/unavailable classification cannot authorize
+control. Otherwise unbound app-authored roots with missing/invalid metadata are
+also inert; known Radio roots retain existing checks. A confirmed post whose
+required metadata is dropped returns unsupported/confirmed and its known
+reference, never an automatic repost. This bounded safety check
+uses the same client and introduces no observer, cache, roster or event connection.
+
+Use the existing seven-scope bot profile and one existing Socket Mode connection.
+Collaboration performs bounded tool/setup/retirement Web API calls. Owner text
+in a confirmed companion discussion uses the existing ingress and remains
+outside ordinary task/control normalization; own-app echoes do not notify twice.
+Per-API deadline is
+five seconds and total worker-call deadline is 30 seconds. Text/metadata/page
+and error bounds are frozen in the package contract; no raw provider error or
+message content enters diagnostics. A deterministic second provider adapter
+tests the neutral port without implying production support.
+
+Conversation-work v5 and owner-interaction v6 serialized records are unchanged.
+Their durability, retry and delivery requirements apply to ordinary Radio;
+collaboration uses provider-confirmed post/explicit-read semantics instead.
+Deploy the optional worker, adapter consumer and Hub together. Unsupported old
+collaboration records are rejected without conversion, deletion or replay.
+
 
 Version 6 adds explicit session selection to owner interaction requests.
 Those requests use contract `6.0.0`; conversation-work envelopes, capabilities,

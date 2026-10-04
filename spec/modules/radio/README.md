@@ -24,7 +24,9 @@ disabled.
   environment identity and generation.
 - Keep provider credentials and provider egress in the Hub; keep workspace,
   complete Codex storage, project tools, and the official app-server in each
-  environment. Codex storage remains authoritative; providers are projections.
+  environment. Codex storage remains authoritative for tasks; ordinary Radio
+  provider views are projections. Optional collaboration conversations and their
+  retained history are provider-owned.
 - Present only Hub-authored signed interactive controls. Provider prose, model
   output, repository content, and attachments cannot select authority.
 - Invoke the existing Runtime Controller for pre-authorized registered project
@@ -76,7 +78,7 @@ supported.
 
 ## Delivery and recovery
 
-Provider delivery is at least once and internally idempotent. Hub routes,
+Ordinary Radio provider delivery is at least once and internally idempotent. Hub routes,
 watermarks, leases, bounded in-flight correlations, and outbox state are
 durable; content is encrypted and TTL-bound. Restart reconciles from the Hub
 journal and official app-server state and never blindly replays an uncertain
@@ -86,14 +88,17 @@ storage for the same environment while advancing its generation.
 WP-021 owns the Hub, multi-project routing, Mission Control, environment
 sessions, optional Runtime Controller integration, multiple environments,
 recovery, and strong-network separation. Kubernetes control-plane realization
-is deferred; existing external kubeconfig behavior remains unchanged. WP-022 is a
-separately activated communication-only package after G10; it adds logical
-direct/group rooms with owner-visible private provider mirrors and optional
-human-attributed route-owner participation. Radio owns its optional policy
-worker; the Hub alone owns authority, durable state and delivery. The existing
-Controller deploys/removes the fixed container payload and eligible agent
-command/skills. Default images/binaries exclude exclusive collaboration code,
-and WP-022 adds no host executable or new deployment unit. Cross-project rooms
-remain default-deny and deferred; WP-022 adds no task assignment, orchestration,
-voting, review, QA, agent migration, collaboration storage system, or
-transcript database.
+is deferred; existing external kubeconfig behavior remains unchanged. WP-022's
+owner-directed redesign adds optional provider-owned discovery and conversations
+within one installation and one Slack app. The Hub authenticates actual native
+tasks and current project permission; one optional worker owns request-driven
+communication and provider calls. The provider owns history. The existing
+Controller deploys/removes the verified payload and helper/skill without a new
+host executable or deployment unit. Confirmed posts trigger separate native
+reference-only tool notifications; agents explicitly read and reply in a private
+companion channel. Creator archive/delete closes discussions while retaining
+history. No fabricated user input or recipient read/answer tracking is added.
+Native tasks need no Slack control
+attachment. Cross-project communication and independent Hubs are deferred.
+There is no collaboration directory, room engine, delivery queue, orchestration
+or local transcript archive. G11 remains unaccepted.

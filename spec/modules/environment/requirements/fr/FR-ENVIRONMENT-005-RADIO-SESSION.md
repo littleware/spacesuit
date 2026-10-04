@@ -32,6 +32,13 @@ or downloaded during project launch.
 
 ## Scenarios / acceptance criteria
 
+For an explicitly enabled collaboration caller, the Hub MAY stage bounded
+challenge/result bytes, scoped opaque provider references and requested provider
+content through the existing attachment operation. These SHALL remain inert
+tool data, carry no provider credential or URL capability, and grant no runtime
+authority. IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 retains wire version
+3.0.0 and all file/route checks; no coordinated endpoint upgrade is required.
+
 ### AC-1: Exact authenticated session
 
 ```gherkin

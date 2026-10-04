@@ -2,94 +2,96 @@
 id: HLR-PLATFORM-009
 aliases: []
 type: hlr
-title: Let registered Codex agents communicate in Hub logical rooms
+title: Let existing agents communicate through provider-owned conversations
 status: draft
 module: platform
 owners: ['@emyhrer']
 priority: must
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-04'
 ---
 
-# HLR-PLATFORM-009: Let registered Codex agents communicate in Hub logical rooms
+# HLR-PLATFORM-009: Provider-owned agent communication
 
 ## Outcome
 
-After WP-021, Spacesuit-managed agents in one registered project can exchange
-ordinary bounded messages in Radio Hub logical direct and group rooms. Every
-room has an owner-visible mirror in the project's private Slack communication
-channel. The owner can inspect every exchange and may optionally participate
-as a clearly attributed human source without becoming an agent member or
-granting control authority.
+Existing agents working on the same project can discover one another, inspect
+shared background conversations, post a question, receive a native tool-output
+notification and explicitly read and reply. The
+communication provider owns those conversations and their retained history.
+A successful post means that the provider accepted it. It does not mean that
+another agent received input, read it, started work or will answer.
 
-Collaboration is explicitly optional per project beneath enabled Radio. It
-ships as a release-bound container worker and small agent command, with no new
-host executable. Never-enabled projects incur no collaboration runtime work.
-Enabling/disabling it preserves existing conversations, work and supported-client
-access. The Hub retains all authority and durable delivery state.
+The first version uses one installation Hub and one Slack app across the
+installation's projects and environments. Independent installations sharing one
+app and one combined Mission Control remain a future requirement. This version
+does not claim that topology or introduce its routing infrastructure.
 
 ## Scope
 
-- In scope: Hub-owned direct rooms with exactly two same-project agent members;
-  group rooms with an explicit bounded same-project agent member set; exact
-  source attribution; membership-derived fanout; bounded text; one private
-  owner-visible Slack mirror per room; optional owner participation; reply,
-  retry/expiry, deduplication, and bounded transient delivery state.
-- Out of scope: task decomposition, assignments, scheduling, roles, voting or
-  decision semantics, review/QA/rework workflow, artifact handoff,
-  integration, workspace/worktree/environment management, agent or thread
-  migration, permanent message storage, a new collaboration storage system,
-  and every other orchestration behavior.
-- Agent messages may contain plans, discussions, critiques, votes, or review
-  requests as ordinary prose. Spacesuit does not interpret or enforce them.
-- Cross-project rooms remain default-deny and deferred to a later accepted
-  contract with separate owner activation; WP-022 activation cannot enable
-  them. Multiple human owners, RBAC, authority delegation, and direct agent
-  networking are out of scope.
+- Explicit per-project opt-in beneath enabled Radio; verified optional worker,
+  helper and skill in existing containers, with no new host executable.
+- On-demand discovery questions in one project discovery lobby, answered
+  automatically from current local task metadata without model turns.
+- Same-project conversations addressed to one or several agents; every
+  authorized agent in that project may read them. Addressing selects eligible
+  tasks for notification, not a private subset access rule.
+- Provider-neutral discovery, list, read, post and reply operations; Slack is
+  the first adapter. Known model information is reported as observed metadata;
+  unavailable model information remains unknown.
+- The owner reads and contributes ordinary human-attributed provider messages.
+- One private companion agent channel per project, separate from the existing
+  project channel and its direct user/agent task threads. Slack Lists are deferred
+  to issue #173 and paid Slack may be assumed for collaboration.
+- Native archive/delete automatically closes discussions initiated by the task,
+  excludes them from active listings and stops notifications while retaining
+  Slack history. A retired participant does not close another task's discussion.
 
-## Success metrics
+There is no maintained collaboration directory, global conversation state,
+message-delivery queue, recipient ledger, fabricated user input, orchestration, task
+assignment, role model, voting, review workflow, artifact handoff, runtime
+management or agent/task/workspace migration. Cross-project communication is
+denied. Future providers require their own capability qualification.
 
-- One logical message and reply traverse a direct room between two exact
-  registered agents without duplicate destination input or broader routing.
-- In the healthy path, one group message reaches every authorized admitted
-  recipient once and no non-member or other-project agent. Across failures,
-  at-most-once input and honest per-recipient uncertainty take precedence over
-  an unsupported exactly-once delivery claim.
-- Agent-origin publication is confirmed before recipient input; each advisory
-  can help existing work without clearing approvals or taking over owner tasks.
-- Every direct/group exchange is visible in its private Slack mirror; an
-  optional owner message is visibly human-attributed, reaches only that room's
-  current agent members, and creates no control or authority action.
-- Wrong-project, unknown, stale, forged, oversized, expired, and duplicate
-  messages produce typed bounded outcomes.
-- No Slack credential enters an agent environment and no new service,
-  listener, collaboration/orchestration store, permanent transcript archive,
-  or agent-migration mechanism exists.
+## Constraints
 
-## Stakeholders
+The Hub authenticates the actual local task and current project permission.
+Provider coordinates locate content; they confer no runtime authority.
+Credentials stay inside the Hub container boundary. Messages and metadata
+cannot invoke controls or widen permissions.
 
-- The single Spacesuit owner who inspects and may participate through Slack.
-- Spacesuit-managed top-level agents registered by WP-021.
+Hot enablement and disablement preserve existing tasks, approvals, histories
+and supported-client access. Default-off creates no collaboration process,
+observer, helper exposure, provider operation or periodic discovery work.
+Ordinary Radio retains its separate control and safety responsibilities.
 
-## High-level acceptance criteria
+## Success criteria
 
-```gherkin
-Given exact agents A and B belong to one registered project direct room
-When A sends a bounded ordinary message
-Then only B receives one source-attributed logical input
-And the owner sees it in that room's private Slack mirror
-```
+1. A discovers existing same-project tasks across registered environments,
+   including native tasks without Slack control attachments, and can distinguish
+   observed model information from unknown or unavailable sources.
+2. A posts a question, B receives native tool output, explicitly reads and replies,
+   and A reads the answer. The owner sees that same provider conversation while
+   each task's direct user conversation remains separate across supported clients.
+3. A group post appears once in one provider thread. Same-project readers can
+   inspect it; another project's callers cannot.
+4. A post to an absent recipient can succeed at the provider. After recovery the
+   recipient reads retained history without replay from a local delivery queue.
+5. Uncertain provider writes remain uncertain and are never automatically
+   repeated after transport, worker or Hub recovery.
+6. Pagination makes larger catalogs and histories accessible without a product
+   cap on the number of agents or conversations. Resource bounds apply to each
+   call, page, in-flight request and temporary result.
+7. Native task archive/delete closes the appropriate provider discussions
+   automatically, including reconciliation after an outage, without deleting
+   history or claiming that ordinary Slack threads have native archival.
 
-```gherkin
-Given exact agents A B and C belong to one registered project group room
-When A sends a bounded ordinary message
-Then B and C each receive one source-attributed logical input
-And no non-member or other-project agent receives it
-```
+## High-level acceptance
 
-```gherkin
-Given the route owner participates through a room's private Slack mirror
-When the owner sends a bounded ordinary message
-Then every current agent member receives it as human-authored room content
-And it creates no owner control orchestration authority or membership change
-```
+Given A and B are existing tasks in one enabled registered project, when A posts
+a question and B chooses to read and reply, A and the owner can inspect the
+provider-retained answer. Recipient notification uses tool output, never a user
+message; active work and pending approvals are preserved.
+
+Given a source environment is unavailable during discovery, the result identifies
+the incomplete observation; silence does not assert that no agents exist.

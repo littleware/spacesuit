@@ -1395,11 +1395,13 @@ workspace:
     fn collaboration_configuration_is_explicit_bounded_and_suppressed_by_radio() {
         let default = ConfigurationDocument::from_yaml_bytes(MINIMAL_PROJECT.as_bytes()).unwrap();
         assert!(!default.collaboration().enabled);
-        let source = MINIMAL_PROJECT.replace("radio:\n  enabled: true", "radio:\n  enabled: true\n  collaboration:\n    enabled: true\n    allow_group: false\n    instructions: Discuss the current project only.");
+        let source = MINIMAL_PROJECT.replace("radio:\n  enabled: true", "radio:\n  enabled: true\n  collaboration:\n    enabled: true\n    instructions: Discuss the current project only.");
         let enabled = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         assert!(enabled.collaboration().enabled);
-        assert!(enabled.collaboration().allow_direct);
-        assert!(!enabled.collaboration().allow_group);
+        assert_eq!(
+            enabled.collaboration().instructions,
+            "Discuss the current project only."
+        );
         assert_ne!(
             enabled.configuration_digest(),
             default.configuration_digest()

@@ -1,93 +1,234 @@
-# WP-022: Issue #91 analysis and minimal integration
+# WP-022 redesign qualification
 
-Review date: 2026-10-01. This is design/source evidence, not a runtime result.
-Canonical checkout: main `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279` with the
-authored amendments in this change. Owner direction permits container payloads
-and prohibits new host executables. Gate and decision status remains in plan.md.
+## Current notification and lifecycle screen
 
-## Why this design fits Spacesuit
+The 2026-10-04 implementation request selects a private companion channel per
+project, one discovery lobby and separate peer discussion threads. Slack Lists
+are deferred to [issue #173](https://github.com/littleware/spacesuit/issues/173).
+The selected notification is stock app-server `turn/start` with empty input and
+toolOutput. Before contract closure, exercise idle/active/approval-waiting input
+and authoritative archive/delete events in a disposable local fixture.
 
-The product gives the owner reproducible coding environments and access to the
-same stock-Codex work. Collaboration should add explicit useful peer input to
-that work, not become its scheduler or source of truth. Existing Hub authority,
-environment sessions and provider adapters already supply the necessary trust
-and transport boundaries. A second service or database would duplicate them.
+This screen adds at most one 300-line standard-library Python probe, one
+temporary container with the existing 64 MiB tmpfs and cached stock Codex,
+at most three native tasks and six synthetic turns. It uses a loopback fixture
+inside a network-disabled container, no real model/provider calls, no new
+production dependency and no retained schema/transcript corpus. Delete the
+owned probe after recording its digest and concise outcomes below. Cross-client
+presentation and useful installed exchanges remain product acceptance work.
 
-The worker exists because issue #91 requires exclusive collaboration code to
-be absent from default executables/images. An always-linked feature flag cannot
-meet that constraint. The much smaller command gives agents the request/receipt
-interaction without copying the policy engine into every environment. Both are
-Linux container programs; Windows/macOS installs only retain the packaged bytes.
+The final 155-line probe had SHA-256
+`af9490f7786e4d2bed51ed93007f2f52c3d31e8f18192dbaca33aea003e74625`.
+It used the same stock Codex/cache/image tuple documented below, two persisted
+synthetic tasks, four turns and six loopback model requests. The final run
+exited zero; no real model, provider, credential or external network was used.
+Temporary state was removed with the container. The owned probe was removed
+after recording this digest; only these concise results are retained.
 
-The Controller owns deployment/removal because it already owns runtime lifecycle.
-The Hub owns the child because it already owns authentication, state and delivery.
-Moving policy into the Controller would require another transport and distributed
-state coordination. The agent command must run where Codex can attribute its
-execution. This decomposition adds no host service or new deployment unit and
-does not pre-design a Kubernetes implementation.
-
-## Refreshed source findings
-
-| Existing source at the reviewed main | Consequence |
+| Primitive | Observed result |
 | --- | --- |
-| `crates/spacesuit-radio/src/hub.rs`, `hub_state.rs`, `spool.rs` | Extend the bounded existing Hub state/spool; retain one writer and separate publication/recipient outcomes. The 16 KiB ordinary admin body is unsuitable for executable bytes; Hub state also has an existing 4 MiB bound. Capacity changes need measured approval. |
-| `crates/spacesuit-provider-docker/src/radio_system.rs`, `images/system/spacesuit-system.compose.yaml` | Use verified backend/Controller materialization into owned existing storage; the hardened Hub has no engine socket and cannot gain one. `/run` and `/tmp` are noexec; state-volume execution still needs D1 qualification. |
-| `crates/spacesuit-radio/src/environment_session.rs`, `crates/spacesuit-agent-session/src/files.rs` | Current session v3 supports exact verified restaging using digest, length, ownership/stable identity and atomic publication. Issue #91's earlier create-only premise is stale. Reuse current receipt transfer, retaining logical admission/publication state. Attachment transfer does not authorize executable installation. |
-| `crates/spacesuit-radio/src/driver_contract.rs`, `crates/spacesuit-radio/src/driver.rs` | Driver v5 has no normalized completed-command event or advisory-input command. Do not reinterpret ordinary `resume-turn` or arbitrary output as collaboration. Version and test the explicit adapter additions in T001/D6. |
-| `crates/spacesuit-core/src/process/supervised.rs` | Existing supervision captures finite commands; persistent bounded pipe requests need a small explicit integration, not an assumed ready-made RPC host. |
-| `crates/spacesuit-cli/src/bin/spacesuit-setup.rs`, `packaging/`, release workflow, default Dockerfiles | Extend existing installer ownership and target packaging. Separately build/exclude exclusive policy code; inspect actual shipped artifacts and dependency graphs. No target size or runtime budget has been measured here. |
+| Idle tool-output notification | functionCallOutput item in events and persisted history, model-visible output, no userMessage item. |
+| Active task | Input accepted on the same turn and observed as tool output. |
+| Pending native approval | Input accepted on the same turn; the pending request was not resolved until the fixture explicitly declined it. |
+| Task archive/unarchive/delete | Exact thread/archived, thread/unarchived and thread/deleted events observed. |
+| Archived task recovery | Positive entry in the archived catalog; thread/read succeeds although status is notLoaded. |
+| Unloaded existing task | Read still succeeds after unarchive; notLoaded cannot mean deleted. |
+| Deleted task | Absent from both complete successful catalogs; exact thread/read returns code -32600 with the qualified thread-not-loaded error. This error alone is not proof of deletion. |
 
-[PR #166](https://github.com/littleware/spacesuit/pull/166) was open during review.
-Its lifecycle implementation was inspected at
-`0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4`; a later observed head was
-`b0f62a92c7473f86073b06aba2fcfeba0f4959e6`, which is not claimed reviewed here.
-The inspected change moves default-allow lifecycle into the Runtime Controller,
-adds prepared-project registration/private configuration transfer, and shares
-ownership across CLI/Slack. Reuse that owner after refreshing the merged change.
-It does not implement collaboration, update running environments merely by
-registering a project, supply executable deployment or close WP-022/G10 gates.
-Do not duplicate its lifecycle in a new CLI watcher or put engine authority
-inside the Hub.
+The screen command used the existing invocation below with the owned
+notification probe as `$Probe`. Repairs added the unloaded/deleted positive
+controls; each run remained within the same disposable limits. The test proves
+native primitives, not cross-client rendering, installed notification routing,
+durable retirement reconciliation or a useful real-model exchange. Those remain
+the direct implementation acceptance cases.
 
-## Prior D5 evidence and limits
+The final amended schemas passed Draft202012Validator definition/reference
+checks and 33 positive/negative record cases. Maximum tested eight-agent
+discovery metadata was 1911 bytes; an eight-address discussion with maximum
+creator-locator fields was 1267 bytes, both below 2048. Focused schema, tasks,
+traces, coverage, interfaces, clarifications and work-package checks passed
+against the recorded main base. The first interface check used the stale local
+main reference; rerunning with the explicit recorded base passed without
+changing interface versions or enforcement.
 
-[Draft PR #92's plan at its reviewed revision]([historical revision]#d5-final-mechanism-qualification-2026-09-16)
-records the 2026-09-16 mechanism qualification. It used stock Codex 0.153.2 on
-Linux x86_64, actual unchanged Radio SSH/environment-session code, a disposable
-admission adapter, 47 deterministic model requests and a separate two-turn
-live-model exchange. This change did not rerun those probes.
+Trusted full validation of this final amendment passed on 2026-10-04: exit 0,
+341848 ms, anchor generation 1, enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+Source was `12a176a0b596b51b2b887b8b4629b660175d6648` plus these canonical
+amendments, with base `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`.
+The first full run failed because the package's MODIFIED inventory omitted
+explicit affected IDs; completing that inventory fixed the front-door check.
+No enforcement or product requirement was weakened. The passing command was:
 
-The recorded path authenticated successful completed native command execution,
-staged a separately consumed admission receipt, rejected forged supplied source
-IDs, preserved active/idle advisory delivery and pending approval, allowed a
-second client, and retained an attempted record after transport acknowledgement
-loss. The command representation was Linux Bash with literal encoded JSON,
-not a portable argv contract. Skill exposure was established by a subsequent
-normal turn; revocation required backend fencing despite historical instructions.
+```powershell
+$env:GITHUB_BASE_REF = $Base
+& $Python -X utf8 -I -B $TrustedBootstrap --repo-root $Repo --git-executable $Git --base-commit $Base --head-commit $Head
+```
 
-Provider publication used a fixture, not live Slack. A temporary journal was
-test state, not a selected production store. Installed payload lifecycle, actual
-Hub crash/writer races, group ordering, simultaneous approval races and all
-supported shell/host/architecture cells remain unproven. The recorded source
-and schema digests, commands and earlier screens remain in that fixed evidence
-reference; no newer Codex release is qualified by it.
+`$Python` is the existing native Python 3.13 virtual environment; `$Git` is the
+physical Git executable, and `$TrustedBootstrap` is the unchanged external copy
+extracted from the base commit. The bootstrap verified its own bytes and the
+enforcement tree before and after the run. T001 is complete; T002 implementation
+may now proceed. The status record itself followed validation. Runtime behavior
+and G11 are not qualified by this pass.
 
-Creation-time dynamic tools did not support retrofitting an existing conversation.
-The tested upstream queue could replay after start and before removal. Neither
-is the selected mechanism. A command waiting for admission before its completion
-would depend on unqualified live-output attribution; hence the separate receipt
-invocation. Exact-ID input settlement remains necessary: text matching cannot
-turn delivery-unknown into confirmed delivery.
+## Current manifest validation boundary
 
-## Review conclusion
+On 2026-10-04 Slack's official references disagree about schema registration.
+The [manifest reference](https://docs.slack.dev/reference/app-manifest/#events)
+names top-level `metadata_events`; the
+[metadata guide](https://docs.slack.dev/messaging/message-metadata/) names
+`metadata.event_subscriptions`, and the older schema-design example uses
+`events`. Slack's published
+[v0.5.0 v1 schema](https://raw.githubusercontent.com/slackapi/manifest-schema/v0.5.0/schemas/manifest.schema.1.0.0.json)
+accepts none of those top-level keys. The shipping example now expresses the
+selected payload using the manifest reference's `metadata_events` and custom
+types, retaining exactly the existing seven scopes and three event subscriptions.
+Its registration still requires validation against the actual Slack app editor
+or manifest API. Both browser and Windows app inspection failed to initialize
+with a missing kernel-assets path, so no app configuration was changed or
+claimed validated. Read-only `apps.manifest.validate` attempts with the existing
+app and bot tokens both returned `not_allowed_token_type`; neither is a Slack
+configuration token. The owner has been asked to validate the prepared example
+in the app's manifest editor. Provider acceptance of the exact v3 payload must be recorded
+separately; earlier small-payload evidence does not prove this declaration.
 
-The minimum implementation is fixed payload packaging plus bounded extensions to
-existing owners: one optional Hub child, one small agent command, selected skills,
-explicit configuration/lifecycle contracts and normalized driver operations.
-That source review alone did not qualify a complete loader or release-ready
-collaboration. The owner subsequently directed implementation on 2026-10-01,
-overriding the former T001/G10 sequencing. The current implementation contract
-and `spec/reports/work-packages/WP-022/result.md` record the schemas, measured
-materialization/resource evidence and remaining acceptance limits.
-TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005 map all 18 issue acceptance
-cases to product evidence; the historical probes above do not close those cases.
+## Previous candidate qualification
+
+Date: 2026-10-03 (local). Preparation source:
+`12a176a0b596b51b2b887b8b4629b660175d6648`, with the canonical amendments in this
+checkout; main base `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`.
+The owner requested completion of pre-implementation steps after selecting one
+Hub, one Slack app, provider-owned history and automatic discovery responses.
+
+## Scope and retained footprint
+
+This is mechanism qualification, not a replacement production implementation.
+Use the existing owned provider fixture and stock upstream surfaces first.
+The one disposable stdlib Python probe is 299 authored lines. Each isolated run
+uses one temporary container, at most three threads/six deterministic turns,
+a cached stock executable, no external network, no real model/provider calls,
+and a 64 MiB tmpfs. The final run used two tasks and five synthetic turns.
+Probe repair/negative runs remained disposable; the final source digest is
+`3b99e31f84b5bbbd8a3fa47736d8678d3636f5acab20be3e80efb19ae5eed19a`.
+Only this concise record is retained as qualification evidence; no raw transcript
+or generated schema corpus is authored evidence.
+
+Stock Codex: 0.160.0, Linux x86-64 binary SHA-256
+`12eb3e81114588aca3b7998f4f19e8997b056aca08e57a7ca7c8a3ec8c652aad`.
+Generated schema tree: 314 JSON files, 3,540,819 bytes, SHA-256
+`639146fbc3eb36ade9eed468f13064d57a9b62e01229568076174f6ee290d52e`.
+Tree hashing concatenates sorted relative POSIX path, NUL, file bytes, NUL.
+Generated files and temporary Codex state disappeared with the container.
+
+Cached fixture image:
+`python@sha256:ab62bdaec8f090e565b8c76a8cac990229c28a42725f356cc32d9f4dea29806d`,
+selected as linux/arm64 under Docker. The emulated Python harness gives
+functional x86-64 evidence, not native ARM, resource or installed qualification.
+
+## Provider qualification
+
+Calls used the existing private-channel app/credential without printing content
+or identities or changing grants. The live grant header matched seven scopes.
+`conversations.info` confirmed the owned channel was private, non-shared and
+not archived. `conversations.history` and `conversations.replies` with
+`include_all_metadata=true` succeeded.
+
+Two inert posts within the previously authorized fixture budget exercised
+`chat.postMessage`: a discovery-like root and a correlated response with an
+unknown model. Subsequent real thread reads preserved both structured metadata
+objects and confirmed native app authorship. These prove the required provider
+primitive, not the replacement v3 schema or a useful agent exchange. No new
+provider write followed them.
+
+A read-only pagination check selected a retained root, requested
+`conversations.replies(limit=1)`, followed `next_cursor` and proved distinct
+nonempty reply sets after removing the repeated parent. All three calls succeeded.
+
+This internal customer-built/workspace-local class is qualified. Other history
+rate tiers are not; the adapter must respect actual 429/retry-after.
+[Thread reads](https://docs.slack.dev/reference/methods/conversations.replies/),
+[history](https://docs.slack.dev/reference/methods/conversations.history/).
+
+Current Slack documentation requires custom metadata schema registration in
+`metadata.event_subscriptions`; Web API inclusion differs from Events API
+metadata subscriptions and their additional read scope. The existing fixture
+accepted/preserved the small custom payload without a manifest change.
+T002 must declare/validate the actual v3 payload and surface dropped metadata
+or provider warnings instead of treating them as valid protocol content.
+No additional scope is selected.
+[Metadata](https://docs.slack.dev/messaging/message-metadata/).
+
+## Native mechanism outcomes
+
+| Observation | Result |
+| --- | --- |
+| Existing native task in thread/loaded/list | Pass, without a Slack attachment. |
+| New thread/started visible to initialized unsubscribed observer | Pass. |
+| First activity of a new unsubscribed task | Pass; global thread/status/changed permits attachment after initial persistence. |
+| Resume existing task with excludeTurns true | Pass; no model call or approval-policy change. |
+| Native task list pagination with limit one | Pass; nonempty distinct second page and selected model metadata. |
+| Actual completed helper command attribution | Pass; native thread/turn/item, unifiedExecStartup, exact command and exit zero. |
+| Helper request started before subscription | Pass with repeated readiness, fresh challenge, then observed authenticated completion. |
+| Separate native result command | Pass; read the staged synthetic result with no provider operation. |
+| Completed-command notifications after fresh reconnect/resume | None observed; source replay still requires explicit product rejection. |
+| Reconnect during readiness | Repeated readiness deltas observed, no new model turn; those deltas are not source authority. |
+| Universal same-command result | Rejected: an already subscribed observer can return a result before completion, but a late observer misses command start and paged active-turn history lacks the running command. |
+
+The selected bridge retains request plus result-read invocations. Only a fresh
+challenged native completion authorizes a write. Production replay/fault
+protection remains to be implemented and qualified through the direct testcases.
+
+## Commands
+
+Machine-specific checkout/cache/interpreter paths are represented by variables;
+the probe and generated sources are disposable, not a required product tool.
+
+```powershell
+docker run --rm --platform linux/arm64 --network none --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,exec,nosuid,size=67108864 --mount "type=bind,source=$CodexCache,target=/codex,readonly" --mount "type=bind,source=$Probe,target=/probe.py,readonly" python:3.13-bookworm python3 /probe.py
+/codex/bin/codex app-server generate-json-schema --out /tmp/schema
+```
+
+The final probe/schema run exited zero; its container removed generated data.
+The exact owned probe source was removed after digest verification.
+
+## Canonical reconciliation and limits
+
+FR-RADIO-002's five-scope statement now agrees with its AC-4, SPEC-RADIO-002,
+WP-021's later groups:read/groups:write amendment and the shipped/live seven
+scopes. No permission changed.
+
+Source inspection found that ordinary task input already requires exact
+attachments, but lifecycle candidates can be normalized before that check.
+The selected adapter parent-classification check is therefore an explicit
+implementation requirement, not a claim that the old candidate already
+protects all collaboration prose.
+
+Worker footprint, hot lifecycle, security/fault matrix, useful exchanges and
+supported client/architecture cells remain unproven until T002/T003. Old results
+do not qualify new code; retained resource ceilings are acceptance targets.
+
+## Specification validation
+
+Trusted full validation passed: exit 0, 343806 ms, anchor generation 1,
+enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+It validated the base/head above with these 40 authored specification amendments.
+At that handoff only validation-status recording followed the run. T001 has since
+reopened; see redesign.md. This pass does not establish current readiness.
+
+```powershell
+$env:GITHUB_BASE_REF = $Base
+& $Python -I -B $TrustedBootstrap --repo-root $Repo --git-executable $Git --base-commit $Base --head-commit $Head
+```
+
+Focused schema, traces, coverage, clarification, interfaces and work-package
+checks passed. `python -I -B -` with Draft202012Validator checked all three
+schema definitions/references and 25 positive/negative records. Eight maximum
+representable model descriptors occupy 1909 metadata bytes, below 2048.
+
+A direct UTF-8 drift recheck also passed without the Windows locale warning:
+
+```powershell
+& $Python -X utf8 -I -B -c "import runpy,sys;sys.path.insert(0,'spec-tools/specs/tools');sys.argv=['spec-tools/specs/tools/check_spec_as_source_drift.py','--repo-root','.','--profile','agent'];runpy.run_path(sys.argv[0],run_name='__main__')"
+```

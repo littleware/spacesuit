@@ -571,11 +571,6 @@
           "additionalProperties": false,
           "properties": {
             "enabled": { "type": "boolean", "default": false },
-            "allow_direct": { "type": "boolean", "default": true },
-            "allow_group": { "type": "boolean", "default": true },
-            "allow_membership_changes": { "type": "boolean", "default": true },
-            "allow_close": { "type": "boolean", "default": true },
-            "allow_owner_messages": { "type": "boolean", "default": true },
             "instructions": { "type": "string", "maxLength": 4096, "default": "" }
           }
         },

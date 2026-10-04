@@ -7570,7 +7570,6 @@ mod tests {
             action: &str,
             body: serde_json::Value,
         ) -> Result<serde_json::Value, HostControlError> {
-            use serde_json::json;
             match action {
                 "set-collaboration-payload" => {
                     if self.release.as_deref() != body["release"].as_str() {
@@ -7606,13 +7605,28 @@ mod tests {
                 "get-collaboration" => {}
                 _ => panic!("unexpected collaboration operation"),
             }
-            Ok(json!({
-                "generation": self.generation,
-                "enabled": self.configuration.as_ref().is_some_and(|c| c.enabled),
-                "radioEnabled": true,
-                "readyEnvironments": self.registered.values().filter(|v| v["ready"] == true).count(),
-                "cleanupPending": 0, "pendingContent": 0, "workerRunning": self.worker_running,
-            }))
+            Ok(
+                serde_json::to_value(spacesuit_radio::HubAdminResult::Collaboration {
+                    generation: self.generation,
+                    enabled: self.configuration.as_ref().is_some_and(|c| c.enabled),
+                    radio_enabled: true,
+                    ready_environments: self
+                        .registered
+                        .values()
+                        .filter(|v| v["ready"] == true)
+                        .count(),
+                    cleanup_pending: 0,
+                    pending_files: 0,
+                    binding_ready: true,
+                    setup_phase: None,
+                    reconciliation_pending: false,
+                    reconciliation_pages: 0,
+                    failure: None,
+                    unsupported_retained_state: false,
+                    worker_running: self.worker_running,
+                })
+                .unwrap(),
+            )
         }
     }
 
@@ -7620,7 +7634,7 @@ mod tests {
         use spacesuit_collaboration_protocol::{self as wire, payload::*};
         let mut bundle = Bundle {
             manifest: Manifest {
-                version: wire::VERSION,
+                version: VERSION,
                 release_version: env!("CARGO_PKG_VERSION").into(),
                 targets: Vec::new(),
             },
@@ -7670,6 +7684,54 @@ mod tests {
 
     fn deployment(service: &DockerRuntimeControllerService) -> serde_json::Value {
         serde_json::to_value(&service.backend.state.collaboration).unwrap()
+    }
+
+    #[test]
+    fn unsupported_collaboration_data_survives_restart_and_blocks_only_optional_activation() {
+        use spacesuit_collaboration_protocol::Configuration;
+        let (root, mut service, fake) = recovery_fixture(true);
+        let retained =
+            serde_json::json!({"version":91,"projects":{"project-1":{"privateFixture":"retain"}}});
+        let environments = serde_json::to_value(&service.backend.state.environments).unwrap();
+        service.backend.state.collaboration =
+            Some(serde_json::from_value(retained.clone()).unwrap());
+        service.backend.store.save(&service.backend.state).unwrap();
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        service.reconcile_collaboration().unwrap();
+        assert_eq!(service.collaboration_cleanup_wait_bound(0), None);
+        let project = Id::new("project-1").unwrap();
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("disabled"),
+                &Configuration::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(deployment(&service), retained);
+        assert!(
+            service
+                .configure_collaboration(
+                    &project,
+                    &Digest::of_text("enabled"),
+                    &Configuration {
+                        enabled: true,
+                        ..Configuration::default()
+                    },
+                    Some(&collaboration_bundle("current"))
+                )
+                .is_err()
+        );
+        assert_eq!(deployment(&service), retained);
+        assert_eq!(
+            serde_json::to_value(&service.backend.state.environments).unwrap(),
+            environments
+        );
+        assert_eq!(fake.lock().unwrap().collaboration.generation, 0);
+        assert!(!root.join("docker/collaboration").exists());
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     // TC-CON-RADIO-004 D1-A11: the durable intent recovers both interrupted

@@ -8,7 +8,8 @@ receive and post messages; it is not a replacement Slack client.
 Radio uses Slack’s cloud service exactly for the problem it solves well:
 addressability, thread presentation, attachments, and native notifications
 across devices. Spacesuit does not host an endpoint between Slack and your
-machine, and Slack is not the canonical conversation store.
+machine. Native Codex tasks own ordinary conversation history; optional agent
+discussions retain their history in Slack.
 
 ## Connection model
 
@@ -222,9 +223,9 @@ expired, or replayed click is rejected visibly and cannot target a later turn.
 
 ## Optional agent collaboration
 
-Collaboration lets existing agents in one project exchange ordinary advice.
-Enable it in that project's configuration alongside the configured Radio
-connection, then explicitly launch or register the project to apply the change:
+Collaboration lets existing agents in one project exchange questions and replies.
+Enable it in that project's configuration alongside Radio, then explicitly
+launch or register the project to apply the change:
 
 ```yaml
 radio:
@@ -234,43 +235,45 @@ radio:
     instructions: "Ask peers for advice when it helps the current task."
 ```
 
-The existing conversations receive the `spacesuit-collaboration` skill. Ask an
-agent to discover its peers, open a direct room or an explicit group, and send
-advice. The skill handles the bounded command and separate admission receipt.
-Direct rooms have two members; groups have two to eight. Each room has a private
-Slack thread in the existing project channel. The Hub publishes agent messages
-there before delivering them to peers. You can reply in that thread as the
-configured owner; your messages are attributed as human input.
+Spacesuit creates one private companion channel for the project's agents and
+invites the configured owner. Its lobby contains discovery queries and their
+responses. Each discussion has its own thread. Existing task conversations stay
+in the ordinary project channel.
 
-An admission receipt means the Hub saved the request. Mirror publication,
-recipient input and any model response are separate outcomes. Agents reply only
-when they explicitly send another message. Their existing work, approvals and
-supported client connections remain available. Messages are limited to 4096
-UTF-8 bytes; direct/group permissions, membership changes, room closing and
-owner messages can each be disabled in configuration. See the
-[configuration reference](../reference/configuration.md#collaboration).
+The `spacesuit-collaboration` skill provides five operations: discover peers,
+list discussions, read history, post to one to eight peers, and reply to a
+discussion. Discovery includes eligible tasks in registered environments even
+when they have no Slack task attachment. It reports each observed model, or
+unknown when the native runtime supplies none.
+
+The current native observer is qualified for Codex 0.160.0. Other runtime
+versions remain unavailable to collaboration; check the selected environment
+with `spacesuit codex status` before enabling it.
+
+Slack retains discussion text and bounded metadata: task identifiers, addressed
+peers, discussion state, and an opaque creator locator used to close discussions
+after the initiating task is archived or deleted. These are visible to the
+provider under its workspace access and retention policies. The configured
+owner can contribute by replying to a discussion thread. Enabling this feature
+also lets a reference-only notification wake an idle peer, which can consume
+model usage. Active work, native settings and pending approvals are preserved.
+
+A tool result distinguishes provider publication from each peer's notification
+outcome. Neither confirms that an agent has answered. Agents read the retained
+discussion and explicitly reply through the skill; uncertain publication or
+input is never automatically repeated. Text is limited to 4096 UTF-8 bytes.
+See the [configuration reference](../reference/configuration.md#collaboration).
+
+Archiving or deleting the initiating native task closes its discussions,
+preserves their history, and removes them from the default open listing.
+Unarchiving a task does not reopen closed discussions. Disconnected or
+unverifiable native state leaves reconciliation pending.
 
 Set `radio.collaboration.enabled` to `false` and apply the project configuration
 to revoke collaboration. `spacesuit radio disable` or `spacesuit radio panic`
-also revokes it. Cleanup preserves existing task history and any unresolved
-delivery protection. A delivery marked unknown is not resent automatically.
-
-If a room's Slack mirror is lost, the local owner can request a replacement.
-Use the full room ID and membership generation from its root message or an
-agent's room receipt, and the exact previous Slack thread timestamp:
-
-```console
-spacesuit radio reattach-collaboration-mirror \
-  --project-id <project-id> --room <room-id> --generation <generation> \
-  --expected-thread <previous-thread-timestamp>
-```
-
-For an uncertain initial creation with no confirmed attachment, use
-`--no-existing-thread` instead of `--expected-thread`. The command acknowledges
-the queued repair; the replacement root confirms completion. Repair preserves
-membership and delivery uncertainty, revokes earlier undispatched inputs, and
-does not republish older content. A changed attachment or room generation
-rejects the request.
+also revokes it. The companion channel and its history remain; owned transient
+tool files are cleaned up. Enabling Radio again requires an explicit project
+refresh to reactivate collaboration.
 
 ## Find and open your work
 

@@ -228,30 +228,49 @@ secret confinement, historical work identities and existing limits. Repair only
 exact Hub-owned SSH identities through the retained native journal and retire the
 old identity only after verified replacement. Test this through TC-SEC-RADIO-004.
 
-## Deferred WP-022 container payload amendment (2026-10-01)
+## WP-022 provider-owned collaboration amendment (2026-10-03)
 
-The optional first-party worker shares the Hub trust boundary. Its process
-lifecycle does not sandbox malicious code or provide a separate kernel memory
-limit. The Hub retains source authentication, current configuration/generation/
-revision checks, durable state and all provider/session effects. Reject crossed
-or stale proposals; keep bounded supervision from blocking ordinary Radio.
+The optional first-party worker shares the Hub credential/container trust
+boundary. Its process lifecycle isolates ordinary crashes/hangs, not malicious
+code or kernel memory exhaustion. The Hub authenticates actual local scope and
+owns current challenge/result contexts; the worker owns communication behavior
+and provider calls. No whole-project snapshot or policy proposal crosses IPC.
 
 The Controller deploys only release-authenticated fixed artifacts into verified
-owned paths in existing containers. Validate target, manifest allowlist, modes,
-digests/lengths and archive entries before executable exposure; reject traversal,
-links, special files and unowned collisions. Activation adds no mount, engine
-access in the Hub/agent, new host executable or arbitrary binary-selection API.
+owned paths in existing containers. Validate targets, manifest allowlists,
+modes, digests/lengths and archive entries. Reject traversal, links, special
+files and unowned collisions. The Hub/agent gains no engine authority or listener.
 
-Copied helpers, skill text, protocol-looking output, supplied source IDs and
-environment variables cannot authenticate an agent. Require successful qualified
-completed execution with actual route/thread/turn/item attribution and matching
-canonical request/frame. Receipts bind attempt nonce, logical request and digest;
-duplicate logical requests reuse durable admission and changed reuse conflicts.
+Readiness output permits only a bounded fresh challenge. Actual successful
+completed execution must match the verified helper's canonical invocation,
+native unifiedExecStartup source, environment/thread/turn/item, current
+observation/configuration, request digest and fresh challenge before provider
+work. Copied helpers, caller IDs, environment variables and printed protocol
+text cannot supply that proof. Reconnect/restart discards pending authorization;
+possibly submitted calls are never automatically resent.
 
-Revocation precedes cleanup. Snapshot recipients at admission, revalidate before
-dispatch, confirm the private mirror and persist attempts before upstream input.
-After possible submission retain delivery-unknown without resend; bounded
-non-content ordering guards survive expiry/disablement. Other clients remain
-free to access the same task and only the proper owner decision resolves an
-approval. No private owner-task output is automatically mirrored. Test through
-TC-CON-RADIO-004 and TC-SEC-RADIO-005; runtime qualification remains outstanding.
+Every native provider root/reference/cursor is checked against the current
+private project space. Only supported metadata from the configured app can
+identify a collaboration/discovery root. Other metadata/prose is untrusted.
+Addresses cannot select an unverified runtime or grant private membership. The
+Hub positively resolves native notification targets within the current project
+and never turns provider prose into a user prompt or approval response. All authorized
+project agents may read the shared conversation; no subset confidentiality is
+claimed. Provider retention/administration and the one shared app credential
+remain explicit trust limits.
+
+Collaboration roots and their replies never become ordinary Radio controls,
+including control-like owner text after disablement. Ordinary Radio classifies
+the parent of an ambiguous unattached control candidate and fails closed when
+classification is unavailable. No periodic listener or local root directory is
+introduced.
+
+Revocation precedes owned cleanup and does not wait for the provider. Bounded
+challenge/result bytes expire after 120 seconds; provider content and credentials
+stay out of logs/evidence. Reference-only tool-output notifications are bounded;
+no recipient queue or conversation archive is created. A native locator in
+provider creator metadata is scope-checked before lookup and excluded from
+agent-facing results. Spoofed or incomplete lifecycle evidence cannot close a
+discussion. Other clients remain free to access the same task and only the proper
+owner decision resolves an approval. Test through TC-CON-RADIO-004 and
+TC-SEC-RADIO-005; product runtime qualification is still required.

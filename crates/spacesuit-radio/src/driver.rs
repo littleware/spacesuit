@@ -39,8 +39,8 @@ const MAX_PENDING_DISPLAY_BYTES: usize = 262_144;
 const MAX_HUB_PENDING_DISPLAY_BYTES: usize = 16_777_216;
 const PENDING_DISPLAY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-#[path = "driver_advisory.rs"]
-mod advisory;
+#[path = "driver_collaboration.rs"]
+pub(crate) mod collaboration;
 
 /// Inert normalized content; eligibility always comes from current request authority.
 pub(crate) enum PendingRequestDisplay {
@@ -939,8 +939,8 @@ pub struct NativeCodexDriver {
     attached_thread: Option<(OpaqueRef, u64)>,
     model_catalog: BTreeMap<RadioId, DriverModelOption>,
     thread_generations: BTreeMap<OpaqueRef, u64>,
-    completed_command_executable: Option<String>,
-    completed_commands: VecDeque<crate::NativeCommandCompletion>,
+    peer_inputs: Option<collaboration::PeerTurnInputs>,
+    peer_terminals: BTreeSet<(OpaqueRef, OpaqueRef)>,
     #[cfg(test)]
     test_result_root: Option<PathBuf>,
 }
@@ -1302,6 +1302,8 @@ impl NativeCodexDriver {
         self.pending.clear();
         self.buffered_events.clear();
         self.attached_thread = None;
+        self.peer_inputs = None;
+        self.peer_terminals.clear();
 
         let Some(thread_ref) = thread_ref else {
             if thread_generation != 0 || retained_active.is_some() {
@@ -1789,8 +1791,8 @@ impl NativeCodexDriver {
             attached_thread: None,
             model_catalog: BTreeMap::new(),
             thread_generations: BTreeMap::new(),
-            completed_command_executable: None,
-            completed_commands: VecDeque::new(),
+            peer_inputs: None,
+            peer_terminals: BTreeSet::new(),
             #[cfg(test)]
             test_result_root: None,
         };
@@ -2135,6 +2137,17 @@ impl NativeCodexDriver {
             }
             return Ok(());
         };
+        if let Some(turn) = response
+            .pointer("/thread/turns")
+            .and_then(Value::as_array)
+            .and_then(|turns| {
+                turns.iter().find(|turn| {
+                    turn.get("id").and_then(Value::as_str) == Some(target.turn_ref.as_str())
+                })
+            })
+        {
+            self.observe_peer_turn(thread_ref, turn);
+        }
         if self
             .active
             .as_ref()
@@ -2294,10 +2307,12 @@ impl NativeCodexDriver {
             .or_else(|| previous.as_ref().and_then(|runtime| runtime.title.clone()));
         let returned_turns = response.pointer("/thread/turns").and_then(Value::as_array);
         let latest_turn = returned_turns.and_then(|turns| turns.last());
+        let latest_peer_only = latest_turn.is_some_and(collaboration::peer_only_snapshot);
         let latest_turn_status = latest_turn
             .and_then(|turn| turn.get("status"))
             .and_then(Value::as_str);
-        let mut terminal_failed = !status.is_active()
+        let mut terminal_failed = !latest_peer_only
+            && !status.is_active()
             && latest_turn_status.map_or_else(
                 || {
                     returned_turns.is_none()
@@ -2307,7 +2322,8 @@ impl NativeCodexDriver {
                 },
                 |status| status == "failed",
             );
-        let mut terminal_completed = !status.is_active()
+        let mut terminal_completed = !latest_peer_only
+            && !status.is_active()
             && latest_turn_status.map_or_else(
                 || {
                     returned_turns.is_none()
@@ -2345,7 +2361,13 @@ impl NativeCodexDriver {
                         turn.get("id").and_then(Value::as_str) == Some(target.turn_ref.as_str())
                     }))
             })
-            && let DriverEvent::Terminal { outcome, text, .. } = &event.event
+            && let DriverEvent::Terminal {
+                outcome,
+                text,
+                target,
+                ..
+            } = &event.event
+            && !self.peer_only_turn(thread_ref, target)
         {
             status = ObservedThreadStatus::Idle;
             terminal_failed = *outcome == DriverTerminalOutcome::Failed;
@@ -3536,6 +3558,9 @@ impl NativeCodexDriver {
 
     /// Return one normalized event without blocking. Raw frames never escape.
     pub fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        self.peer_terminals.retain(|(thread, turn)| self.buffered_events.iter().any(|event|
+            event.thread_ref.as_ref() == Some(thread)
+                && matches!(&event.event, DriverEvent::Terminal { target, .. } if target.turn_ref == *turn)));
         self.expire_pending_request_displays(Instant::now());
         if let Some(event) = self.buffered_events.pop_front() {
             return Ok(Some(event));
@@ -3566,8 +3591,8 @@ impl NativeCodexDriver {
         };
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         match method {
-            "item/completed" => {
-                self.observe_completed_command(&params)?;
+            "item/started" | "item/completed" => {
+                self.observe_peer_item_notification(&params);
                 Ok(None)
             }
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
@@ -3580,6 +3605,9 @@ impl NativeCodexDriver {
                     "/turn/id",
                     "turn-started notification omitted its turn identity",
                 )?;
+                if let Some(turn) = params.get("turn") {
+                    self.observe_peer_turn(&thread_ref, turn);
+                }
                 if let Some(active) = self.active.as_ref() {
                     if active.target.turn_ref == turn_ref {
                         return Ok(None);
@@ -3834,11 +3862,12 @@ impl NativeCodexDriver {
                     )
                 })?;
                 let thread_ref = self.active_thread_ref()?;
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                let target = self.active_target()?;
+                let peer_only = self.peer_only_turn(&thread_ref, &target);
+                if !peer_only && let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
                     append_mission_control_text(&mut runtime.latest, delta);
                     runtime.updated_at = Some(now());
                 }
-                let target = self.active_target()?;
                 self.event_for_active(DriverEvent::Progress {
                     target,
                     text: BoundedText::new(delta.to_owned())?,
@@ -3908,6 +3937,12 @@ impl NativeCodexDriver {
                     return Ok(None);
                 }
                 let target = self.active_target()?;
+                let thread_ref = self.active_thread_ref()?;
+                let peer_only = self.peer_only_turn(&thread_ref, &target);
+                if peer_only {
+                    self.peer_terminals
+                        .insert((thread_ref, target.turn_ref.clone()));
+                }
                 let text = params
                     .pointer("/error/message")
                     .and_then(Value::as_str)
@@ -3924,8 +3959,10 @@ impl NativeCodexDriver {
                     && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
                 {
                     runtime.status = ObservedThreadStatus::SystemError;
-                    runtime.latest = concise_mission_control_text(text);
-                    runtime.terminal_failed = true;
+                    if !peer_only {
+                        runtime.latest = concise_mission_control_text(text);
+                    }
+                    runtime.terminal_failed = !peer_only;
                     runtime.terminal_completed = false;
                     runtime.updated_at = Some(now());
                 }
@@ -4033,6 +4070,15 @@ impl NativeCodexDriver {
 
     fn terminal_event(&mut self, params: &Value) -> Result<DriverEventEnvelope, RadioError> {
         self.require_terminal_identity(params)?;
+        let thread_ref = self.active_thread_ref()?;
+        if let Some(turn) = params.get("turn") {
+            self.observe_peer_turn(&thread_ref, turn);
+        }
+        let peer_only = self.peer_only_turn(&thread_ref, &self.active_target()?);
+        if peer_only {
+            self.peer_terminals
+                .insert((thread_ref, self.active_target()?.turn_ref));
+        }
         let status = params
             .pointer("/turn/status")
             .and_then(Value::as_str)
@@ -4106,9 +4152,11 @@ impl NativeCodexDriver {
             && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
         {
             runtime.status = ObservedThreadStatus::Idle;
-            runtime.latest = latest;
-            runtime.terminal_failed = outcome == DriverTerminalOutcome::Failed;
-            runtime.terminal_completed = outcome == DriverTerminalOutcome::Succeeded;
+            if !peer_only {
+                runtime.latest = latest;
+            }
+            runtime.terminal_failed = !peer_only && outcome == DriverTerminalOutcome::Failed;
+            runtime.terminal_completed = !peer_only && outcome == DriverTerminalOutcome::Succeeded;
             runtime.updated_at = Some(now());
         }
         Ok(event)
@@ -4709,8 +4757,8 @@ impl NativeCodexDriver {
             model_catalog: BTreeMap::new(),
             thread_generations: BTreeMap::new(),
             test_result_root: Some(test_result_root),
-            completed_command_executable: None,
-            completed_commands: VecDeque::new(),
+            peer_inputs: None,
+            peer_terminals: BTreeSet::new(),
         }
     }
 }
@@ -5270,131 +5318,6 @@ mod tests {
             Box::<MappedAttachmentResolver>::default() as Box<dyn StagedAttachmentResolver>,
         );
         (driver, state, binding)
-    }
-
-    // TC-CON-RADIO-004 / TC-SEC-RADIO-005: advice never takes the owner job or approvals.
-    #[test]
-    fn advisory_input_preserves_active_job_approval_and_settings() {
-        let turn = OpaqueRef::new("native-active-turn").unwrap();
-        let (mut driver, wire, _) = driver(vec![
-            json!({"id":"spacesuit-radio-1", "result":{"turn":{"id":turn}}}),
-        ]);
-        let binding = existing_binding(&driver.compatibility);
-        let target = TurnTarget::new(turn, binding.thread_generation).unwrap();
-        driver.attached_thread = Some((binding.thread_ref.clone(), binding.thread_generation));
-        driver.active = Some(ActiveDriverTurn {
-            command_id: id("owner-job"),
-            radio_owned: true,
-            thread_ref: binding.thread_ref.clone(),
-            thread_generation: binding.thread_generation,
-            target: target.clone(),
-            next_event_sequence: 7,
-        });
-        driver.pending.insert(
-            OpaqueRef::new("approval-request-1").unwrap(),
-            PendingRequest {
-                upstream_id: json!(44),
-                kind: PendingRequestKind::CommandApproval,
-                target: target.clone(),
-                content_digest: digest("approval"),
-                display: None,
-            },
-        );
-        let outcome = driver.advisory_input(&crate::AdvisoryInput {
-            contract_version: crate::DriverAuxiliaryVersion::V1,
-            attempt_id: id("attempt"),
-            binding,
-            text: BoundedText::new("Peer advice: check the boundary.").unwrap(),
-        });
-        assert_eq!(
-            outcome,
-            crate::AdvisoryInputOutcome::Accepted {
-                turn: target.clone()
-            }
-        );
-        let active = driver.active.as_ref().unwrap();
-        assert_eq!(active.command_id, id("owner-job"));
-        assert!(active.radio_owned);
-        assert_eq!(active.next_event_sequence, 7);
-        assert_eq!(driver.pending.len(), 1);
-        assert_eq!(driver.pending.values().next().unwrap().target, target);
-        let wire = wire.lock().unwrap();
-        assert_eq!(wire.outbound.len(), 1);
-        assert_eq!(wire.outbound[0]["method"], "turn/start");
-        let params = &wire.outbound[0]["params"];
-        assert!(
-            params.get("model").is_none()
-                && params.get("effort").is_none()
-                && params.get("approvalPolicy").is_none()
-        );
-    }
-
-    #[test]
-    fn advisory_input_distinguishes_preflight_failure_from_possible_submission() {
-        let (mut driver, wire, _) = driver(vec![]);
-        let binding = existing_binding(&driver.compatibility);
-        let input = crate::AdvisoryInput {
-            contract_version: crate::DriverAuxiliaryVersion::V1,
-            attempt_id: id("attempt"),
-            binding: binding.clone(),
-            text: BoundedText::new("advice").unwrap(),
-        };
-        assert_eq!(
-            driver.advisory_input(&input),
-            crate::AdvisoryInputOutcome::DefinitelyUnsubmitted
-        );
-        assert!(wire.lock().unwrap().outbound.is_empty());
-        driver.attached_thread = Some((binding.thread_ref, binding.thread_generation));
-        wire.lock().unwrap().closed = true;
-        assert_eq!(
-            driver.advisory_input(&input),
-            crate::AdvisoryInputOutcome::Unknown
-        );
-        assert_eq!(wire.lock().unwrap().outbound.len(), 1);
-    }
-
-    #[test]
-    fn completed_command_observation_is_opt_in_and_runtime_source_bound() {
-        let (mut driver, _, _) = driver(vec![]);
-        let binding = existing_binding(&driver.compatibility);
-        let target = TurnTarget::new(OpaqueRef::new("active-turn-00001").unwrap(), 1).unwrap();
-        driver.active = Some(ActiveDriverTurn {
-            command_id: id("owner-job"),
-            radio_owned: true,
-            thread_ref: binding.thread_ref.clone(),
-            thread_generation: 1,
-            target: target.clone(),
-            next_event_sequence: 0,
-        });
-        let executable = "/opt/spacesuit/collaboration/qualified/spacesuit-collaborate";
-        let params = json!({"threadId":binding.thread_ref, "turnId":target.turn_ref, "item":{"id":"item-1", "type":"commandExecution", "source":"unifiedExecStartup", "status":"completed", "exitCode":0, "command":format!("/bin/bash -lc '{executable} request data'"), "aggregatedOutput":"request-frame\n"}});
-        driver.observe_completed_command(&params).unwrap();
-        assert!(driver.take_completed_command().is_none());
-        driver.observe_executable(Some(executable.into())).unwrap();
-        for (pointer, value) in [
-            ("/item/source", json!("userShell")),
-            ("/item/exitCode", json!(1)),
-            ("/item/status", json!("inProgress")),
-            ("/threadId", json!("other-thread")),
-            ("/turnId", json!("other-turn")),
-            ("/item/command", json!("echo request-frame")),
-        ] {
-            let mut forged = params.clone();
-            *forged.pointer_mut(pointer).unwrap() = value;
-            driver.observe_completed_command(&forged).unwrap();
-            assert!(driver.take_completed_command().is_none());
-        }
-        driver.observe_completed_command(&params).unwrap();
-        driver.observe_completed_command(&params).unwrap();
-        let observed = driver.take_completed_command().unwrap();
-        assert_eq!(observed.route, driver.route);
-        assert_eq!(observed.target, target);
-        assert_eq!(observed.item_ref.as_str(), "item-1");
-        assert!(driver.take_completed_command().is_none());
-        assert!(!format!("{observed:?}").contains("request-frame"));
-        driver.observe_completed_command(&params).unwrap();
-        driver.observe_executable(None).unwrap();
-        assert!(driver.take_completed_command().is_none());
     }
 
     // TC-INT-RADIO-001 / FR-RADIO-004-AGENT-DRIVER: only an exact valid

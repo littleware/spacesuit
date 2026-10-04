@@ -1,9 +1,10 @@
 //! Fixed release payload inventory, shared by packaging, Controller and Hub.
-use super::{Error, VERSION, canonical, digest};
+use super::{Error, canonical, digest};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 pub const BUNDLE_NAME: &str = "collaboration.bundle.json";
+pub const VERSION: u32 = 1;
 pub const MAX_BUNDLE_BYTES: usize = 16 * 1024 * 1024;
 pub const WORKER_NAME: &str = "spacesuit-collaboration-worker";
 pub const COMMAND_NAME: &str = "spacesuit-collaborate";
@@ -81,7 +82,7 @@ impl Target {
             return Err(Error::Invalid);
         }
         for (name, mode, maximum) in [
-            (WORKER_NAME, 0o500, 3 * 1024 * 1024),
+            (WORKER_NAME, 0o500, MAX_BUNDLE_BYTES as u64),
             (COMMAND_NAME, 0o555, 2 * 1024 * 1024),
             (SKILL_NAME, 0o444, 32 * 1024),
         ] {

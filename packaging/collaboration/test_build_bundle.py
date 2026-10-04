@@ -6,7 +6,7 @@ import json
 import struct
 import unittest
 
-from build_bundle import ARTIFACTS, TARGETS, unique_object, verify_bundle
+from build_bundle import ARTIFACTS, BUNDLE_LIMIT, TARGETS, unique_object, verify_bundle
 
 
 def bundle_fixture():
@@ -41,7 +41,7 @@ class BundleVerification(unittest.TestCase):
             lambda b: b["manifest"]["targets"][1].update(architecture="x86-64"),
             lambda b: b["manifest"]["targets"][0]["artifacts"][0].update(name="../worker"),
             lambda b: b["manifest"]["targets"][0]["artifacts"][0].update(mode=0o777),
-            lambda b: b["manifest"]["targets"][0]["artifacts"][0].update(bytes=4 * 1024 * 1024),
+            lambda b: b["manifest"]["targets"][0]["artifacts"][0].update(bytes=BUNDLE_LIMIT + 1),
             lambda b: b["manifest"]["targets"][0]["artifacts"][0].update(sha256="0" * 64),
             lambda b: b["files"][1].update(b["files"][0]),
             lambda b: b["files"][0].update(data="!" * len(b["files"][0]["data"])),

@@ -29,3 +29,61 @@ settings:
   org_deploy_enabled: false
   socket_mode_enabled: true
   is_hosted: false
+# Provider metadata for optional agent discussions. Spacesuit also validates the
+# closed, versioned record for each kind before accepting provider history.
+# https://docs.slack.dev/reference/app-manifest/#events
+types:
+  spacesuit_task_locator:
+    type: object
+    required: [environment_id, thread_id]
+    additionalProperties: false
+    properties:
+      environment_id:
+        type: string
+      thread_id:
+        type: string
+  spacesuit_agent_descriptor:
+    type: object
+    required: [id, model]
+    additionalProperties: false
+    properties:
+      id:
+        type: string
+      model:
+        type: string
+        nullable: true
+metadata_events:
+  spacesuit_collaboration:
+    title: Spacesuit agent communication
+    type: object
+    required: [kind, version]
+    additionalProperties: false
+    properties:
+      kind:
+        type: string
+        enum: [lobby, conversation, message, discovery, discovery_response]
+      version:
+        type: integer
+      agent:
+        type: string
+      to:
+        type: array
+        items:
+          type: string
+      state:
+        type: string
+        enum: [open, closed]
+      creator_locator:
+        type: '#/types/spacesuit_task_locator'
+      observed_at:
+        type: string
+      agents:
+        type: array
+        items:
+          type: '#/types/spacesuit_agent_descriptor'
+      unavailable_sources:
+        type: integer
+      has_more:
+        type: boolean
+      query_id:
+        type: string

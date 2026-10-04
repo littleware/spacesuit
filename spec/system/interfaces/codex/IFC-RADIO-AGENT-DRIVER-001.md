@@ -7,12 +7,12 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-02'
-version: 6.0.0
+updated: '2026-10-03'
+version: 7.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 5.x
+breaking_change_from: 6.x
 deprecation_date: null
 ---
 
@@ -25,7 +25,7 @@ deprecation_date: null
   fences, attachment inputs, and terminal outcomes. The provider and
   environment-session contracts remain separate boundaries.
 - `spec/work-packages/022-agent-collaboration/contracts/driver-auxiliary.schema.json`
-  defines the optional v1 records while reusing the unchanged normalized v5
+  defines the optional v2 records while reusing the unchanged normalized v5
   route, thread-binding and turn definitions from the shared Codex bundle.
 
 ## Contract definition
@@ -128,32 +128,63 @@ are not members of this normalized contract.
 
 ## Compatibility notes
 
-Version 6 adds an optional auxiliary driver API with record contract `1.0.0`.
-`NativeCommandCompletion` contains the exact current route, thread, turn and
-native item reference plus bounded command/output. Capture is enabled only for
-the currently verified helper. Only successful `unifiedExecStartup`
-`commandExecution` completions are eligible; command and output limits are
-24 KiB and 32 KiB, with at most 32 queued observations. The Hub independently
-checks the exact canonical Bash invocation and request frame before admission.
-This API exposes neither arbitrary upstream frames nor another command runner.
+Version 7 replaces the optional collaboration auxiliary API with record contract
+`2.0.0`. It exposes `NativeToolReadiness`, `NativeCommandCompletion`,
+`NativeTaskPageRequest`, `NativeTaskPage`, `NativeInboxInput`,
+`NativeInboxOutcome` and `NativeTaskLifecycle`. Shared ordinary driver routes,
+commands, bindings and event records retain their existing record versions.
 
-`AdvisoryInput` contains that auxiliary contract version, a persisted attempt ID,
-an exact `ExistingDriverThreadBinding` and at most 8 KiB of source-attributed
-text. It calls stock `turn/start` without overriding model, effort, approval or
-sandbox settings. `AdvisoryInputOutcome` is `accepted` with the current turn,
-`definitely-unsubmitted`, or `unknown`. Failure after possible submission is
-always unknown. The request deadline is two seconds. This input creates no
-owner Radio job and preserves pending approvals and current owner-job identity.
-It never waits for a model outcome or automatically replies to another agent.
+Readiness is a strictly parsed, bounded frame from an actual native command
+output delta. It binds the authenticated route, thread, turn, item and current
+observation connection, plus call ID and request digest. It grants no provider
+or agent-control permission. The Hub may only stage a bounded fresh challenge.
 
-The optional skill refresh calls stock `skills/list` for `/workspace` with
-`forceReload=true`, checks the returned workspace and errors, and starts no
-turn. Failed refresh leaves command observation disabled until bounded retry.
-Receipt publication/removal uses the existing session v3 attachment operations.
+Completion contains the same exact source tuple and observation connection,
+successful `unifiedExecStartup` source, exit zero and bounded command/output.
+The Hub checks the verified helper's exact canonical invocation, request bytes
+and fresh challenge before a provider call. Limits remain 24 KiB command,
+32 KiB output and 32 current observations. Capture starts no shell or model turn.
+Handle split native deltas; do not export unrelated command text as readiness.
 
-Existing driver compatibility, route/binding, command and event records retain
-their `5.0.0` record contracts and digests. The auxiliary API is deployed with
-the current Hub and adds no stored-record conversion or compatibility adapter.
+NativeTaskPage returns at most eight eligible top-level, nonarchived task
+descriptors and an opaque continuation. It reports observed, unavailable or
+unsupported explicitly. Model metadata is the observed selected value or
+unknown, never an inferred running model or an exported prompt/title/path.
+Source the page from stock metadata APIs, not the Slack-bound task registry.
+There is no aggregate task-count cutoff in this auxiliary pagination API.
+
+Use one existing authenticated observation session per enabled registered
+environment. At activation page through loaded tasks, resume the observed
+existing IDs with `excludeTurns: true` and no setting overrides, and observe
+new/active thread notifications. Empty new tasks may become resumable at first
+turn activation. A helper repeats bounded readiness until challenged, so its
+successful completion occurs after attachment. Reconnect invalidates pending
+challenge contexts; historical completions never authorize new calls.
+
+The optional skill refresh uses stock `skills/list` for `/workspace` with
+`forceReload=true`, checks its workspace/errors and starts no turn. A failed
+refresh leaves the optional tool unavailable. Challenge/result staging uses
+the unchanged environment-session v3 attachment operations.
+
+NativeInboxInput targets only a current positively resolved top-level task in
+the registered project. Use turn/start with empty input and a toolOutput inbox
+event containing provider references and public sender, never peer prose or a
+user message. Return native acceptance, definite unavailability or uncertainty
+separately from provider confirmation. Active/approval-waiting input queues on
+the existing turn without interruption or approval resolution; idle input may
+start work. No setting override, new task or uncertain-input retry is permitted.
+
+NativeTaskLifecycle reports authenticated archive/delete/unarchive observations
+and supports exact metadata reconciliation. Partial catalogs, completed turns,
+notLoaded status and generic errors cannot establish retirement. The adapter
+must qualify complete catalog plus missing-task recovery for its stock tuple.
+Classify peer-only idle turns from native functionCallOutput items, including
+reattachment, so ordinary Radio does not mirror their text into task threads.
+Ordinary Radio controls retain their existing authority and behavior.
+Qualify the exact stock capability tuple
+before enabling the auxiliary API; unsupported tuples fail collaboration
+visibly without blocking native clients or ordinary Radio.
+
 
 Version 4 moves the native driver from the host process into the Radio Hub,
 replaces container/binding identity with stable environment generations and an
@@ -164,11 +195,13 @@ reject version 4.
 
 ## Migration guidance
 
-Deploy the current Hub and its optional verified payload together. Preserve
-existing v5 bindings, owner work and thread state. Auxiliary record versions
-other than `1.0.0` fail closed; incompatible retained collaboration state is
-reported unavailable without replacement or overwrite. Supported-client access
-does not depend on collaboration compatibility or activation.
+Deploy the current Hub and optional verified payload together. Preserve current
+ordinary Radio bindings, owner work and task history. Auxiliary versions other
+than `2.0.0` fail closed; there is no old-protocol adapter or replay. Retained
+unaccepted collaboration state is preserved until explicitly retired. This
+change does not require a new environment-session wire version or an agent
+image rebuild. Supported-client access never depends on optional collaboration.
+
 
 ## Known consumers
 
