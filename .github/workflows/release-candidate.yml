@@ -99,7 +99,7 @@ jobs:
     name: Build the fixed Linux collaboration payload
     needs: source
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 120
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
