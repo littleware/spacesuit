@@ -7,12 +7,12 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-15'
-version: 1.0.0
+updated: '2026-10-03'
+version: 2.0.0
 provided_by:
   module: platform
   spec: SPEC-PLATFORM-002-DOCUMENTATION
-breaking_change_from: null
+breaking_change_from: '1.x'
 deprecation_date: null
 ---
 
@@ -22,7 +22,7 @@ deprecation_date: null
 
 - `schema.json` defines the closed `PublicContentManifest`, `PageRecord`,
   `ClaimRecord`, `AssetRecord`, and `EvidenceBinding` records.
-- `public-content-manifest.yaml` is the canonical version 1.0.0 instance for
+- `public-content-manifest.yaml` is the canonical version 2.0.0 instance for
   the current public repository surface.
 
 ## Contract definition
@@ -65,6 +65,9 @@ record exists.
   purpose, accessible text or decorative role, color-context coverage,
   viewport coverage, authorship, license, tool metadata where applicable, and
   content digest. An export without its source and provenance is invalid.
+- INV-6a: An asset export may be a file of any type. Its `format` is the
+  lowercase name of the file's format, normally its extension, and is not
+  drawn from a closed list.
 - INV-7: Public content does not describe capability presets, named security
   modes, product-managed internal Kubernetes clusters, Kubernetes-hosted
   Spacesuit environments, or recursive managed Spacesuit nesting as v1
@@ -142,7 +145,13 @@ identity is breaking.
 
 ## Migration guidance
 
-N/A for version 1.0.0. A future major version must provide an explicit mapping
+Version 2.0.0 replaces the five-value export `format` list with an open
+lowercase format name and admits `@` in a path. The validator classifies the
+removal of a closed list as breaking, so this is a major version. Every 1.x
+page, claim, and asset record is valid unchanged and keeps its stable ID; an
+instance changes only its `contractVersion` to `2.0.0`. A consumer that
+switched on the five 1.x format values must accept any lowercase format name.
+A future major version must provide an explicit mapping
 for stable page, claim, and asset IDs and must reject orphaned evidence rather
 than silently dropping it.
 

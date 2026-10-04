@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:platform-public-content:1.0.0",
+  "$id": "urn:spacesuit:interface:platform-public-content:2.0.0",
   "title": "Spacesuit public content manifest",
   "$ref": "#/$defs/PublicContentManifest",
   "$defs": {
@@ -11,7 +11,7 @@
     },
     "Path": {
       "type": "string",
-      "pattern": "^(?:README\\.md|docs/[A-Za-z0-9._/-]+)$",
+      "pattern": "^(?:README\\.md|docs/[A-Za-z0-9._/@-]+)$",
       "maxLength": 512
     },
     "Digest": {
@@ -97,7 +97,7 @@
       "required": ["path", "format", "digest"],
       "properties": {
         "path": { "$ref": "#/$defs/Path" },
-        "format": { "type": "string", "enum": ["svg", "png", "webp", "gif", "mp4"] },
+        "format": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]*$", "maxLength": 32 },
         "width": { "type": "integer", "minimum": 1 },
         "height": { "type": "integer", "minimum": 1 },
         "digest": { "$ref": "#/$defs/Digest" }
@@ -157,7 +157,7 @@
       "additionalProperties": false,
       "required": ["contractVersion", "contentRevision", "productName", "valueProposition", "shortPromise", "pages", "claims", "assets"],
       "properties": {
-        "contractVersion": { "const": "1.0.0" },
+        "contractVersion": { "const": "2.0.0" },
         "contentRevision": {
           "$ref": "#/$defs/Digest",
           "description": "SHA-256 of the domain-separated, length-framed, path-sorted, LF-normalized public page and asset byte stream defined by IFC-PLATFORM-PUBLIC-CONTENT-001; the manifest itself is excluded."

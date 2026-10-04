@@ -125,6 +125,29 @@ revision pin. ADR-001 and `spec/README.md` define the current storage policy.
 Earlier local-only, undecided-storage, and private-migration sections below
 record their historical phases and do not govern the restored tracked tree.
 
+## Owner-directed brand identity amendment (2026-10-03)
+
+The owner selected a new logo, a carabiner whose gate is drawn as a gleam of
+light, and directed that Spacesuit keep one consistent brand in one location.
+The logo package lives in `docs/assets/logo/`, the README header uses it, and
+`docs/assets/visual-brief.md` and `docs/assets/PROVENANCE.md` are the single
+brand reference and provenance index. The owner also directed that the public
+content interface place no limit on asset file types.
+`IFC-PLATFORM-PUBLIC-CONTENT-001` version 2.0.0 records an export's format as
+an open lowercase name and admits `@` in a path, and the manifest declares
+every logo file with its digest.
+
+Acceptance for this amendment:
+
+- Every brand file lives under `docs/assets/`, and the brief and provenance
+  index describe exactly the files present.
+- Every file under `docs/assets/` that is not a page is declared in the public
+  content manifest, each recorded digest equals the bytes Git stores, and
+  `contentRevision` reproduces from the declared paths.
+- The six diagrams follow the diagram treatment in the visual brief.
+- Manifest-declared prose and text-bearing vector assets use plain punctuation
+  and name the current file locations.
+
 
 ## Context and problem statement
 
@@ -523,7 +546,10 @@ implementation before the applicable gates pass.
 
 ## MODIFIED
 
-- None; this is the first canonical baseline.
+- None in the first canonical baseline.
+- IFC-PLATFORM-PUBLIC-CONTENT-001 version 2.0.0 (brand identity amendment,
+  2026-10-03): an asset export's format is an open lowercase name, and a path
+  may contain `@`.
 
 ## REMOVED
 

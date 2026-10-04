@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spacesuit-mark-dark.svg">
-    <img src="docs/assets/spacesuit-mark.svg" width="360" alt="">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/svg/spacesuit-symbol-color-reversed.svg">
+    <img src="docs/assets/logo/svg/spacesuit-symbol-color.svg" width="200" alt="">
   </picture>
 </p>
 

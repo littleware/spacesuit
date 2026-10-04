@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-10-03'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -20,6 +20,18 @@ same checkout as the implementation, with no separate specification fetch or
 revision pin. ADR-001 and `spec/README.md` define the current storage policy.
 Earlier local-only, undecided-storage, and private-migration sections below
 record their historical phases and do not govern the restored tracked tree.
+
+## Owner-directed brand identity amendment (2026-10-03)
+
+The owner selected a new logo, a carabiner whose gate is drawn as a gleam of
+light, and directed that Spacesuit keep one consistent brand in one location.
+The logo package lives in `docs/assets/logo/`, the README header uses it, and
+`docs/assets/visual-brief.md` and `docs/assets/PROVENANCE.md` are the single
+brand reference and provenance index. The owner also directed that the public
+content interface place no limit on asset file types.
+`IFC-PLATFORM-PUBLIC-CONTENT-001` version 2.0.0 records an export's format as
+an open lowercase name and admits `@` in a path, and the manifest declares
+every logo file with its digest.
 
 
 ## Task list
@@ -199,3 +211,22 @@ base-image build failure; neither full specification tooling nor release accepta
 - Definition of done:
   - All authored specs and tools are tracked in the product repository; generated and credential-bearing files remain untracked.
   - Ordinary clones contain the required contract inputs, local work is preserved, and the temporary repository is no longer needed.
+
+### T010 - Consolidate the brand on the owner-selected logo
+- Depends on: ["T009"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-006", "NFR-PLATFORM-OPS-003", "FR-PLATFORM-003-RELEASE"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002", "TC-CON-PLATFORM-001"]
+- Steps:
+  1. Move the logo package to `docs/assets/logo/`, remove the helmet mark files, and point the README header and documentation index at the single location.
+  2. Fold the logo rules into the visual brief and the logo provenance into the provenance index.
+  3. Revise the public content interface to 2.0.0, declare every logo file with its digest, and recompute `contentRevision`.
+  4. Redraw the six diagrams in the brief's diagram treatment and record their new digests.
+  5. Export the logo guidelines again with the current file locations and plain punctuation.
+  6. Record the owner's decision on the taglines carried by the social cards and the terminal banner.
+  7. Run full validation and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - One brand reference, one provenance index, and one asset location describe exactly the files present.
+  - Every public asset is declared in the manifest with a matching digest, and the diagrams, guidelines, and cards agree with the visual brief and the closed identity strings.
