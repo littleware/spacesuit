@@ -72,26 +72,40 @@ enforcement tree before and after the run. T001 is complete; T002 implementation
 may now proceed. The status record itself followed validation. Runtime behavior
 and G11 are not qualified by this pass.
 
-## Current manifest validation boundary
+## Workspace-local manifest validation (2026-10-04)
 
-On 2026-10-04 Slack's official references disagree about schema registration.
-The [manifest reference](https://docs.slack.dev/reference/app-manifest/#events)
-names top-level `metadata_events`; the
-[metadata guide](https://docs.slack.dev/messaging/message-metadata/) names
-`metadata.event_subscriptions`, and the older schema-design example uses
-`events`. Slack's published
-[v0.5.0 v1 schema](https://raw.githubusercontent.com/slackapi/manifest-schema/v0.5.0/schemas/manifest.schema.1.0.0.json)
-accepts none of those top-level keys. The shipping example now expresses the
-selected payload using the manifest reference's `metadata_events` and custom
-types, retaining exactly the existing seven scopes and three event subscriptions.
-Its registration still requires validation against the actual Slack app editor
-or manifest API. Both browser and Windows app inspection failed to initialize
-with a missing kernel-assets path, so no app configuration was changed or
-claimed validated. Read-only `apps.manifest.validate` attempts with the existing
-app and bot tokens both returned `not_allowed_token_type`; neither is a Slack
-configuration token. The owner has been asked to validate the prepared example
-in the app's manifest editor. Provider acceptance of the exact v3 payload must be recorded
-separately; earlier small-payload evidence does not prove this declaration.
+The owner supplied Chrome access and directed work to continue. The actual
+installed app's manifest editor rejects top-level `metadata_events` with both
+manifest major versions 1 and 2, and rejects `metadata.event_subscriptions`.
+The documented `events` form and custom `types` are recognized but require
+`settings.org_deploy_enabled` to be true. The supplied workspace-local example,
+without those declarations, has zero editor errors and an enabled Save Changes
+control. The original installed manifest was restored without saving any change;
+its existing seven scopes, three event subscriptions and workspace-only
+deployment remain in place.
+
+These actual results resolve the contradictory registration forms in the
+[manifest reference](https://docs.slack.dev/reference/app-manifest/#events),
+[metadata guide](https://docs.slack.dev/messaging/message-metadata/) and
+[schema-design example](https://docs.slack.dev/messaging/message-metadata/designing-metadata-event-schema/)
+for this qualified app class. The shipping example omits unsupported schema
+registration, as the contract permits where registration is unsupported.
+Spacesuit continues to validate every closed versioned record from the provider.
+No organization deployment or additional permission was introduced.
+
+The installed v3 implementation confirmed a lobby, discovery queries and replies,
+a nonempty response containing five native agents, a discussion with its exact
+creator locator, and a peer reply. The initiating task read the retained reply
+and used it in its original calculation. Both directions received native
+functionCallOutput notifications without additional userMessage items. The
+owner's Chrome view showed the same question and answer. These are current
+product observations, separate from the earlier small-payload primitive screen.
+The existing report records the other installed case results and limitations.
+
+Earlier read-only `apps.manifest.validate` attempts with the app and bot tokens
+returned `not_allowed_token_type`. That API requires a configuration token, as
+its [method reference](https://docs.slack.dev/reference/methods/apps.manifest.validate/)
+states; the actual editor provided validation using the owner's existing session.
 
 ## Previous candidate qualification
 

@@ -250,6 +250,12 @@ The current native observer is qualified for Codex 0.160.0. Other runtime
 versions remain unavailable to collaboration; check the selected environment
 with `spacesuit codex status` before enabling it.
 
+Use the supplied workspace-local Slack manifest and its seven bot scopes.
+Slack's app editor currently restricts custom metadata schema registration to
+organization deployment, so that declaration is omitted from this manifest.
+The qualified workspace-local app preserves the versioned collaboration metadata;
+Spacesuit validates it when reading provider history.
+
 Slack retains discussion text and bounded metadata: task identifiers, addressed
 peers, discussion state, and an opaque creator locator used to close discussions
 after the initiating task is archived or deleted. These are visible to the
