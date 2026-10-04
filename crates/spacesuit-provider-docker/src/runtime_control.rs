@@ -1544,7 +1544,23 @@ impl DockerRuntimeBackend {
                             .profile_generation
                             .checked_add(1)
                             .is_some_and(|next| next == realization.profile_generation)
-                        && prior_realization.accepts_resources(&observed)
+                        && (prior_realization.accepts_resources(&observed) || {
+                            // Explicit Radio configuration changes only its fixed
+                            // control route and authorized key on retained compute.
+                            // Both readiness records bind that route to the key;
+                            // every other resource and readiness fact stays exact.
+                            let mut prior_route = observed.clone();
+                            prior_route.private_control_ingress =
+                                current.resources.private_control_ingress.clone();
+                            let mut prior_readiness = readiness.clone();
+                            prior_readiness.radio_authorized_public_key =
+                                current.readiness.radio_authorized_public_key.clone();
+                            current.environment_generation == environment_generation
+                                && current.resources.private_control_ingress
+                                    != observed.private_control_ingress
+                                && current.readiness == prior_readiness
+                                && prior_realization.accepts_resources(&prior_route)
+                        })
                         && current.readiness.app_server_instance_id
                             == readiness.app_server_instance_id
                 });
@@ -9072,6 +9088,137 @@ mod tests {
                 .unwrap(),
             result
         );
+    }
+
+    // TC-ACC-RADIO-004: ordinary Radio can be enabled after the never-enabled
+    // baseline without replacing the retained environment or Codex process.
+    #[test]
+    fn reconciliation_applies_only_the_fixed_radio_route_change_to_retained_compute() {
+        let (root, mut service, fake) = recovery_fixture(true);
+        let id = Id::new("env-project-1").unwrap();
+        let initial = service.backend.state.environments[&id].clone();
+        let processes = fake.lock().unwrap().app_servers.clone();
+        fake.lock().unwrap().calls.clear();
+        for enabled in [false, true, false] {
+            let prior = service.backend.state.environments[&id].clone();
+            let prior_profile =
+                service.backend.state.realizations[&prior.realization_digest].profile_generation;
+            let mut resources = prior.resources.clone();
+            resources.private_control_ingress =
+                enabled.then(|| PrivateControlIngress::radio_hub_ssh().unwrap());
+            let mut readiness = prior.readiness.clone();
+            readiness.radio_authorized_public_key = enabled.then(|| {
+                initial
+                    .readiness
+                    .radio_authorized_public_key
+                    .clone()
+                    .unwrap()
+            });
+            fake.lock()
+                .unwrap()
+                .environments
+                .insert(id.clone(), resources.clone());
+            let plan = Digest::of_text(&format!("radio-enabled-{enabled}"));
+            let profile = service
+                .reconcile_environment(
+                    plan.clone(),
+                    service.installation_quota(),
+                    prior.environment_generation,
+                    readiness.clone(),
+                    resources.clone(),
+                )
+                .unwrap();
+            assert_eq!(profile.generation, prior_profile + 1);
+            assert_eq!(
+                service
+                    .reconcile_environment(
+                        plan,
+                        service.installation_quota(),
+                        prior.environment_generation,
+                        readiness.clone(),
+                        resources.clone(),
+                    )
+                    .unwrap(),
+                profile
+            );
+            let observed = &service.backend.state.environments[&id];
+            assert_eq!(
+                observed.environment_generation,
+                initial.environment_generation
+            );
+            assert_eq!(observed.readiness, readiness);
+            assert_eq!(observed.resources, resources);
+            assert_eq!(fake.lock().unwrap().app_servers, processes);
+        }
+        assert!(
+            fake.lock()
+                .unwrap()
+                .calls
+                .iter()
+                .all(|call| { matches!(*call, "inspect" | "inspect-app" | "cleanup-observe") })
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-SEC-RADIO-005: changing Radio exposure is not authority to change
+    // retained ownership, image, mounts, network, SSH identity or process.
+    #[test]
+    fn radio_route_refresh_rejects_other_retained_resource_or_readiness_changes() {
+        let (root, mut service, fake) = recovery_fixture(true);
+        let id = Id::new("env-project-1").unwrap();
+        let initial = service.backend.state.environments[&id].clone();
+        let before = serde_json::to_vec(&service.backend.state).unwrap();
+        for crossing in ["owner", "network", "image", "mount", "host-key", "process"] {
+            let mut resources = initial.resources.clone();
+            resources.private_control_ingress = None;
+            let mut readiness = initial.readiness.clone();
+            readiness.radio_authorized_public_key = None;
+            match crossing {
+                "owner" => {
+                    resources.container_ownership.creation_nonce = Id::new("foreign-owner").unwrap()
+                }
+                "network" => resources.network_name = Some("different-network".into()),
+                "image" => {
+                    resources.image =
+                        ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap()
+                }
+                "mount" => resources.volume_name = Some("different-workspace".into()),
+                "host-key" => readiness.ssh_host_public_key = public_key(9),
+                "process" => readiness.app_server_process_generation += 1,
+                _ => unreachable!(),
+            }
+            let process = fake_app_server(
+                &readiness
+                    .app_server_request(resources.clone(), readiness.app_server_process_generation)
+                    .unwrap(),
+                true,
+            );
+            {
+                let mut actual = fake.lock().unwrap();
+                actual.environments.insert(id.clone(), resources.clone());
+                actual.app_servers.insert(id.clone(), process);
+            }
+            assert!(
+                service
+                    .reconcile_environment(
+                        Digest::of_text("changed-radio-plan"),
+                        service.installation_quota(),
+                        initial.environment_generation,
+                        readiness,
+                        resources,
+                    )
+                    .is_err(),
+                "{crossing}"
+            );
+            assert_eq!(
+                serde_json::to_vec(&service.backend.state).unwrap(),
+                before,
+                "{crossing}"
+            );
+        }
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
