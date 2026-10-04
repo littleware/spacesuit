@@ -200,12 +200,15 @@ mod observation {
     #[derive(Debug)]
     enum NativeFailure {
         Transport,
+        Unsupported,
         Rejected { code: i64, message: String },
     }
     impl NativeFailure {
         fn status(&self) -> NativeSourceStatus {
             match self {
-                Self::Rejected { code: -32601, .. } => NativeSourceStatus::Unsupported,
+                Self::Unsupported | Self::Rejected { code: -32601, .. } => {
+                    NativeSourceStatus::Unsupported
+                }
                 _ => NativeSourceStatus::Unavailable,
             }
         }
@@ -656,6 +659,7 @@ mod observation {
             request: &NativeTaskPageRequest,
             deadline: Instant,
         ) -> NativeTaskPage {
+            let deadline = deadline.min(Instant::now() + CALL_TIMEOUT);
             let mut result = NativeTaskPage {
                 contract_version: AuxiliaryVersion::Value,
                 kind: CatalogPageKind::Value,
@@ -676,7 +680,7 @@ mod observation {
                 json!({
                     "cursor":request.cursor,"limit":request.limit,"archived":false,"sourceKinds":[]
                 }),
-                deadline.min(Instant::now() + CALL_TIMEOUT),
+                deadline,
             );
             let parsed = response.and_then(|response| {
                 let (rows, next) = page(&response, request.limit)?;
@@ -685,7 +689,7 @@ mod observation {
                 }
                 let tasks = rows
                     .iter()
-                    .map(native_task)
+                    .map(|row| self.catalog_task(row, deadline))
                     .collect::<Result<Vec<_>, _>>()?
                     .into_iter()
                     .flatten()
@@ -701,6 +705,35 @@ mod observation {
                 Err(error) => result.source_status = error.status(),
             }
             result
+        }
+        fn catalog_task(
+            &mut self,
+            listed: &Value,
+            deadline: Instant,
+        ) -> Result<Option<NativeTask>, NativeFailure> {
+            if listed.get("parentThreadId") != Some(&Value::Null)
+                || listed.get("canAcceptDirectInput") != Some(&Value::Null)
+            {
+                return native_task(listed);
+            }
+            // Stock catalog rows may omit eligibility even for loaded tasks.
+            // Resolve only this bounded page's unknowns, without turn history
+            // or extending its original deadline.
+            let thread = listed
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(thread_id)
+                .ok_or(NativeFailure::Transport)?;
+            let response = self.request(
+                "thread/read",
+                json!({"threadId":thread.as_str(),"includeTurns":false}),
+                deadline,
+            )?;
+            let observed = response.get("thread").ok_or(NativeFailure::Transport)?;
+            if observed.get("id").and_then(Value::as_str) != Some(thread.as_str()) {
+                return Err(NativeFailure::Transport);
+            }
+            native_task(observed)
         }
         /// Exact source check before admitting a completed helper request.
         pub(crate) fn eligible_task(
@@ -969,8 +1002,11 @@ mod observation {
         if !(parent.is_null() || parent.is_string()) || !(direct.is_null() || direct.is_boolean()) {
             return Err(NativeFailure::Transport);
         }
-        if !parent.is_null() || direct.as_bool() != Some(true) {
+        if !parent.is_null() || direct.as_bool() == Some(false) {
             return Ok(None);
+        }
+        if direct.is_null() {
+            return Err(NativeFailure::Unsupported);
         }
         let model = value
             .get("model")

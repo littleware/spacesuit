@@ -506,15 +506,87 @@ fn observer_subscribes_existing_tasks_without_touching_native_preferences_or_app
     assert!(!observer.take_reconciliation());
 }
 #[test]
+fn catalog_resolves_unknown_input_eligibility_with_exact_metadata_only_read() {
+    let mut listed = task("native-source-task");
+    listed["canAcceptDirectInput"] = Value::Null;
+    let mut child = task("native-child-task");
+    child["parentThreadId"] = json!("native-parent-task");
+    child["canAcceptDirectInput"] = Value::Null;
+    let (mut observer, traffic) = fixture(vec![
+        response(json!({"data":[child,listed],"nextCursor":"next"})),
+        response(json!({"thread":task("native-source-task")})),
+    ]);
+    let page = observer.catalog(
+        &NativeTaskPageRequest {
+            contract_version: AuxiliaryVersion::Value,
+            kind: CatalogRequestKind::Value,
+            route: route(),
+            cursor: None,
+            limit: 8,
+        },
+        Instant::now() + CALL_TIMEOUT,
+    );
+    assert_eq!(page.source_status, NativeSourceStatus::Observed);
+    assert_eq!(page.tasks.len(), 1);
+    assert_eq!(page.tasks[0].thread_ref, opaque("native-source-task"));
+    assert_eq!(page.tasks[0].model.as_deref(), Some("gpt-fixture"));
+    assert_eq!(page.next_cursor.as_deref(), Some("next"));
+    let sent = &traffic.lock().unwrap().sent;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["method"], "thread/read");
+    assert_eq!(
+        sent[1]["params"],
+        json!({"threadId":"native-source-task","includeTurns":false})
+    );
+}
+
+#[test]
+fn unresolved_catalog_eligibility_is_unavailable_instead_of_an_empty_observation() {
+    let mut listed = task("native-source-task");
+    listed["canAcceptDirectInput"] = Value::Null;
+    for (read, expected) in [
+        (
+            response(json!({"thread":listed.clone()})),
+            NativeSourceStatus::Unsupported,
+        ),
+        (
+            response(json!({"thread":task("native-other-task")})),
+            NativeSourceStatus::Unavailable,
+        ),
+        (
+            vec![json!({"error":{"code":-32601,"message":"Method not found"}})],
+            NativeSourceStatus::Unsupported,
+        ),
+    ] {
+        let (mut observer, _) = fixture(vec![
+            response(json!({"data":[listed.clone()],"nextCursor":null})),
+            read,
+        ]);
+        let page = observer.catalog(
+            &NativeTaskPageRequest {
+                contract_version: AuxiliaryVersion::Value,
+                kind: CatalogRequestKind::Value,
+                route: route(),
+                cursor: None,
+                limit: 8,
+            },
+            Instant::now() + CALL_TIMEOUT,
+        );
+        assert_eq!(page.source_status, expected);
+        assert!(page.tasks.is_empty());
+    }
+}
+
+#[test]
 fn catalog_preserves_filtered_empty_pages_and_reports_unavailable_sources() {
     let mut child = task("native-child-task");
     child["parentThreadId"] = json!("native-parent-task");
-    let mut unloaded = task("native-unloaded-task");
-    unloaded["canAcceptDirectInput"] = Value::Null;
+    let mut noninteractive = task("native-noninteractive-task");
+    noninteractive["canAcceptDirectInput"] = Value::Bool(false);
     let mut unknown_model = task("native-only-task-id");
     unknown_model["model"] = json!("\"".repeat(96));
     let (mut observer, _) = fixture(vec![
-        response(json!({"data":[child,unloaded],"nextCursor":"next"})),
+        response(json!({"data":[child,noninteractive],"nextCursor":"next"})),
         response(json!({"data":[unknown_model],"nextCursor":null})),
         vec![json!({"error":{"code":-32601,"message":"Method not found"}})],
         response(json!({"data":[{"id":"incomplete"}],"nextCursor":null})),
