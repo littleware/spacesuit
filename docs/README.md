@@ -64,6 +64,7 @@ losing work or widening access silently.
 - [Product scope](project/product-scope.md)
 - [Release evidence](project/release-evidence.md)
 - [Contributing](project/contributing.md)
+- [Brand and visual brief](assets/visual-brief.md)
 - [Security reporting](security/reporting.md)
 
 ## Choose a reading path
