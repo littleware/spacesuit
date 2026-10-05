@@ -5,7 +5,7 @@ title: Provider-owned agent discovery and communication
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-04'
+updated: '2026-10-05'
 modules_touched: [platform, configuration-policy, host-control, backend-docker, environment, codex, radio]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 requirements_impacted:
@@ -157,7 +157,8 @@ ordinary Radio authority, history, deployment ownership and compatible cleanup.
 ## Readiness
 
 T001 is complete for the final accepted amendment: direct contracts agree and
-trusted full validation passed with exit 0 in 341848 ms. T002 is eligible and
-in progress under the owner's full implementation authorization. G11 remains unaccepted;
-installed behavior, resource measurements and supported-client acceptance must
-be demonstrated by the replacement implementation.
+trusted full validation passed with exit 0 in 341848 ms. T002 implementation is
+complete. T003 installed qualification remains partial, with passing evidence
+and the remaining fault, lifecycle, client and privacy cases recorded in
+[the result report](../../reports/work-packages/WP-022/result.md).
+G11 remains unaccepted; merging the implementation does not accept the gate.
