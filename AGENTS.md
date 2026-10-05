@@ -75,6 +75,11 @@ requirement; cleverness and speculative generality are defects.
 - Prefer the smallest coherent change that satisfies the accepted contract.
   Do not add speculative processes, services, stores, abstractions,
   compatibility layers, dependencies, generators, or evidence systems.
+- Use GitHub Actions minutes only when the required work cannot be done
+  locally at all. Run builds, tests, validation, packaging, and other checks
+  locally whenever they can produce the required result. Convenience, speed,
+  parallelism, or repeating local checks do not justify hosted runs. When a
+  hosted run is unavoidable, run only the necessary jobs.
 - A feasibility screen defaults to no production code. Add a disposable probe
   only when the approved test cannot be completed with existing product and
   upstream surfaces, and obey the package's explicit size and retention limits.
