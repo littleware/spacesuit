@@ -98,6 +98,12 @@ name="spacesuit-$version-macos-$architecture$suffix"
 root="$output/$name"
 payload="$root/payload"
 mkdir -p "$payload"
+bundle_arguments=(--output "$payload/collaboration.bundle.json")
+if [[ -n ${SPACESUIT_COLLABORATION_BUNDLE:-} ]]; then
+  bundle_arguments+=(--source-bundle "$SPACESUIT_COLLABORATION_BUNDLE")
+fi
+python3 "$repository/packaging/collaboration/build_bundle.py" "${bundle_arguments[@]}" >&2
+chmod 0644 "$payload/collaboration.bundle.json"
 
 cargo about generate --manifest-path "$repository/Cargo.toml" --workspace --all-features --locked --fail \
   --config "$repository/release/about.toml" --output-file "$root/THIRD_PARTY_NOTICES.txt" \
@@ -140,6 +146,7 @@ sources = [
     ("payload/spacesuit", "bin/spacesuit"),
     ("payload/spacesuit.bash", "completions/spacesuit.bash"),
     ("payload/_spacesuit", "completions/_spacesuit"),
+    ("payload/collaboration.bundle.json", "share/collaboration.bundle.json"),
 ]
 files = []
 for source, target in sources:
@@ -187,6 +194,7 @@ paths = [
     "payload/spacesuit",
     "payload/spacesuit.bash",
     "payload/_spacesuit",
+    "payload/collaboration.bundle.json",
 ]
 files = []
 for relative in paths:

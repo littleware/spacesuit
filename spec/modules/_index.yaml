@@ -43,6 +43,10 @@ modules:
       Owns the installation-scoped provider-neutral Radio Hub, routing,
       delivery and Mission Control core, provider adapters, and consumption of
       authenticated environment sessions and the Codex driver contract.
+      Owns optional provider-owned collaboration through one request-driven
+      worker; the Hub authenticates local scope and owns its lifecycle, while
+      the provider owns conversation/discovery history. Ordinary Radio retains
+      its separate durable command-delivery state.
   - id: "environment"
     path: "environment"
     name: "Environment definition"

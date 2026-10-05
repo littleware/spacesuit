@@ -1,0 +1,25 @@
+[package]
+name = "spacesuit-collaboration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
+spacesuit-radio = { path = "../spacesuit-radio" }
+
+[[bin]]
+name = "spacesuit-collaboration-worker"
+path = "src/bin/worker.rs"
+
+[[bin]]
+name = "spacesuit-collaborate"
+path = "src/bin/command.rs"
+
+[lints]
+workspace = true

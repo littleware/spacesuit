@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-24'
+updated: '2026-10-03'
 implements: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-ENVIRONMENT-RADIO-SESSION-001]
@@ -66,10 +66,22 @@ attachment/result operations over one framed byte stream.
    v1 file may be made read-only through its verified handle and rechecked.
    A concurrent publication must satisfy the same reuse checks or fail closed.
    Results are stable direct regular files within existing limits.
+   Removal in the existing v3 protocol validates the owned inbox and inspects only the exact
+   derived attachment entry. Remove a direct regular file or accept its absence,
+   then revalidate the inbox before returning success. Missing or replaced roots,
+   links, special files and other inspection/removal errors remain failures.
+   Fresh requests, including after reconnect, need no retained deletion record.
 7. Disconnect closes the endpoint process and upstream proxy without changing
    the environment or app-server lifecycle.
 
 ## Data contract
+
+The optional collaboration consumer uses the same opaque attachment bytes for
+bounded challenge/result files and explicitly requested provider content and
+references. The Hub checks current project permission and the stricter WP-022
+limits. The endpoint gains no provider protocol, credential or runtime-control
+authority. IFC revision 4 documents this exception while retaining the exact
+v3 wire schema and the compatible absent-attachment removal semantics.
 
 The stream uses a four-byte unsigned big-endian header length followed by a
 strict JSON header and the declared binary body. Header, body, aggregate,
@@ -97,6 +109,11 @@ uncertain exchange remain.
   its existing durable intent and staged bytes. Permanent staging rejection
   must fail the accepted job visibly before any agent dispatch; transport-only
   failures retain pending work for ordinary connection recovery.
+- A lost attachment-removal response may be settled by a fresh authenticated
+  removal of that exact derived attachment. Confirmed absence in the still-valid
+  owned inbox succeeds; it does not authorize clearing unrelated pending state
+  or replaying agent input. The wire version and response format remain unchanged;
+  qualify the updated endpoint with the unmodified supported v3 Hub.
 
 ## Security considerations
 

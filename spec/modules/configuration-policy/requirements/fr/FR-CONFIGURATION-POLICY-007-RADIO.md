@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-10-02'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007]
 depends_on: [FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY]
 applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
@@ -97,3 +97,23 @@ And only the authored closed configuration controls enablement
 ## Open questions
 
 - None.
+
+## Optional WP-022 communication configuration
+
+Collaboration SHALL require an explicit per-project opt-in beneath
+enabled Radio. Omission and parent suppression SHALL
+grant no collaboration authority, exposure, state or background work. Reuse the
+registered project's provider/owner setup; payload presence, registration or
+incoming content SHALL NOT enable it. Effective revision and generation SHALL
+fence stale requests before resource cleanup.
+
+IFC-CONFIGURATION-POLICY-PLAN-001 v9 and WP-022 contracts/collaboration.md specify
+the closed enabled/instructions fields, defaults/precedence, native task scope,
+provider-owned operations, context sources, explicit application triggers and
+partial readiness. Owned setup records one private companion channel and lobby
+for the registered project, preserving ordinary task placement. Configuration
+maintains no roster or user-selected provider anchor. Unsupported former fields SHALL fail visibly
+before mutation and require an explicit owner configuration edit.
+Unknown configuration continues to fail closed. This draft does not claim G11
+acceptance. Test the
+extension through TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005.

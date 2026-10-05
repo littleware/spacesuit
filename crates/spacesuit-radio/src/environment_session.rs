@@ -410,6 +410,63 @@ mod tests {
         bytes
     }
 
+    /// TC-CON-RADIO-004: the native reader locates the result staged by the
+    /// existing Radio adapter and environment file store, without a second path.
+    #[test]
+    fn collaboration_result_reader_locates_session_attachment() {
+        use spacesuit_agent_session::OwnedFileStore;
+        use spacesuit_collaboration_protocol::communication as wire;
+        use std::{fs, time::SystemTime};
+
+        let call = "abcdef0123456789abcdef0123456789";
+        let result = wire::ToolResult {
+            kind: wire::RecordKind::ToolResult,
+            version: wire::VERSION,
+            call_id: call.into(),
+            expires_at: 1500,
+            result: wire::Outcome::error(wire::ErrorCode::Limit),
+        };
+        let unique = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("ss-radio-receipt-{}-{unique}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("inbox")).unwrap();
+        fs::create_dir(root.join("outbox")).unwrap();
+        let store = OwnedFileStore::open(root.join("inbox"), root.join("outbox")).unwrap();
+        let attachment =
+            super::derived_identifier("attachment", &wire::owned_file_id(call, true).unwrap())
+                .unwrap();
+        let bytes = wire::canonical(&result).unwrap();
+        let staged = store
+            .stage_attachment(
+                &attachment,
+                bytes.len() as u64,
+                SessionDigest::of(&bytes),
+                &bytes,
+            )
+            .unwrap();
+        let reader_path = wire::owned_file_path(call, true).unwrap();
+        let matches = reader_path.file_name() == staged.file_name()
+            && reader_path
+                == std::path::Path::new(&super::derived_environment_path(
+                    super::INBOX_ROOT,
+                    "attachment",
+                    &attachment,
+                ));
+        let read_back = fs::read(&staged).unwrap();
+        store.remove_attachment(&attachment).unwrap();
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            matches,
+            "the reader must use the staged session attachment path"
+        );
+        assert_eq!(read_back, bytes);
+    }
+
     #[test]
     fn app_server_frames_cross_only_the_session_contract() {
         let identity = identity();

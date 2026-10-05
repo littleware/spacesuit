@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: false
+      collaboration_resources_only:
+        description: Build the fixed payload and measure it on native Linux runners only
+        required: false
+        type: boolean
+        default: false
       codex_release:
         description: Use latest, or pin one official Codex release as tags/rust-vX.Y.Z
         required: false
@@ -45,9 +50,9 @@ jobs:
       codex_release: ${{ steps.codex.outputs.release }}
     steps:
       - name: Reject incompatible build selections
-        if: ${{ inputs.windows_only && inputs.publish_image }}
+        if: ${{ (inputs.windows_only && inputs.publish_image) || (inputs.collaboration_resources_only && (inputs.windows_only || inputs.publish_image)) }}
         run: |
-          echo "Windows-only prechecks cannot publish images." >&2
+          echo "Resource-only checks cannot select Windows packaging or image publication; Windows-only prechecks cannot publish images." >&2
           exit 1
 
       - name: Check out the requested revision
@@ -74,7 +79,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Resolve one official Codex release for both architectures
-        if: ${{ !inputs.windows_only }}
+        if: ${{ !inputs.windows_only && !inputs.collaboration_resources_only }}
         id: codex
         shell: bash
         env:
@@ -90,8 +95,92 @@ jobs:
           echo "release=tags/$tag" >> "$GITHUB_OUTPUT"
           printf 'Source: `%s`\n\nCodex release: `%s`\n' "$SOURCE_REVISION" "$tag" >> "$GITHUB_STEP_SUMMARY"
 
+  collaboration-targets:
+    name: Build native ${{ matrix.architecture }} collaboration payload
+    needs: source
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out the frozen revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+
+      - name: Build the fixed target on its native architecture
+        env:
+          PAYLOAD_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          python3 -B - <<'PY'
+          import os, platform, sys
+          from pathlib import Path
+          sys.path.insert(0, "packaging/collaboration")
+          from build_bundle import build_target
+          architecture = os.environ["PAYLOAD_ARCHITECTURE"]
+          assert platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
+          build_target(Path.cwd(), architecture)
+          PY
+
+      - name: Transfer the fixed target for bundle verification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: collaboration-native-${{ matrix.architecture }}-${{ github.run_attempt }}
+          path: |
+            target/collaboration/${{ matrix.architecture }}/release/spacesuit-collaboration-worker
+            target/collaboration/${{ matrix.architecture }}/release/spacesuit-collaborate
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  collaboration-payload:
+    name: Assemble and verify the fixed Linux collaboration payload
+    needs: [source, collaboration-targets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the frozen revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+
+      - name: Retrieve the fixed x86-64 target
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-native-amd64-${{ github.run_attempt }}
+          path: target/collaboration/amd64/release
+
+      - name: Retrieve the fixed ARM64 target
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-native-arm64-${{ github.run_attempt }}
+          path: target/collaboration/arm64/release
+
+      - name: Assemble and verify both Linux targets
+        run: |
+          python3 -B packaging/collaboration/test_build_bundle.py
+          python3 -B packaging/collaboration/build_bundle.py --assemble-only --output "$RUNNER_TEMP/collaboration.bundle.json"
+
+      - name: Transfer the verified payload to native packaging
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration.bundle.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   windows-checks:
     name: Hosted Windows checks (not native Windows 10 qualification)
+    if: ${{ !inputs.collaboration_resources_only }}
     needs: source
     runs-on: windows-2025
     timeout-minutes: 25
@@ -120,9 +209,9 @@ jobs:
           exit $LASTEXITCODE
 
   build-platforms:
-    name: Build candidate images on native ${{ matrix.architecture }}
+    name: Qualify native ${{ matrix.architecture }} payload and selected images
     if: ${{ !inputs.windows_only }}
-    needs: source
+    needs: [source, collaboration-payload]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -144,6 +233,7 @@ jobs:
           persist-credentials: false
 
       - name: Derive unique candidate tags
+        if: ${{ !inputs.collaboration_resources_only }}
         id: identity
         shell: bash
         env:
@@ -165,10 +255,40 @@ jobs:
           printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Docker Buildx
+        if: ${{ !inputs.collaboration_resources_only }}
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
+      - name: Download the verified collaboration payload
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-resource-input
+
+      - name: Qualify native collaboration resource limits
+        shell: bash
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          PRODUCT_VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          case "$ARCHITECTURE" in
+            amd64) test "$(uname -m)" = x86_64 ;;
+            arm64) test "$(uname -m)" = aarch64 ;;
+            *) exit 1 ;;
+          esac
+          docker run --rm --network none --read-only --user 10001:10001 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --tmpfs /run/spacesuit/radio:rw,noexec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=4m \
+            --tmpfs /var/lib/spacesuit/state:rw,exec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=32m \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/packaging/collaboration,dst=/qualification,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/collaboration-resource-input,dst=/payload,readonly" \
+            python:3.13-slim-bookworm@sha256:5024f48ba9441d4b13a95d3945abc6365538e3a31109833367a1923523c6efed \
+            python -B /qualification/qualify_resources.py \
+            --bundle /payload/collaboration.bundle.json --version "$PRODUCT_VERSION"
+
       - name: Authenticate to GHCR when publishing
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        if: ${{ !inputs.collaboration_resources_only && (github.event_name == 'push' || inputs.publish_image) }}
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
@@ -176,6 +296,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build the pinned Chainguard development image
+        if: ${{ !inputs.collaboration_resources_only }}
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -193,6 +314,7 @@ jobs:
             CODEX_RELEASE=${{ needs.source.outputs.codex_release }}
 
       - name: Build the containerized Radio Hub image
+        if: ${{ !inputs.collaboration_resources_only }}
         id: radio-hub-build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -208,6 +330,7 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Build the containerized Runtime Controller image
+        if: ${{ !inputs.collaboration_resources_only }}
         id: runtime-controller-build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -223,6 +346,7 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Verify native candidate executables and fresh SSH identity
+        if: ${{ !inputs.collaboration_resources_only }}
         shell: bash
         env:
           BASE_IMAGE: ${{ steps.identity.outputs.tags }}
@@ -326,7 +450,7 @@ jobs:
 
   image:
     name: Assemble and scan every candidate platform
-    if: ${{ !inputs.windows_only }}
+    if: ${{ !inputs.windows_only && !inputs.collaboration_resources_only }}
     needs:
       - source
       - build-platforms
@@ -525,9 +649,11 @@ jobs:
 
   windows-package:
     name: Build and verify the unsigned Windows package precheck
+    if: ${{ !inputs.collaboration_resources_only }}
     needs:
       - source
       - windows-checks
+      - collaboration-payload
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -544,8 +670,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustc --version --verbose
 
+      - name: Retrieve the payload built from this revision
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-payload
+
       - name: Build the Windows package
         shell: pwsh
+        env:
+          SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
         run: |
           cargo install cargo-about --version 0.9.2 --locked --features cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

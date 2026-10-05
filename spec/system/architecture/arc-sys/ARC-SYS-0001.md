@@ -28,7 +28,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-10-01'
 ---
 
 # Module boundaries and integration patterns
@@ -395,14 +395,26 @@ unrepresentable target but cannot move or rewrite it silently.
   thread. Installation-store fencing, Runtime Controller/environment fencing,
   Radio-local command/event/interaction fencing, and app-server active-turn and
   pending-request authority remain unchanged.
-- WP-021 is owner-activated to establish this topology and owns G10. WP-022 is
-  separately activated after G10 and adds communication-only logical direct
-  and group rooms with one private owner-visible provider mirror per room. The
-  owner may optionally post clearly human-attributed ordinary content without
-  joining agent membership or gaining agent-control authority. WP-022 adds no
-  assignment, orchestration, voting, review, QA, workflow, artifact handoff,
-  permanent transcript store, agent/thread/workspace/environment migration,
-  multi-owner RBAC, or automatic cross-project authority.
+- WP-021 establishes this topology and owns G10. The owner's WP-022 redesign
+  adds optional provider-owned same-project discovery and conversations through
+  one Hub and one app. One verified child in the existing Hub container owns
+  request-driven collaboration and provider operations. The Hub authenticates
+  native callers/current project scope and supervises it; the provider owns
+  conversation history. The Controller retains owned payload deployment and
+  withdrawal, and existing agent containers receive only a finite helper/skill.
+  There is no local roster, room/member engine, delivery queue, transcript store,
+  new host executable, container, image, volume, listener or service.
+  A fresh native challenge/completion authorizes each request; a separate helper
+  call reads its provider result. Native reference-only tool-output notifications
+  alert eligible tasks without user prompts, interruption or approval resolution.
+  Same-project agents explicitly read and reply in a private companion channel;
+  creator archive/delete closes discussions and preserves history. Human messages remain ordinary
+  content. Supported-client access, current tasks and approvals are preserved.
+  Direct interfaces and limits are frozen in WP-022; G11 remains unaccepted.
+  Independent Hubs with one combined Mission Control are future work, as are
+  cross-project authority, assignment, orchestration, voting, review, QA,
+  workflow, artifact handoff and agent/task/workspace migration.
+
 - Slack is a provider-visible plaintext data plane, not end-to-end encrypted
   storage. Enabling Radio requires explicit disclosure of Slack retention,
   administrator, app-permission, notification, attachment, and availability
@@ -553,11 +565,13 @@ operate an external user-managed cluster.
 
 Matrix, end-to-end encrypted transports, custom Spacesuit clients, HTTPS Slack
 ingress, Discord, and other Radio providers are separately deferred. WP-022
-specifies only bounded same-project direct/group communication through Hub
-logical rooms and private owner-visible Slack mirrors after G10, including
-optional clearly human-attributed owner participation without agent membership
-or control authority. It does not provide cross-container agent, Codex thread,
-workspace, or environment migration. Mission/task
+uses a provider-neutral collaboration port with Slack first, without claiming
+another production adapter. Its current one-Hub scope excludes independent
+installations and cross-project communication. Provider history and explicit
+agent reads do not implement control routing or global Mission Control across
+Hubs. Cross-container agent, task, workspace or environment migration remains
+unsupported. Mission/task
+
 orchestration, assignments, scheduling, roles, voting semantics, review, QA,
 rework, handoff, integration, workspace coordination, multi-owner RBAC, and
 cross-project/cross-host teams remain deferred under SCOPE-041.

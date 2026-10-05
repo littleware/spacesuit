@@ -541,10 +541,11 @@ pub struct SlackAuthIdentity {
     pub bot_id: RadioId,
 }
 
+#[derive(Clone)]
 pub struct SlackTransport {
     agent: ureq::Agent,
     file_agent: ureq::Agent,
-    credentials: SlackCredentials,
+    credentials: std::sync::Arc<SlackCredentials>,
     #[cfg(test)]
     test_api_root: Option<String>,
 }
@@ -773,6 +774,50 @@ impl SlackMissionControlAgentControl {
 
 impl SlackRoutableDelivery {
     #[cfg(unix)]
+    pub(crate) fn collaboration_message(&self) -> Result<(RadioId, RadioId), RadioError> {
+        let event = self
+            .delivery
+            .payload
+            .get("event")
+            .ok_or_else(|| malformed_provider("companion message is missing"))?;
+        if self.delivery.kind != SlackSocketPayloadKind::EventsApi
+            || event.get("type").and_then(Value::as_str) != Some("message")
+            || event.get("subtype").is_some()
+            || event.get("bot_id").is_some()
+            || event.get("app_id").is_some()
+            || event.get("files").is_some()
+            || event.get("user").and_then(Value::as_str)
+                != Some(self.candidate.owner_user_id.as_str())
+        {
+            return Err(malformed_provider(
+                "companion input must be ordinary owner text",
+            ));
+        }
+        let text = event
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed_provider("companion text is missing"))?;
+        let text = crate::collaboration_provider::unescape(text);
+        if text.is_empty()
+            || text.len() > spacesuit_collaboration_protocol::communication::MAX_TEXT
+            || text.contains('\0')
+        {
+            return Err(malformed_provider("companion text exceeds its bound"));
+        }
+        let timestamp = json_id(event, "/ts")?;
+        Ok((
+            stable_slack_id(
+                "event",
+                &[
+                    self.candidate.conversation_id.as_str(),
+                    self.candidate.provider_thread_id.as_str(),
+                    timestamp.as_str(),
+                ],
+            )?,
+            timestamp,
+        ))
+    }
+    #[cfg(unix)]
     pub(crate) fn input_timestamp(&self) -> Result<Option<RadioTimestamp>, RadioError> {
         if self.delivery.kind != SlackSocketPayloadKind::EventsApi {
             return Ok(None);
@@ -805,6 +850,61 @@ pub enum SlackRouteReceive {
 }
 
 impl SlackTransport {
+    pub(crate) fn for_collaboration(credentials: SlackCredentials) -> Self {
+        let mut transport = Self::new(credentials);
+        transport.agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        transport
+    }
+
+    /// Private adapter calls share ordinary Radio's authentication, bounded
+    /// response decoding, scope checks and sanitized provider errors.
+    pub(crate) fn collaboration_bot_request(
+        &self,
+        method: &'static str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<
+        Value,
+        (
+            RadioError,
+            spacesuit_collaboration_protocol::communication::Submission,
+        ),
+    > {
+        use spacesuit_collaboration_protocol::communication::Submission;
+        let response = self.call_raw_classified(
+            method,
+            &self.credentials.bot_token,
+            body,
+            Some(timeout.min(Duration::from_secs(5))),
+            86_400,
+        )?;
+        ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)
+            .map_err(|error| (error, Submission::Possible))?;
+        // Preserve successful native coordinates even when Slack warns about
+        // metadata. The scoped adapter reports a confirmed partial publication.
+        if response.value.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(response.value)
+        } else {
+            validate_api_response(method, response.value, response.retry_after_seconds).map_err(
+                |error| {
+                    let submission = match error.code {
+                        RadioErrorCode::ProviderRateLimit => Submission::NotSubmitted,
+                        RadioErrorCode::ProviderUnauthorized | RadioErrorCode::Malformed => {
+                            Submission::Rejected
+                        }
+                        _ => Submission::Possible,
+                    };
+                    (error, submission)
+                },
+            )
+        }
+    }
+
     #[must_use]
     pub fn new(credentials: SlackCredentials) -> Self {
         let config = ureq::Agent::config_builder()
@@ -819,7 +919,7 @@ impl SlackTransport {
                 .http_status_as_error(false)
                 .build()
                 .into(),
-            credentials,
+            credentials: std::sync::Arc::new(credentials),
             #[cfg(test)]
             test_api_root: None,
         }
@@ -1400,66 +1500,127 @@ impl SlackTransport {
         token: &str,
         body: &Value,
     ) -> Result<SlackApiResponse, RadioError> {
-        let authorization = Zeroizing::new(format!("Bearer {token}"));
-        let url = format!("{SLACK_API_ROOT}/{method}");
-        #[cfg(test)]
-        let url = self
-            .test_api_root
-            .as_ref()
-            .map_or(url, |root| format!("{root}/{method}"));
-        let mut response = if matches!(
-            method,
-            "conversations.info" | "conversations.list" | "conversations.members"
-        ) {
-            let fields = body
-                .as_object()
-                .ok_or_else(|| malformed_provider("Slack query request is not an object"))?;
-            let mut request = self
-                .agent
-                .get(&url)
-                .header("Authorization", authorization.as_str());
-            for (name, value) in fields {
-                let value = match value {
-                    Value::String(value) => value.clone(),
-                    Value::Bool(_) | Value::Number(_) => value.to_string(),
-                    _ => return Err(malformed_provider("Slack query parameter is not a scalar")),
-                };
-                request = request.query(name, value);
+        self.call_raw_with_timeout(method, token, body, None)
+    }
+
+    fn call_raw_with_timeout(
+        &self,
+        method: &'static str,
+        token: &str,
+        body: &Value,
+        timeout: Option<Duration>,
+    ) -> Result<SlackApiResponse, RadioError> {
+        self.call_raw_classified(method, token, body, timeout, MAX_SLACK_RETRY_AFTER_SECONDS)
+            .map_err(|(error, _)| error)
+    }
+
+    fn call_raw_classified(
+        &self,
+        method: &'static str,
+        token: &str,
+        body: &Value,
+        timeout: Option<Duration>,
+        retry_maximum: u64,
+    ) -> Result<
+        SlackApiResponse,
+        (
+            RadioError,
+            spacesuit_collaboration_protocol::communication::Submission,
+        ),
+    > {
+        use spacesuit_collaboration_protocol::communication::Submission;
+        let mut submission = Submission::NotSubmitted;
+        let result = (|| {
+            let authorization = Zeroizing::new(format!("Bearer {token}"));
+            let url = format!("{SLACK_API_ROOT}/{method}");
+            #[cfg(test)]
+            let url = self
+                .test_api_root
+                .as_ref()
+                .map_or(url, |root| format!("{root}/{method}"));
+            let mut response = if matches!(
+                method,
+                "conversations.info"
+                    | "conversations.list"
+                    | "conversations.members"
+                    | "conversations.history"
+                    | "conversations.replies"
+            ) {
+                let fields = body
+                    .as_object()
+                    .ok_or_else(|| malformed_provider("Slack query request is not an object"))?;
+                let mut request = self
+                    .agent
+                    .get(&url)
+                    .header("Authorization", authorization.as_str());
+                for (name, value) in fields {
+                    let value = match value {
+                        Value::String(value) => value.clone(),
+                        Value::Bool(_) | Value::Number(_) => value.to_string(),
+                        _ => {
+                            return Err(malformed_provider(
+                                "Slack query parameter is not a scalar",
+                            ));
+                        }
+                    };
+                    request = request.query(name, value);
+                }
+                if let Some(timeout) = timeout {
+                    request = request.config().timeout_global(Some(timeout)).build();
+                }
+                submission = Submission::Possible;
+                request.call()
+            } else {
+                let mut request = self
+                    .agent
+                    .post(&url)
+                    .header("Authorization", authorization.as_str())
+                    .header("Content-Type", "application/json; charset=utf-8");
+                if let Some(timeout) = timeout {
+                    request = request.config().timeout_global(Some(timeout)).build();
+                }
+                submission = Submission::Possible;
+                request.send_json(body)
             }
-            request.call()
-        } else {
-            self.agent
-                .post(&url)
-                .header("Authorization", authorization.as_str())
-                .header("Content-Type", "application/json; charset=utf-8")
-                .send_json(body)
-        }
-        .map_err(map_http_error)?;
-        validate_http_status(&response)?;
-        let retry_after_seconds = retry_after_seconds(&response)?;
-        let granted_scopes = response
-            .headers()
-            .get("x-oauth-scopes")
-            .and_then(|value| value.to_str().ok())
-            .ok_or_else(|| {
-                provider_error(
-                    RadioErrorCode::ProviderUnauthorized,
-                    false,
-                    "Slack did not report the token's granted scopes",
-                )
+            .map_err(map_http_error)?;
+            submission = match response.status().as_u16() {
+                401 | 403 => Submission::Rejected,
+                429 => Submission::NotSubmitted,
+                _ => Submission::Possible,
+            };
+            let retry_after_seconds = parse_retry_after_with_limit(
+                response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok()),
+                retry_maximum,
+            )?;
+            validate_http_status_code(response.status().as_u16(), retry_after_seconds)?;
+            let granted_scopes = response
+                .headers()
+                .get("x-oauth-scopes")
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| {
+                    provider_error(
+                        RadioErrorCode::ProviderUnauthorized,
+                        false,
+                        "Slack did not report the token's granted scopes",
+                    )
+                })
+                .and_then(parse_scope_header)?;
+            let value: Value = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_SLACK_FRAME_BYTES as u64)
+                .read_json()
+                .map_err(|_| malformed_provider("Slack API response is not bounded JSON"))?;
+            Ok(SlackApiResponse {
+                value,
+                granted_scopes,
+                retry_after_seconds,
             })
-            .and_then(parse_scope_header)?;
-        let value: Value = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_SLACK_FRAME_BYTES as u64)
-            .read_json()
-            .map_err(|_| malformed_provider("Slack API response is not bounded JSON"))?;
-        Ok(SlackApiResponse {
-            value,
-            granted_scopes,
-            retry_after_seconds,
-        })
+        })();
+        result.map_err(|error| (error, submission))
     }
 }
 
@@ -2131,6 +2292,51 @@ fn authenticate_socket_application(socket: &mut SlackSocket) -> Result<RadioId, 
 
 impl SlackConnection {
     #[cfg(unix)]
+    pub(crate) fn provision_companion(
+        &self,
+        project: &RadioId,
+        owner: &RadioId,
+        setup: &crate::CompanionSetup,
+    ) -> Result<
+        crate::collaboration_provider::CompanionProgress,
+        spacesuit_collaboration_protocol::communication::Failure,
+    > {
+        let provider = self.observed_provider_identity().map_err(|_| {
+            spacesuit_collaboration_protocol::communication::Failure::new(
+                spacesuit_collaboration_protocol::communication::ErrorCode::Unavailable,
+            )
+        })?;
+        crate::collaboration_provider::provision_companion(
+            &self.transport,
+            &self.identity,
+            &provider.application_id,
+            project,
+            owner,
+            setup,
+        )
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn collaboration_provider(
+        &self,
+        binding: spacesuit_collaboration_protocol::communication::Binding,
+    ) -> Result<
+        crate::SlackCollaborationProvider,
+        spacesuit_collaboration_protocol::communication::Failure,
+    > {
+        use spacesuit_collaboration_protocol::communication::{ErrorCode, Failure};
+        let provider = self
+            .observed_provider_identity()
+            .map_err(|_| Failure::new(ErrorCode::Unavailable))?;
+        if provider.installation_id.as_str() != binding.provider_installation_id
+            || provider.tenant_id.as_str() != binding.tenant_id
+            || provider.application_id.as_str() != binding.application_id
+        {
+            return Err(Failure::new(ErrorCode::Unauthorized));
+        }
+        crate::SlackCollaborationProvider::with_transport(self.transport.clone(), binding)
+    }
+    #[cfg(unix)]
     pub(crate) fn observed_provider_identity(&self) -> Result<crate::ProviderIdentity, RadioError> {
         let app = self
             .application_id
@@ -2529,7 +2735,8 @@ impl SlackConnection {
                     ["xapp", "test-placeholder"].join("-"),
                     ["xoxb", "test-placeholder"].join("-"),
                 )
-                .unwrap(),
+                .unwrap()
+                .into(),
             },
             socket: SlackSocket {
                 socket: WebSocket::from_raw_socket(
@@ -7921,6 +8128,14 @@ pub fn slack_project_channel_name(
 }
 
 #[cfg(all(test, unix))]
+pub(crate) fn collaboration_test_transport(
+    responses: Vec<(&'static str, Value)>,
+) -> (SlackTransport, std::thread::JoinHandle<Vec<Value>>) {
+    let (connection, server) = project_setup_test_connection(responses);
+    (connection.transport, server)
+}
+
+#[cfg(all(test, unix))]
 pub(crate) fn project_setup_test_connection(
     responses: Vec<(&'static str, Value)>,
 ) -> (SlackConnection, std::thread::JoinHandle<Vec<Value>>) {
@@ -7961,7 +8176,11 @@ pub(crate) fn project_setup_test_connection(
             reader.read_line(&mut line).unwrap();
             let query_method = matches!(
                 method,
-                "conversations.info" | "conversations.list" | "conversations.members"
+                "conversations.info"
+                    | "conversations.list"
+                    | "conversations.members"
+                    | "conversations.history"
+                    | "conversations.replies"
             );
             let mut request_line = line.split_whitespace();
             assert_eq!(
@@ -8412,13 +8631,20 @@ fn retry_after_seconds(
 }
 
 fn parse_retry_after_seconds(value: Option<&str>) -> Result<Option<u64>, RadioError> {
+    parse_retry_after_with_limit(value, MAX_SLACK_RETRY_AFTER_SECONDS)
+}
+
+fn parse_retry_after_with_limit(
+    value: Option<&str>,
+    maximum: u64,
+) -> Result<Option<u64>, RadioError> {
     let Some(value) = value else {
         return Ok(None);
     };
     let seconds = value
         .parse::<u64>()
         .ok()
-        .filter(|seconds| (1..=MAX_SLACK_RETRY_AFTER_SECONDS).contains(seconds))
+        .filter(|seconds| (1..=maximum).contains(seconds))
         .ok_or_else(|| {
             provider_error(
                 RadioErrorCode::ProviderRateLimit,
@@ -14228,6 +14454,11 @@ mod tests {
         assert_eq!(parse_retry_after_seconds(None).unwrap(), None);
         assert_eq!(parse_retry_after_seconds(Some("1")).unwrap(), Some(1));
         assert_eq!(parse_retry_after_seconds(Some("3600")).unwrap(), Some(3600));
+        assert_eq!(
+            super::parse_retry_after_with_limit(Some("7200"), 86_400).unwrap(),
+            Some(7200)
+        );
+        assert!(super::parse_retry_after_with_limit(Some("86401"), 86_400).is_err());
         for invalid in ["0", "3601", "later", " 5"] {
             let error = parse_retry_after_seconds(Some(invalid)).unwrap_err();
             assert_eq!(error.code, RadioErrorCode::ProviderRateLimit);

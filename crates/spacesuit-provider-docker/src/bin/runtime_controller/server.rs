@@ -274,11 +274,21 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
     let mut reported_update_failure = false;
+    let mut service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+    let mut cleanup_retry_at = Instant::now();
     loop {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        if Instant::now() >= cleanup_retry_at
+            && owner.service.collaboration_cleanup_wait_bound(now) == Some(Duration::ZERO)
+            && owner.service.recover_collaboration_cleanup(now).is_err()
+        {
+            // Also bound failures that precede a durable retry write, such as
+            // unavailable Controller storage. Other service work keeps its pace.
+            cleanup_retry_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+        }
         let update_failed = owner.service.tick_codex_preparation(now).is_err();
         if update_failed && !reported_update_failure {
             eprintln!(
@@ -291,14 +301,23 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         if owner.service.execute_pending_runtime_launch()?.is_some() {
             owner.publish()?;
         }
+        let recovery_wait = service_recovery_at.saturating_duration_since(Instant::now());
+        let wait = owner
+            .service
+            .collaboration_cleanup_wait_bound(now)
+            .map(|wait| wait.max(cleanup_retry_at.saturating_duration_since(Instant::now())))
+            .map_or(recovery_wait, |wait| wait.min(recovery_wait));
         // Queued requests run before the next recovery tick. Nothing in the
         // acceptors or health/quota path waits for this loop or for Docker.
-        match requests.recv_timeout(SERVICE_RECOVERY_IDLE_INTERVAL) {
+        match requests.recv_timeout(wait) {
             Ok(work) => owner.handle(work)?,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                if Instant::now() < service_recovery_at {
+                    continue;
+                }
                 let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {
                     Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
                         eprintln!(
@@ -312,6 +331,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
                     Ok(None) => false,
                     Err(_) => true,
                 };
+                service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
                 owner.complete_wait()?;
                 if failed && !reported_recovery_failure {
                     eprintln!(

@@ -1,16 +1,18 @@
 ---
 type: feature-spec
 feature_id: '022'
-title: Logical agent rooms with private Slack mirrors
+title: Provider-owned agent discovery and communication
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
-modules_touched: [platform, codex, radio]
-interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
+updated: '2026-10-05'
+modules_touched: [platform, configuration-policy, host-control, backend-docker, environment, codex, radio]
+interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 requirements_impacted:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
+- FR-CONFIGURATION-POLICY-007-RADIO
+- FR-ENVIRONMENT-005-RADIO-SESSION
 - NFR-PLATFORM-REL-003
 - NFR-PLATFORM-SEC-003
 - NFR-PLATFORM-PRIV-002
@@ -19,157 +21,144 @@ requires_arb_review: true
 security_sensitive: true
 ---
 
-# Feature specification: Logical agent rooms with private Slack mirrors
+# Feature specification: Provider-owned agent communication
 
-## Context and problem statement
+## Selected direction and authorization
 
-WP-021 lets one owner run several independently addressable agents through one
-installation-scoped Radio Hub and gives each project and agent a Slack
-surface. WP-022 adds only the missing communication path: registered agents in
-the same project can exchange bounded messages in Hub-owned logical direct or
-selected-member group rooms. Every room has an owner-visible Slack mirror.
-The owner may inspect that mirror and optionally participate as a clearly
-human-attributed source without becoming an agent-room member.
+On 2026-10-04 the owner authorized full implementation of PR #169's updated
+WP-022 spec, plan and tasks. The selected design preserves one ordinary private
+Slack channel per project and one direct user/agent thread per task, and adds one
+private companion agent channel per enabled project. It contains one discovery
+lobby and one separate thread per peer discussion. Paid Slack may be assumed.
+Slack Lists are deferred to [issue #173](https://github.com/littleware/spacesuit/issues/173).
 
-Slack is the communication medium. Spacesuit does not interpret the message as
-a task, decision, vote, review, handoff, or authority change. A later,
-separately specified orchestration layer may use this communication primitive.
+The same existing task agent talks with its user through Slack, Codex Desktop,
+CLI or Remote and consults other same-project task agents through tools. The
+owner selected app-server `turn/start` with empty input and `toolOutput` for
+recipient notification. This supplies tool output in the existing task, never
+a fabricated user message, additional agent or forked task context.
 
-This package remains deferred until WP-021 and G10 are accepted and the owner
-separately activates it.
+The owner also approved automatic soft closure when a native task is archived
+or deleted: close discussions it initiated, exclude them from active listings,
+stop their notifications and retain Slack history. Retiring a participant
+does not close another task's discussion. Ordinary Slack threads are not
+claimed to support native individual archival.
 
-## Goals and non-goals
+T001 reconciles the direct contract and runs full trusted validation before
+T002 changes production code. This is implementation authorization, not G11
+acceptance. Previous candidate results do not qualify changed behavior.
 
-### Goals
+## Required outcome
 
-- Provide Hub-owned direct rooms with exactly two same-project agent members
-  and group rooms with one explicit bounded same-project member set.
-- Deliver each logical message once to only the room's current authorized
-  recipients, with the exact source attribution preserved.
-- Mirror each room into one Hub-authored root thread in the project's
-  owner-visible private Slack communication channel.
-- Let the exact route owner optionally post ordinary text in that mirror;
-  authenticate and attribute that source as human, then deliver it to current
-  room agents without changing membership or control authority.
-- Reuse the WP-021 Radio Hub, provider adapter, agent registry, environment
-  session paths, and documented app-server operations.
-- Keep message size, retry, expiry, deduplication, and local transient delivery
-  state bounded.
+An existing native or Radio task discovers same-project colleagues, sees
+known/unknown model metadata, posts a question, receives tool-output
+notifications, and explicitly reads and replies in the provider conversation.
+The owner sees and may contribute to that same discussion. The agent uses
+findings in its original work without mixing peer traffic into the direct
+user/task conversation.
 
-### Non-goals
-
-- Mission decomposition, task graphs, dependencies, assignment, scheduling,
-  roles, workflow state, technical-decision rules, ballots, quorum, voting
-  semantics, review, QA, rework, artifact handoff, or integration.
-- Creating or managing worktrees, workspaces, environments, or isolation for
-  cooperation; WP-022 uses the agents WP-021 has already registered.
-- Moving an agent, Codex thread, workspace, or environment between Spacesuit
-  containers, or recovering one by replaying Slack content.
-- A durable collaboration database, authored transcript archive, team source
-  of truth, or recovery from orchestration state. Slack and Codex retain data
-  only under their existing disclosed behavior.
-- Multi-owner RBAC, direct agent networking, a new service, cloud endpoint,
-  public listener, app-server patch, protocol proxy, interpreted runtime, or
-  general agent framework.
-- Cross-project messaging in this package. It remains default-deny and requires
-  separate owner activation under a later accepted contract; activating
-  WP-022 cannot enable it.
-
-Agents may discuss architecture, propose plans, critique work, conduct an
-informal vote, or request a review in ordinary message text. WP-022 gives those
-messages no special type or product semantics.
-
-## Primary journeys
-
-### Direct room
-
-```gherkin
-Given agent A and agent B are registered to the same Spacesuit project
-And the Radio Hub has created one direct room whose exact members are A and B
-When agent A sends a bounded message to that room
-Then only agent B receives the message as source-attributed agent communication
-And the owner sees the exchange in that room's Slack mirror thread
-When agent B replies to the room
-Then only agent A receives that reply and both messages remain ordinary content
-```
-
-### Group room
-
-```gherkin
-Given agents A B and C are registered to the same Spacesuit project
-And the Radio Hub has created one group room whose exact members are A B and C
-When agent A sends a bounded message to that room
-Then agents B and C each receive that logical message once
-And no non-member or other-project agent receives it
-And the owner sees the exchange in that room's Slack mirror thread
-```
-
-### Optional owner participation
-
-```gherkin
-Given the owner is inspecting a logical room's private Slack mirror
-When the exact route owner posts bounded ordinary text in that mirror
-Then the Radio Hub attributes the source as the human owner
-And every current agent member of the room receives the message once
-And the owner does not become an agent member or gain agent-control authority
-```
-
-## Data and failure behavior
-
-- A logical room record contains only its exact project, stable room identity,
-  direct-or-group kind, explicit bounded agent membership, generation, and one
-  opaque provider mirror attachment.
-- A communication envelope contains only the exact room, authenticated source
-  principal (current agent route or exact route-owner provider identity),
-  stable logical message identity, bounded text, creation time, expiry, and
-  delivery disposition needed for transport. The Hub derives recipients from
-  current room membership; message content and provider identifiers cannot
-  select them.
-- Spacesuit may reuse its existing encrypted TTL spool and provider cursors to
-  survive a bounded retry or restart, but it SHALL delete terminal or expired
-  transient records according to the existing Radio limits and SHALL add no
-  permanent message archive.
-- Unknown, stale, stopped, wrong-project, forged-source, non-member,
-  changed-membership, oversized, expired, duplicate, or provider-failed
-  messages produce one typed result and never fall back to another room,
-  agent, or project.
-- Message content cannot author owner controls, alter configuration or
-  authority, select credentials, or create lifecycle operations.
-- Provider mirror loss or replacement cannot change room identity or
-  membership. The Hub may recreate an owner-visible mirror only from its exact
-  current logical room record.
-- Slack content is not a recovery source and cannot migrate an agent, Codex
-  thread, workspace, or environment between containers.
-
-## Dependencies and acceptance
-
-- Hard dependency: `WP-021`.
-- Entry gate: accepted `G10` plus separate owner activation.
-- Contribution gate: `G11`.
-- Direct tests: `TC-ACC-RADIO-004`, `TC-CON-RADIO-004`, and
-  `TC-SEC-RADIO-005`.
-
-The implementation must remain a narrow increment to the existing Rust Radio
-Hub. No separate runner, verifier, evidence product, or mirrored tree is part
-of WP-022.
-
-## Spec delta
+One installation Hub and one Slack app serve this version. The provider owns
+discussion/discovery content and retained history. There is no maintained
+collaboration roster, local conversation archive, recipient delivery queue,
+orchestration, task assignment, voting, review workflow or agent migration.
+Independent Hubs and combined global Mission Control remain future work.
 
 ## ADDED
 
-- `HLR-PLATFORM-009`, `ADR-021`, `UC-AGENT-COLLABORATION-001`,
-  `FR-RADIO-012-COLLABORATION`, `SPEC-RADIO-004-AGENT-COLLABORATION`,
-  `TC-ACC-RADIO-004`, `TC-CON-RADIO-004`, `TC-SEC-RADIO-005`, WP-022, and
-  G11.
+- Default off beneath enabled Radio. Hot enable/disable preserves existing
+  tasks, approvals, histories and supported-client access without image rebuild.
+- Retain one optional Rust child in the existing Hub, a finite helper in existing
+  environments and the communication skill. The Controller retains deployment.
+- Five agent operations: discover, list, read, post and reply. Queries and
+  automatic metadata responses share the fixed discovery lobby. No model
+  answers discovery.
+- The companion channel is the project privacy boundary. Addresses select
+  notification targets; every authorized project task may read shared history.
+- Fresh challenged native command completion authorizes one request. A second
+  helper invocation reads its bounded provider result.
+- Provider confirmation, native notification acceptance and a useful answer are
+  separate outcomes. Uncertain posts or native inputs are never replayed.
+- Credentials stay Hub-only. References, metadata, messages and cursors confer
+  no approval, lifecycle, configuration or cross-project authority.
+- Task lifecycle events and bounded reconciliation close exact owned
+  discussions after outages. Partial catalogs or disconnection prove nothing.
+- Existing ordinary Radio controls and task attachments retain their behavior.
+
+HLR-PLATFORM-009 and FR-RADIO-012-COLLABORATION define the outcome; ADR-021 and
+SPEC-RADIO-004-AGENT-COLLABORATION assign ownership. The exact operations, closed
+schemas, limits and failure behavior are in contracts/collaboration.md.
+research.md records primitive evidence. plan.md and tasks.md govern execution.
+
+## Acceptance scenarios
+
+Given A and B are existing tasks in an enabled project, when A discovers B,
+posts a useful question and B is notified, B can read and reply through tools
+and A can use the answer in its original task. The owner can inspect the same
+companion-channel thread; both direct user conversations remain separate.
+
+Given a recipient is active or waiting for approval, when a tool notification
+arrives, the current task/turn and approval remain intact. An unavailable
+recipient yields an explicit notification outcome and may later read history.
+
+Given A initiated a discussion with B and C, when A is archived/deleted through
+a supported native client, its discussion closes automatically and history is
+retained. If only B retires, A/C's discussion stays open and B receives no input.
+
+Given one environment or provider page is unavailable, discovery/history and
+retirement remain visibly partial or pending. Neither silence nor a partial
+catalog establishes an empty project or a retired task.
+
+Given a provider/native acknowledgement is lost, recovery never resubmits a
+possibly accepted post or input. Wrong-project, source, root, author and cursor
+mutations fail before unauthorized effects.
+
+The direct TC-CON-RADIO-004, TC-SEC-RADIO-005 and TC-ACC-RADIO-004 intents also
+cover group/owner contributions, pagination, hot lifecycle, native-only tasks,
+worker failures, supported cells and resource ceilings. A handshake, successful
+post alone, schema pass or old-model test is insufficient.
 
 ## MODIFIED
 
-- `ADR-021` and WP-022: use Hub-owned direct and selected-member group rooms,
-  attach one private owner-visible Slack mirror to each room, allow optional
-  clearly human-attributed owner participation, prohibit migration, and keep
-  cross-project communication default-deny pending separate activation.
+Direct changes cover the owning HLR/FR/SPEC/ADR/use case; provider, driver,
+configuration and environment interfaces; their direct consumers; the three
+testcase intents; and current registry/gate summaries. Ordinary Radio durable
+jobs, Controller lifecycle, periodic Codex updates and network containment
+retain their contracts.
 
-## REMOVED FROM WP-022
+The branch's directly modified canonical artifacts are:
 
-- Orchestration, task, decision, ballot, review, QA, rework, handoff,
-  integration, workspace-management, and durable team-state requirements.
+- Outcome and ownership: HLR-PLATFORM-009, FR-RADIO-012-COLLABORATION,
+  SPEC-RADIO-004-AGENT-COLLABORATION, ADR-021, ARC-SYS-0001 and
+  UC-AGENT-COLLABORATION-001.
+- Configuration and native integration: FR-CONFIGURATION-POLICY-007-RADIO,
+  FR-ENVIRONMENT-005-RADIO-SESSION, SPEC-ENVIRONMENT-005-RADIO-SESSION,
+  SPEC-CODEX-002-CONTROL, IFC-CONFIGURATION-POLICY-PLAN-001,
+  IFC-ENVIRONMENT-RADIO-SESSION-001 and IFC-RADIO-AGENT-DRIVER-001.
+- Provider placement and safety: FR-RADIO-002-SLACK-SOCKET,
+  SPEC-RADIO-002-SLACK and IFC-RADIO-PROVIDER-001.
+- Reliability, security and privacy: NFR-PLATFORM-REL-003,
+  NFR-PLATFORM-SEC-003 and NFR-PLATFORM-PRIV-002.
+- Direct verification: TC-CON-RADIO-004, TC-SEC-RADIO-005 and
+  TC-ACC-RADIO-004.
+- Retained compatible cleanup and independent-client amendments already in
+  this branch: ADR-022 and TC-CON-ENVIRONMENT-002.
+
+The existing compatible absent-attachment removal and independent client-access
+amendments remain in force. Environment-session wire stays 3.0.0. Preserve
+ordinary state, tasks, provider history and old owned candidate data; do not
+reinterpret or silently delete old collaboration state or run two engines.
+
+## REMOVED
+
+The replacement removes the old local room/membership, transcript-mirror,
+recipient message-delivery/retry and whole-state worker engine. It retains
+ordinary Radio authority, history, deployment ownership and compatible cleanup.
+
+## Readiness
+
+T001 is complete for the final accepted amendment: direct contracts agree and
+trusted full validation passed with exit 0 in 341848 ms. T002 implementation is
+complete. T003 installed qualification remains partial, with passing evidence
+and the remaining fault, lifecycle, client and privacy cases recorded in
+[the result report](../../reports/work-packages/WP-022/result.md).
+G11 remains unaccepted; merging the implementation does not accept the gate.

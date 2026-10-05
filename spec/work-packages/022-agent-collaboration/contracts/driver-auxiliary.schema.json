@@ -1,0 +1,452 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:collaboration:driver-auxiliary:2.0.0",
+  "title": "Optional native tools, task metadata, inbox notification and lifecycle",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/NativeToolReadiness"
+    },
+    {
+      "$ref": "#/$defs/NativeCommandCompletion"
+    },
+    {
+      "$ref": "#/$defs/NativeTaskPageRequest"
+    },
+    {
+      "$ref": "#/$defs/NativeTaskPage"
+    },
+    {
+      "$ref": "#/$defs/NativeInboxInput"
+    },
+    {
+      "$ref": "#/$defs/NativeInboxOutcome"
+    },
+    {
+      "$ref": "#/$defs/NativeTaskLifecycle"
+    }
+  ],
+  "$defs": {
+    "NativeToolReadiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "kind",
+        "route",
+        "threadRef",
+        "target",
+        "itemRef",
+        "observationConnection",
+        "callId",
+        "requestDigest"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "2.0.0"
+        },
+        "kind": {
+          "const": "readiness"
+        },
+        "route": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+        },
+        "threadRef": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+        },
+        "target": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget"
+        },
+        "itemRef": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/Id"
+        },
+        "observationConnection": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "callId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "requestDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "NativeCommandCompletion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "kind",
+        "route",
+        "threadRef",
+        "target",
+        "itemRef",
+        "observationConnection",
+        "source",
+        "exitCode",
+        "command",
+        "output"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "2.0.0"
+        },
+        "kind": {
+          "const": "completion"
+        },
+        "route": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+        },
+        "threadRef": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+        },
+        "target": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget"
+        },
+        "itemRef": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/Id"
+        },
+        "observationConnection": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "source": {
+          "const": "unifiedExecStartup"
+        },
+        "exitCode": {
+          "const": 0
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24576,
+          "description": "At most 24 KiB UTF-8; exact verified helper command only."
+        },
+        "output": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "description": "At most 32 KiB UTF-8; ephemeral and never logged."
+        }
+      }
+    },
+    "NativeTaskPageRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "kind",
+        "route",
+        "cursor",
+        "limit"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "2.0.0"
+        },
+        "kind": {
+          "const": "catalog_request"
+        },
+        "route": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        }
+      }
+    },
+    "NativeTaskPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "kind",
+        "route",
+        "tasks",
+        "nextCursor",
+        "observedAt",
+        "sourceStatus"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "2.0.0"
+        },
+        "kind": {
+          "const": "catalog_page"
+        },
+        "route": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+        },
+        "tasks": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "threadRef",
+              "model",
+              "topLevel",
+              "canAcceptDirectInput"
+            ],
+            "properties": {
+              "threadRef": {
+                "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "description": "Also at most 96 UTF-8 bytes and 98 bytes as a JSON string including quotes; otherwise null."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "topLevel": {
+                "const": true
+              },
+              "canAcceptDirectInput": {
+                "const": true
+              }
+            }
+          }
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sourceStatus": {
+          "enum": [
+            "observed",
+            "unavailable",
+            "unsupported"
+          ]
+        }
+      }
+    },
+    "NativeInboxInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "route",
+        "threadRef",
+        "kind",
+        "event"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "2.0.0"
+        },
+        "route": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+        },
+        "threadRef": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+        },
+        "kind": {
+          "const": "inbox_input"
+        },
+        "event": {
+          "$ref": "urn:spacesuit:collaboration:3.0.0#/$defs/Inbox"
+        }
+      }
+    },
+    "NativeInboxOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "contractVersion",
+            "route",
+            "threadRef",
+            "kind",
+            "outcome",
+            "target"
+          ],
+          "properties": {
+            "contractVersion": {
+              "const": "2.0.0"
+            },
+            "route": {
+              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+            },
+            "threadRef": {
+              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+            },
+            "kind": {
+              "const": "inbox_outcome"
+            },
+            "outcome": {
+              "const": "accepted"
+            },
+            "target": {
+              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "contractVersion",
+            "route",
+            "threadRef",
+            "kind",
+            "outcome"
+          ],
+          "properties": {
+            "contractVersion": {
+              "const": "2.0.0"
+            },
+            "route": {
+              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+            },
+            "threadRef": {
+              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+            },
+            "kind": {
+              "const": "inbox_outcome"
+            },
+            "outcome": {
+              "enum": [
+                "unavailable",
+                "retired",
+                "unsupported",
+                "busy",
+                "disabled",
+                "outcome_unknown"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "NativeTaskLifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "route",
+        "threadRef",
+        "kind",
+        "state",
+        "evidence"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "2.0.0"
+        },
+        "route": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+        },
+        "threadRef": {
+          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+        },
+        "kind": {
+          "const": "task_lifecycle"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "archived",
+            "deleted",
+            "unknown"
+          ]
+        },
+        "evidence": {
+          "enum": [
+            "native_event",
+            "native_metadata",
+            "missing_after_complete_catalogs",
+            "unavailable"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "active"
+            },
+            "evidence": {
+              "enum": [
+                "native_event",
+                "native_metadata"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "archived"
+            },
+            "evidence": {
+              "enum": [
+                "native_event",
+                "native_metadata"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "deleted"
+            },
+            "evidence": {
+              "enum": [
+                "native_event",
+                "missing_after_complete_catalogs"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "evidence": {
+              "const": "unavailable"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

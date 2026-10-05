@@ -794,10 +794,14 @@ fn expand_radio(value: &Value) -> Option<Value> {
     if let Some(statusline) = expand_statusline(value, "/radio/slack/statusline") {
         slack["statusline"] = statusline;
     }
-    Some(json!({
+    let mut expanded = json!({
         "enabled": true,
         "slack": slack
-    }))
+    });
+    if let Some(collaboration) = radio.get("collaboration") {
+        expanded["collaboration"] = collaboration.clone();
+    }
+    Some(expanded)
 }
 
 fn expand_statusline(value: &Value, pointer: &str) -> Option<Value> {
@@ -1383,6 +1387,43 @@ workspace:
                 .unwrap()
                 .owner_user_id
                 .is_none()
+        );
+    }
+
+    // TC-CON-RADIO-004 / TC-SEC-RADIO-005: opt-in, parent suppression and closed permissions.
+    #[test]
+    fn collaboration_configuration_is_explicit_bounded_and_suppressed_by_radio() {
+        let default = ConfigurationDocument::from_yaml_bytes(MINIMAL_PROJECT.as_bytes()).unwrap();
+        assert!(!default.collaboration().enabled);
+        let source = MINIMAL_PROJECT.replace("radio:\n  enabled: true", "radio:\n  enabled: true\n  collaboration:\n    enabled: true\n    instructions: Discuss the current project only.");
+        let enabled = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert!(enabled.collaboration().enabled);
+        assert_eq!(
+            enabled.collaboration().instructions,
+            "Discuss the current project only."
+        );
+        assert_ne!(
+            enabled.configuration_digest(),
+            default.configuration_digest()
+        );
+        let value: serde_json::Value = serde_yaml_ng::from_str(&source).unwrap();
+        let mut disabled = value.clone();
+        disabled["radio"]["enabled"] = serde_json::json!(false);
+        disabled["radio"].as_object_mut().unwrap().remove("slack");
+        let disabled =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&disabled).unwrap())
+                .unwrap();
+        assert!(!disabled.collaboration().enabled);
+        let mut unknown = value.clone();
+        unknown["radio"]["collaboration"]["cross_project"] = serde_json::json!(true);
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&unknown).unwrap()).is_err()
+        );
+        let mut oversized = value;
+        oversized["radio"]["collaboration"]["instructions"] = serde_json::json!("é".repeat(2049));
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&oversized).unwrap())
+                .is_err()
         );
     }
 

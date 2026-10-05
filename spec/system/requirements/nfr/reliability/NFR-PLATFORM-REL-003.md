@@ -48,6 +48,17 @@ Radio-local writer fencing SHALL order only Radio-originated work.
 
 ## Applicability and scope
 
+The durable ingestion, command dispatch, queue, FIFO and final-response delivery
+clauses apply to ordinary Radio remote-control work. Optional provider-owned
+collaboration instead uses FR-RADIO-012-COLLABORATION: provider post confirmation,
+explicit reads, bounded typed failures and no automatic replay of possibly
+submitted writes or possibly accepted native tool-output input. It does not
+inherit a recipient delivery queue. Provider, notification and answer outcomes
+are separate; bounded idempotent retirement reconciliation retains its progress.
+The shared
+client-access, uncertainty, rate-limit, retention and bounded-resource duties
+still apply; this exception changes no ordinary Radio guarantee.
+
 - Applies to Socket Mode envelopes, Web API requests, driver commands, streamed
   progress, final responses, attachments, Hub/session failure, driver
   failure, provider disconnect, duplicate delivery, reordering, rate limiting,

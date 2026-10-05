@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-09-19'
+updated: '2026-10-03'
 derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-003-RUNTIME]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -31,6 +31,13 @@ invoked through a per-environment restricted credential. It SHALL not be built
 or downloaded during project launch.
 
 ## Scenarios / acceptance criteria
+
+For an explicitly enabled collaboration caller, the Hub MAY stage bounded
+challenge/result bytes, scoped opaque provider references and requested provider
+content through the existing attachment operation. These SHALL remain inert
+tool data, carry no provider credential or URL capability, and grant no runtime
+authority. IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 retains wire version
+3.0.0 and all file/route checks; no coordinated endpoint upgrade is required.
 
 ### AC-1: Exact authenticated session
 
@@ -69,6 +76,16 @@ And an altered unsafe or unstable entry fails without replacement or removal
 And no app-server command is replayed by staging recovery
 ```
 
+### AC-5: Safe attachment-removal recovery
+
+```gherkin
+Given the authenticated session and owned inbox are valid
+When a fresh removal names an exact derived owned attachment that is already absent
+Then removal succeeds including after reconnect or loss of the original removal response
+And invalid roots unsafe entries and other storage failures still fail closed
+And no other file operation or app-server command is replayed
+```
+
 ## Data requirements
 
 - Inputs: contract version, stable project/environment/app-server identities,
@@ -91,6 +108,8 @@ transport loss from invalid authority or input.
 2. Truncated, oversized, invalid-JSON, and unexpected binary frames.
 3. Symlink, traversal, case collision, byte-change, and storage exhaustion.
 4. Endpoint or app-server restart between an acknowledged request and result.
+5. Removal response loss followed by a fresh request for the same absent
+   attachment, with missing/replaced roots and unsafe entries as negative controls.
 
 ## Observability evidence
 

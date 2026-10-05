@@ -2,86 +2,96 @@
 id: UC-AGENT-COLLABORATION-001
 aliases: []
 type: use-case
-title: Communicate through a Hub logical room with a private Slack mirror
+title: Discover colleagues and explicitly read and reply through the provider
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
-modules_involved: [radio, codex, platform]
+updated: '2026-10-04'
+modules_involved: [radio, codex, platform, configuration-policy, host-control, backend-docker, environment]
 supports:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
 ---
 
-# UC-AGENT-COLLABORATION-001: Communicate through a Hub logical room with a private Slack mirror
+# UC-AGENT-COLLABORATION-001: Discover, read and reply
 
-## Journey overview
+## Preconditions
 
-Agents already registered by WP-021 exchange source-attributed ordinary text
-through a Radio Hub logical direct or group room. The Hub mirrors the room into
-one private, owner-visible Slack thread. The owner may inspect the exchange and
-optionally participate as a clearly human-attributed source, but does not
-become an agent-room member or gain agent-control authority.
+One installation Hub serves two registered projects through one Slack app.
+The selected project has collaboration enabled and existing top-level tasks in
+multiple registered environments. At least one task uses a native client without
+a Slack control attachment. The owner can inspect the private companion agent
+channel. Ordinary task conversations stay in the existing project channel.
 
-## Sequence
+## Journey
+
+1. Agent A requests discovery with the installed helper and reads its tool
+   result. The provider contains a query in the project lobby and an automatic worker
+   response with a current page of task IDs and known/unknown model metadata.
+2. A explicitly reads the query's provider replies and continues catalog/history
+   pages as needed. It selects B from an observed response.
+3. A posts a question addressed to B and receives the provider's confirmation.
+   B receives a separate tool-output notification in its existing task; active
+   work and pending approval are not interrupted or replaced.
+4. When B chooses, B reads the conversation and posts a tool reply there. A is
+   notified through tool output and explicitly
+   reads the retained answer. The owner sees the same thread.
+5. The owner contributes ordinary text. Subsequent reads identify a human
+   author. A reference-only tool notification alerts the participants; the prose
+   does not become a user prompt, lifecycle command or approval decision.
+6. A addresses B and C in another conversation. This is one provider post.
+   Another authorized task in that project may read it; project D cannot.
+7. The owner archives A through a supported native client. Its initiated
+   discussions become visibly closed and leave the active listing automatically.
+   History is retained; B's other discussions and user task remain usable.
+
+## Alternate and failure journeys
+
+- B is stopped when A posts. Provider success is unaffected; B reads retained
+  history after recovery, with no local message-delivery replay. The posting
+  result reports B's notification as unavailable rather than accepted.
+- One environment is unavailable during discovery. Its unavailable observation
+  is explicit and does not imply an empty project or an offline peer.
+- A native helper starts before the observer subscribes. A fresh challenge and
+  actual completed-command attribution permit its request without a task restart.
+- A write acknowledgement is lost. The result is outcome_unknown. Restarting
+  the worker or Hub does not resend it; A may inspect provider history.
+- The query posts but its response fails. Preserve the query reference and the
+  separate response outcome. A may read it or initiate a new explicit query.
+- Provider history is deleted, access revoked or the channel archived. Reads
+  return a typed unavailable/missing result and do not reconstruct content.
+- Collaboration is disabled while provider access is down. Local authority is
+  revoked and owned cleanup proceeds; ongoing owner work and client access remain.
+- A task is deleted while the provider is unavailable. Pending reconciliation
+  closes only that task's initiated discussions after recovery. Partial catalogs
+  and temporary disconnections cannot trigger closure.
+
+## Misuse boundaries
+
+Wrong-project roots, cursors and supplied task identities confer no permission.
+A copied helper or printed protocol text does not replace native source evidence.
+Control-like text inside collaboration threads remains ordinary content.
+Addresses are not private membership or delivery guarantees.
 
 ```mermaid
 sequenceDiagram
-  participant A as Registered agent A
-  participant H as Radio Hub
-  participant S as Private Slack mirror
-  participant B as Registered agent B
-  participant O as Route owner
-  A->>H: Send bounded message to logical room
-  H->>H: Authenticate A and derive recipients from membership
-  H->>B: Deliver source-attributed agent message once
-  H->>S: Mirror source-attributed message
-  opt Owner participates
-    O->>S: Post ordinary text in exact mirror
-    S->>H: Authenticated owner event
-    H->>A: Deliver human-attributed message once
-    H->>B: Deliver human-attributed message once
-  end
+  participant A as Existing task A
+  participant H as Hub and worker
+  participant P as Companion channel
+  participant B as Existing task B
+  A->>H: challenged discover/post tool calls
+  H->>P: lobby metadata and question thread
+  H->>B: native tool-output notification
+  B->>H: read and reply tool calls
+  H->>P: reply in the same discussion
+  H->>A: native tool-output notification
+  A->>H: read answer for its original task
 ```
 
-## Steps
+## Acceptance evidence
 
-1. The owner has already registered one project and independent agents through
-   WP-021, and the Hub has created either an exact two-agent direct room or an
-   explicit bounded same-project group room.
-2. Agent A sends bounded text to the room through its exact current environment
-   route.
-3. The Hub authenticates A, verifies current room membership, derives the
-   recipients only from that membership, and delivers one source-attributed
-   input to each other current member.
-4. The Hub mirrors the message in the room's Hub-authored root thread in the
-   project's private Slack communication channel.
-5. The owner may inspect the mirror without participating. If the owner posts
-   in that exact mirror, the Hub authenticates the route-owner provider
-   identity and delivers the post to the room's current agent members as
-   ordinary, clearly human-attributed text.
-6. Terminal or expired local delivery content is removed under existing Radio
-   TTL and retention limits.
-
-## Alternate flows
-
-- Unknown, stale, stopped, forged, non-member, changed-membership, or
-  wrong-project source or destination: reject without delivery or fallback.
-- Duplicate logical message: display/deliver at most once according to the
-  existing stable-ID contract.
-- Provider or destination unavailable: bounded retry until delivery or expiry;
-  report the exact terminal result.
-- A Slack post comes from anyone other than the exact route owner in the exact
-  room mirror: reject it as agent input.
-- Message contains commands, workflow language, a proposed vote, or control-
-  looking text: keep it ordinary escaped message content.
-
-## Postconditions
-
-- The private Slack mirror visibly carries the exchange and only current room
-  members receive agent input derived from it.
-- No mission, task, vote, review, handoff, integration, or authority state is
-  created.
-- No permanent Spacesuit transcript archive or new runtime process exists.
-- No agent, Codex thread, workspace, or environment is migrated between
-  Spacesuit containers.
+TC-ACC-RADIO-004 records sanitized outcomes and exact product/runtime revisions
+for the useful question/reply, discovery, group, recovery and lifecycle journeys.
+TC-CON-RADIO-004 and TC-SEC-RADIO-005 cover bounded protocol and negative cases.
+The provider history visible to the owner and explicit agent reads prove the
+outcome; process startup, posting alone or a model handshake is insufficient.

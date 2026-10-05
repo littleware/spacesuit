@@ -698,6 +698,8 @@ pub struct HubState {
     lifecycle_jobs: VecDeque<HubLifecycleJob>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     creation_jobs: VecDeque<HubCreationJob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) collaboration: Option<crate::HubCollaborationState>,
 }
 
 impl Default for HubState {
@@ -1015,6 +1017,7 @@ impl HubState {
             outbox: BTreeMap::new(),
             lifecycle_jobs: VecDeque::new(),
             creation_jobs: VecDeque::new(),
+            collaboration: None,
         }
     }
 
@@ -1041,6 +1044,7 @@ impl HubState {
     pub fn local_disable(&mut self) {
         self.mode.enabled = false;
         self.mode.launch_disabled = true;
+        self.revoke_collaboration();
     }
 
     pub fn local_panic(&mut self) {
@@ -1049,6 +1053,7 @@ impl HubState {
             panic_locked: true,
             launch_disabled: true,
         };
+        self.revoke_collaboration();
     }
 
     #[must_use]
@@ -1168,6 +1173,7 @@ impl HubState {
         self.lifecycle_jobs
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
         let removed = self.projects.remove(project_id).expect("checked project");
+        self.revoke_collaboration_project(project_id);
         self.event_dedup.retain(|receipt| {
             !std::iter::once(&removed)
                 .chain(
@@ -1533,6 +1539,7 @@ impl HubState {
         {
             return Ok(false);
         }
+        let previous_route = route.clone();
         route.route_generation = route.route_generation.checked_add(1).ok_or_else(|| {
             error(
                 RadioErrorCode::Conflict,
@@ -1541,6 +1548,14 @@ impl HubState {
         })?;
         route.thread_generation = thread_generation;
         route.lifecycle = lifecycle.max(route.lifecycle);
+        if route.lifecycle == ThreadLifecycle::Deleted {
+            let project_id = route.project_id.clone();
+            if let Err(error) = self.retire_deleted_collaboration_task(&project_id, codex_thread_id)
+            {
+                self.threads.insert(codex_thread_id.clone(), previous_route);
+                return Err(error);
+            }
+        }
         Ok(true)
     }
 
@@ -2155,7 +2170,8 @@ impl HubState {
         if !self.projects.values().any(|route| {
             &route.provider_registration_id == provider_registration_id
                 && &route.conversation_id == conversation_id
-        }) {
+        }) && !self.is_collaboration_channel(provider_registration_id, conversation_id)
+        {
             return Err(error(
                 RadioErrorCode::Binding,
                 "event channel is not routed",
@@ -2598,6 +2614,9 @@ impl HubState {
             RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Uncertain
         );
         next_job.result = Some(result);
+        if receipt.outcome == RuntimeControllerOutcome::Deleted {
+            next.retire_deleted_collaboration_environment(&job.project_id, &job.environment_id)?;
+        }
         next.validate()?;
         *self = next;
         Ok(())
@@ -3090,6 +3109,9 @@ impl HubState {
     }
 
     fn validate(&self) -> Result<(), RadioError> {
+        if let Some(collaboration) = &self.collaboration {
+            collaboration.validate()?;
+        }
         let invalid = self.version != HUB_STATE_VERSION
             || (self.mode.enabled && (self.mode.panic_locked || self.mode.launch_disabled))
             || self.providers.len() > MAX_PROVIDERS
@@ -3236,6 +3258,10 @@ impl HubState {
                         route.provider_registration_id == receipt.provider_registration_id
                             && route.conversation_id == receipt.conversation_id
                     })
+                    && !self.is_collaboration_channel(
+                        &receipt.provider_registration_id,
+                        &receipt.conversation_id,
+                    )
             })
             || event_receipts_collide(&self.event_dedup)
             || self.outbox.iter().any(|(id, item)| {
@@ -4442,6 +4468,133 @@ mod tests {
         state.register_project(project("p1")).unwrap();
         state.local_enable();
         state
+    }
+
+    #[test]
+    fn collaboration_default_off_and_parent_revocation_survive_restart() {
+        // TC-CON-RADIO-004 / TC-SEC-RADIO-005.
+        use spacesuit_collaboration_protocol::{
+            Configuration,
+            payload::{Architecture, Artifact, Descriptor, Target},
+        };
+        let mut state = creation_state();
+        assert!(state.collaboration().is_none());
+        assert_eq!(
+            state
+                .configure_collaboration(crate::CollaborationRegistration {
+                    project_id: id("p1"),
+                    configuration: Configuration::default(),
+                    descriptor: None,
+                })
+                .unwrap(),
+            0
+        );
+        assert!(state.collaboration().is_none());
+        assert!(
+            !String::from_utf8(state.bytes().unwrap())
+                .unwrap()
+                .contains("collaboration")
+        );
+        let descriptor = Descriptor {
+            version: 1,
+            release: "a".repeat(64),
+            target: Target {
+                architecture: Architecture::X86_64,
+                artifacts: [
+                    ("spacesuit-collaboration-worker", 0o500),
+                    ("spacesuit-collaborate", 0o555),
+                    ("SKILL.md", 0o444),
+                ]
+                .into_iter()
+                .map(|(name, mode)| Artifact {
+                    name: name.into(),
+                    sha256: "b".repeat(64),
+                    bytes: 1,
+                    mode,
+                })
+                .collect(),
+            },
+        };
+        let registration = crate::CollaborationRegistration {
+            project_id: id("p1"),
+            configuration: Configuration {
+                enabled: true,
+                ..Configuration::default()
+            },
+            descriptor: Some(descriptor.clone()),
+        };
+        assert_eq!(
+            state.configure_collaboration(registration.clone()).unwrap(),
+            1
+        );
+        state
+            .bind_environment(None, environment("p1", "environment-p1", 1))
+            .unwrap();
+        let mut agent_descriptor = descriptor;
+        agent_descriptor.target.architecture = Architecture::Aarch64;
+        state
+            .register_collaboration_environment(crate::CollaborationEnvironment {
+                project_id: id("p1"),
+                environment_id: id("environment-p1"),
+                environment_generation: 1,
+                configuration_generation: 1,
+                descriptor: agent_descriptor,
+                ready: true,
+                cleanup_pending: false,
+            })
+            .unwrap();
+        state.local_disable();
+        let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+        restored.local_enable();
+        let metadata = restored.collaboration().unwrap();
+        assert!(!metadata.projects[&id("p1")].configuration.enabled);
+        assert_eq!(metadata.projects[&id("p1")].generation, 2);
+        assert!(!metadata.environments[&id("environment-p1")].ready);
+        assert!(metadata.environments[&id("environment-p1")].cleanup_pending);
+        assert_eq!(restored.configure_collaboration(registration).unwrap(), 3);
+        restored.local_panic();
+        assert!(
+            !restored.collaboration().unwrap().projects[&id("p1")]
+                .configuration
+                .enabled
+        );
+        assert!(restored.environment(&id("environment-p1")).is_some());
+    }
+
+    #[test]
+    fn collaboration_unsupported_namespace_survives_ordinary_state_and_blocks_activation() {
+        let state = creation_state();
+        let mut data: serde_json::Value = serde_json::from_slice(&state.bytes().unwrap()).unwrap();
+        let retained =
+            serde_json::json!({"unrecognizedVersion":2,"opaque":{"owned":"retained-data"}});
+        data["collaboration"] = retained.clone();
+        let mut restored = HubState::restore(&serde_json::to_vec(&data).unwrap()).unwrap();
+        assert!(!restored.collaboration().unwrap().supported());
+        restored.local_disable();
+        restored.local_enable();
+        restored
+            .configure_collaboration(crate::CollaborationRegistration {
+                project_id: id("p1"),
+                configuration: Default::default(),
+                descriptor: None,
+            })
+            .unwrap();
+        assert!(
+            restored
+                .configure_collaboration(crate::CollaborationRegistration {
+                    project_id: id("p1"),
+                    configuration: spacesuit_collaboration_protocol::Configuration {
+                        enabled: true,
+                        ..Default::default()
+                    },
+                    descriptor: None
+                })
+                .is_err()
+        );
+        let written: serde_json::Value =
+            serde_json::from_slice(&restored.bytes().unwrap()).unwrap();
+        assert_eq!(written["collaboration"], retained);
+        assert_eq!(restored.project(&id("p1")), state.project(&id("p1")));
     }
 
     #[test]

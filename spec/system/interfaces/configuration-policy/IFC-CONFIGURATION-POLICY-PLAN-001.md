@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
-version: 7.0.0
+updated: '2026-10-03'
+version: 9.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '6.x'
+breaking_change_from: '7.x'
 deprecation_date: null
 ---
 
@@ -54,6 +54,19 @@ invalid. Kubeconfig projection is not a capability grant or component plan. A re
 immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
+
+## Optional collaboration configuration
+
+Version 9 replaces the unreleased collaboration settings with a closed optional
+`radio.collaboration`: `enabled` defaults false; `instructions` defaults empty
+and is bounded to 4096 UTF-8 bytes. The registered project's app and owner setup
+provision one private companion channel/lobby; no user-supplied discovery-thread or roster configuration
+is introduced. The project document overrides only explicitly present
+fields from inherited configuration. Effective Radio disablement suppresses
+collaboration. Explicit launch/registration refresh applies the resolved settings
+to the exact registered project, including existing eligible environments.
+Changed effective configuration advances a durable generation; parent disable
+revokes it, and later Radio enable cannot revive it without explicit refresh.
 
 ## Slack project channel naming
 
@@ -391,8 +404,20 @@ fields remain errors.
 - `SPEC-KUBERNETES-TARGETS-001-ACCESS`
 - `SPEC-RADIO-001-CORE`
 - `SPEC-RADIO-002-SLACK`
+- `SPEC-RADIO-004-AGENT-COLLABORATION`
 
 ## Migration guidance
+
+For WP-022, native preparation, configuration-policy, Hub and Controller consumers
+move together to the v9 optional communication grant. Documents omitting it
+retain their existing behavior. Unsupported collaboration fields are rejected
+with a local actionable configuration error; never silently discard them or
+reinterpret their former grants. An owner explicitly replaces an old opt-in
+block with the current fields before activation. Existing managed environments,
+Radio work, periodic Codex update settings and configuration ownership records
+are preserved. Refresh/revocation cannot expand authority from prose or revive
+a disabled generation. This does not require a new environment-session wire
+version or rebuilding an environment image.
 
 Not applicable to this unreleased replacement. Native preparation, Controller,
 projections and Docker consumers move together to the current contract. No

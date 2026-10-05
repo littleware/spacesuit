@@ -2409,6 +2409,7 @@ fn publish_registered_project(
         );
         return Err(error);
     }
+    super::collaboration::configure(system, &project.configuration)?;
     Ok(capability)
 }
 
@@ -2568,7 +2569,7 @@ pub(crate) fn launch_through_runtime(
     )?)?;
     let response = system.controller_admin(&DockerControllerAdminRequest::LaunchPrepared {
         launch: Box::new(DockerPreparedLaunch {
-            project,
+            project: project.clone(),
             environment_instance,
             idempotency_key: key.clone(),
             rebuild,
@@ -2579,6 +2580,7 @@ pub(crate) fn launch_through_runtime(
     })?;
     drop(environment_set);
     let launched = await_runtime_launch(&system, key, environment_id, response)?;
+    super::collaboration::configure(&system, &project.configuration)?;
     publish_compose_environment(project_root, &launched.resources)?;
     Ok(launched)
 }

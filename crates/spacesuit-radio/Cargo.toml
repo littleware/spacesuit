@@ -15,6 +15,7 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
 spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
@@ -22,6 +23,7 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+libc.workspace = true
 signal-hook = "0.3.18"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]

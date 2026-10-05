@@ -308,20 +308,25 @@ gates:
     unlocks: ["multi-project-mission-control-release", "WP-022"]
 
   - id: "G11"
-    title: "Radio Hub logical-room communication"
+    title: "Provider-owned agent discovery and communication"
     depends_on: ["G10"]
     required_work_packages: ["WP-022"]
     direct_contributors: ["WP-022"]
     report_owner_work_package: "WP-022"
     acceptance:
-      - "Exact registered agents in one project exchange bounded source-attributed messages through Hub-owned two-member direct rooms and explicit bounded group rooms; the Hub derives recipients only from current room membership and delivers each logical input once to each authorized recipient."
-      - "Every logical room has one Hub-authored root thread in the project's private owner-visible Slack communication channel; the owner can inspect it and may optionally post ordinary clearly human-attributed text without becoming an agent member or gaining control authority."
-      - "The Hub authenticates an agent source from its exact current environment route or a human source from the exact route-owner provider identity attached to the mirror; provider identifiers and message content never define room identity, membership, recipients, or authority, and cross-project communication remains default-deny."
-      - "Wrong-project, unknown, stale, forged, non-member, changed-membership, changed-duplicate, oversized, expired, provider-failed, and destination-failed messages produce one typed bounded outcome with no broader recipient or authority fallback."
-      - "Slack credentials remain Hub-only; message content grants no control, configuration, lifecycle, credential, workspace, or security authority and does not enter logs, diagnostics, or evidence."
-      - "Only existing bounded room metadata, encrypted TTL delivery state, and provider cursors are reused for retry, restart, deduplication, and expiry; terminal and expired content is removed and no permanent Spacesuit transcript, collaboration database, or provider-owned routing identity exists."
-      - "The implementation adds no mission/task graph, assignment, scheduler, role model, voting engine, review/QA/rework workflow, artifact handoff, integration manager, workspace manager, agent/thread/workspace/environment migration, executable, daemon, cloud service, listener, direct agent network, app-server patch, protocol proxy, or interpreted runtime."
+      - "One Hub and one Slack app serve multiple registered projects/environments; on-demand discovery includes native same-project tasks without Slack control attachments and automatic worker responses use metadata without model turns."
+      - "A posts a useful question, B receives native tool output, explicitly reads and replies, and A reads the answer in the same owner-visible companion discussion; group and human-content journeys preserve attribution and each direct user/task conversation remains separate across supported clients."
+      - "The provider owns conversation/discovery history. There is no maintained collaboration roster, room engine, recipient queue, delivery ledger, local transcript archive or automatic replay of possibly submitted posts."
+      - "A provider success means confirmed posting only. Query and response outcomes, unavailable sources, rate limits, deleted/oversized history and uncertain writes are visible; pagination has no overall task or conversation cutoff."
+      - "Actual native task attribution and a current fresh challenge authorize one request. Wrong-project/space/root/author/cursor/source, copied helper, stale challenge and replayed completion cases fail before unauthorized provider effects."
+      - "Credentials remain inside the Hub container; requested bounded tool content is inert, and provider prose including control-like human replies cannot select Radio, Controller, configuration, workspace or approval authority."
+      - "Default-off creates no collaboration runtime activity. Verified Controller-owned payloads and one optional Hub child enable/disable on existing busy tasks without image rebuild, restart, client exclusion or loss of approvals/history; provider outage cannot block local revocation."
+      - "Worker crash/hang/malformed output and Hub/session recovery remain bounded, preserve ordinary Radio/admin/client behavior and never recover an in-flight post as a new write. Owned file cleanup is exact and compatible with session wire v3."
+      - "The implementation adds no host executable, new deployment unit, listener, direct agent network, model gateway, app-server patch, orchestration, migration or independent-Hub coordination."
+      - "One private companion channel and one discovery lobby per enabled project preserve ordinary channel/task placement. Native tool-output notification preserves active work and pending approval, creates no user message, and reports unavailable/uncertain outcomes without replay. Native archive/delete automatically closes creator-owned discussions, excludes them from active listings and stops notifications while retaining history; bounded positive-evidence reconciliation recovers after outages without affecting other tasks."
+      - "T001 contracts and primitive qualification are complete, replacement native resource measurements meet the frozen ceilings, and all TC-CON-RADIO-004, TC-SEC-RADIO-005 and TC-ACC-RADIO-004 required cases pass in their claimed supported cells. Old-model evidence does not qualify changed behavior."
     unlocks: ["single-project-agent-communication-release"]
+
 
 optional_evaluations:
   - id: "WP-018"

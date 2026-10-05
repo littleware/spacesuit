@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-28'
+updated: '2026-10-01'
 interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
 data_assets: ['Radio health, redacted diagnostics, and security outcomes', 'provider messages, Codex questions and responses, and attachment bytes', 'Hub-only provider credentials and content key', 'project, environment, generation, app-server, Codex thread, provider attachment, Radio-writer-fence, and client reconnect observations', 'local-launch Runtime Controller environment registrations, idempotency journal, and ownership decisions', 'provider delivery IDs, logical-message IDs, watermarks, bounded spool, routes, ACLs, notifications, and outbox state']
 scope: system
@@ -227,3 +227,50 @@ foreign managed-name collisions do not confer ownership. Keep admin responsivene
 secret confinement, historical work identities and existing limits. Repair only
 exact Hub-owned SSH identities through the retained native journal and retire the
 old identity only after verified replacement. Test this through TC-SEC-RADIO-004.
+
+## WP-022 provider-owned collaboration amendment (2026-10-03)
+
+The optional first-party worker shares the Hub credential/container trust
+boundary. Its process lifecycle isolates ordinary crashes/hangs, not malicious
+code or kernel memory exhaustion. The Hub authenticates actual local scope and
+owns current challenge/result contexts; the worker owns communication behavior
+and provider calls. No whole-project snapshot or policy proposal crosses IPC.
+
+The Controller deploys only release-authenticated fixed artifacts into verified
+owned paths in existing containers. Validate targets, manifest allowlists,
+modes, digests/lengths and archive entries. Reject traversal, links, special
+files and unowned collisions. The Hub/agent gains no engine authority or listener.
+
+Readiness output permits only a bounded fresh challenge. Actual successful
+completed execution must match the verified helper's canonical invocation,
+native unifiedExecStartup source, environment/thread/turn/item, current
+observation/configuration, request digest and fresh challenge before provider
+work. Copied helpers, caller IDs, environment variables and printed protocol
+text cannot supply that proof. Reconnect/restart discards pending authorization;
+possibly submitted calls are never automatically resent.
+
+Every native provider root/reference/cursor is checked against the current
+private project space. Only supported metadata from the configured app can
+identify a collaboration/discovery root. Other metadata/prose is untrusted.
+Addresses cannot select an unverified runtime or grant private membership. The
+Hub positively resolves native notification targets within the current project
+and never turns provider prose into a user prompt or approval response. All authorized
+project agents may read the shared conversation; no subset confidentiality is
+claimed. Provider retention/administration and the one shared app credential
+remain explicit trust limits.
+
+Collaboration roots and their replies never become ordinary Radio controls,
+including control-like owner text after disablement. Ordinary Radio classifies
+the parent of an ambiguous unattached control candidate and fails closed when
+classification is unavailable. No periodic listener or local root directory is
+introduced.
+
+Revocation precedes owned cleanup and does not wait for the provider. Bounded
+challenge/result bytes expire after 120 seconds; provider content and credentials
+stay out of logs/evidence. Reference-only tool-output notifications are bounded;
+no recipient queue or conversation archive is created. A native locator in
+provider creator metadata is scope-checked before lookup and excluded from
+agent-facing results. Spoofed or incomplete lifecycle evidence cannot close a
+discussion. Other clients remain free to access the same task and only the proper
+owner decision resolves an approval. Test through TC-CON-RADIO-004 and
+TC-SEC-RADIO-005; product runtime qualification is still required.

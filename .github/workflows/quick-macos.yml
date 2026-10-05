@@ -35,8 +35,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  collaboration-payload:
+    if: ${{ inputs.tap_revision == '' && (inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages) }}
+    name: Build the fixed Linux collaboration payload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      revision: ${{ steps.identity.outputs.revision }}
+    steps:
+      - name: Check out the requested revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Freeze the shared source revision
+        id: identity
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Enable the second Linux build architecture
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          platforms: arm64
+
+      - name: Build and verify both Linux targets
+        run: |
+          python3 -B packaging/collaboration/test_build_bundle.py
+          python3 -B packaging/collaboration/build_bundle.py --output "$RUNNER_TEMP/collaboration.bundle.json"
+
+      - name: Transfer the verified payload to native packaging
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration.bundle.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   cargo:
-    if: ${{ inputs.tap_revision == '' }}
+    needs: collaboration-payload
+    if: ${{ !cancelled() && inputs.tap_revision == '' && (needs.collaboration-payload.result == 'success' || needs.collaboration-payload.result == 'skipped') }}
     name: Cargo (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ inputs.homebrew_precheck && 40 || (inputs.package_precheck || inputs.retain_packages) && 30 || 15 }}
@@ -50,7 +88,7 @@ jobs:
       - name: Check out the requested revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ needs.collaboration-payload.outputs.revision || inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: Record the native cell
@@ -65,11 +103,19 @@ jobs:
           cargo clippy --workspace --all-targets --all-features -- -D warnings
           cargo test --workspace --all-features
 
+      - name: Retrieve the payload built from this revision
+        if: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-payload
+
       - name: Exercise the unsigned packaging precheck
         if: ${{ inputs.package_precheck || inputs.homebrew_precheck || inputs.retain_packages }}
         env:
           HOMEBREW_PRECHECK: ${{ inputs.homebrew_precheck }}
           RETAIN_PACKAGES: ${{ inputs.retain_packages }}
+          SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
         run: |
           cargo install cargo-about --version 0.9.2 --locked --features cli
           arguments=()

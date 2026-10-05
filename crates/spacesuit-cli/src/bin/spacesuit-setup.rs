@@ -58,7 +58,7 @@ mod setup {
     }
 
     #[cfg(windows)]
-    const OWNED_FILES: [OwnedFileSpec; 2] = [
+    const OWNED_FILES: [OwnedFileSpec; 3] = [
         OwnedFileSpec {
             source: "payload/spacesuit.exe",
             target: "bin/spacesuit.exe",
@@ -69,9 +69,14 @@ mod setup {
             target: "completions/spacesuit.ps1",
             unix_mode: None,
         },
+        OwnedFileSpec {
+            source: "payload/collaboration.bundle.json",
+            target: "share/collaboration.bundle.json",
+            unix_mode: None,
+        },
     ];
     #[cfg(target_os = "macos")]
-    const OWNED_FILES: [OwnedFileSpec; 3] = [
+    const OWNED_FILES: [OwnedFileSpec; 4] = [
         OwnedFileSpec {
             source: "payload/spacesuit",
             target: "bin/spacesuit",
@@ -85,6 +90,11 @@ mod setup {
         OwnedFileSpec {
             source: "payload/_spacesuit",
             target: "completions/_spacesuit",
+            unix_mode: Some(0o644),
+        },
+        OwnedFileSpec {
+            source: "payload/collaboration.bundle.json",
+            target: "share/collaboration.bundle.json",
             unix_mode: Some(0o644),
         },
     ];
@@ -503,6 +513,11 @@ mod setup {
         if let Some(prior) = &prior {
             validate_manifest(prior, &canonical_root)?;
             verify_owned_files(root, prior)?;
+            for file in OWNED_FILES.iter().skip(prior.files.len()) {
+                if path_present(&root.join(file.target))? {
+                    return Err(SetupError("an installation target is not proven owned"));
+                }
+            }
         } else {
             for file in OWNED_FILES {
                 if path_present(&root.join(file.target))? {
@@ -599,7 +614,12 @@ mod setup {
         recover_transaction(root, &canonical_root, user_path)?;
         let Some(manifest) = read_manifest(root)? else {
             if recovering {
-                for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
+                for directory in [
+                    root.join("completions"),
+                    root.join("bin"),
+                    root.join("share"),
+                    root.to_owned(),
+                ] {
                     let _ = fs::remove_dir(directory);
                 }
                 return Ok(());
@@ -619,7 +639,12 @@ mod setup {
             },
         )?;
         recover_transaction(root, &canonical_root, user_path)?;
-        for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
+        for directory in [
+            root.join("completions"),
+            root.join("bin"),
+            root.join("share"),
+            root.to_owned(),
+        ] {
             let _ = fs::remove_dir(directory);
         }
         Ok(())
@@ -792,17 +817,24 @@ mod setup {
             let target = root.join(file.target);
             let stage = sibling(&target, "spacesuit-new")?;
             let backup = sibling(&target, "spacesuit-previous")?;
+            let Some(next_file) = next.files.get(index) else {
+                reject_existing(&stage)?;
+                reject_existing(&backup)?;
+                continue;
+            };
             if path_present(&stage)? {
-                verify_staged_payload(&stage, &next.files[index].sha256, file.unix_mode)?;
+                verify_staged_payload(&stage, &next_file.sha256, file.unix_mode)?;
                 remove_owned_regular_file(&stage, "install staging is unsafe")?;
             }
             if path_present(&backup)? {
-                let prior = prior.ok_or(SetupError("unexpected install backup is present"))?;
-                verify_file_digest(&backup, &prior.files[index].sha256)?;
+                let prior = prior
+                    .and_then(|p| p.files.get(index))
+                    .ok_or(SetupError("unexpected install backup is present"))?;
+                verify_file_digest(&backup, &prior.sha256)?;
                 fs::remove_file(&backup)
                     .map_err(|_| SetupError("obsolete owned file could not be removed"))?;
             }
-            verify_file_digest(&target, &next.files[index].sha256)?;
+            verify_file_digest(&target, &next_file.sha256)?;
         }
         cleanup_manifest_transients(root, transaction)
     }
@@ -821,22 +853,28 @@ mod setup {
             let target = root.join(file.target);
             let stage = sibling(&target, "spacesuit-new")?;
             let backup = sibling(&target, "spacesuit-previous")?;
+            let Some(next_file) = next.files.get(index) else {
+                reject_existing(&stage)?;
+                reject_existing(&backup)?;
+                continue;
+            };
+            let prior_file = prior.and_then(|p| p.files.get(index));
             if path_present(&stage)? {
-                verify_staged_payload(&stage, &next.files[index].sha256, file.unix_mode)?;
+                verify_staged_payload(&stage, &next_file.sha256, file.unix_mode)?;
                 remove_owned_regular_file(&stage, "install staging is unsafe")?;
             }
             if path_present(&backup)? {
-                let prior = prior.ok_or(SetupError("unexpected install backup is present"))?;
-                verify_file_digest(&backup, &prior.files[index].sha256)?;
+                let prior = prior_file.ok_or(SetupError("unexpected install backup is present"))?;
+                verify_file_digest(&backup, &prior.sha256)?;
                 if path_present(&target)? {
                     let digest = sha256_regular(&target, "interrupted install target is unsafe")?;
-                    if digest == prior.files[index].sha256 {
+                    if digest == prior.sha256 {
                         fs::remove_file(&backup).map_err(|_| {
                             SetupError("duplicate install backup could not be removed")
                         })?;
                         continue;
                     }
-                    if digest != next.files[index].sha256 {
+                    if digest != next_file.sha256 {
                         return Err(SetupError("interrupted install target is not recoverable"));
                     }
                     fs::remove_file(&target).map_err(|_| {
@@ -847,16 +885,16 @@ mod setup {
                     .map_err(|_| SetupError("prior installed file could not be restored"))?;
             } else if path_present(&target)? {
                 let digest = sha256_regular(&target, "interrupted install target is unsafe")?;
-                match prior {
-                    Some(prior) if digest == prior.files[index].sha256 => {}
-                    None if digest == next.files[index].sha256 => {
+                match prior_file {
+                    Some(prior) if digest == prior.sha256 => {}
+                    None if digest == next_file.sha256 => {
                         fs::remove_file(&target).map_err(|_| {
                             SetupError("interrupted first-install file could not be removed")
                         })?;
                     }
                     _ => return Err(SetupError("interrupted install target is not recoverable")),
                 }
-            } else if prior.is_some() {
+            } else if prior_file.is_some() {
                 return Err(SetupError(
                     "prior installed file is unavailable for recovery",
                 ));
@@ -989,7 +1027,7 @@ mod setup {
             .prior
             .as_ref()
             .ok_or(SetupError("uninstall transaction has no prior manifest"))?;
-        for (index, file) in OWNED_FILES.into_iter().enumerate() {
+        for (index, file) in OWNED_FILES.into_iter().take(prior.files.len()).enumerate() {
             let target = root.join(file.target);
             let removing = sibling(&target, REMOVING_SUFFIX)?;
             let target_present = path_present(&target)?;
@@ -1083,7 +1121,7 @@ mod setup {
             .collect::<Vec<_>>();
         if manifest.schema != MANIFEST_SCHEMA
             || manifest.canonical_root != canonical_root
-            || actual != expected
+            || (actual != expected && actual != expected[..expected.len() - 1])
             || manifest.user_path_entry.as_deref()
                 != valid_manifest_user_path_entry(manifest, canonical_root)?.as_deref()
             || manifest
@@ -1103,9 +1141,12 @@ mod setup {
             .map(|file| (file.path.as_str(), file.sha256.as_str()))
             .collect::<BTreeMap<_, _>>();
         for file in OWNED_FILES {
+            let Some(digest) = expected.get(file.target) else {
+                continue;
+            };
             let path = root.join(file.target);
             inspect_regular_file(&path, "an installed file is unavailable or unsafe")?;
-            if sha256(&path)? != expected[file.target] || !mode_matches(&path, file.unix_mode)? {
+            if sha256(&path)? != *digest || !mode_matches(&path, file.unix_mode)? {
                 return Err(SetupError("an installed file is modified or unowned"));
             }
         }
@@ -1471,6 +1512,77 @@ mod setup {
         }
 
         #[test]
+        fn legacy_installation_adds_payload_atomically_and_rolls_back_the_new_slot() {
+            // TC-CON-RADIO-004: upgrading an existing native installation must
+            // retain its ownership while adding the data-only release bundle.
+            for fail in [false, true] {
+                let directory = TestDirectory::new(if fail {
+                    "legacy-rollback"
+                } else {
+                    "legacy-upgrade"
+                });
+                let package = package(&directory, b"binary-one", b"payload-one");
+                let root = directory.0.join("installed");
+                let mut user_path = TestUserPath::default();
+                install_with_user_path(&package, &root, &mut user_path).unwrap();
+                let mut prior = read_manifest(&root).unwrap().unwrap();
+                let added = prior.files.pop().unwrap();
+                assert_eq!(added.path, "share/collaboration.bundle.json");
+                fs::remove_file(root.join(&added.path)).unwrap();
+                super::write_manifest(&root, &prior).unwrap();
+                fs::write(package.join(binary().source), b"binary-two").unwrap();
+                if fail {
+                    fs::write(root.join("install-manifest.json.new"), b"foreign").unwrap();
+                    assert!(install_with_user_path(&package, &root, &mut user_path).is_err());
+                    assert!(!root.join(&added.path).exists());
+                    assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-one");
+                    assert_eq!(
+                        read_manifest(&root).unwrap().unwrap().files.len(),
+                        OWNED_FILES.len() - 1
+                    );
+                } else {
+                    install_with_user_path(&package, &root, &mut user_path).unwrap();
+                    assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-two");
+                    assert_eq!(fs::read(root.join(&added.path)).unwrap(), b"payload-one");
+                    assert_eq!(
+                        read_manifest(&root).unwrap().unwrap().files.len(),
+                        OWNED_FILES.len()
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn uninstall_collects_owned_payload_directories_after_normal_or_interrupted_removal() {
+            // TC-CON-RADIO-004: the installed data bundle adds no residue after
+            // owned removal; resumed uninstall has the same cleanup behavior.
+            for interrupted in [false, true] {
+                let directory = TestDirectory::new("payload-uninstall");
+                let package = package(&directory, b"binary", b"completion");
+                let root = directory.0.join("installed");
+                let mut user_path = TestUserPath::default();
+                install_with_user_path(&package, &root, &mut user_path).unwrap();
+                if interrupted {
+                    write_transaction(
+                        &root,
+                        &SetupTransaction {
+                            schema: TRANSACTION_SCHEMA.to_owned(),
+                            operation: SetupOperation::Uninstall,
+                            canonical_root: fs::canonicalize(&root).unwrap(),
+                            prior: read_manifest(&root).unwrap(),
+                            next: None,
+                        },
+                    )
+                    .unwrap();
+                    let target = root.join(binary().target);
+                    fs::rename(&target, sibling(&target, REMOVING_SUFFIX).unwrap()).unwrap();
+                }
+                uninstall_with_user_path(&root, &mut user_path).unwrap();
+                assert!(!root.exists());
+            }
+        }
+
+        #[test]
         fn install_update_and_uninstall_preserve_foreign_files() {
             let directory = TestDirectory::new("lifecycle");
             let package = package(&directory, b"binary-one", b"completion-one");
@@ -1506,6 +1618,7 @@ mod setup {
                 }
             }
             fs::write(root.join("foreign.txt"), b"preserve").unwrap();
+            fs::write(root.join("share/foreign.txt"), b"preserve").unwrap();
             fs::write(package.join(binary().source), b"binary-two").unwrap();
             install_with_user_path(&package, &root, &mut user_path).unwrap();
             #[cfg(windows)]
@@ -1515,6 +1628,10 @@ mod setup {
             #[cfg(windows)]
             assert_eq!(user_path.value, r"C:\Tools;C:\Other");
             assert_eq!(fs::read(root.join("foreign.txt")).unwrap(), b"preserve");
+            assert_eq!(
+                fs::read(root.join("share/foreign.txt")).unwrap(),
+                b"preserve"
+            );
             for file in OWNED_FILES {
                 assert!(!root.join(file.target).exists());
             }

@@ -6,6 +6,12 @@
 
 mod attachment;
 mod codex_command_catalog;
+mod collaboration_provider;
+#[cfg(unix)]
+mod collaboration_worker;
+pub use collaboration_provider::{
+    CollaborationProvider, CollaborationRoot, SlackCollaborationProvider,
+};
 mod contract;
 mod controller;
 mod driver;
@@ -14,8 +20,16 @@ mod environment_session;
 mod error;
 mod hub;
 #[cfg(unix)]
+pub use hub::load_collaboration_credentials;
+mod hub_collaboration_state;
+#[cfg(unix)]
 mod hub_ssh;
 mod hub_state;
+pub use hub_collaboration_state::{
+    CollaborationEnvironment, CollaborationFiles, CollaborationProject,
+    CollaborationReconciliation, CollaborationRegistration, CompanionBinding, CompanionSetup,
+    CompanionSetupPhase, HubCollaborationState,
+};
 mod lifecycle;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod mission_control;

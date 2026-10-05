@@ -1,3 +1,4 @@
+mod collaboration;
 mod completion;
 mod config;
 mod extensions;

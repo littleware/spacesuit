@@ -1,134 +1,138 @@
 ---
 type: feature-plan
 feature_id: '022'
-title: Logical agent rooms with private Slack mirrors
+title: Replace the room engine with provider-owned communication
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-05'
+updated: '2026-10-04'
 spec_ref: spec/work-packages/022-agent-collaboration/spec.md
-requirements_impacted: [FR-RADIO-012-COLLABORATION, HLR-PLATFORM-009, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
-interfaces_touched: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
+requirements_impacted: [FR-CONFIGURATION-POLICY-007-RADIO, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-012-COLLABORATION, HLR-PLATFORM-009, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
+interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 risk_level: high
 rollout_strategy: feature-flag
 ---
 
-# Implementation plan: Logical agent rooms with private Slack mirrors
+# Implementation plan: Provider-owned communication
 
-## Approach
+## Entry conditions
 
-After G10 and separate owner activation, source-review the pinned app-server
-and WP-021 Radio Hub surfaces, then add the smallest explicit logical-room
-message path that can be implemented without exposing provider credentials to
-an environment.
+The owner authorized full implementation on 2026-10-04 after selecting one
+private companion agent channel per project, a discovery lobby, discussion
+threads, native tool-output notifications and history-preserving soft closure.
+Slack Lists are deferred to issue #173. Ordinary project/task placement stays
+unchanged. No further provider surface decision is pending.
 
-The Hub owns stable direct and group room identities and exact membership. It
-validates the source environment route, derives the recipients from current
-membership, mirrors the exchange into Slack, and delivers it once to each
-authorized recipient. It treats the body as opaque, untrusted text and retains
-only bounded transport metadata or an encrypted TTL delivery item until
-terminal delivery or expiry.
+Finish T001's direct contract reconciliation and trusted full validation before
+T002. The native primitive screen in research.md covers idle/active/approval
+input and lifecycle events; useful installed exchanges and client presentation
+remain acceptance work. G11 is unaccepted. The earlier G10 sequencing override
+is implementation authorization, not G10/G11 acceptance. Prefer local builds and
+tests; hosted Actions are reserved for necessary unavailable local cells.
 
-The private Slack mirror is inspectable by the route owner. An optional owner
-post is accepted only from the exact route-owner provider identity attached to
-that mirror, is clearly human-attributed, and is delivered as ordinary content
-to current room agents without changing membership or authority.
+## Owners and footprint
 
-## Preparatory source review: 2026-09-05
+| Existing owner | Responsibility |
+| --- | --- |
+| Configuration-policy | Enabled/instructions settings, inheritance, effective permission and generation. |
+| Controller and packaging | Fixed verified bundle, owned deployment/withdrawal and active/staged generations. |
+| Hub | Native caller/target identity, project binding, challenged call/result contexts, native observations and tool-output notifications, child lifecycle. |
+| Optional child | Five request-driven operations, provider conversation semantics and bounded retirement operations. |
+| Provider adapter | Owned companion/lobby setup, native API/authentication, root/author validation, pagination, formatting and typed outcomes. |
+| Codex/environment | Metadata pages, exact command/source evidence, tool-output input, lifecycle observations, skill refresh and existing owned file transfer. |
+| Provider | Discussion/discovery identity, content, lifecycle metadata and retained history. |
 
-This review informs T001; the package remains draft pending WP-021/G10 and
-its declared activation conditions. No live probe or contract freeze is
-claimed. The inspected upstream tuple is `rust-v0.153.2`.
+Retain one app, one ordinary provider event connection, one optional child and
+existing environment sessions. Add one companion channel/lobby and at most
+8 KiB of binding/setup/reconciliation metadata per registered project. A root's
+opaque creator locator supports exact lifecycle recovery without a local room
+registry. It grants no authority and is not returned to agents.
 
-- The experimental `thread/start.dynamicTools` and `item/tool/call` path is a
-  candidate for one bounded room-send operation. Its request carries
-  thread, turn, call, tool, and argument fields; a response carries content
-  and success. It could reuse the existing authenticated environment session.
-  See the [pinned app-server documentation](https://github.com/openai/codex/blob/rust-v0.153.2/codex-rs/app-server/README.md#dynamic-tool-calls-experimental).
-- Registration is exposed at thread creation. The inspected resume,
-  settings-update, and turn-start parameters contain no equivalent field.
-  No supported retrofit for an existing thread without the tool was found.
-  T001 must resolve that gap while preserving the existing no-creation and
-  no-migration constraints. See the [pinned thread protocol](https://github.com/openai/codex/blob/rust-v0.153.2/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L135)
-  and [turn protocol](https://github.com/openai/codex/blob/rust-v0.153.2/codex-rs/app-server-protocol/src/protocol/v2/turn.rs).
-- Previously registered tools are restored from stored conversation metadata
-  during cold resume; that does not establish retrofit support. See
-  [session initialization](https://github.com/openai/codex/blob/rust-v0.153.2/codex-rs/core/src/session/mod.rs#L703).
-- App-server supplies callback identities from its actual conversation and
-  tool call. The proposed Hub mapping must combine those identities with the
-  authenticated current route and membership, treating room/text arguments
-  as untrusted. See [callback construction](https://github.com/openai/codex/blob/rust-v0.153.2/codex-rs/app-server/src/bespoke_event_handling.rs#L1094).
-- Requests reach subscribed clients, and the first response or error resolves
-  the shared callback. Pending in-process requests can be replayed to a
-  reconnecting client. Coexistence with official clients, duplicate callbacks,
-  and app-server-loss uncertainty therefore require direct qualification.
-  See [request routing and replay](https://github.com/openai/codex/blob/rust-v0.153.2/codex-rs/app-server/src/outgoing_message.rs#L295).
+Production edits stay in the existing protocol, collaboration, Radio and
+Controller/configuration/packaging code. Reuse the existing provider HTTP client
+and wire validation. Expected code is a replacement of the larger room engine,
+not an additional engine. No new module, crate, service, container, listener,
+store, host command, interpreted runtime or agent network path is planned.
+Qualification uses the bounded disposable probes described in research.md.
 
-After the send-path gap is resolved, T001 still needs exact owner room and
-membership controls, numeric room/member/fanout limits, the disposition of
-accepted but undispatched recipients after membership changes, and durable
-per-recipient uncertainty semantics. Reuse exact Hub thread identities,
-the encrypted TTL spool, and the existing driver/session delivery path.
-Keep the proposed `ProviderRoomMirror` separate from a provider attachment
-that targets one Codex thread. No new interface or implementation choice is
-approved by this source-review note.
+## Decisions
 
-## Architecture constraints
+| Decision | Selected implementation |
+| --- | --- |
+| D1 lifecycle | Retain verified optional worker/helper/skill deployment. Measure the actual provider-linked worker early; the owner removed its separate binary-size cap on 2026-10-04. Other retained resource bounds still apply. |
+| D2 binding | Enabled/instructions only. The exact project owns one confirmed private companion channel and lobby under the same seven-scope app. Changes/revocation fence current work. |
+| D3 identity | Stable public task hashes, current paged native metadata including unattached tasks, observed model or unknown. No presence roster. |
+| D4 conversations | Correlated query/reply records in the fixed lobby; one thread per discussion; explicit list/read/post/reply; creator-owned soft closure. |
+| D5 agent tools | Qualified challenged request followed by result read. Actual native completion is authority; readiness alone is not. |
+| D6 notification | Existing task receives empty-input turn/start toolOutput. Separate provider/native/answer outcomes, no fabricated user turn or uncertain-input retry. |
+| D7 retirement | Native lifecycle events and bounded provider reconciliation; positive retirement evidence only, history retained and other participants preserved. |
 
-- Reuse the WP-021 Radio Hub, normalized provider adapter, agent registry,
-  environment session paths, and app-server driver.
-- Keep logical room identity and membership provider-neutral. One opaque Slack
-  attachment maps each room to one Hub-authored root thread in the
-  project's owner-visible private communication channel.
-- A direct room has exactly two same-project members. A group room has one
-  explicit bounded same-project member set. Message content cannot select or
-  widen recipients.
-- Owner inspection is passive by default. Optional owner participation is
-  authenticated from the exact private mirror and never creates an agent
-  membership, role, workflow transition, or control operation.
-- Keep cross-project communication default-deny. WP-022 activation does not
-  activate it; a later accepted contract and separate owner activation are
-  required.
-- Add no mission/task graph, scheduler, role model, voting engine, review
-  workflow, artifact handoff, workspace manager, or orchestration store.
-- Add no executable, daemon, listener, cloud service, direct agent network,
-  credential projection, app-server patch, protocol proxy, or interpreted
-  product runtime.
-- Do not parse message prose for workflow meaning or control syntax.
-- Do not use provider content as recovery state or migrate an agent, Codex
-  thread, workspace, or environment between containers.
+Provider IFC v8, driver IFC v7/auxiliary v2, configuration IFC v9 and environment
+IFC semantic revision v4 are the unreleased replacement boundaries. Ordinary
+driver records and environment-session wire v3 stay unchanged. The seven Slack
+scopes already agree with the installed manifest; no new grants are selected.
 
 ## Implementation sequence
 
-1. Freeze the provider-neutral logical-room record, direct/group membership
-   bounds, source-backed send operation, message bound, expiry, and typed
-   error/result contract.
-2. Implement exact direct-room routing and replies using current Hub-owned
-   agent/environment bindings.
-3. Implement group-room fanout so every current authorized recipient receives
-   one logical input and no non-member receives it.
-4. Attach one private owner-visible Slack mirror thread to each logical room
-   without making Slack identifiers authoritative for routing.
-5. Accept optional owner posts only from the exact route-owner provider
-   identity in that mirror and deliver them as clearly human-attributed
-   ordinary content to current room agents.
-6. Exercise live direct/group/owner delivery, mirror recreation, restart/retry,
-   membership-generation, stale/duplicate, non-member, wrong-project, and
-   forged-source negatives, plus bounded retention cleanup and no-migration
-   confirmation.
+1. Complete schemas and current direct requirements/test intent, including
+   companion/lobby binding, reference-only notification outcomes and closure.
+   Run focused checks, then full trusted T001 validation.
+2. Replace protocol DTOs and configuration consumers. Preserve WP-025 settings
+   and ordinary Radio records. Reuse/extract the provider HTTP client and measure
+   the linked static worker/helper on both target architectures before expanding.
+3. Implement provider root validation, lobby correlation, paging, post/reply,
+   owner contributions and idempotent soft closure. Keep all companion traffic
+   outside ordinary task/control normalization, including after disablement.
+4. Replace the helper bridge with readiness/challenge/completion and result
+   read. Observe every enabled registered environment independently of Slack
+   services; cover native task startup, split deltas and reconnect.
+5. Add exact native target resolution and tool-output notification. Preserve
+   active/approval-waiting work, distinguish unavailable/uncertain recipients,
+   and suppress peer-only idle-turn mirroring into ordinary Slack task threads.
+   Teach tool-directed replies in the communication skill.
+6. Reconcile archive/delete after live events and reconnect through bounded
+   native/provider pages. Persist only project-level scan progress and owned
+   bindings; fail visibly when retirement cannot be established.
+7. Retain Controller ownership and cleanup. Remove old room/membership,
+   transcript mirroring, message delivery/retry and whole-state worker policy.
+   Update CLI diagnostics, setup disclosure and manifest metadata declaration.
+8. Run targeted contract/security/fault tests, required local platform checks
+   and installed useful exchanges; record exact outcomes before G11 review.
 
-## Completion criteria
+Tests assert accepted behavior and real authority boundaries. Do not preserve
+abandoned implementation names merely to assert their absence.
 
-- Two registered agents exchange and reply through one direct room.
-- A selected same-project group exchanges ordinary messages with exactly-once
-  input to each current authorized recipient.
-- The owner can inspect every exchange in its private Slack mirror thread,
-  may optionally participate as a human source, and gains no room membership
-  or agent-control authority while provider identifiers remain
-  non-authoritative.
-- Cross-project delivery remains denied and cannot be enabled by activating
-  WP-022.
-- Terminal/expired local delivery content is removed under existing bounds.
-- No orchestration behavior or permanent collaboration store exists.
-- No agent, Codex thread, workspace, or environment migration exists.
-- One concise WP-022/G11 report records the changed behavior.
+## Existing candidate data
+
+Disable an old live candidate and settle owned cleanup before replacement.
+Preserve ordinary Radio state, native tasks, provider history and compatible
+attachment cleanup. Retained unsupported collaboration state stays opaque in
+its existing bounded storage and visibly blocks optional activation until
+explicit disposition; no migration, replay, silent deletion or second engine is
+allowed. A fresh isolated acceptance fixture may be used while preserving the
+old fixture. Ownership-proven destructive retirement needs owner direction.
+
+## Verification and remaining manual cells
+
+Use the complete three revised testcase intents. Run affected native Windows
+and Linux workspace tests, formatting and strict Clippy, both Linux payload
+architecture cells, actual binary/RSS measurements and the installed provider
+journeys. Declare a bounded live-write budget before a run; retain concise
+sanitized evidence only. Prove useful read/reply and direct conversation
+separation, not merely a successful post or native input acknowledgement.
+
+A failed retained footprint ceiling requires review before any increase. Worker
+binary size is reported without a separate acceptance cap, per owner direction.
+Native client,
+approval, lifecycle, uncertainty and privacy claims require their actual tests.
+The owner-deferred physical MacBook and independent owner/non-owner Slack
+controls remain explicit manual cells when the replacement is ready. Old
+passes do not transfer to changed journeys.
+
+## Specification validation
+
+Run focused schema, traces, interfaces, coverage, clarifications and package
+checks during authoring. Run the trusted external bootstrap against this
+branch and recorded main base before T001 closure; record the exact result in
+research.md and the existing WP-022 report. Generated views are disposable.
+Gate acceptance remains an owner decision.

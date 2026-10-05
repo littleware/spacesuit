@@ -29,3 +29,6 @@ settings:
   org_deploy_enabled: false
   socket_mode_enabled: true
   is_hosted: false
+# The qualified workspace-local app preserves collaboration message metadata.
+# Slack's editor restricts custom schema registration to organization deployment;
+# Spacesuit validates each closed, versioned record when reading provider history.

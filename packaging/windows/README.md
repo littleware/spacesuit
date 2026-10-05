@@ -4,6 +4,18 @@
 PowerShell completion from the exact CLI registry, and creates one portable
 x64 ZIP plus its SHA-256 file and release manifest.
 
+Release assembly runs `packaging/collaboration/build_bundle.py` with Python 3.11+.
+Set `SPACESUIT_COLLABORATION_BUNDLE` to a bundle built from the same clean release
+revision to verify and reuse it; otherwise Docker's Linux amd64/arm64 support is
+required to build the fixed static worker, agent command and communication skill.
+Candidate CI builds both targets on Linux from the frozen source revision and
+transfers that artifact to Windows packaging. The packager checks the closed
+manifest, versions, target architectures, static ELF files, modes, sizes and
+digests before including any prebuilt bundle. The
+manifest-hashed `collaboration.bundle.json` is installed as data only. Project
+launch can materialize it into existing containers after explicit opt-in;
+ordinary installation adds no collaboration host executable or runtime process.
+
 Packaging also requires `cargo-about` 0.9.2:
 
 ```powershell

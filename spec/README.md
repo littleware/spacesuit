@@ -9,7 +9,13 @@ multi-project Mission Control, recovery, strong-network separation, and local
 Docker-compatible realization. Kubernetes control-plane realization remains
 deferred; existing kubeconfig projection and external-cluster operation remain
 unchanged. Its corrected G8R contribution and G10 must be
-accepted before final G9. WP-022 remains separately inactive until G10;
+accepted before final G9. The owner initially activated WP-022 on 2026-10-01,
+then requested its provider-owned redesign before further implementation.
+The 2026-10-03 preparation qualified and validated the earlier candidate. On
+2026-10-04 the owner selected private companion channels/lobbies, native tool-output
+notifications and history-preserving soft closure, and authorized full implementation.
+T001 validated that direct amendment before T002. Replacement implementation is
+complete; installed qualification remains partial. G11 acceptance is unclaimed.
 WP-018 remains inactive and optional.
 
 This directory is the single independently authored, tool-neutral definition
@@ -82,13 +88,16 @@ control verdict. Production Radio additionally requires G1R and its declared
 dependencies and gates. Passing G1 does not automatically activate any
 optional backend evaluation.
 
-WP-021 is current owner-activated work and owns G10. WP-022 may be activated
-only after WP-021/G10 and adds communication-only same-project logical direct
-and group rooms with owner-visible private provider mirrors and optional
-human-attributed route-owner participation. Cross-project rooms remain
-default-deny and deferred; WP-022 owns no orchestration, assignment, voting,
-review, QA, workflow, agent migration, collaboration storage system, or
-permanent transcript store.
+WP-021 is current owner-activated work and owns G10. WP-022 specifies optional
+same-project discovery and provider-owned conversations through one Hub and one
+Slack app. Workers answer discovery from existing task metadata; agents choose
+when to read/post/reply. Provider confirmation does not imply recipient input.
+Cross-project communication and independent Hubs are deferred. WP-022 owns no
+roster, message-delivery queue, orchestration, assignment, voting, review, QA,
+workflow, agent migration or local conversation archive. Peer discussions use a
+private companion channel, native reference-only tool notifications and automatic
+creator-owned soft closure after native task archive/delete. Ordinary task threads
+remain separate; implementation and installed acceptance follow the package tasks.
 
 WP-023 is a separate deferred post-initial-release package for remote restart
 of exact retained default-deny environments through a fresh externally

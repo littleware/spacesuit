@@ -1361,7 +1361,7 @@ fn server_message_path_patterns(method: &str) -> &'static [PathPattern] {
             &[&["action", "cwd"], &["action", "files", "*"]]
         }
         "fs/changed" => &[&["changedPaths", "*"]],
-        "item/permissions/requestApproval" => &[&["cwd"]],
+        "item/commandExecution/requestApproval" | "item/permissions/requestApproval" => &[&["cwd"]],
         _ => &[],
     }
 }
@@ -2049,6 +2049,37 @@ mod tests {
                 .keys()
                 .collect::<Vec<_>>(),
             vec!["/workspace"]
+        );
+    }
+
+    #[test]
+    fn pending_command_approval_translates_cwd_without_changing_the_decision() {
+        let mut normalizer = windows_linux_normalizer();
+        let approval = serde_json::json!({
+            "id": "approval-1",
+            "method": "item/commandExecution/requestApproval",
+            "params": {
+                "threadId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "item-1",
+                "command": "echo /workspace",
+                "cwd": "/workspace",
+                "reason": "Inspect /workspace without rewriting this text",
+                "availableDecisions": ["accept", "decline"]
+            }
+        });
+        let output = normalizer
+            .normalize_server_metadata(&approval.to_string())
+            .unwrap()
+            .unwrap();
+        let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let mut expected = approval;
+        expected["params"]["cwd"] = serde_json::json!(r"C:\project");
+        assert_eq!(output, expected);
+        let decision = r#"{"id":"approval-1","result":{"decision":"decline"}}"#;
+        assert_eq!(
+            normalizer.normalize_client_metadata(decision).unwrap(),
+            None
         );
     }
 

@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-31'
+updated: '2026-10-02'
 implements: [FR-CODEX-006-CONTROL, FR-RADIO-004-AGENT-DRIVER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 interfaces:
   provides: [IFC-RADIO-AGENT-DRIVER-001]
@@ -41,6 +41,24 @@ objects to the Radio core.
   raw-frame stream, or general app-server escape hatch.
 
 ## Detailed behavior
+
+The optional WP-022 consumer uses interface v7's auxiliary v2 records for bounded
+native readiness/completion observations, metadata-only native task pages and
+skill refresh. It works independently of Slack control attachments. The Hub
+validates the actual successful canonical helper execution and a fresh current
+challenge before a communication call. A late subscriber can challenge repeated
+readiness and then authenticate completion. Reconnect discards pending
+authorization contexts; historical completions do not replay writes.
+
+Existing ordinary Radio command/event/binding records and consumers remain
+unchanged. Collaboration uses empty-input turn/start toolOutput for a bounded
+reference-only inbox event on the existing eligible task, never a user prompt.
+It overrides no native settings, approvals or owner work. Active/approval-waiting
+input queues through stock behavior; idle input may start work. Archive/delete
+events and exact metadata checks support discussion retirement. Unloaded or
+unavailable state alone cannot establish deletion. Unsupported auxiliary capabilities
+fail that optional path visibly while supported native clients remain usable.
+
 
 1. At G1R, identify one exact official Codex runtime version/digest and
    matching generated app-server schema digest in the reference cell. Prove

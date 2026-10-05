@@ -238,6 +238,24 @@ operation still requires the same explicit grant. Strong networking is an
 optional installation/profile capability; projects without administrator
 rights retain the complete ordinary workflow.
 
+## Collaboration
+
+`radio.collaboration` is optional and defaults off. It takes effect only beneath
+enabled Radio, after an explicit project launch or registration refresh, and
+uses the project's existing provider and owner configuration.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Permit same-project communication in a private companion channel. |
+| `instructions` | Empty | Additional communication context, at most 4096 UTF-8 bytes. |
+
+Unknown fields and oversized instructions are rejected. Configuration changes
+advance the project's generation and revoke stale calls. Discussion content and
+metadata are retained by the provider. Notifications can wake idle peers and
+consume model usage. Disabling parent Radio revokes collaboration; enabling
+Radio alone does not reactivate it. An explicit project refresh is required.
+See the [collaboration guide](../guides/radio-and-slack.md#optional-agent-collaboration).
+
 ## Invocation overrides
 
 `launch` accepts typed overrides. Precedence is:

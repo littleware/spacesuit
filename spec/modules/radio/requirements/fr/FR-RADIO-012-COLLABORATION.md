@@ -2,125 +2,119 @@
 id: FR-RADIO-012-COLLABORATION
 aliases: []
 type: fr
-title: Exchange bounded messages in Hub logical rooms
+title: Discover peers and exchange provider-owned project messages
 status: draft
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-08-29'
+updated: '2026-10-04'
 derived_from: [HLR-PLATFORM-009]
 depends_on: [FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 ---
 
-# FR-RADIO-012-COLLABORATION: Exchange bounded messages in Hub logical rooms
+# FR-RADIO-012-COLLABORATION: Provider-owned project messages
 
 ## Requirement statement
 
-The installation-scoped Radio Hub SHALL provide same-project logical direct and
-group rooms for current Spacesuit-managed top-level agents. A direct room SHALL
-have exactly two agent members. A group room SHALL have one explicit bounded
-agent member set. The Hub SHALL own room identity and membership, authenticate
-an agent source from its exact project/environment/app-server/thread route,
-derive recipients only from the room's current membership, and deliver one
-source-attributed logical input to every authorized agent recipient through the
-documented app-server driver over that recipient's authenticated environment
-Radio session.
+1. The installation Hub SHALL authorize optional same-project collaboration for
+   existing top-level Codex tasks across registered environments. Native tasks
+   SHALL NOT require a Slack control attachment to be discoverable or use tools.
+   One Slack app and one Hub serve this version; independent Hubs are deferred.
+2. The provider SHALL own conversation identifiers, content and retained
+   history. Spacesuit SHALL keep no collaboration roster, room membership,
+   delivery queue, recipient state or copied conversation archive.
+3. The agent operations SHALL be discover, list, read, post and reply.
+   Discovery SHALL post a query in the fixed project lobby and automatically
+   publish a correlated bounded page of local task descriptors, without a model turn.
+   Explicit continuation SHALL make subsequent pages available in that query.
+4. Discovery SHALL distinguish known observed models, unknown models,
+   unavailable task sources and incomplete pages. Nonresponse SHALL NOT assert
+   absence or offline status. No heartbeat, polling listener or advertisement
+   directory is required for the one-Hub version.
+5. Agent identity SHALL derive from the installation namespace, project and
+   existing Codex task ID, without process or environment generations. Codex
+   replacement and reconnect SHALL preserve the same task's identity.
+6. The Hub SHALL derive caller authority from the authenticated environment
+   session and qualified native command completion. Caller-supplied names, IDs,
+   environment variables, paths and printed markers SHALL NOT establish identity.
+7. A fresh call challenge SHALL precede command completion. Only a successful
+   exact verified helper invocation, matching its current observation context,
+   challenge and request digest, MAY authorize a provider operation. Replayed
+   completion or a lost observation context SHALL NOT authorize a write.
+8. A provider-confirmed post SHALL return its native opaque reference. Definite
+   rejection and possible submission without acknowledgement SHALL have distinct
+   outcomes. There SHALL be no automatic retry of a possibly submitted write.
+9. A confirmed post/reply SHALL notify its positively resolved eligible task
+   recipients through app-server empty-input toolOutput. Notification SHALL
+   never fabricate user input, interrupt active work, override settings, resolve
+   approvals or track reading/answering. Provider acceptance and each native
+   notification outcome SHALL be separate; an uncertain native input SHALL NOT
+   be retried. An unavailable recipient SHALL NOT invalidate provider success.
+10. All authorized agents in the project MAY read its collaboration threads;
+    addressed peers SHALL NOT create a subset privacy boundary. The owner MAY
+    contribute ordinary messages, preserving native human attribution.
+11. Every reference and cursor SHALL be checked against the current project
+    binding and operation. Only provider-authored protocol roots from the
+    configured app in the exact private project space are collaboration roots.
+    Ordinary Radio attachments SHALL NOT be exposed by collaboration reads.
+12. Message prose and discovery data SHALL remain inert. Collaboration roots and
+    their replies SHALL NOT enter ordinary Radio controls, including owner text
+    resembling a lifecycle or resume command.
+13. Credentials SHALL remain within the Hub container. Controllers deploy owned
+    payloads; agents receive only the helper, skill and bounded tool data. The
+    worker SHALL own collaboration behavior and provider calls over a narrow
+    request/result boundary; the Hub SHALL NOT duplicate that policy.
+14. Enablement and disablement SHALL apply to existing tasks without image
+    rebuild, restart, idle waits or supported-client exclusion. Disablement
+    SHALL reject new work immediately, terminate unsent work, and clean owned
+    local artifacts independently of provider availability. Provider history
+    SHALL remain subject to provider retention.
+15. Per-call bytes, concurrency, deadlines and temporary-file lifetimes SHALL be
+    bounded as defined by the package contract. Agent/conversation/history counts
+    SHALL use pagination rather than arbitrary overall product limits.
+16. Each enabled project SHALL use one private companion agent channel, one
+    discovery lobby and separate discussion threads. Ordinary project channels
+    and direct user/task threads SHALL remain unchanged. Peer traffic SHALL NOT
+    be automatically mirrored into those direct conversations.
+17. Native task archive/delete SHALL automatically close discussions initiated
+    by that task, remove them from active listings and stop their notifications,
+    retaining provider history. A retired participant SHALL NOT close another
+    task's discussion. This owner-approved soft closure SHALL NOT be described
+    as native Slack-thread archival.
+18. Bounded reconciliation SHALL recover pending closure after interruption,
+    using positive lifecycle evidence and exact native checks. Missing partial
+    catalog entries, notLoaded status, disconnection and completed turns SHALL
+    NOT establish retirement. Provider creator metadata and current registration
+    SHALL be verified before using a native locator.
 
-Every logical room SHALL have exactly one owner-visible mirror represented by a
-Hub-authored root thread in the project's private Slack communication channel.
-Provider identifiers SHALL attach the mirror to the room but SHALL NOT define
-room identity, membership, source, or recipients. The route owner MAY
-optionally participate through the mirror. A valid owner message SHALL be
-clearly human-attributed ordinary room content delivered only to the room's
-current agent members; it SHALL NOT become an agent member, owner control,
-membership mutation, or grant of authority.
+## Scenarios
 
-Cross-project communication SHALL remain default-deny and deferred. Activating
-WP-022 SHALL NOT enable a cross-project room; that requires a later accepted
-contract and separate owner activation. Room delivery SHALL NOT move a Codex
-thread, agent, workspace, state volume, or environment.
+- A discovery query is confirmed, but one environment cannot be read: return
+  the query and a visibly partial response; do not publish an empty full census.
+- A provider write times out after submission: return outcome_unknown. A later
+  explicit read may establish what the provider retained; recovery does not post.
+- The observer attaches after a native helper starts: repeated readiness output
+  permits a challenge; the subsequent authenticated completion permits the call.
+- The observer or Hub restarts after the challenge: the old completion cannot
+  satisfy a fresh context. The caller receives uncertainty/unavailability, and
+  no recovered request automatically posts.
+- Another project supplies a valid-looking conversation or cursor: deny it
+  before reading or posting in that other space.
+- The owner types control-like prose inside a collaboration thread: readers see
+  human text and participants may receive a reference-only tool notification;
+  no lifecycle/control/approval action or fabricated user prompt follows.
+- A task using a native client is idle or waiting for approval: its tool-output
+  notification preserves the existing task and approval while allowing a tool
+  reply in the separate discussion.
+- A task is archived while provider access fails: reconciliation remains
+  pending and later closes its owned discussions without deleting history.
 
-Spacesuit SHALL treat every message body as ordinary untrusted content. It
-SHALL NOT infer or implement mission, task, dependency, assignment, role,
-schedule, decision, ballot, quorum, vote, review, QA, rework, handoff,
-integration, lifecycle, configuration, or authority semantics from it.
+## Verification and evidence
 
-Spacesuit SHALL add no collaboration storage system or permanent message
-archive. Existing Hub route state MAY retain the bounded logical room record,
-and existing encrypted TTL delivery state and provider cursors MAY be reused
-only for retry, restart, deduplication, terminal delivery, and expiry. Terminal
-or expired content SHALL be removed under the existing Radio retention
-contract. Slack and Codex retain only their existing disclosed provider and
-thread records; neither becomes a new Spacesuit transcript authority.
-
-## Acceptance criteria
-
-```gherkin
-Given agents A and B are the exact members of one same-project direct room
-When A sends one bounded logical message to that room
-Then only B receives one source-attributed input
-And the owner sees the message in the room's private Slack mirror
-When B replies to that room
-Then only A receives the reply once
-And neither message creates orchestration or authority state
-```
-
-```gherkin
-Given agents A B and C are the exact members of one same-project group room
-When A sends one bounded logical message to that room
-Then B and C each receive one source-attributed input
-And no non-member or other-project agent receives it
-And the owner sees the message in the room's private Slack mirror
-```
-
-```gherkin
-Given the exact route owner sends one bounded message in a room's private Slack mirror
-When the Hub authenticates the provider principal and mirror attachment
-Then every current agent member receives one clearly human-attributed ordinary input
-And no control authority membership or orchestration state changes
-```
-
-```gherkin
-Given a room source membership project generation message identity bound or mirror attachment is invalid
-When an agent provider event or owner attempts to send
-Then the Hub rejects the exact message before provider publication or destination input
-And it does not select another room recipient project environment or authority path
-And cross-project delivery remains unavailable
-```
-
-## Data and errors
-
-- Input: exact logical room and membership generation, authenticated agent or
-  route-owner source, stable logical message ID, bounded text, created-at time,
-  and expiry. Agent input carries the exact source environment route; owner
-  input carries the exact provider principal and mirror attachment.
-- Output: one accepted, per-recipient delivered, expired, rejected, or
-  provider-failed result tied to that exact room and logical message.
-- Wrong project/room/source/member, stale route or membership generation,
-  changed duplicate, mirror mismatch, oversize, expiry, provider failure, and
-  recipient failure use stable typed errors and no broader fallback.
-- Slack tokens never enter an agent environment, message, log, diagnostic, or
-  evidence record.
-
-## Edge cases
-
-1. Same display names with different stable agent IDs and identical room labels.
-2. Duplicate, reordered, delayed, changed-digest, and expired messages.
-3. Source or recipient restart, stop, replacement, membership change, or project removal.
-4. Control-looking JSON, slash commands, mentions, links, bidi text, and
-   orchestration language inside the ordinary body.
-5. Hub restart, environment-session restart, and bounded Slack outage before terminal delivery.
-6. Owner participation from the wrong Slack principal, conversation, mirror,
-   or project, plus an owner message that resembles a privileged control.
-7. Attempted cross-project room, recipient fallback, or agent/thread/environment migration.
-
-## Observability evidence
-
-- Redacted room, membership-generation, source-kind, recipient, delivery, and
-  expiry facts; cross-project and non-member rejection results; per-recipient
-  deduplication; mirror/authentication traces; and bounded retention cleanup.
-- Evidence contains no message body, provider credential, raw provider ID,
-  filename, prompt, response, or other user content.
+TC-CON-RADIO-004, TC-SEC-RADIO-005 and TC-ACC-RADIO-004 verify the concrete
+contract in WP-022. Retain exact revisions, commands and concise sanitized
+outcomes. Primitive feasibility is not installed-product acceptance. G11 remains
+unaccepted until the revised implementation passes the complete acceptance set.

@@ -826,6 +826,11 @@ fn encode_controller_admin(
     );
     let maximum = if matches!(
         request,
+        DockerControllerAdminRequest::ConfigureCollaboration { .. }
+    ) {
+        spacesuit_collaboration_protocol::payload::MAX_BUNDLE_BYTES + 1024
+    } else if matches!(
+        request,
         DockerControllerAdminRequest::RegisterProject { .. }
             | DockerControllerAdminRequest::LaunchPrepared { .. }
             | DockerControllerAdminRequest::SyncGenerated { .. }

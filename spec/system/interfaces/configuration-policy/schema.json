@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:7.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:9.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -1824,6 +1824,14 @@
       "required": ["enabled"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "collaboration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "instructions": { "type": "string", "maxLength": 4096, "default": "" }
+          }
+        },
         "slack": {
           "type": "object",
           "additionalProperties": false,

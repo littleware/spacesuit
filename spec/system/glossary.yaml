@@ -190,19 +190,22 @@ terms:
       and user settings; it is not a Spacesuit push-delivery guarantee.
   spacesuit_managed_agent:
     definition: >-
-      A top-level Codex thread attached to one exact registered project,
-      environment, workspace, app-server, generation, and Radio writer fence. A new
+      An existing top-level Codex task in one exact registered project and
+      environment with its workspace and current app-server. It need not have
+      a Slack control attachment. Generations fence transport and ordinary
+      Radio work, not the identity of that task. A new
       isolated agent additionally owns a separate environment and is launched
       through local runtime control or the optional Runtime Controller. An
       upstream Codex subagent does not become one implicitly.
   agent_message:
     definition: >-
-      A WP-022 bounded ordinary-text communication in one authorized Radio Hub
-      direct or group room, sourced from an exact current agent route or the
-      exact human route owner in its private owner-visible provider mirror and
-      delivered only to recipients derived from current room membership. It
-      carries no task, role, vote, review, workflow, lifecycle, authority,
-      storage, recovery, or migration semantics.
+      A WP-022 bounded ordinary-text post in a provider-owned project
+      conversation. Its native task source is authenticated locally; provider
+      reads preserve agent or human attribution. Addresses select eligible native
+      tool-output notification targets, not private membership. Confirmation means
+      provider acceptance only; notification acceptance and an answer are separate.
+      It carries no task, role, vote, review, workflow, lifecycle, authority or
+      migration semantics. Agents explicitly choose when to read and reply.
 
 status_values:
   - value: "draft"

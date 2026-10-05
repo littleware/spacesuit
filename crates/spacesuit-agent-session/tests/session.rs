@@ -277,15 +277,42 @@ fn handshake_requires_exact_version_identity_and_positive_generations() {
     let roots = TestRoots::new();
     let mut wrong_version = SessionHello::new(identity(1));
     wrong_version.contract_version = "1.0.0".to_owned();
-    let mut engine =
-        SessionEngine::new(identity(1), 10, FakePort::default(), roots.store()).unwrap();
+    let attachment = identifier("pending-receipt");
+    let body = b"receipt";
+    let path = roots
+        .store()
+        .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+        .unwrap();
+    let requests = [
+        (
+            request(
+                "request-1",
+                Operation::RemoveAttachment,
+                Some(json!({"attachmentId": attachment})),
+                &[],
+            ),
+            Vec::new(),
+        ),
+        (
+            request("request-2", Operation::AppServerSend, None, b"{}"),
+            b"{}".to_vec(),
+        ),
+    ];
+    let port = FakePort::default();
+    let mut engine = SessionEngine::new(identity(1), 10, port.clone(), roots.store()).unwrap();
     assert_eq!(
         engine
-            .serve(Cursor::new(encode_session(&wrong_version, &[])), Vec::new())
+            .serve(
+                Cursor::new(encode_session(&wrong_version, &requests)),
+                Vec::new()
+            )
             .unwrap_err()
             .code(),
         SessionErrorCode::Version
     );
+    assert_eq!(fs::read(&path).unwrap(), body);
+    assert!(port.0.borrow().sent.is_empty());
+    roots.store().remove_attachment(&attachment).unwrap();
 
     let roots = TestRoots::new();
     assert_eq!(
@@ -711,6 +738,160 @@ fn attachment_paths_are_derived_and_existing_content_is_verified() {
     assert!(!path.exists());
 }
 
+// TC-CON-ENVIRONMENT-002 / FR-ENVIRONMENT-005-RADIO-SESSION AC-5: a lost removal response
+// must settle through a fresh authenticated request without upstream replay.
+#[test]
+fn attachment_removal_recovers_after_a_lost_response_and_new_connection() {
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    let attachment = identifier("removed-receipt");
+    let body = b"receipt";
+    let path = roots
+        .store()
+        .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+        .unwrap();
+    let remove = |id| {
+        request(
+            id,
+            Operation::RemoveAttachment,
+            Some(json!({"attachmentId": attachment})),
+            &[],
+        )
+    };
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(remove("request-1"), Vec::new())],
+    );
+    let mut disconnected = DisconnectAfterHandshake::default();
+    assert_eq!(
+        SessionEngine::new(identity(1), 1, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(input), &mut disconnected)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Frame
+    );
+    assert!(!path.exists());
+    for generation in [2, 3] {
+        let input = encode_session(
+            &SessionHello::new(identity(1)),
+            &[
+                (remove("request-1"), Vec::new()),
+                (remove("request-2"), Vec::new()),
+            ],
+        );
+        let mut output = Vec::new();
+        SessionEngine::new(identity(1), generation, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(input), &mut output)
+            .unwrap();
+        let (accepted, responses) = decode_session(output);
+        assert_eq!(accepted.connection_generation, generation);
+        assert_eq!(responses.len(), 2);
+        for (response, bytes) in responses {
+            assert_eq!(response.outcome, ResponseOutcome::Succeeded);
+            assert!(response.metadata.is_none());
+            assert!(bytes.is_empty());
+        }
+    }
+    assert_eq!(fs::read_dir(&roots.inbox).unwrap().count(), 0);
+    assert!(port.0.borrow().sent.is_empty());
+}
+
+// TC-CON-ENVIRONMENT-002: only absence in the valid owned inbox is success.
+#[test]
+fn attachment_removal_rejects_unsafe_entries_and_invalid_roots() {
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let attachment = identifier("owned-receipt");
+    let path = store.attachment_path(&attachment);
+    fs::create_dir(&path).unwrap();
+    assert_eq!(
+        store.remove_attachment(&attachment).unwrap_err().code(),
+        SessionErrorCode::File
+    );
+    assert!(path.is_dir());
+    fs::remove_dir(&path).unwrap();
+    let outside = roots.root.join("absent-outside");
+    symlink_file(&outside, &path);
+    assert_eq!(
+        store.remove_attachment(&attachment).unwrap_err().code(),
+        SessionErrorCode::File
+    );
+    assert!(
+        fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!outside.exists());
+    fs::remove_file(&path).unwrap();
+    let retained = roots.root.join("retained-inbox");
+    fs::rename(&roots.inbox, &retained).unwrap();
+    assert_eq!(
+        store.remove_attachment(&attachment).unwrap_err().code(),
+        SessionErrorCode::File
+    );
+    #[cfg(target_os = "linux")]
+    {
+        fs::create_dir(&roots.inbox).unwrap();
+        assert_eq!(
+            store.remove_attachment(&attachment).unwrap_err().code(),
+            SessionErrorCode::File
+        );
+        assert_eq!(fs::read_dir(&roots.inbox).unwrap().count(), 0);
+    }
+    assert_eq!(fs::read_dir(&retained).unwrap().count(), 0);
+}
+
+// TC-CON-ENVIRONMENT-002: an OS sharing denial is not file absence.
+#[cfg(windows)]
+#[test]
+fn attachment_removal_preserves_a_file_with_a_sharing_denial() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let attachment = identifier("locked-receipt");
+    let body = b"receipt";
+    let path = store
+        .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+        .unwrap();
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let outcome = store.remove_attachment(&attachment);
+    drop(locked);
+    assert_eq!(outcome.unwrap_err().code(), SessionErrorCode::File);
+    assert_eq!(fs::read(&path).unwrap(), body);
+    store.remove_attachment(&attachment).unwrap();
+    assert!(!path.exists());
+}
+
+// TC-CON-ENVIRONMENT-002: permission errors must not settle pending cleanup.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an unprivileged Linux user to enforce directory permissions"]
+fn attachment_removal_preserves_a_file_after_permission_denial() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    assert_ne!(fs::metadata("/proc/self").unwrap().uid(), 0);
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let attachment = identifier("protected-receipt");
+    let body = b"receipt";
+    let path = store
+        .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+        .unwrap();
+    fs::set_permissions(&roots.inbox, fs::Permissions::from_mode(0o500)).unwrap();
+    let outcome = store.remove_attachment(&attachment);
+    fs::set_permissions(&roots.inbox, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(outcome.unwrap_err().code(), SessionErrorCode::File);
+    assert_eq!(fs::read(&path).unwrap(), body);
+    store.remove_attachment(&attachment).unwrap();
+    assert!(!path.exists());
+}
+
 // TC-CON-ENVIRONMENT-002: a lost stage response must not strand verified bytes.
 #[test]
 fn attachment_restaging_recovers_after_a_lost_response_and_new_connection() {
@@ -851,6 +1032,11 @@ fn attachment_reuse_rejects_hard_links_and_special_files() {
             .stage_attachment(&attachment, 0, Digest::of(b""), b"")
             .unwrap_err()
             .code(),
+        SessionErrorCode::File
+    );
+    assert!(path.exists());
+    assert_eq!(
+        store.remove_attachment(&attachment).unwrap_err().code(),
         SessionErrorCode::File
     );
     assert!(path.exists());

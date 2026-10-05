@@ -299,11 +299,16 @@ flowchart LR
     admission and repeats the complete proof.
 28. If WP-022 is activated after G10, every source and destination remains an
     untrusted top-level agent bound by WP-021 to one exact registered project,
-    app-server thread, generation, and lease. Upstream subagents have no
+    and Codex task/thread. Each task has one collaboration agent identity across
+    Codex updates and process/session replacement; effects use that task's
+    current authenticated route. Upstream subagents have no
     independent Spacesuit message identity.
 29. The Hub authenticates an agent source from its exact current environment
-    route and room membership. It accepts an optional human source only from
-    the exact route-owner provider identity in the room's private Slack mirror,
+    route, actual qualified completed-command thread/turn/item identity and
+    current permissions/membership. Supplied IDs, environment variables, paths,
+    output markers and skill selection are not source authority. It accepts an
+    optional human source only from the exact route-owner provider identity in
+    the room's private Slack mirror,
     attributes it as human, and does not add that owner to agent membership or
     grant control authority. Slack credentials remain Hub-only.
 30. Agent and owner message bodies are ordinary untrusted content. The Hub
@@ -314,8 +319,23 @@ flowchart LR
 31. WP-022 adds no team/task/role/vote/review/handoff/workspace state,
     permanent transcript archive, or agent/thread/workspace/environment
     migration. Slack content is not recovery state. Existing bounded room
-    metadata and encrypted TTL delivery state are removed at terminal delivery
-    or expiry.
+    metadata follows its own bounded room/activation lifetime; message content
+    expires under existing encrypted TTL limits. Minimal bounded non-content
+    uncertainty/ordering guards may survive content expiry and disablement
+    until exact settlement or confirmed task/environment deletion. Codex updates
+    and process replacement preserve the task's delivery history and holds.
+32. The optional collaboration worker is trusted first-party code inside the
+    existing Hub container/trust boundary, not a security sandbox or independent
+    memory/OOM boundary. The Hub alone authenticates, commits durable state and
+    performs effects, rejecting stale generations/revisions and crossed effects.
+    The Controller alone materializes the fixed release-authenticated payload
+    through exact owned paths using existing engine authority. No engine socket
+    or provider credential reaches an agent and no host executable is added.
+33. Collaboration revocation fences new/undispatched work before skill/file
+    withdrawal. Persist attempts before submission and never blindly resend
+    possible input. Private mirror publication precedes agent-origin dispatch;
+    client connect/read/resume and pending approval authority remain independent
+    of delivery holds. Shared worker/files do not grant a disabled project access.
 
 ## Sensitive data classes
 

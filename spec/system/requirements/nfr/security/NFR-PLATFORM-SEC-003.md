@@ -68,6 +68,19 @@ fail visibly before mutation.
 
 ## Applicability and scope
 
+Optional collaboration authorizes provider read/post operations, not Radio
+runtime controls. Its caller is the actual native task in the authenticated
+registered environment, confirmed by the current challenge and qualified helper
+completion. It requires current project opt-in and an exact private provider
+space, but no Slack control attachment for that task. Provider references,
+addressed peers and message content grant no arbitrary recipient/runtime
+authority. Native tool-output notification requires a positive current task
+match inside that project and cannot override settings or resolve approvals.
+Creator locators used for retirement receive the same scope/identity checks.
+Credential confinement, project/session isolation, revocation, supported-client
+access and redaction remain mandatory. The worker shares the Hub's trusted
+credential/container boundary; its process separation is not a security sandbox.
+
 - Applies to Radio configuration, app installation and route binding, Socket
   Mode and Web API connections, Slack events and files, Hub-to-environment
   sessions, project/environment/app-server identities and generations, Codex

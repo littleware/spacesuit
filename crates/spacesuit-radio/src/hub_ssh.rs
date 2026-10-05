@@ -1,10 +1,18 @@
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
-    process::{Child, ChildStderr, ChildStdin, ChildStdout},
-    sync::{Arc, Mutex},
+    process::{Child, ChildStderr},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -264,12 +272,14 @@ impl HubSshCredentialStore {
         let guard = Arc::new(SshChildGuard::new(child, stderr));
         Ok(HubSshConnection {
             reader: HubSshReader {
-                inner: stdout,
+                inner: File::from(OwnedFd::from(stdout)),
                 guard: Arc::clone(&guard),
+                deadline: None,
             },
             writer: HubSshWriter {
-                inner: stdin,
+                inner: File::from(OwnedFd::from(stdin)),
                 guard,
+                deadline: None,
             },
         })
     }
@@ -311,31 +321,151 @@ pub struct HubSshConnection {
     pub writer: HubSshWriter,
 }
 
+impl HubSshConnection {
+    /// Optional operations share their deadline across writes, partial reads
+    /// and complete session frames. Ordinary sessions keep their current I/O.
+    pub(crate) fn bounded(mut self, deadline: Arc<SshIoDeadline>) -> Result<Self, RadioError> {
+        self.reader.inner = nonblocking_pipe(&self.reader.inner, true)
+            .map_err(|_| session("bounded SSH output is unavailable"))?;
+        self.writer.inner = nonblocking_pipe(&self.writer.inner, false)
+            .map_err(|_| session("bounded SSH input is unavailable"))?;
+        self.reader.deadline = Some(Arc::clone(&deadline));
+        self.writer.deadline = Some(deadline);
+        Ok(self)
+    }
+}
+
+/// Hub optional work is serialized. A configuration revision cancels the
+/// current operation; only the next synchronized Hub step may accept that epoch.
+pub(crate) struct SshIoDeadline {
+    until: Mutex<Instant>,
+    current_revision: Arc<AtomicU64>,
+    observed_revision: AtomicU64,
+}
+impl Default for SshIoDeadline {
+    fn default() -> Self {
+        Self::new(Arc::new(AtomicU64::new(0)))
+    }
+}
+impl SshIoDeadline {
+    pub(crate) fn new(current_revision: Arc<AtomicU64>) -> Self {
+        Self {
+            until: Mutex::new(Instant::now()),
+            current_revision,
+            observed_revision: AtomicU64::new(0),
+        }
+    }
+    pub(crate) fn observe_revision(&self, revision: u64) {
+        self.observed_revision.store(revision, Ordering::SeqCst);
+    }
+    pub(crate) fn current(&self) -> bool {
+        self.observed_revision.load(Ordering::SeqCst)
+            == self.current_revision.load(Ordering::SeqCst)
+    }
+    pub(crate) fn arm(&self, until: Instant) -> io::Result<()> {
+        *self
+            .until
+            .lock()
+            .map_err(|_| io::Error::other("SSH deadline lock failed"))? = until;
+        self.check()
+    }
+    fn check(&self) -> io::Result<()> {
+        if !self.current() {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "SSH configuration changed",
+            ));
+        }
+        if Instant::now()
+            >= *self
+                .until
+                .lock()
+                .map_err(|_| io::Error::other("SSH deadline lock failed"))?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "SSH operation exceeded its deadline",
+            ));
+        }
+        Ok(())
+    }
+    fn retry<T>(&self, mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        loop {
+            self.check()?;
+            match operation() {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
+fn nonblocking_pipe(pipe: &File, read: bool) -> io::Result<File> {
+    // The Hub runs on Linux. Reopen only our live child descriptor, retaining
+    // its guard, and verify the inode before replacing the original descriptor.
+    // This uses safe std APIs and does not change another session's file flags.
+    let original = pipe.metadata()?;
+    let reopened = OpenOptions::new()
+        .read(read)
+        .write(!read)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(format!("/proc/self/fd/{}", pipe.as_raw_fd()))?;
+    let actual = reopened.metadata()?;
+    if !original.file_type().is_fifo()
+        || !actual.file_type().is_fifo()
+        || original.ino() != actual.ino()
+        || original.dev() != actual.dev()
+    {
+        return Err(io::Error::other(
+            "SSH descriptor is not the owned child pipe",
+        ));
+    }
+    Ok(reopened)
+}
+
 pub struct HubSshReader {
-    inner: ChildStdout,
+    inner: File,
     guard: Arc<SshChildGuard>,
+    deadline: Option<Arc<SshIoDeadline>>,
 }
 
 impl Read for HubSshReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let _keep_alive = &self.guard;
-        self.inner.read(buffer)
+        match &self.deadline {
+            Some(deadline) => deadline.retry(|| self.inner.read(buffer)),
+            None => self.inner.read(buffer),
+        }
     }
 }
 
 pub struct HubSshWriter {
-    inner: ChildStdin,
+    inner: File,
     guard: Arc<SshChildGuard>,
+    deadline: Option<Arc<SshIoDeadline>>,
 }
 
 impl Write for HubSshWriter {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         let _keep_alive = &self.guard;
-        self.inner.write(buffer)
+        match &self.deadline {
+            Some(deadline) => deadline.retry(|| self.inner.write(buffer)),
+            None => self.inner.write(buffer),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
+        match &self.deadline {
+            Some(deadline) => deadline.retry(|| self.inner.flush()),
+            None => self.inner.flush(),
+        }
     }
 }
 
@@ -546,6 +676,159 @@ mod tests {
     use crate::{RadioErrorCode, RadioId};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use std::{fs, path::Path};
+
+    #[cfg(target_os = "linux")]
+    fn bounded_child(
+        program: &str,
+        arguments: &[&str],
+        deadline: std::sync::Arc<super::SshIoDeadline>,
+    ) -> super::HubSshConnection {
+        use std::{
+            fs::File,
+            os::fd::OwnedFd,
+            process::{Command, Stdio},
+            sync::Arc,
+        };
+        let mut child = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = File::from(OwnedFd::from(child.stdin.take().unwrap()));
+        let stdout = File::from(OwnedFd::from(child.stdout.take().unwrap()));
+        let stderr = child.stderr.take().unwrap();
+        let guard = Arc::new(super::SshChildGuard::new(child, stderr));
+        super::HubSshConnection {
+            reader: super::HubSshReader {
+                inner: stdout,
+                guard: Arc::clone(&guard),
+                deadline: None,
+            },
+            writer: super::HubSshWriter {
+                inner: stdin,
+                guard,
+                deadline: None,
+            },
+        }
+        .bounded(deadline)
+        .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn optional_ssh_deadline_bounds_stalled_and_partial_reads_and_reaps_child() {
+        use std::{
+            io::{Read, Write},
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        let deadline = Arc::new(super::SshIoDeadline::default());
+        let mut connection = bounded_child("/bin/cat", &[], Arc::clone(&deadline));
+        deadline
+            .arm(Instant::now() + Duration::from_millis(80))
+            .unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            connection.reader.read(&mut [0; 1]).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+        deadline
+            .arm(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        connection.writer.write_all(b"ab").unwrap();
+        let mut response = [0; 4];
+        connection.reader.read_exact(&mut response[..2]).unwrap();
+        assert_eq!(&response[..2], b"ab");
+        deadline
+            .arm(Instant::now() + Duration::from_millis(80))
+            .unwrap();
+        assert_eq!(
+            connection
+                .reader
+                .read_exact(&mut response[2..])
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        let guard = Arc::downgrade(&connection.reader.guard);
+        let start = Instant::now();
+        drop(connection);
+        assert!(guard.upgrade().is_none());
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn optional_ssh_deadline_bounds_a_full_input_pipe() {
+        use std::{
+            io::Write,
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        let deadline = Arc::new(super::SshIoDeadline::default());
+        let mut connection = bounded_child("/bin/sleep", &["30"], Arc::clone(&deadline));
+        deadline
+            .arm(Instant::now() + Duration::from_millis(80))
+            .unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            connection
+                .writer
+                .write_all(&vec![0; 1024 * 1024])
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn optional_ssh_configuration_change_cancels_pending_io_and_fences_new_io() {
+        use std::{
+            io::{Read, Write},
+            sync::{
+                Arc,
+                atomic::{AtomicU64, Ordering},
+            },
+            time::{Duration, Instant},
+        };
+        let revision = Arc::new(AtomicU64::new(1));
+        let deadline = Arc::new(super::SshIoDeadline::new(Arc::clone(&revision)));
+        deadline.observe_revision(1);
+        let mut connection = bounded_child("/bin/cat", &[], Arc::clone(&deadline));
+        deadline
+            .arm(Instant::now() + Duration::from_secs(5))
+            .unwrap();
+        let changed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            revision.store(2, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        assert_eq!(
+            connection.reader.read(&mut [0; 1]).unwrap_err().kind(),
+            std::io::ErrorKind::ConnectionAborted
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+        changed.join().unwrap();
+        assert!(
+            deadline
+                .arm(Instant::now() + Duration::from_secs(5))
+                .is_err()
+        );
+        assert!(connection.writer.write_all(b"never sent").is_err());
+        deadline.observe_revision(2);
+        deadline
+            .arm(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        connection.writer.write_all(b"new epoch").unwrap();
+        let mut response = [0; 9];
+        connection.reader.read_exact(&mut response).unwrap();
+        assert_eq!(&response, b"new epoch");
+    }
 
     fn public_key() -> String {
         public_key_with_byte(7)

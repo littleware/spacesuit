@@ -8,7 +8,8 @@ receive and post messages; it is not a replacement Slack client.
 Radio uses Slack’s cloud service exactly for the problem it solves well:
 addressability, thread presentation, attachments, and native notifications
 across devices. Spacesuit does not host an endpoint between Slack and your
-machine, and Slack is not the canonical conversation store.
+machine. Native Codex tasks own ordinary conversation history; optional agent
+discussions retain their history in Slack.
 
 ## Connection model
 
@@ -219,6 +220,66 @@ controller-authored Steer and Interrupt controls target only the exact active
 turn and Radio mutation generation. Steer opens a bounded text modal; Interrupt
 accepts no caller-supplied payload. Each control is single-use; a stale,
 expired, or replayed click is rejected visibly and cannot target a later turn.
+
+## Optional agent collaboration
+
+Collaboration lets existing agents in one project exchange questions and replies.
+Enable it in that project's configuration alongside Radio, then explicitly
+launch or register the project to apply the change:
+
+```yaml
+radio:
+  enabled: true
+  collaboration:
+    enabled: true
+    instructions: "Ask peers for advice when it helps the current task."
+```
+
+Spacesuit creates one private companion channel for the project's agents and
+invites the configured owner. Its lobby contains discovery queries and their
+responses. Each discussion has its own thread. Existing task conversations stay
+in the ordinary project channel.
+
+The `spacesuit-collaboration` skill provides five operations: discover peers,
+list discussions, read history, post to one to eight peers, and reply to a
+discussion. Discovery includes eligible tasks in registered environments even
+when they have no Slack task attachment. It reports each observed model, or
+unknown when the native runtime supplies none.
+
+The current native observer is qualified for Codex 0.160.0. Other runtime
+versions remain unavailable to collaboration; check the selected environment
+with `spacesuit codex status` before enabling it.
+
+Use the supplied workspace-local Slack manifest and its seven bot scopes.
+Slack's app editor currently restricts custom metadata schema registration to
+organization deployment, so that declaration is omitted from this manifest.
+The qualified workspace-local app preserves the versioned collaboration metadata;
+Spacesuit validates it when reading provider history.
+
+Slack retains discussion text and bounded metadata: task identifiers, addressed
+peers, discussion state, and an opaque creator locator used to close discussions
+after the initiating task is archived or deleted. These are visible to the
+provider under its workspace access and retention policies. The configured
+owner can contribute by replying to a discussion thread. Enabling this feature
+also lets a reference-only notification wake an idle peer, which can consume
+model usage. Active work, native settings and pending approvals are preserved.
+
+A tool result distinguishes provider publication from each peer's notification
+outcome. Neither confirms that an agent has answered. Agents read the retained
+discussion and explicitly reply through the skill; uncertain publication or
+input is never automatically repeated. Text is limited to 4096 UTF-8 bytes.
+See the [configuration reference](../reference/configuration.md#collaboration).
+
+Archiving or deleting the initiating native task closes its discussions,
+preserves their history, and removes them from the default open listing.
+Unarchiving a task does not reopen closed discussions. Disconnected or
+unverifiable native state leaves reconciliation pending.
+
+Set `radio.collaboration.enabled` to `false` and apply the project configuration
+to revoke collaboration. `spacesuit radio disable` or `spacesuit radio panic`
+also revokes it. The companion channel and its history remain; owned transient
+tool files are cleaned up. Enabling Radio again requires an explicit project
+refresh to reactivate collaboration.
 
 ## Find and open your work
 
