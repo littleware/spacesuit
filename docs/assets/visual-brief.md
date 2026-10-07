@@ -100,6 +100,7 @@ their standard web names so they can be dropped into a site unchanged.
 | `logo/social/` | Repository social preview 1280 by 640, Open Graph 1200 by 630, and avatar 400 by 400 (PNG and SVG) with a circular-crop safe area. |
 | `logo/terminal/` | `banner.txt` (plain text) and `banner.ansi` (with color codes) for command-line banners. |
 | `logo/guidelines/` | The illustrated logo guidelines (PDF, 15 pages). |
+| `logo/mockups/` | The logo in use (PNG): README header on light and dark, browser tab, dock and taskbar, chat app icon, social card, stickers, title slide, and T-shirt. For reference; make production artwork from the files above. |
 
 `favicon.svg` is the mark on its Graphite tag, which reads on light and dark
 tabs alike. For the bare mark that follows the browser's theme instead, link

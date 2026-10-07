@@ -158,6 +158,10 @@ every logo file with its digest.
   banner stay as delivered for now. They are not the closed identity strings of
   INV-2a; the owner will revise those strings with the coming README and
   documentation changes.
+- Owner decision, 2026-10-07: the nine mockups of the logo in use from the
+  delivered package also ship, in `docs/assets/logo/mockups/`. The visual
+  brief, the provenance index, and the manifest describe them, and
+  `contentRevision` is recomputed.
 
 
 ## Summary of approach

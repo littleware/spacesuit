@@ -35,10 +35,12 @@ titles inside the PDF and EPS exports use a plain hyphen.
 | `logo/social/` | Repository social preview, Open Graph card, avatar | Rendered; the cards' headline text is set in Big Shoulders Bold and Inter | Rendered text only | Apache-2.0 with the repository | Mark kept inside the avatar's circular safe area |
 | `logo/terminal/` | Command-line banner | Block-character text art generated in code from a rendering of the small-size symbol | None | Apache-2.0 with the repository | Plain-text and ANSI versions |
 | `logo/guidelines/spacesuit-logo-guidelines.pdf` | Illustrated usage guidelines | Rendered document | Embedded subsets of open-licensed fonts | Apache-2.0 with the repository | Text document |
+| `logo/mockups/` | The logo in use: README header on light and dark, browser tab, dock and taskbar, chat app icon, social card, stickers, title slide, T-shirt | Rendered from the same geometry; placeholder interface text set in Inter and JetBrains Mono, headlines in Big Shoulders Bold | Rendered text only | Apache-2.0 with the repository | Illustrations of use; meaningful alt text in the content manifest |
 
 The SVG masters are the editable source of record. The construction code that
-generated them, and the editable sources of the social cards and the
-guidelines, are kept with the delivered logo package outside this repository.
+generated them, and the editable sources of the social cards, the guidelines,
+and the mockups, are kept with the delivered logo package outside this
+repository.
 The construction code reproduces the SVG masters byte for byte.
 
 ## Diagrams
