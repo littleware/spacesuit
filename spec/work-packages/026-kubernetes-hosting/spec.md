@@ -41,7 +41,7 @@ G12 is a proposed independent acceptance gate; it does not reopen or satisfy G9.
 
 ## Reading and execution
 
-- [Architecture atlas](architecture.md) and [editable Excalidraw canvas](architecture.excalidraw)
+- [Architecture guide](architecture.md): editable [Kubernetes](architecture.excalidraw), [Docker](architecture-docker.excalidraw) and [shared-core / adapter](architecture-reuse.excalidraw) canvases
   explain deployment, identities, security, network guarantees and open findings.
 - [Implementation design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md)
   is the normative resource, security, persistence and failure contract.

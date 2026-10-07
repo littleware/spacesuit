@@ -1,94 +1,152 @@
-# WP-026 architecture atlas
+# Spacesuit architecture atlases
 
-Open [the editable Excalidraw canvas](architecture.excalidraw) in Excalidraw.
-It contains six named frames arranged left-to-right, then top-to-bottom. All
-boxes, text and connectors are native editable elements; no raster image is
-required to edit the diagram. Source-linked component headings and frame
-metadata point back to the contracts listed below.
+Start with the reuse canvas, then compare the same numbered view in the two
+deployment canvases. Open the `.excalidraw` files in Excalidraw; every component,
+label and connector is editable. Each heading links to its source contract or
+current source file.
 
-This is an explanatory view of the draft at `71c1181a0e1a9f05bb2e65c2e972c94593da77ee`,
-with the diagram added on 2026-10-07. It does not resolve the six findings in
-the [detailed review](../../reports/work-packages/WP-026/review.md), amend an
-interface, authorize implementation, or establish a security verdict. The
-canonical requirements and designs remain the sources of truth. Any future
-approved change to them must be reflected in this canvas before it is used as
-a current architecture explanation.
+| Canvas | Contents |
+|---|---|
+| [Shared core, reuse and adapters](architecture-reuse.excalidraw) | Four views: common core, reuse ledger, alternative launch effects, capability gaps and proof obligations |
+| [Kubernetes deployment](architecture.excalidraw) | Eight views of the proposed WP-026 cluster deployment |
+| [Docker deployment](architecture-docker.excalidraw) | Eight matching views of the existing Docker / OrbStack / Docker Desktop contract |
 
-## Reading the six views
+The deployment canvases have 5,000 × 3,100-unit frames with 600-unit gutters,
+arranged as two columns and four rows. Each complete deployment canvas spans
+about 10,600 × 14,800 units, including its title. The reuse canvas uses the same
+frame size in two rows. This revision separates connection paths from placement,
+authority, network admission and lifecycle details instead of compressing them
+into the overview. Follow the numbered frames left to right, then down; zoom to
+one frame for reading.
 
-| Frame | Questions answered | Main source |
+These are explanatory views of the contracts and source at
+`2db2cbe1e04f393367d8ad13aef56b3e1581f385`, revised on 2026-10-07. They do not
+amend an interface, resolve the [six review findings](../../reports/work-packages/WP-026/review.md),
+authorize implementation or establish a security verdict. Existing contracts
+may themselves still require qualification. The canonical artifacts remain
+the sources of truth.
+
+## Matching views in both deployment canvases
+
+| View | Question answered |
+|---|---|
+| 01 — Where the system runs | Where are the owner clients, Hub, Controller, primary and their stores? |
+| 02 — How components communicate | Which paths use Unix sockets, mutual TLS, API exec/forwarding, restricted SSH or upstream Remote? |
+| 03 — Names, identities and isolation | How do logical identity, platform grouping and Linux network namespaces differ? What authorizes a resource effect? |
+| 04 — Authority and credential ownership | Which principal owns each secret and capability? What are the trust limits? |
+| 05 — Network baseline and admission | Which connections are permitted or denied, and what must be verified before work? |
+| 06 — Strong default-deny enforcement | Where are the native gateway/resolver, kernel guard, temporary helper and fail-closed checks? |
+| 07 — Durable state and inputs | What is the data of record, how is it stored, and what survives compute removal? |
+| 08 — Lifecycle, recovery and limits | How do stop, replay, replacement, deletion, updates and failure recovery differ? |
+
+Blue is administration/lifecycle; teal is session traffic or shared behavior;
+purple is retained state or a new backend realization; amber is required
+adaptation, unresolved design or a limit; red is denied/unsupported behavior.
+View 01 summarizes responsibility paths. View 02 separates the concrete
+connection mechanisms. Phone/upstream Remote does not go through the Hub's
+Slack adapter. Connection arrows do not imply a second lifecycle coordinator.
+
+## What “reused” means
+
+No measured source-reuse percentage or unchanged-binary claim is possible
+before the Kubernetes implementation exists. The reuse canvas distinguishes
+unchanged contracts and intended shared behavior from actual implementation
+work. In particular, the same environment-session wire revision is a concrete
+interoperability target; unchanged protocol does not make the entire Hub or
+Controller executable identical.
+
+| Boundary | Retained behavior or contract | Required adaptation in the draft |
 |---|---|---|
-| 01 — Deployment and communication paths | What runs where? Which clients use the API, SSH, Slack or upstream Remote? Which component owns lifecycle, routing and task history? | [Hosting §§1–3, 9](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md), [Radio core](../../modules/radio/specs/SPEC-RADIO-001-CORE.md), [restricted session](../../modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md) |
-| 02 — Names, identities and isolation domains | Which namespaces exist? How do projects and environments map to resources? Which IDs survive replacement, and which authorize effects? | [Hosting §§2, 5](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md), [provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md) |
-| 03 — Permissions, credentials and trusted control | Who holds each secret? What can the Controller, Hub, environment and owner do? Where does authorization occur? | [Hosting §3](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md), [threat model](../../modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md), [session restrictions](../../modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md) |
-| 04 — Kubernetes networking | Which connections are permitted or denied? What is verified before admission? Which strong-network guarantees are unsupported? | [Hosting §4](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md), [K14–K17](acceptance.md#k14) |
-| 05 — Strong-network contract and local realization | Where are the kernel rules, gateway and resolver? How are hostname, DNS, TLS and direct-address grants handled? What happens on enforcement failure? | [Network enforcement design](../../modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md), [health and quiescence requirement](../../modules/network-control/requirements/fr/FR-NETWORK-CONTROL-004-HEALTH.md) |
-| 06 — Durable state, lifecycle and unresolved design | What survives stop, replacement and uninstall? Why is fencing required? What prevents design ratification? | [Hosting §§7–8, 11](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md), [review R1–R6](../../reports/work-packages/WP-026/review.md) |
+| Radio Hub | Routing, authorization, delivery, Slack/provider adapters and optional collaboration semantics | Private Controller connector uses mutual TLS for Kubernetes; current client is Unix-socket based |
+| Runtime Controller | Admission, durable journal, replay, revision, occupancy, quota, partial-delete selection and uncertainty | Factor concrete Docker service/effect dependencies; retain one state owner |
+| Environment session | Restricted SSH and session wire v3; app-server and fixed owned file roots | Backend endpoint discovery, exec/forwarding and trusted Kubernetes bootstrap |
+| Configuration | Public project schema and policy meaning | Version the closed internal backend union, observations and affected private interfaces before production |
+| Workspace / projections | Complete selected state, copy/live semantics and access intent | Claims and exact external PVC bindings; R1/R5 remain unresolved |
+| Codex updates | Verified preparation, staging, lock, observed-idle activation and notices | Provider transport; Docker image-refresh builder is separately unavailable on Kubernetes |
+| Strong networking | Existing policy meaning and admission requirements | Kubernetes rejects the capability; there is no approved equivalent adapter |
 
-Blue denotes administration and lifecycle, teal denotes session/provider data,
-purple denotes retained state, red denotes denied or unsupported behavior, and
-amber denotes an unresolved issue or limit. Arrows in frame 01 show connection
-initiation, with request/response traffic carried on the resulting connection.
-The API-to-workload arrow summarizes standard Kubernetes realization; the API
-is not an additional Spacesuit scheduler. Frame 05's dashed arrow represents
-trusted enforcement installation and inspection.
+Current source supports the distinction:
 
-## Security distinctions to retain during review
+- [Typed Provider seam](../../../crates/spacesuit-core/src/backend/provider.rs)
+  exists, but does not by itself make all call sites provider-neutral.
+- [Plan types](../../../crates/spacesuit-core/src/configuration/plan.rs) have a
+  Docker-only `ProviderKind` and Docker-specific observations.
+- [Controller server](../../../crates/spacesuit-provider-docker/src/bin/runtime_controller/server.rs)
+  owns a `DockerRuntimeControllerService`, Docker administration types and
+  Unix-socket connections.
+- [Hub Controller client](../../../crates/spacesuit-radio/src/runtime_controller_client.rs)
+  currently uses `UnixStream`.
+- [Session protocol](../../../crates/spacesuit-agent-session/src/protocol.rs)
+  is the existing environment-session implementation to preserve.
 
-The proposed Kubernetes baseline uses **default-allow Internet egress with
-installation and peer isolation**. A request for the existing strong
-default-deny contract is rejected before credential delivery or project work.
-Frame 05 describes the existing local realization and contract; it is not a
-new Kubernetes gateway, resolver, sidecar, node agent or approved implementation
-proposal. Supporting that behavior in Kubernetes needs a separately approved
-design amendment and evidence.
+The draft adds one Rust Kubernetes provider and bounded transport/storage
+adaptations. It does not add a second Hub, a second operation journal, an
+operator, CRD, mesh, broker, node agent or resident workstation bridge. Docker
+remains a separate backend path. Kubernetes does not realize environments by
+calling through a Docker daemon.
 
-The two Kubernetes namespaces separate system and workload resource authority.
-All projects in this installation share the dedicated workload namespace.
-Per-environment policies, keys and claims provide additional separation.
-Controller Pod-write authority can expose workload-namespace Secrets and PVCs;
-it is therefore a trusted authority over that namespace. A Kubernetes namespace
-alone does not provide network isolation. Linux network namespaces in frame 05
-are the packet/routing enforcement boundary and have a different meaning.
+## Security distinctions preserved
 
-The strong-network contract requires independent, current proof across every
-governed origin, interface, address family, protocol and alternate authority
-channel. Its negative suite includes direct IP and alternate DNS, rebinding,
-host/peer/metadata paths, tunnels, spoofing, raw protocols, engine sockets and
-enforcement changes. Gateway or health-process failure must leave unmatched
-traffic denied or remove connectivity. Unproven pause/stop prevents recovery.
-Allowed destinations still receive data under their grants; this is not a
-claim that application content cannot be disclosed through an allowed service.
+The Kubernetes baseline has default-allow Internet egress with installation,
+peer-control and metadata isolation. CNI-specific network/DNS facts and actual
+denial probes are required; a Namespace or accepted NetworkPolicy object does
+not establish packet isolation. Only the Controller receives its explicitly
+projected API token. The Hub and primary receive no hosting API credentials.
+Controller Pod-write authority can expose workload-namespace Secrets/PVCs,
+so that dedicated namespace is its trust domain. A read-only observer must
+have a separately provisioned role without exec, forwarding, Secret reads or
+mutation.
 
-The diagram reports required behavior, not passing runtime evidence. Exact
-CNI/CSI versions, real denial tests, credential rotation, useful work from the
-official clients, and node fencing still need qualification. All live K01–K32
-results and G12 remain unaccepted. R1–R6 and the protected ownership/integrity
-validation step remain open, as recorded in the review and
-[specification report](../../reports/work-packages/WP-026/specification.md).
+Private Hub-to-Controller TLS verifies the exact Service DNS name and enrolled
+client, with existing bounded frames and ACLs above it. Operator-provisioned
+server and client keys have distinct mounts. Certificates last at most 90 days;
+revocation must close affected connections within 60 seconds. The Hub's forced
+SSH session permits no caller command, PTY, arbitrary tunnel or agent forwarding.
 
-## Source key and artifact checks
+Both view 06 drawings show the **existing local strong-network realization**.
+The Kubernetes version prominently marks it unsupported. It is not a proposed
+Kubernetes sidecar, gateway or node service. Strong mode requires external,
+current proof covering every governed origin, interface, address family,
+protocol and alternate authority path; the workload cannot administer its
+kernel guard. The short-lived helper must be removed before admission. There
+are no permanent Spacesuit firewall, gateway, DNS or controller sidecar
+containers in that local realization. Unmatched traffic remains denied through
+gateway/resolver failure, and unverifiable quiescence prevents recovery.
+Allowed destinations still receive traffic under their grants; this is not
+an application-content non-disclosure claim.
 
-The compact footer keys resolve to these artifacts:
+Ordinary Docker work can continue after CLI exit while its runtime host is
+available. Strong mode retains the native host enforcement dependency. Explicit
+raw host-engine access is administrative authority and cannot be described as
+verified containment. Kubernetes rejects raw/private engine, laptop live-file,
+container writable-layer storage, extra Compose service Pod and privileged or
+host-device requests rather than translating them silently.
+
+## Source key
+
+Frame footers use these compact keys; the clickable headings point to the same
+sources. Review the canonical text for the complete contract and test matrix.
 
 | Key | Source |
 |---|---|
-| `hosting` | [SPEC-BACKEND-KUBERNETES-001-HOSTING](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md) |
-| `ifc` | [IFC-BACKEND-KUBERNETES-PROVIDER-001](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md) |
-| `threat` | [TM-BACKEND-KUBERNETES-001](../../modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md) |
-| `radio` | [SPEC-RADIO-001-CORE](../../modules/radio/specs/SPEC-RADIO-001-CORE.md) |
-| `session` | [SPEC-ENVIRONMENT-005-RADIO-SESSION](../../modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md) |
-| `runtime` | [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH](../../modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md) |
-| `network` | [SPEC-NETWORK-CONTROL-001-ENFORCEMENT](../../modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md) |
-| `health` | [FR-NETWORK-CONTROL-004-HEALTH](../../modules/network-control/requirements/fr/FR-NETWORK-CONTROL-004-HEALTH.md) |
-| `acceptance` | [WP-026 acceptance procedures](acceptance.md) |
-| `review` | [WP-026 detailed review](../../reports/work-packages/WP-026/review.md) |
+| `hosting` | [Kubernetes hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md) |
+| `plan` | [WP-026 delivery and interface plan](plan.md) |
+| `ifc` | [Kubernetes provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md) |
+| `threat` | [Kubernetes threat model](../../modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md) |
+| `docker` | [Docker realization](../../modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md) |
+| `runtime` | [Shared Controller lifecycle](../../modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md) |
+| `controller` | [Controller execution boundary](../../modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md) |
+| `radio` | [Radio core](../../modules/radio/specs/SPEC-RADIO-001-CORE.md) |
+| `session` | [Restricted environment session](../../modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md) |
+| `network` | [Network enforcement design](../../modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md) |
+| `health` | [Health and quiescence requirement](../../modules/network-control/requirements/fr/FR-NETWORK-CONTROL-004-HEALTH.md) |
+| `storage` | [Storage scopes / ADR-024](../../system/architecture/adr/ADR-024.md) |
+| `updates` | [Codex update ownership](../../modules/host-control/specs/SPEC-HOST-CONTROL-011-CODEX-UPDATES.md) |
+| `acceptance` | [K01–K32 procedures](acceptance.md) |
+| `review` | [Open R1–R6 findings](../../reports/work-packages/WP-026/review.md) |
+| `provider-code`, `plan-code`, `controller-code`, `hub-code`, `session-code` | Current source links in the reuse discussion above |
 
-The canvas uses the documented
-[Excalidraw JSON format](https://docs.excalidraw.com/docs/codebase/json-schema/).
-Local validation checked unique element IDs, frame membership and bounds,
-text width/height, source paths, and all six exports using the official
-`@excalidraw/utils` 0.1.5 renderer. All six views were visually inspected.
-Disposable SVG/PNG previews and authoring helpers are excluded from commits.
-These artifact checks do not supersede the recorded full-specification
-validation failures or constitute cluster tests.
+The [specification report](../../reports/work-packages/WP-026/specification.md)
+records diagram checks separately from the unresolved full-validation
+prerequisites and unexecuted cluster/client qualification. G12 remains
+unaccepted. Disposable render helpers and SVG/PNG previews stay untracked.

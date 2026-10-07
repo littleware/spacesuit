@@ -13,8 +13,10 @@ This is the complete draft for running the existing Spacesuit components on
 an owner-provided Kubernetes cluster. It authorizes specification delivery;
 it does not claim an implemented or qualified Kubernetes release.
 
-Start with the [six-view architecture atlas](architecture.md) and its
-[editable Excalidraw canvas](architecture.excalidraw) for component placement,
+Start with the [architecture guide](architecture.md) and the editable
+[reuse / adapter canvas](architecture-reuse.excalidraw). Then compare matching
+views in the [Kubernetes](architecture.excalidraw) and
+[Docker](architecture-docker.excalidraw) canvases for component placement,
 namespaces, permissions, network guarantees and the unresolved design findings.
 
 Then read:

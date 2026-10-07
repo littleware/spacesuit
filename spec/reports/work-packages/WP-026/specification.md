@@ -121,3 +121,43 @@ the Kubernetes strong-network capability rejection explicit; it does not add
 a Kubernetes realization of the native gateway/resolver design or claim any
 new security evidence. All required runtime/manual qualification remains as
 described above.
+
+## Expanded comparison atlases — 2026-10-07
+
+Replaced the initial dense six-view canvas with eight spacious Kubernetes views,
+added eight corresponding Docker views, and added a four-view shared-core and
+adapter comparison. The [reading guide](../../../work-packages/026-kubernetes-hosting/architecture.md)
+links all three editable canvases. Package spec and quickstart links now start
+with the comparison before the matching deployment views.
+
+Each frame is 5,000 × 3,100 units with 600-unit gutters. The deployment canvases
+each span approximately 10,600 × 14,800 units including their title. Components,
+connection lanes, authority tables, network guarantees, storage and lifecycle
+now have separate views. Native shapes and text remain editable; no raster
+image is embedded in a source canvas.
+
+The comparison distinguishes unchanged protocol/behavior targets from required
+implementation work. Current source still has a Docker-only ProviderKind,
+Docker-bound Controller service/administration types and a Unix-socket Hub
+connector. No source-reuse percentage or identical-binary claim is made. No
+production contract or code was changed. R1–R6 remain open, and Kubernetes
+strong default-deny remains explicitly unsupported.
+
+Local validation:
+
+| Check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 32 required scenarios, zero live cases |
+| `git diff --check` | PASS |
+| Native artifact checks | PASS: 3 scenes, 20 frames, 1,054 editable elements; unique IDs, text dimensions, frame bounds, orthogonal routing with no component-card crossings |
+| Source / link checks | PASS: 130 local/source links, source-file existence, native-only scene structure and private-path/credential-marker scan |
+| Official `@excalidraw/utils` 0.1.5 export | PASS: all 3 complete scenes and all 20 individual views; every view visually inspected |
+
+The authoring helpers, temporary local renderer and SVG/PNG previews are
+disposable and remain untracked. Only the three canvases, guide, package links
+and this concise report are authored changes. The earlier full trusted
+validation was not rerun: the recorded protected ownership/integrity and
+Windows tooling blockers remain unresolved. Runtime/client qualification,
+implementation approval and G12 acceptance remain pending.
