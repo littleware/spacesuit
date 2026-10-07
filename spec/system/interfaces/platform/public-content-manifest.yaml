@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:be30108cbcbb70435d2f6493a510426e28965f45143128f09e9f7584f5c4e0d8"
+contentRevision: "sha256:20efe426437c885150ee3a2cdefc850b654b3dabcb7ff4a1a60e13daa5f873c6"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -723,6 +723,168 @@ assets:
     renderContexts: ["light"]
     toolMetadata: "Rendered document with embedded subsets of open-licensed fonts. The editable source, an HTML file printed to PDF, is kept with the delivered logo package outside this repository."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-BROWSER-TAB"
+    purpose: "Mockup of the favicon in light and dark browser tabs, with the 16 and 32 px icons at actual size."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-browser-tab.png"
+    sourceDigest: "sha256:edef974cc716127ed4acb749283421ca4c050492db4a53e79e0aea00f8d9166d"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit favicon in light and dark browser tabs"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-browser-tab.png"
+        format: "png"
+        width: 1400
+        height: 440
+        digest: "sha256:edef974cc716127ed4acb749283421ca4c050492db4a53e79e0aea00f8d9166d"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-CHAT-APP-ICON"
+    purpose: "Mockup of the Radio app icon in a chat conversation, with the 1024 px icon as the chat app rounds it."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-chat-app-icon.png"
+    sourceDigest: "sha256:9220fb6a030a99a5602d5303638efa9fc2ef1357e6a12232d43fb3758d2d8fe1"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Radio app icon in a chat conversation"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-chat-app-icon.png"
+        format: "png"
+        width: 1400
+        height: 820
+        digest: "sha256:9220fb6a030a99a5602d5303638efa9fc2ef1357e6a12232d43fb3758d2d8fe1"
+    renderContexts: ["light"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-DOCK-TASKBAR"
+    purpose: "Mockup of the app icon in the macOS dock and the Windows taskbar."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-dock-taskbar.png"
+    sourceDigest: "sha256:c9d411973d0285d476262b22c0d079dd107a122696845fb8abbc1cf9cf8bfaf2"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit app icon in the macOS dock and the Windows taskbar"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-dock-taskbar.png"
+        format: "png"
+        width: 1400
+        height: 660
+        digest: "sha256:c9d411973d0285d476262b22c0d079dd107a122696845fb8abbc1cf9cf8bfaf2"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-README-DARK"
+    purpose: "Mockup of the README header with the reversed horizontal lockup on a dark repository page."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-readme-dark.png"
+    sourceDigest: "sha256:8883af25f3d81d6470318dd0ce135f609dd2f5b515e97c9e39320dffdcfcbe56"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit README header on a dark repository page"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-readme-dark.png"
+        format: "png"
+        width: 1400
+        height: 840
+        digest: "sha256:8883af25f3d81d6470318dd0ce135f609dd2f5b515e97c9e39320dffdcfcbe56"
+    renderContexts: ["dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-README-LIGHT"
+    purpose: "Mockup of the README header with the horizontal lockup on a light repository page."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-readme-light.png"
+    sourceDigest: "sha256:01311d07c98a8dab0fb35994d1f1ad15bc3512570f7a8c1e75d22821ef855737"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit README header on a light repository page"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-readme-light.png"
+        format: "png"
+        width: 1400
+        height: 840
+        digest: "sha256:01311d07c98a8dab0fb35994d1f1ad15bc3512570f7a8c1e75d22821ef855737"
+    renderContexts: ["light"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-SOCIAL-CARD"
+    purpose: "Mockup of the Open Graph link-preview card, 1200 by 630; the same image as the Open Graph card in logo/social/."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-social-card-1200x630.png"
+    sourceDigest: "sha256:f770cf331ea786c843651106836ed57b60594e5a10c8833d8078bbecb783f327"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit. Equip your agents. Set the rules. Pick up anywhere. Change your interface, not your workspace."
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-social-card-1200x630.png"
+        format: "png"
+        width: 1200
+        height: 630
+        digest: "sha256:f770cf331ea786c843651106836ed57b60594e5a10c8833d8078bbecb783f327"
+    renderContexts: ["social"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-STICKERS"
+    purpose: "Mockup of die-cut stickers: the app icon, the symbol, and the stacked lockup."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-stickers.png"
+    sourceDigest: "sha256:e076c652dbee1ed753006ae35997ac85ab07b2cbb6e594b3cd91bf4e3965e0ec"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit stickers: app icon, symbol, and stacked lockup"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-stickers.png"
+        format: "png"
+        width: 1400
+        height: 900
+        digest: "sha256:e076c652dbee1ed753006ae35997ac85ab07b2cbb6e594b3cd91bf4e3965e0ec"
+    renderContexts: ["dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-TITLE-SLIDE"
+    purpose: "Mockup of a presentation title slide with the horizontal lockup, 1920 by 1080."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-title-slide.png"
+    sourceDigest: "sha256:a6543c5f67afd97304f5861ca494f228eeeae8a3e61814248e968dd7187d344f"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit title slide. Equip your agents. Set the rules. Pick up anywhere."
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-title-slide.png"
+        format: "png"
+        width: 1920
+        height: 1080
+        digest: "sha256:a6543c5f67afd97304f5861ca494f228eeeae8a3e61814248e968dd7187d344f"
+    renderContexts: ["dark", "wide"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-TSHIRT"
+    purpose: "Mockup of the stacked lockup on a charcoal T-shirt printed in two inks, Pantone 123 C and white."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-tshirt.png"
+    sourceDigest: "sha256:8ea06fa38c4b79c0755c04bc2b67dedacabc1f0e0f0c08084c34ca378b6f02a2"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit stacked lockup on a charcoal T-shirt"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-tshirt.png"
+        format: "png"
+        width: 1400
+        height: 1000
+        digest: "sha256:8ea06fa38c4b79c0755c04bc2b67dedacabc1f0e0f0c08084c34ca378b6f02a2"
+    renderContexts: ["light"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
   - assetId: "ASSET-SOCIAL-AVATAR"
     purpose: "Profile avatar with the mark kept inside a circular-crop safe area."
     ownerWorkPackage: "WP-000"
