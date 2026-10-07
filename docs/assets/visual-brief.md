@@ -164,8 +164,8 @@ is the shell and the field for big moments. Graphite is the visor: the tag, the
 app icon, and text on light. Glint White is only ever the gleam. Chalk is text
 on dark. Never use yellow text or yellow line art on white.
 
-One supporting color sits outside the logo: Stop red `#D83A2E`, used in
-diagrams only, for a denied transition.
+The diagrams keep their own deep-space palette, described under
+[Diagrams](#diagrams), and share Tether Yellow with the logo.
 
 CMYK values are ICC conversions from sRGB to FOGRA39 (ISO Coated v2), relative
 colorimetric with black-point compensation. Pantone references are the nearest
@@ -197,26 +197,45 @@ the sole metaphor, exaggerated armor, or claims of invulnerability.
 
 ## Diagrams
 
+The diagrams use a deep-space palette that sits beside the logo: near-neutral
+navy fields, Oxygen cyan connections, and Tether Yellow for ready lights and
+open gates.
+
+| Token | HEX | Use |
+| --- | --- | --- |
+| Deep space | `#0C111A` | Dark field and inner cards; primary text on light fields; the outline around yellow on light fields |
+| Panel | `#1A2331` | Trusted host, environment, and terminal surfaces |
+| Raised panel | `#151D29` | Grouping panels on the dark overview |
+| Oxygen cyan | `#4CD7E8` | Trusted connection, focus, and policy flow |
+| Oxygen tint | `#EAF9FC` | Environment field and focused cards on light fields |
+| Tether Yellow | `#FFC72C` | Verified or ready light, open port gate, and accent lines |
+| Warning coral | `#F26456` | Explicit risk or review |
+| Cloud | `#F5F6F6` | Light field; primary text on dark fields |
+| White | `#FFFFFF` | Cards on light fields |
+| Slate | `#98A3B3` | Card outlines and inactive lines; secondary text on dark fields |
+| Deep slate | `#475261` | Secondary text and plain links on light fields |
+| Rule | `#DBE0E6` | Dividers on light fields |
+
 | Element | Treatment |
 | --- | --- |
-| Panel | Chalk `#F4F1EA` fill with a Graphite `#1F2022` outline |
-| Connection | Graphite `#1F2022` line |
-| Allowed opening | The brand gate: a small Tether Yellow `#FFC72C` gleam outlined in Graphite, set into a break in the line like the carabiner's gate |
-| Denied transition | Stop red `#D83A2E`, dashed |
-| Closed or reviewed gate | A Stop red bar across a Stop red dashed line, in place of the gleam |
-| Verified or ready light | Tether Yellow dot outlined in Graphite |
-| Policy flow | Graphite dotted line |
-| Provider boundary | Panel with a dashed Graphite outline |
-| Label | Graphite `#1F2022` text; secondary text is Graphite at 72% opacity |
-| Warning label | Graphite text with a Stop red dashed underline |
+| Connection | Oxygen cyan line with cyan arrowheads; dashed where a policy step crosses into the policy lane |
+| Plain link | Slate line on dark fields, Deep slate on light fields |
+| Open port gate | A rounded rectangle set into the line: a Tether Yellow outline on dark fields, a Tether Yellow fill with a Deep space outline on light fields |
+| Review gate | The same rectangle outlined in Warning coral |
+| Verified or ready light | Tether Yellow dot, outlined in Deep space on light fields |
+| Yellow line | Cased in Deep space on light fields |
+| Provider boundary | White panel with a dashed Slate outline |
+| Warning label | Warning coral text |
 
-Every diagram sits on an opaque Chalk field, so it reads the same on light and
-dark pages. Graphite on Chalk is 14.45:1 and secondary text is 6.03:1. Stop red
-on Chalk is 4.08:1, enough for a line but not for small text, which is why a
-warning label stays Graphite and carries the red as an underline. Tether Yellow
-on Chalk is 1.38:1, so yellow never appears without its Graphite outline.
-Dashes mean denial and dots mean policy, so line style carries the meaning
-without color.
+The overview diagrams sit on a Deep space field and the architecture and Radio
+diagrams on a Cloud field; both are opaque, so each reads the same on light and
+dark pages. Cloud on Deep space is 17.46:1 and Slate on Deep space is 7.40:1.
+Deep space on Cloud is 17.46:1 and Deep slate on Cloud is 7.33:1. Tether Yellow
+is 12.12:1 and Oxygen cyan 10.98:1 on Deep space. On light fields Tether Yellow
+appears only inside a Deep space outline, because it is 1.45:1 on Cloud. Oxygen
+cyan on Cloud is 1.59:1, below the 3:1 graphics target, so arrowheads, gates,
+and labels carry each connection's meaning on light fields. Warning coral is
+6.06:1 on Deep space and 3.12:1 on White.
 
 The mark never appears inside explanatory diagrams; their shared palette,
 connection geometry, and boundary shapes carry the identity instead.

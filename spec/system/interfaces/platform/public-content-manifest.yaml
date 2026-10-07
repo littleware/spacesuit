@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:20efe426437c885150ee3a2cdefc850b654b3dabcb7ff4a1a60e13daa5f873c6"
+contentRevision: "sha256:d21e590bbae9be39413e3bfecdd535dacb342225b070f466e285f1db4f6a2658"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -2515,7 +2515,7 @@ assets:
     purpose: "Narrow architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture-vertical.svg"
-    sourceDigest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
+    sourceDigest: "sha256:e95445d495ec37dcf8b17f5b4381f1eb276a747b761696013b411ec230ef986d"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2525,14 +2525,14 @@ assets:
         format: "svg"
         width: 640
         height: 1640
-        digest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
+        digest: "sha256:e95445d495ec37dcf8b17f5b4381f1eb276a747b761696013b411ec230ef986d"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-WIDE"
     purpose: "Wide architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture.svg"
-    sourceDigest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
+    sourceDigest: "sha256:60f2fe9f85f2a557a9a86e872c7d7e5019c7417f7481d47c3cb882f29827e6c1"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2542,14 +2542,14 @@ assets:
         format: "svg"
         width: 1280
         height: 700
-        digest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
+        digest: "sha256:60f2fe9f85f2a557a9a86e872c7d7e5019c7417f7481d47c3cb882f29827e6c1"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-VERTICAL"
     purpose: "Narrow Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero-vertical.svg"
-    sourceDigest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
+    sourceDigest: "sha256:05f00bdacb788c26051baa38c79cdb9822ec7273f6e9ea592e4abc5c5422dc4b"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2559,14 +2559,14 @@ assets:
         format: "svg"
         width: 640
         height: 1160
-        digest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
+        digest: "sha256:05f00bdacb788c26051baa38c79cdb9822ec7273f6e9ea592e4abc5c5422dc4b"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-WIDE"
     purpose: "Wide Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero.svg"
-    sourceDigest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
+    sourceDigest: "sha256:b7e2cb35d316d249bb832957469de4939326471ddaba210b8e58bf8417235a04"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2576,14 +2576,14 @@ assets:
         format: "svg"
         width: 1280
         height: 560
-        digest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
+        digest: "sha256:b7e2cb35d316d249bb832957469de4939326471ddaba210b8e58bf8417235a04"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-VERTICAL"
     purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio-vertical.svg"
-    sourceDigest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
+    sourceDigest: "sha256:93f95559da3ed400fda023bf220afc427ee9783386182d62ac26d5faf041361c"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2593,14 +2593,14 @@ assets:
         format: "svg"
         width: 640
         height: 1170
-        digest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
+        digest: "sha256:93f95559da3ed400fda023bf220afc427ee9783386182d62ac26d5faf041361c"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-WIDE"
     purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio.svg"
-    sourceDigest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
+    sourceDigest: "sha256:8f12593a729a27a249a5794d2dea87cccff57a79b30811fff0851d288353a986"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2610,6 +2610,6 @@ assets:
         format: "svg"
         width: 1200
         height: 460
-        digest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
+        digest: "sha256:8f12593a729a27a249a5794d2dea87cccff57a79b30811fff0851d288353a986"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."

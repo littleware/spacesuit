@@ -162,6 +162,14 @@ every logo file with its digest.
   delivered package also ship, in `docs/assets/logo/mockups/`. The visual
   brief, the provenance index, and the manifest describe them, and
   `contentRevision` is recomputed.
+- Owner decision, 2026-10-07: the six diagrams return to their original
+  deep-space color scheme and geometry instead of the redraw in approach step
+  4, keeping that redraw's label moves. The palette is nudged toward the logo:
+  Tether Yellow replaces the lime accent, the navy fields, slate lines, light
+  field, and coral move slightly toward the logo's colors, and yellow on light
+  fields carries a Deep space outline. The visual brief's diagram section, the
+  provenance index, and the manifest digests describe the result, and
+  `contentRevision` is recomputed.
 
 
 ## Summary of approach
