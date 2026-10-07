@@ -1,0 +1,984 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16800 10200" role="img" aria-labelledby="title desc">
+<title id="title">Spacesuit / Kubernetes / full architecture</title>
+<desc id="desc">Full architecture diagram. The complete original text, component boundaries, connection paths, source references and qualification caveats are retained. Uses the cream, charcoal, yellow authority markers and red boundary accents of the existing Spacesuit repository diagrams. Small semantic markers preserve the original legend.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="26" orient="auto-start-reverse"><path d="M1 1l10 5-10 5z" fill="#1F2022"/></marker></defs>
+<style>text{font-family:Arial,system-ui,sans-serif;fill:#1F2022}.heading{font-weight:700}.body{font-weight:400}.lane{font-weight:700;letter-spacing:2px}a{text-decoration:none}</style>
+<rect x="0" y="0" width="16800" height="10200" rx="100" fill="#F4F1EA"/>
+<rect id="k8s-paper" x="0" y="0" width="16800" height="10200" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<ellipse id="k8s-title-marker" cx="217" cy="205" rx="42" ry="42" fill="#FFC72C" stroke="#1F2022" stroke-width="7"/>
+<rect id="k8s-rectangle-0010" x="274.783" y="1336.01" width="1233.91" height="550.496" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0010-marker" cx="1473.7" cy="1371.01" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0014" x="1623.48" y="1336.01" width="1004.35" height="550.496" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0014-marker" cx="2592.83" cy="1371.01" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0018" x="2742.61" y="1336.01" width="1176.52" height="550.496" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0018-marker" cx="3884.13" cy="1371.01" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0022" x="4033.91" y="1336.01" width="1291.3" height="550.496" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<rect id="k8s-rectangle-0025" x="274.783" y="2170.63" width="2611.3" height="1456.15" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="k8s-rectangle-0029" x="346.522" y="2497.38" width="1004.35" height="621.528" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0029-marker" cx="1315.87" cy="2532.38" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0033" x="1695.22" y="2497.38" width="1119.13" height="621.528" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0033-marker" cx="2779.35" cy="2532.38" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0037" x="346.522" y="3303.59" width="1004.35" height="230.853" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0037-marker" cx="1315.87" cy="3338.59" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0040" x="1695.22" y="3303.59" width="1119.13" height="230.853" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0040-marker" cx="2779.35" cy="3338.59" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0048" x="3115.65" y="2096.05" width="1076.09" height="458.155" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0048-marker" cx="4156.74" cy="2131.05" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0057" x="3115.65" y="2703.37" width="2209.57" height="1811.31" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="k8s-rectangle-0061" x="3187.39" y="3058.53" width="2066.09" height="667.698" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0061-marker" cx="5218.48" cy="3093.53" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0065" x="3187.39" y="3886.05" width="981.391" height="266.369" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0065-marker" cx="4133.78" cy="3921.05" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0068" x="4272.09" y="3886.05" width="981.391" height="266.369" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0068-marker" cx="5218.48" cy="3921.05" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0087" x="274.783" y="3772.4" width="2324.35" height="706.766" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-panel-01-marker" cx="237.283" cy="893.348" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="k8s-rectangle-0101" x="5874.78" y="1328.91" width="5050.43" height="419.087" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0101-marker" cx="10890.2" cy="1363.91" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0104" x="5874.78" y="1893.61" width="2238.26" height="1338.95" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="k8s-rectangle-0108" x="5949.39" y="2209.7" width="1018.7" height="642.837" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0108-marker" cx="6933.09" cy="2244.7" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0112" x="7051.3" y="2209.7" width="990" height="642.837" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0112-marker" cx="8006.3" cy="2244.7" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0116" x="8227.83" y="1893.61" width="2697.39" height="1338.95" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="k8s-rectangle-0120" x="8299.57" y="2209.7" width="1233.91" height="823.968" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0120-marker" cx="9498.48" cy="2244.7" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0124" x="9605.22" y="2209.7" width="1242.52" height="823.968" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0124-marker" cx="10812.7" cy="2244.7" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0128" x="5874.78" y="3381.73" width="1635.65" height="1140.06" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<rect id="k8s-rectangle-0132" x="7582.17" y="3381.73" width="1635.65" height="1140.06" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<rect id="k8s-rectangle-0136" x="9289.57" y="3381.73" width="1635.65" height="1140.06" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<rect id="k8s-rectangle-0140" x="5874.78" y="4621.23" width="5050.43" height="248.611" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0140-marker" cx="10890.2" cy="4656.23" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="k8s-panel-02-marker" cx="5837.28" cy="893.348" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="k8s-rectangle-0151" x="11474.8" y="1328.91" width="1147.83" height="653.492" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0151-marker" cx="12587.6" cy="1363.91" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0155" x="12794.8" y="1328.91" width="1133.48" height="653.492" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0155-marker" cx="13893.3" cy="1363.91" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0159" x="14100.4" y="1328.91" width="1104.78" height="653.492" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0159-marker" cx="15170.2" cy="1363.91" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0163" x="15377.4" y="1328.91" width="1147.83" height="653.492" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0163-marker" cx="16490.2" cy="1363.91" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0170" x="11474.8" y="2220.36" width="5050.43" height="390.675" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0174" x="11474.8" y="2632.34" width="5050.43" height="390.675" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0178" x="11474.8" y="3044.33" width="5050.43" height="390.675" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0182" x="11474.8" y="3456.31" width="5050.43" height="390.675" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0186" x="11474.8" y="3868.29" width="5050.43" height="390.675" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0191" x="11474.8" y="4376.17" width="2453.48" height="490.119" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0191-marker" cx="13893.3" cy="4411.17" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0195" x="14011.5" y="4376.17" width="2513.74" height="490.119" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0195-marker" cx="16490.2" cy="4411.17" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="k8s-panel-03-marker" cx="11437.3" cy="893.348" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="k8s-rectangle-0207" x="274.783" y="6123.91" width="5050.43" height="443.948" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0207-marker" cx="5290.22" cy="6158.91" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0212" x="274.783" y="6844.88" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0215" x="274.783" y="7118.35" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0218" x="274.783" y="7391.83" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0221" x="274.783" y="7665.3" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0224" x="274.783" y="7938.77" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0227" x="274.783" y="8212.24" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0230" x="274.783" y="8485.71" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0233" x="274.783" y="8759.19" width="5050.43" height="255.714" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="3.5"/>
+<rect id="k8s-rectangle-0237" x="274.783" y="9132.1" width="2439.13" height="543.393" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0237-marker" cx="2678.91" cy="9167.1" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0241" x="2800" y="9132.1" width="2525.22" height="543.393" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0241-marker" cx="5290.22" cy="9167.1" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="k8s-panel-04-marker" cx="237.283" cy="5688.35" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="k8s-rectangle-0252" x="5874.78" y="6127.46" width="2941.3" height="1687" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="k8s-rectangle-0256" x="5946.52" y="6440" width="1233.91" height="681.905" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0256-marker" cx="7145.43" cy="6475" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0260" x="7323.91" y="6440" width="1420.43" height="514.98" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0260-marker" cx="8709.35" cy="6475" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0264" x="7323.91" y="7171.63" width="1420.43" height="532.738" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0264-marker" cx="8709.35" cy="7206.63" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0268" x="9146.09" y="6276.63" width="1779.13" height="589.563" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0268-marker" cx="10890.2" cy="6311.63" rx="9" ry="9" fill="#087f8c" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0274" x="5874.78" y="7999.15" width="2941.3" height="1100.99" rx="45" fill="none" stroke="#D83A2E" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="k8s-rectangle-0278" x="5946.52" y="8336.55" width="1779.13" height="628.631" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<rect id="k8s-rectangle-0282" x="7854.78" y="8336.55" width="889.565" height="628.631" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0282-marker" cx="8709.35" cy="8371.55" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0295" x="9016.96" y="7068.63" width="1908.26" height="681.905" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0295-marker" cx="10890.2" cy="7103.63" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0299" x="9016.96" y="7885.5" width="1908.26" height="1214.64" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<rect id="k8s-rectangle-0303" x="5874.78" y="9231.55" width="5050.43" height="440.397" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0303-marker" cx="10890.2" cy="9266.55" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="k8s-panel-05-marker" cx="5837.28" cy="5688.35" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="k8s-rectangle-0315" x="11474.8" y="6123.91" width="1170.78" height="522.083" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0315-marker" cx="12610.6" cy="6158.91" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0319" x="12754.6" y="6123.91" width="1176.52" height="522.083" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0319-marker" cx="13896.1" cy="6158.91" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0323" x="14040.2" y="6123.91" width="1188" height="522.083" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0323-marker" cx="15193.2" cy="6158.91" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0327" x="15337.2" y="6123.91" width="1188" height="522.083" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0327-marker" cx="16490.2" cy="6158.91" rx="9" ry="9" fill="#7955a8" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0331" x="11474.8" y="6802.26" width="1563.91" height="614.425" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0331-marker" cx="13003.7" cy="6837.26" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0335" x="13153.5" y="6802.26" width="1581.13" height="614.425" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0335-marker" cx="14699.6" cy="6837.26" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0339" x="14849.4" y="6802.26" width="1675.83" height="614.425" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0339-marker" cx="16490.2" cy="6837.26" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0343" x="11474.8" y="7551.65" width="2462.09" height="532.738" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0343-marker" cx="13901.9" cy="7586.65" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0347" x="14051.7" y="7551.65" width="2473.57" height="532.738" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0347-marker" cx="16490.2" cy="7586.65" rx="9" ry="9" fill="#245caa" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0352" x="11474.8" y="8357.86" width="1629.91" height="468.81" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0352-marker" cx="13069.7" cy="8392.86" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0356" x="13185" y="8357.86" width="1629.91" height="468.81" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0356-marker" cx="14780" cy="8392.86" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0360" x="14895.3" y="8357.86" width="1629.91" height="468.81" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0360-marker" cx="16490.2" cy="8392.86" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0364" x="11474.8" y="8883.49" width="1629.91" height="468.81" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0364-marker" cx="13069.7" cy="8918.49" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0368" x="13185" y="8883.49" width="1629.91" height="468.81" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0368-marker" cx="14780" cy="8918.49" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="k8s-rectangle-0372" x="14895.3" y="8883.49" width="1629.91" height="468.81" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="k8s-rectangle-0372-marker" cx="16490.2" cy="8918.49" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="k8s-panel-06-marker" cx="11437.3" cy="5688.35" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<polyline id="k8s-rule" points="180,612 16620,612" fill="none" stroke="#1F2022" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.3"/>
+<polyline id="k8s-line-0005" points="274.783,1204.6 5325.22,1204.6" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0006" points="274.783,4955.08 5325.22,4955.08" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="848.696,3118.91 848.696,3292.94" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0042" points="848.696,3118.91 848.696,3292.94" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="2254.78,3118.91 2254.78,3292.94" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0043" points="2254.78,3118.91 2254.78,3292.94" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="1350.87,2795.71 1686.61,2795.71" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0044" points="1350.87,2795.71 1686.61,2795.71" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="2251.91,2497.38 2251.91,2316.25 3107.04,2316.25" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0051" points="2251.91,2497.38 2251.91,2316.25 3107.04,2316.25" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="891.739,1886.51 891.739,2000.16 3646.52,2000.16 3646.52,2085.4" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0054" points="891.739,1886.51 891.739,2000.16 3646.52,2000.16 3646.52,2085.4" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="3675.22,3726.23 3675.22,3875.4" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0070" points="3675.22,3726.23 3675.22,3875.4" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="4762.78,3726.23 4762.78,3875.4" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0071" points="4762.78,3726.23 4762.78,3875.4" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="3833.04,2554.21 3015.22,2554.21 3015.22,3129.56 3187.39,3129.56" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0073" points="3833.04,2554.21 3015.22,2554.21 3015.22,3129.56 3187.39,3129.56" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="1350.87,2976.85 1454.17,2976.85 1454.17,3687.16 2963.57,3687.16 2963.57,3403.04 3178.78,3403.04" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0076" points="1350.87,2976.85 1454.17,2976.85 1454.17,3687.16 2963.57,3687.16 2963.57,3403.04 3178.78,3403.04" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="5253.48,3395.93 5382.61,3395.93 5382.61,1964.64 3833.04,1964.64 3833.04,1886.51" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0079" points="5253.48,3395.93 5382.61,3395.93 5382.61,1964.64 3833.04,1964.64 3833.04,1886.51" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="346.522,2774.4 217.391,2774.4 217.391,2085.4 3330.87,2085.4 3330.87,1886.51" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0082" points="346.522,2774.4 217.391,2774.4 217.391,2085.4 3330.87,2085.4 3330.87,1886.51" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="2627.83,1549.11 2734,1549.11" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0085" points="2627.83,1549.11 2734,1549.11" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline id="k8s-line-0096" points="5874.78,1204.6 10925.2,1204.6" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0097" points="5874.78,4955.08 10925.2,4955.08" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0146" points="11474.8,1204.6 16525.2,1204.6" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0147" points="11474.8,4955.08 16525.2,4955.08" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="12622.6,1634.35 12786.2,1634.35" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0166" points="12622.6,1634.35 12786.2,1634.35" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline id="k8s-line-0202" points="274.783,5999.6 5325.22,5999.6" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0203" points="274.783,9750.08 5325.22,9750.08" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0248" points="5874.78,5999.6 10925.2,5999.6" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0249" points="5874.78,9750.08 10925.2,9750.08" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="8744.35,6692.16 9137.48,6692.16" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0271" points="8744.35,6692.16 9137.48,6692.16" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="7453.04,8965.18 7453.04,9160.52 8916.52,9160.52 8916.52,7849.98 8029.83,7849.98 8029.83,7715.02" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0285" points="7453.04,8965.18 7453.04,9160.52 8916.52,9160.52 8916.52,7849.98 8029.83,7849.98 8029.83,7715.02" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="5946.52,8549.64 5817.39,8549.64 5817.39,7391.83 7249.3,7391.83 7249.3,6692.16 7315.3,6692.16" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0288" points="5946.52,8549.64 5817.39,8549.64 5817.39,7391.83 7249.3,7391.83 7249.3,6692.16 7315.3,6692.16" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="6506.09,7121.9 6506.09,7988.49" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-arrow-0291" points="6506.09,7121.9 6506.09,7988.49" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="20 16" marker-end="url(#arrow)"/>
+<polyline id="k8s-line-0310" points="11474.8,5999.6 16525.2,5999.6" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="k8s-line-0311" points="11474.8,9750.08 16525.2,9750.08" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect id="k8s-rectangle-0002" x="262.783" y="848.548" width="1541" height="117.25" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0045" x="1381.91" y="2549.76" width="139" height="122.875" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0052" x="2475.22" y="2201.7" width="233.984" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0055" x="1577.04" y="1910.47" width="572.969" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0074" x="3031.91" y="2571.07" width="371" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0077" x="1726.26" y="3693.37" width="522" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0080" x="4300.26" y="1896.27" width="530" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0083" x="1100.7" y="2070.29" width="722" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0093" x="5862.78" y="848.548" width="1592" height="117.25" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0143" x="11462.8" y="848.548" width="1738" height="117.25" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0199" x="262.783" y="5643.55" width="1885" height="117.25" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0245" x="5862.78" y="5643.55" width="1765" height="117.25" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0272" x="8852.87" y="6538.55" width="103" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0286" x="7992" y="7763.85" width="501" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0289" x="5948.87" y="7287.93" width="671.984" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0292" x="5960.35" y="7614.68" width="312" height="69.4375" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="k8s-rectangle-0307" x="11462.8" y="5643.55" width="1820" height="117.25" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<text id="k8s-title" class="heading" x="320" y="250.8" font-size="120" text-anchor="start" style="fill:#1F2022">
+  <tspan x="320" y="250.8">Kubernetes / full architecture</tspan>
+</text>
+<text id="k8s-subtitle" class="body" x="178" y="372.12" font-size="48" text-anchor="start" style="fill:#60615F">
+  <tspan x="178" y="372.12">Complete original content: deployment, namespaces, permissions, networking, strong-network guarantees, durable state and all six open findings.</tspan>
+</text>
+<text id="k8s-reading" class="body" x="178" y="466.96" font-size="34" text-anchor="start" style="fill:#60615F">
+  <tspan x="178" y="466.96">SPACESUIT  /  ARCHITECTURE  /  SLIDE 01 OF 03  /  Read panels left to right, then down. Zoom in for full detail.</tspan>
+</text>
+<text id="k8s-text-0003" class="heading" x="274.783" y="932.688" font-size="81" text-anchor="start" style="fill:#1F2022">
+  <tspan x="274.783" y="932.688">01  Deployment and communication paths</tspan>
+</text>
+<text id="k8s-text-0004" class="body" x="280.522" y="1092.75" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="280.522" y="1092.75">Proposed Kubernetes placement of the existing components · one owner / one installation · arrows show connection initiation</tspan>
+</text>
+<text id="k8s-text-0007" class="body" x="280.522" y="5047.86" font-size="38.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="280.522" y="5047.86">Sources: hosting | radio | session | runtime   /   K01, K08–K12, K29</tspan>
+</text>
+<text id="k8s-text-0008" class="lane" x="5310.87" y="5047.86" font-size="38.25" text-anchor="end" style="fill:#1F2022">
+  <tspan x="5310.87" y="5047.86">DRAFT · G12 NOT ACCEPTED</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0011" class="heading" x="332.174" y="1449.26" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="1449.26">Owner workstation</tspan>
+</text>
+</a>
+<text id="k8s-text-0012" class="body" x="332.174" y="1578.77" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="1578.77">Spacesuit CLI + explicit runtime profile</tspan>
+  <tspan x="332.174" y="1640.64">Desktop / VS Code use SSH proxy</tspan>
+  <tspan x="332.174" y="1702.52">Trusted Kubernetes owner identity</tspan>
+</text>
+<text id="k8s-text-0015" class="heading" x="1680.87" y="1449.26" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1680.87" y="1449.26">Slack + phone clients</tspan>
+</text>
+<text id="k8s-text-0016" class="body" x="1680.87" y="1572.42" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1680.87" y="1572.42">Slack → existing provider path</tspan>
+  <tspan x="1680.87" y="1625.86">Phone → upstream Codex Remote</tspan>
+  <tspan x="1680.87" y="1679.3">No cluster credentials</tspan>
+</text>
+<text id="k8s-text-0019" class="heading" x="2800" y="1449.26" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2800" y="1449.26">External providers</tspan>
+</text>
+<text id="k8s-text-0020" class="body" x="2800" y="1578.77" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2800" y="1578.77">Slack Socket Mode + Web API</tspan>
+  <tspan x="2800" y="1640.64">Codex model / auth / Remote</tspan>
+  <tspan x="2800" y="1702.52">Existing provider trust and policy</tspan>
+</text>
+<text id="k8s-text-0023" class="heading" x="4091.3" y="1449.26" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4091.3" y="1449.26">Administrator infrastructure</tspan>
+</text>
+<text id="k8s-text-0024" class="body" x="4091.3" y="1578.77" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4091.3" y="1578.77">API + nodes + CNI + CSI + DNS</tspan>
+  <tspan x="4091.3" y="1640.64">Signed images in owner registry</tspan>
+  <tspan x="4091.3" y="1702.52">Existing owner-side build/publish</tspan>
+</text>
+<text id="k8s-text-0026" class="lane" x="326.435" y="2276.78" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="326.435" y="2276.78">SYSTEM NAMESPACE</tspan>
+</text>
+<text id="k8s-text-0027" class="body" x="326.435" y="2381.3" font-size="42.75" text-anchor="start" style="fill:#60615F">
+  <tspan x="326.435" y="2381.3">Example: spacesuit-system · distinct Pods and private stores</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/radio/specs/SPEC-RADIO-001-CORE.md">
+<text id="k8s-text-0030" class="heading" x="403.913" y="2610.63" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="403.913" y="2610.63">Radio Hub</tspan>
+</text>
+</a>
+<text id="k8s-text-0031" class="body" x="403.913" y="2735.91" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="403.913" y="2735.91">Provider connection, ACLs, routing</tspan>
+  <tspan x="403.913" y="2792.16">Delivery / optional collaboration</tspan>
+  <tspan x="403.913" y="2848.41">No Kubernetes API token</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
+<text id="k8s-text-0034" class="heading" x="1752.61" y="2610.63" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1752.61" y="2610.63">Runtime Controller</tspan>
+</text>
+</a>
+<text id="k8s-text-0035" class="body" x="1752.61" y="2740.14" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1752.61" y="2740.14">Registration, admission, lifecycle</tspan>
+  <tspan x="1752.61" y="2802.01">Journal, inventory, quota / replay</tspan>
+  <tspan x="1752.61" y="2863.89">Kubernetes adapter in-process</tspan>
+</text>
+<text id="k8s-text-0038" class="heading" x="403.913" y="3412.61" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="403.913" y="3412.61">Hub state PVC</tspan>
+</text>
+<text id="k8s-text-0041" class="heading" x="1752.61" y="3412.61" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1752.61" y="3412.61">Controller state PVC</tspan>
+</text>
+<text id="k8s-text-0046" class="body" x="1393.91" y="2597.94" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1393.91" y="2597.94">mTLS</tspan>
+  <tspan x="1393.91" y="2651.38">7443</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0049" class="heading" x="3173.04" y="2209.3" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3173.04" y="2209.3">Kubernetes API</tspan>
+</text>
+</a>
+<text id="k8s-text-0050" class="body" x="3173.04" y="2338.81" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3173.04" y="2338.81">Verified TLS + projected token</tspan>
+  <tspan x="3173.04" y="2400.68">Scoped workload resource effects</tspan>
+</text>
+<text id="k8s-text-0053" class="body" x="2487.22" y="2249.89" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2487.22" y="2249.89">API effects</tspan>
+</text>
+<text id="k8s-text-0056" class="body" x="1589.04" y="1958.66" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1589.04" y="1958.66">Owner API exec / forwarding</tspan>
+</text>
+<text id="k8s-text-0058" class="lane" x="3167.3" y="2809.52" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3167.3" y="2809.52">WORKLOAD NAMESPACE</tspan>
+</text>
+<text id="k8s-text-0059" class="body" x="3167.3" y="2914.03" font-size="42.75" text-anchor="start" style="fill:#60615F">
+  <tspan x="3167.3" y="2914.03">Example: spacesuit-workloads · one primary per environment</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md">
+<text id="k8s-text-0062" class="heading" x="3244.78" y="3171.78" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3244.78" y="3171.78">Environment A / session default</tspan>
+</text>
+</a>
+<text id="k8s-text-0063" class="body" x="3244.78" y="3301.29" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3244.78" y="3301.29">One primary: trusted bootstrap, SSH :22, restricted session</tspan>
+  <tspan x="3244.78" y="3363.16">One official Codex app-server; project tools / hooks</tspan>
+  <tspan x="3244.78" y="3425.04">Project code is untrusted; no hosting token or node socket</tspan>
+</text>
+<text id="k8s-text-0066" class="heading" x="3244.78" y="3995.07" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3244.78" y="3995.07">Workspace PVC</tspan>
+</text>
+<text id="k8s-text-0069" class="heading" x="4329.48" y="3995.07" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4329.48" y="3995.07">Complete Codex-home PVC</tspan>
+</text>
+<text id="k8s-text-0072" class="body" x="3216.09" y="4303.38" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="3216.09" y="4303.38">Environment B / C repeat the same isolated pattern and use different</tspan>
+  <tspan x="3216.09" y="4362.45">claims.</tspan>
+</text>
+<text id="k8s-text-0075" class="body" x="3043.91" y="2619.25" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3043.91" y="2619.25">Realize resources</tspan>
+</text>
+<text id="k8s-text-0078" class="body" x="1738.26" y="3741.55" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1738.26" y="3741.55">Private restricted SSH :22</tspan>
+</text>
+<text id="k8s-text-0081" class="body" x="4312.26" y="1944.45" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4312.26" y="1944.45">Outbound model / Remote</tspan>
+</text>
+<text id="k8s-text-0084" class="body" x="1112.7" y="2118.48" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="1112.7" y="2118.48">Outbound Slack provider connection</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0088" class="heading" x="332.174" y="3885.65" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="3885.65">Same work from every client</tspan>
+</text>
+</a>
+<text id="k8s-text-0089" class="body" x="332.174" y="4013.04" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="4013.04">Native owner: API exec → private admin; API port-forward → SSH.</tspan>
+  <tspan x="332.174" y="4072.1">Slack: Hub → restricted session → existing app-server.</tspan>
+  <tspan x="332.174" y="4131.17">Phone: upstream Remote → same app-server / retained thread.</tspan>
+  <tspan x="332.174" y="4190.23">Healthy work continues with native workstations offline.</tspan>
+</text>
+<text id="k8s-text-0090" class="body" x="289.13" y="4642.22" font-size="45" text-anchor="start" style="fill:#60615F">
+  <tspan x="289.13" y="4642.22">Legend: blue = administration / lifecycle   teal = session / provider data   purple = durable state   red = denied / unsupported   amber = unresolved</tspan>
+</text>
+<text id="k8s-text-0091" class="body" x="289.13" y="4779.3" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="289.13" y="4779.3">No public Spacesuit ingress. API forwarding still needs owner authorization and SSH identity checks. No operator, CRD, broker or second app-server.</tspan>
+</text>
+<text id="k8s-text-0094" class="heading" x="5874.78" y="932.688" font-size="81" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5874.78" y="932.688">02  Names, identities and isolation domains</tspan>
+</text>
+<text id="k8s-text-0095" class="body" x="5880.52" y="1092.75" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="5880.52" y="1092.75">A Kubernetes namespace groups resources; a project name, session name and Pod network namespace have different meanings.</tspan>
+</text>
+<text id="k8s-text-0098" class="body" x="5880.52" y="5047.86" font-size="38.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="5880.52" y="5047.86">Sources: hosting | ifc | threat | review   /   K02, K06, K11, K13–K15, K30</tspan>
+</text>
+<text id="k8s-text-0099" class="lane" x="10910.9" y="5047.86" font-size="38.25" text-anchor="end" style="fill:#1F2022">
+  <tspan x="10910.9" y="5047.86">DRAFT · G12 NOT ACCEPTED</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0102" class="heading" x="5932.17" y="1442.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5932.17" y="1442.16">Installation binding</tspan>
+</text>
+</a>
+<text id="k8s-text-0103" class="body" x="5932.17" y="1571.66" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5932.17" y="1571.66">Explicit cluster context / verified API + RuntimeId + system namespace UID + workload namespace UID. Names alone cannot bind an installation.</tspan>
+</text>
+<text id="k8s-text-0105" class="body" x="5926.43" y="1999.76" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5926.43" y="1999.76">Kubernetes namespace: system</tspan>
+</text>
+<text id="k8s-text-0106" class="body" x="5926.43" y="2104.27" font-size="42.75" text-anchor="start" style="fill:#60615F">
+  <tspan x="5926.43" y="2104.27">Administrator provisions it; workload Controller role has no Pod-write authority here.</tspan>
+</text>
+<text id="k8s-text-0109" class="heading" x="6006.78" y="2322.95" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6006.78" y="2322.95">Hub Pod</tspan>
+</text>
+<text id="k8s-text-0110" class="body" x="6006.78" y="2452.46" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6006.78" y="2452.46">Separate process / filesystem</tspan>
+  <tspan x="6006.78" y="2514.33">Only Hub PVC and keys</tspan>
+  <tspan x="6006.78" y="2576.21">No API token</tspan>
+</text>
+<text id="k8s-text-0113" class="heading" x="7108.7" y="2322.95" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7108.7" y="2322.95">Controller Pod</tspan>
+</text>
+<text id="k8s-text-0114" class="body" x="7108.7" y="2452.46" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7108.7" y="2452.46">Only Controller PVC and keys</tspan>
+  <tspan x="7108.7" y="2514.33">Explicit projected API token</tspan>
+  <tspan x="7108.7" y="2576.21">Private local admin socket</tspan>
+</text>
+<text id="k8s-text-0115" class="body" x="5949.39" y="3021.26" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="5949.39" y="3021.26">Names: spacesuit-hub / spacesuit-controller</tspan>
+  <tspan x="5949.39" y="3080.32">Control Service: spacesuit-runtime-controller :7443</tspan>
+</text>
+<text id="k8s-text-0117" class="body" x="8279.48" y="1999.76" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8279.48" y="1999.76">Kubernetes namespace: workloads</tspan>
+</text>
+<text id="k8s-text-0118" class="body" x="8279.48" y="2104.27" font-size="42.75" text-anchor="start" style="fill:#60615F">
+  <tspan x="8279.48" y="2104.27">Dedicated Controller trust domain; all projects below share this resource namespace.</tspan>
+</text>
+<text id="k8s-text-0121" class="heading" x="8356.96" y="2322.95" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8356.96" y="2322.95">Project A</tspan>
+</text>
+<text id="k8s-text-0122" class="body" x="8356.96" y="2450.34" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8356.96" y="2450.34">Environment: default → primary + two</tspan>
+  <tspan x="8356.96" y="2509.41">PVCs</tspan>
+  <tspan x="8356.96" y="2568.47">Environment: review → primary + two</tspan>
+  <tspan x="8356.96" y="2627.53">PVCs</tspan>
+  <tspan x="8356.96" y="2686.59">Logical project boundary; no automatic</tspan>
+  <tspan x="8356.96" y="2745.66">per-project Kubernetes namespace.</tspan>
+</text>
+<text id="k8s-text-0125" class="heading" x="9662.61" y="2322.95" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9662.61" y="2322.95">Project B</tspan>
+</text>
+<text id="k8s-text-0126" class="body" x="9662.61" y="2450.34" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9662.61" y="2450.34">Environment: default → its own primary</tspan>
+  <tspan x="9662.61" y="2509.41">Independent workspace + Codex home</tspan>
+  <tspan x="9662.61" y="2568.47">Network policies + unique session keys</tspan>
+  <tspan x="9662.61" y="2627.53">separate environments.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0129" class="heading" x="5932.17" y="3494.98" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5932.17" y="3494.98">Logical identity stays stable</tspan>
+</text>
+</a>
+<text id="k8s-text-0130" class="body" x="5932.17" y="3624.48" font-size="49.5" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5932.17" y="3624.48">RuntimeId / ProjectId / EnvironmentId</tspan>
+  <tspan x="5932.17" y="3686.36">EnvironmentGeneration fences compute changes.</tspan>
+  <tspan x="5932.17" y="3748.23">CodexThreadId identifies upstream history.</tspan>
+  <tspan x="5932.17" y="3810.11">Pod UID / IP / node / container ID are observations,</tspan>
+  <tspan x="5932.17" y="3871.98">never the durable environment identity.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0133" class="heading" x="7639.57" y="3494.98" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7639.57" y="3494.98">Resource representation</tspan>
+</text>
+</a>
+<text id="k8s-text-0134" class="body" x="7639.57" y="3622.37" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7639.57" y="3622.37">Resource name: ss- + 32 hex SHA-256</tspan>
+  <tspan x="7639.57" y="3681.43">Input: runtime, project, environment, scope separated</tspan>
+  <tspan x="7639.57" y="3740.49">by NUL.</tspan>
+  <tspan x="7639.57" y="3799.55">Discovery: spacesuit.runtime, spacesuit.project,</tspan>
+  <tspan x="7639.57" y="3858.62">spacesuit.session, spacesuit.component.</tspan>
+  <tspan x="7639.57" y="3917.68">Invalid or &gt;63-character label IDs use h- + 32 hex;</tspan>
+  <tspan x="7639.57" y="3976.74">receipts keep full IDs.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0137" class="heading" x="9346.96" y="3494.98" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9346.96" y="3494.98">Authority uses exact receipts</tspan>
+</text>
+</a>
+<text id="k8s-text-0138" class="body" x="9346.96" y="3622.37" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9346.96" y="3622.37">Namespace UID + resource kind/name/UID +</tspan>
+  <tspan x="9346.96" y="3681.43">generation + intent digest.</tspan>
+  <tspan x="9346.96" y="3740.49">Updates use resourceVersion; deletes use UID</tspan>
+  <tspan x="9346.96" y="3799.55">preconditions.</tspan>
+  <tspan x="9346.96" y="3858.62">Same name or labels never prove ownership.</tspan>
+  <tspan x="9346.96" y="3917.68">Linux network namespace = packet/routing boundary; it</tspan>
+  <tspan x="9346.96" y="3976.74">is not a Kubernetes namespace.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0141" class="heading" x="5932.17" y="4730.25" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5932.17" y="4730.25">OPEN: R3 logical-ID narrowing · R4 system namespace UID verification · R6 checker label encoding</tspan>
+</text>
+</a>
+<text id="k8s-text-0144" class="heading" x="11474.8" y="932.688" font-size="81" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11474.8" y="932.688">03  Permissions, credentials and trusted control</tspan>
+</text>
+<text id="k8s-text-0145" class="body" x="11480.5" y="1092.75" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="11480.5" y="1092.75">Authorization is checked at each hop. Project text, model output, attachments and Slack content cannot create authority.</tspan>
+</text>
+<text id="k8s-text-0148" class="body" x="11480.5" y="5047.86" font-size="38.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="11480.5" y="5047.86">Sources: hosting | threat | session | radio | review   /   K14, K17, K22, K29</tspan>
+</text>
+<text id="k8s-text-0149" class="lane" x="16510.9" y="5047.86" font-size="38.25" text-anchor="end" style="fill:#1F2022">
+  <tspan x="16510.9" y="5047.86">DRAFT · G12 NOT ACCEPTED</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0152" class="heading" x="11532.2" y="1442.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="1442.16">Native owner</tspan>
+</text>
+</a>
+<text id="k8s-text-0153" class="body" x="11532.2" y="1569.55" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="1569.55">Explicit kubeconfig identity</tspan>
+  <tspan x="11532.2" y="1628.61">API exec / port-forward permission</tspan>
+  <tspan x="11532.2" y="1687.67">Trusted administrator; exec is broad</tspan>
+  <tspan x="11532.2" y="1746.74">access, not per-container RBAC.</tspan>
+</text>
+<text id="k8s-text-0156" class="heading" x="12852.2" y="1442.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12852.2" y="1442.16">Private administration</tspan>
+</text>
+<text id="k8s-text-0157" class="body" x="12852.2" y="1567.43" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12852.2" y="1567.43">API exec → existing admin command</tspan>
+  <tspan x="12852.2" y="1623.68">Pod-local Unix socket only</tspan>
+  <tspan x="12852.2" y="1679.93">Payloads over private stdin / files</tspan>
+  <tspan x="12852.2" y="1736.18">No secrets in argv or public plans</tspan>
+</text>
+<text id="k8s-text-0160" class="heading" x="14157.8" y="1442.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14157.8" y="1442.16">Hub → Controller</tspan>
+</text>
+<text id="k8s-text-0161" class="body" x="14157.8" y="1569.55" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14157.8" y="1569.55">TLS 1.3, mutual certificates</tspan>
+  <tspan x="14157.8" y="1628.61">Exact Service DNS + enrolled client</tspan>
+  <tspan x="14157.8" y="1687.67">Existing authenticated bounded</tspan>
+  <tspan x="14157.8" y="1746.74">frames and ACLs remain</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md">
+<text id="k8s-text-0164" class="heading" x="15434.8" y="1442.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="15434.8" y="1442.16">Hub → environment</tspan>
+</text>
+</a>
+<text id="k8s-text-0165" class="body" x="15434.8" y="1569.55" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="15434.8" y="1569.55">Unique restricted SSH key</tspan>
+  <tspan x="15434.8" y="1628.61">Forced spacesuit-agent-session</tspan>
+  <tspan x="15434.8" y="1687.67">No caller command, PTY, tunnel or</tspan>
+  <tspan x="15434.8" y="1746.74">agent forwarding</tspan>
+</text>
+<text id="k8s-text-0167" class="lane" x="11489.1" y="2138.35" font-size="45" text-anchor="start" style="fill:#60615F">
+  <tspan x="11489.1" y="2138.35">PRINCIPAL / STORE</tspan>
+</text>
+<text id="k8s-text-0168" class="lane" x="12923.9" y="2138.35" font-size="45" text-anchor="start" style="fill:#60615F">
+  <tspan x="12923.9" y="2138.35">ALLOWED AUTHORITY / PRIVATE MATERIAL</tspan>
+</text>
+<text id="k8s-text-0169" class="lane" x="15076.1" y="2138.35" font-size="45" text-anchor="start" style="fill:#60615F">
+  <tspan x="15076.1" y="2138.35">EXCLUDED AUTHORITY</tspan>
+</text>
+<text id="k8s-text-0171" class="body" x="11523.6" y="2338.6" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11523.6" y="2338.6">Runtime Controller</tspan>
+</text>
+<text id="k8s-text-0172" class="body" x="12923.9" y="2318.05" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12923.9" y="2318.05">Workload resource CRUD; exec / forwarding as required.</tspan>
+  <tspan x="12923.9" y="2377.11">Journal, prepared selected inputs, API token, server TLS key.</tspan>
+</text>
+<text id="k8s-text-0173" class="body" x="15076.1" y="2315.93" font-size="45" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="15076.1" y="2315.93">No system Pod writes, Hub store / keys,</tspan>
+  <tspan x="15076.1" y="2372.18">RBAC mutation, wildcard or cluster-admin.</tspan>
+</text>
+<text id="k8s-text-0175" class="body" x="11523.6" y="2750.58" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11523.6" y="2750.58">Radio Hub</tspan>
+</text>
+<text id="k8s-text-0176" class="body" x="12923.9" y="2730.03" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12923.9" y="2730.03">Provider credentials; routing / delivery store; session keys;</tspan>
+  <tspan x="12923.9" y="2789.09">TLS client identity; closed authorized lifecycle requests.</tspan>
+</text>
+<text id="k8s-text-0177" class="body" x="15076.1" y="2727.92" font-size="45" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="15076.1" y="2727.92">No Kubernetes token / role, node engine,</tspan>
+  <tspan x="15076.1" y="2784.17">Controller store or arbitrary Pod YAML.</tspan>
+</text>
+<text id="k8s-text-0179" class="body" x="11523.6" y="3162.57" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11523.6" y="3162.57">Environment primary</tspan>
+</text>
+<text id="k8s-text-0180" class="body" x="12923.9" y="3142.01" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12923.9" y="3142.01">Selected project/auth inputs; workspace; complete Codex home;</tspan>
+  <tspan x="12923.9" y="3201.08">retained SSH identity; tools and app-server under its user.</tspan>
+</text>
+<text id="k8s-text-0181" class="body" x="15076.1" y="3139.9" font-size="45" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="15076.1" y="3139.9">No hosting kubeconfig / API token, Hub</tspan>
+  <tspan x="15076.1" y="3196.15">provider token, host device or engine socket.</tspan>
+</text>
+<text id="k8s-text-0183" class="body" x="11523.6" y="3574.55" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11523.6" y="3574.55">Registry / selected input owners</tspan>
+</text>
+<text id="k8s-text-0184" class="body" x="12923.9" y="3554" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12923.9" y="3554">Provide scoped imagePullSecrets and exact external PVC inputs.</tspan>
+  <tspan x="12923.9" y="3613.06">Pull credential is consumed by cluster image pulling.</tspan>
+</text>
+<text id="k8s-text-0185" class="body" x="15076.1" y="3551.88" font-size="45" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="15076.1" y="3551.88">Pull secret is not mounted in the primary.</tspan>
+  <tspan x="15076.1" y="3608.13">External input objects are not adopted.</tspan>
+</text>
+<text id="k8s-text-0187" class="body" x="11523.6" y="3986.53" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11523.6" y="3986.53">Read-only observer</tspan>
+</text>
+<text id="k8s-text-0188" class="body" x="12923.9" y="3965.98" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12923.9" y="3965.98">Separately provisioned read-only role.</tspan>
+</text>
+<text id="k8s-text-0189" class="body" x="15076.1" y="3963.87" font-size="45" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="15076.1" y="3963.87">No exec, port-forward, Secret read or mutation.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md">
+<text id="k8s-text-0192" class="heading" x="11532.2" y="4489.42" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="4489.42">Trust limit: Controller + cluster administrator</tspan>
+</text>
+</a>
+<text id="k8s-text-0193" class="body" x="11532.2" y="4614.7" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="4614.7">Pod-create authority can mount workload namespace Secrets / PVCs. Separate Pods may</tspan>
+  <tspan x="11532.2" y="4670.95">share a kernel. This is single-owner containment, not hostile multi-owner tenancy.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0196" class="heading" x="14068.9" y="4489.42" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14068.9" y="4489.42">Credential rotation remains explicit</tspan>
+</text>
+</a>
+<text id="k8s-text-0197" class="body" x="14068.9" y="4614.7" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14068.9" y="4614.7">Distinct TLS keys / roots; no shared private mount. Certificate validity ≤90 days; revoke old</tspan>
+  <tspan x="14068.9" y="4670.95">connections within 60 s. Expired / unknown identity closes the affected control path.</tspan>
+</text>
+<text id="k8s-text-0200" class="heading" x="274.783" y="5727.69" font-size="81" text-anchor="start" style="fill:#1F2022">
+  <tspan x="274.783" y="5727.69">04  Kubernetes networking: exact scope of the draft</tspan>
+</text>
+<text id="k8s-text-0201" class="body" x="280.522" y="5887.75" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="280.522" y="5887.75">Default-allow Internet egress plus installation / peer isolation · these are required behaviors, not completed qualification results.</tspan>
+</text>
+<text id="k8s-text-0204" class="body" x="280.522" y="9842.86" font-size="38.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="280.522" y="9842.86">Sources: hosting | threat | acceptance   /   K14–K17, K20, K22, K32</tspan>
+</text>
+<text id="k8s-text-0205" class="lane" x="5310.87" y="9842.86" font-size="38.25" text-anchor="end" style="fill:#1F2022">
+  <tspan x="5310.87" y="9842.86">DRAFT · G12 NOT ACCEPTED</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0208" class="lane" x="332.174" y="6239.28" font-size="58.5" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="332.174" y="6239.28">STRONG DEFAULT-DENY IS UNSUPPORTED IN WP-026</tspan>
+</text>
+</a>
+<text id="k8s-text-0209" class="body" x="332.174" y="6366.87" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="6366.87">K8S_UNSUPPORTED_CAPABILITY before credentials or project execution. Standard NetworkPolicy alone does not supply the hostname / SNI / resolver / continuous-health contract in view 05.</tspan>
+</text>
+<text id="k8s-text-0210" class="lane" x="297.739" y="6754.34" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="297.739" y="6754.34">CONNECTION OR AUTHORITY</tspan>
+</text>
+<text id="k8s-text-0211" class="lane" x="2140" y="6754.34" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="2140" y="6754.34">REQUIRED KUBERNETES BASELINE BEHAVIOR</tspan>
+</text>
+<text id="k8s-text-0213" class="body" x="323.565" y="6935.47" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="323.565" y="6935.47">Hub → Controller :7443</tspan>
+</text>
+<text id="k8s-text-0214" class="body" x="2140" y="6926.25" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="6926.25">ALLOW only exact system Hub identity; private Service + mutual TLS + closed control ACLs.</tspan>
+</text>
+<text id="k8s-text-0216" class="body" x="323.565" y="7208.94" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="323.565" y="7208.94">Hub / Controller → environment SSH :22</tspan>
+</text>
+<text id="k8s-text-0217" class="body" x="2140" y="7199.72" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="7199.72">ALLOW exact system origins and destination. Hub key is forced-command only; owner SSH is separate.</tspan>
+</text>
+<text id="k8s-text-0219" class="body" x="323.565" y="7482.41" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="323.565" y="7482.41">Environment → Internet</tspan>
+</text>
+<text id="k8s-text-0220" class="body" x="2140" y="7473.19" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="7473.19">ALLOW under default-allow policy: model/auth/Remote, selected tools and services. No hostname allowlist claim.</tspan>
+</text>
+<text id="k8s-text-0222" class="body" x="323.565" y="7755.88" font-size="47.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="323.565" y="7755.88">Environment → system / peer control</tspan>
+</text>
+<text id="k8s-text-0223" class="body" x="2140" y="7746.67" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="7746.67">DENY unsolicited system ingress and cross-environment SSH/session access; explicit selectors + unique credentials.</tspan>
+</text>
+<text id="k8s-text-0225" class="body" x="323.565" y="8029.36" font-size="47.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="323.565" y="8029.36">Environment → metadata / hosting authority</tspan>
+</text>
+<text id="k8s-text-0226" class="body" x="2140" y="8020.14" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="8020.14">No metadata credential grant; no hosting token. Deny successful ungranted authenticated API operations.</tspan>
+</text>
+<text id="k8s-text-0228" class="body" x="323.565" y="8302.83" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="323.565" y="8302.83">Controller → API / official package endpoints</tspan>
+</text>
+<text id="k8s-text-0229" class="body" x="2140" y="8293.61" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="8293.61">ALLOW verified API transport and required package retrieval; namespace RBAC independently limits effects.</tspan>
+</text>
+<text id="k8s-text-0231" class="body" x="323.565" y="8576.3" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="323.565" y="8576.3">Hub → provider / cluster DNS exceptions</tspan>
+</text>
+<text id="k8s-text-0232" class="body" x="2140" y="8567.08" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="8567.08">ALLOW required outbound provider paths and qualified DNS/network exceptions derived from cluster facts.</tspan>
+</text>
+<text id="k8s-text-0234" class="body" x="323.565" y="8849.77" font-size="47.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="323.565" y="8849.77">Public ingress → Spacesuit / app-server</tspan>
+</text>
+<text id="k8s-text-0235" class="body" x="2140" y="8840.55" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2140" y="8840.55">No NodePort, LoadBalancer, externalIP or public ingress; native owner uses authenticated API transport.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0238" class="heading" x="332.174" y="9245.36" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="9245.36">Admission checks actual enforcement</tspan>
+</text>
+</a>
+<text id="k8s-text-0239" class="body" x="332.174" y="9370.63" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="332.174" y="9370.63">Policies + claims first → trusted bootstrap waits → inspect image / UID / mounts → real</tspan>
+  <tspan x="332.174" y="9426.88">allowed and denied probes → credentials / hooks / app-server → Ready. New compute</tspan>
+  <tspan x="332.174" y="9483.13">waits if Controller is unavailable.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md">
+<text id="k8s-text-0242" class="heading" x="2857.39" y="9245.36" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2857.39" y="9245.36">Limits that must stay visible</tspan>
+</text>
+</a>
+<text id="k8s-text-0243" class="body" x="2857.39" y="9370.63" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2857.39" y="9370.63">NetworkPolicy is additive and CNI-dependent; object acceptance proves no denial.</tspan>
+  <tspan x="2857.39" y="9426.88">Namespace separation needs RBAC + policies + credentials. API discovery reachability is not</tspan>
+  <tspan x="2857.39" y="9483.13">API authority. Allowed services can receive / relay data.</tspan>
+</text>
+<text id="k8s-text-0246" class="heading" x="5874.78" y="5727.69" font-size="81" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5874.78" y="5727.69">05  Strong-network contract and local realization</tspan>
+</text>
+<text id="k8s-text-0247" class="body" x="5880.52" y="5887.75" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="5880.52" y="5887.75">Existing network-control contract, shown for comparison · native Docker / OrbStack realization · NOT a proposed Kubernetes implementation</tspan>
+</text>
+<text id="k8s-text-0250" class="body" x="5880.52" y="9842.86" font-size="38.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="5880.52" y="9842.86">Sources: network | health | session   /   Existing strong-network acceptance + WP-026 rejection K17</tspan>
+</text>
+<text id="k8s-text-0251" class="lane" x="10910.9" y="9842.86" font-size="38.25" text-anchor="end" style="fill:#1F2022">
+  <tspan x="10910.9" y="9842.86">DRAFT · G12 NOT ACCEPTED</tspan>
+</text>
+<text id="k8s-text-0253" class="lane" x="5926.43" y="6233.61" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5926.43" y="6233.61">TRUSTED NATIVE HOST</tspan>
+</text>
+<text id="k8s-text-0254" class="body" x="5926.43" y="6338.12" font-size="42.75" text-anchor="start" style="fill:#60615F">
+  <tspan x="5926.43" y="6338.12">Network-control lifecycle authority + policy services stay outside project authority.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
+<text id="k8s-text-0257" class="heading" x="6003.91" y="6553.25" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6003.91" y="6553.25">External installation / verification</tspan>
+</text>
+</a>
+<text id="k8s-text-0258" class="body" x="6003.91" y="6680.64" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6003.91" y="6680.64">Fresh namespace-bound nonce</tspan>
+  <tspan x="6003.91" y="6739.7">Short-lived NET_ADMIN setup helper</tspan>
+  <tspan x="6003.91" y="6798.77">Install kernel rules; remove helper</tspan>
+  <tspan x="6003.91" y="6857.83">Inspect and test before admission</tspan>
+</text>
+<text id="k8s-text-0261" class="heading" x="7381.3" y="6553.25" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7381.3" y="6553.25">Native-host policy gateway</tspan>
+</text>
+<text id="k8s-text-0262" class="body" x="7381.3" y="6676.41" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7381.3" y="6676.41">Exact hostname / port / TLS SNI</tspan>
+  <tspan x="7381.3" y="6729.85">Resolved addresses stay name-bound</tspan>
+  <tspan x="7381.3" y="6783.29">TLS passes through; no interception</tspan>
+</text>
+<text id="k8s-text-0265" class="heading" x="7381.3" y="7284.88" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7381.3" y="7284.88">Native-host policy resolver</tspan>
+</text>
+<text id="k8s-text-0266" class="body" x="7381.3" y="7410.15" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7381.3" y="7410.15">Compiled names and bounded records</tspan>
+  <tspan x="7381.3" y="7466.4">No alternate resolver / arbitrary DNS</tspan>
+  <tspan x="7381.3" y="7522.65">Provider DNS cannot bypass policy</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
+<text id="k8s-text-0269" class="heading" x="9203.48" y="6389.88" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9203.48" y="6389.88">Exact upstream destinations</tspan>
+</text>
+</a>
+<text id="k8s-text-0270" class="body" x="9203.48" y="6517.27" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9203.48" y="6517.27">Selected model route + required auth route</tspan>
+  <tspan x="9203.48" y="6576.33">Custom provider requires exact HTTPS base_url</tspan>
+  <tspan x="9203.48" y="6635.39">No wildcard, generic proxy or broad route substitute</tspan>
+</text>
+<text id="k8s-text-0273" class="lane" x="8864.87" y="6586.73" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8864.87" y="6586.73">TLS</tspan>
+</text>
+<text id="k8s-text-0275" class="lane" x="5926.43" y="8105.3" font-size="56.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="5926.43" y="8105.3">PRIMARY LINUX NETWORK NAMESPACE</tspan>
+</text>
+<text id="k8s-text-0276" class="body" x="5926.43" y="8209.81" font-size="42.75" text-anchor="start" style="fill:#60615F">
+  <tspan x="5926.43" y="8209.81">Workload-inaccessible kernel default drop covers ingress / egress, IPv4 / IPv6, all IP protocols.</tspan>
+</text>
+<text id="k8s-text-0279" class="heading" x="6003.91" y="8449.8" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6003.91" y="8449.8">All governed workload origins</tspan>
+</text>
+<text id="k8s-text-0280" class="body" x="6003.91" y="8575.07" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6003.91" y="8575.07">App-server, project tools, hooks, builds, services and any</tspan>
+  <tspan x="6003.91" y="8631.32">authorized descendants / engine workloads.</tspan>
+  <tspan x="6003.91" y="8687.57">Admission supervisor is the only process before the gate opens.</tspan>
+</text>
+<text id="k8s-text-0283" class="heading" x="7912.17" y="8449.8" font-size="56.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="7912.17" y="8449.8">No bypass authority</tspan>
+</text>
+<text id="k8s-text-0284" class="body" x="7912.17" y="8575.07" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="7912.17" y="8575.07">No NET_ADMIN / NET_RAW,</tspan>
+  <tspan x="7912.17" y="8631.32">BPF / SYS_ADMIN, host net,</tspan>
+  <tspan x="7912.17" y="8687.57">host device or raw engine</tspan>
+  <tspan x="7912.17" y="8743.82">in a contained plan.</tspan>
+</text>
+<text id="k8s-text-0287" class="body" x="8004" y="7812.03" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8004" y="7812.03">Only policy-resolver path</tspan>
+</text>
+<text id="k8s-text-0290" class="body" x="5960.87" y="7336.12" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5960.87" y="7336.12">Hostname traffic only via gateway</tspan>
+</text>
+<text id="k8s-text-0293" class="body" x="5972.35" y="7662.86" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5972.35" y="7662.86">Install / inspect</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
+<text id="k8s-text-0296" class="heading" x="9074.35" y="7181.88" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9074.35" y="7181.88">Explicit address route is a separate grant</tspan>
+</text>
+</a>
+<text id="k8s-text-0297" class="body" x="9074.35" y="7309.27" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9074.35" y="7309.27">A literal IP / CIDR + protocol / port may compile a direct path only</tspan>
+  <tspan x="9074.35" y="7368.33">when the effective grant explicitly asks for it. A hostname</tspan>
+  <tspan x="9074.35" y="7427.4">resolution never creates that address grant.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
+<text id="k8s-text-0300" class="heading" x="9074.35" y="7998.75" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9074.35" y="7998.75">What a verified containment claim requires</tspan>
+</text>
+</a>
+<text id="k8s-text-0301" class="body" x="9074.35" y="8126.14" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="9074.35" y="8126.14">Positive proof for every origin and alternate channel, bound to</tspan>
+  <tspan x="9074.35" y="8185.2">the same plan, policy, versions, topology and fresh admission.</tspan>
+  <tspan x="9074.35" y="8244.26">Continuous health + external observation of denial.</tspan>
+  <tspan x="9074.35" y="8303.32">Raw engine, privilege, unknown interface, writable enforcement</tspan>
+  <tspan x="9074.35" y="8362.39">or ungoverned origin prevents the claim.</tspan>
+  <tspan x="9074.35" y="8421.45">Authorized endpoints can still receive content; this is not an</tspan>
+  <tspan x="9074.35" y="8480.51">application-layer data-loss guarantee.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/requirements/fr/FR-NETWORK-CONTROL-004-HEALTH.md">
+<text id="k8s-text-0304" class="heading" x="5932.17" y="9344.8" font-size="56.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="5932.17" y="9344.8">Failure transition: close → disconnect → prove pause / stop → reverify → reopen</tspan>
+</text>
+</a>
+<text id="k8s-text-0305" class="body" x="5932.17" y="9470.07" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5932.17" y="9470.07">Kernel default drop survives controller / gateway / resolver / inspector failure. Unknown quiescence becomes critical-uncontained; no resume. Namespace, route or provider/auth change</tspan>
+  <tspan x="5932.17" y="9526.32">invalidates admission; old proof is never reused.</tspan>
+</text>
+<text id="k8s-text-0308" class="heading" x="11474.8" y="5727.69" font-size="81" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11474.8" y="5727.69">06  Durable state, lifecycle and unresolved design</tspan>
+</text>
+<text id="k8s-text-0309" class="body" x="11480.5" y="5887.75" font-size="47.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="11480.5" y="5887.75">Compute is replaceable; logical identities and retained state are the continuity boundary. Open findings remain decisions, not diagram fixes.</tspan>
+</text>
+<text id="k8s-text-0312" class="body" x="11480.5" y="9842.86" font-size="38.25" text-anchor="start" style="fill:#60615F">
+  <tspan x="11480.5" y="9842.86">Sources: hosting | runtime | review | acceptance   /   K07, K11–K13, K18–K19, K21, K24, K26–K27, K30</tspan>
+</text>
+<text id="k8s-text-0313" class="lane" x="16510.9" y="9842.86" font-size="38.25" text-anchor="end" style="fill:#1F2022">
+  <tspan x="16510.9" y="9842.86">DRAFT · G12 NOT ACCEPTED</tspan>
+</text>
+<text id="k8s-text-0316" class="heading" x="11532.2" y="6237.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="6237.16">Hub PVC · RWOP</tspan>
+</text>
+<text id="k8s-text-0317" class="body" x="11532.2" y="6360.32" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="6360.32">Provider / route / delivery state</tspan>
+  <tspan x="11532.2" y="6413.76">Only Hub mounts this claim</tspan>
+  <tspan x="11532.2" y="6467.19">No conversation transcript store</tspan>
+</text>
+<text id="k8s-text-0320" class="heading" x="12812" y="6237.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12812" y="6237.16">Controller PVC · RWOP</tspan>
+</text>
+<text id="k8s-text-0321" class="body" x="12812" y="6360.32" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12812" y="6360.32">Inventory, journal, prepared inputs</tspan>
+  <tspan x="12812" y="6413.76">Only Controller mounts this claim</tspan>
+  <tspan x="12812" y="6467.19">Kubernetes objects are realized state</tspan>
+</text>
+<text id="k8s-text-0324" class="heading" x="14097.6" y="6237.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14097.6" y="6237.16">Workspace PVC · RWOP</tspan>
+</text>
+<text id="k8s-text-0325" class="body" x="14097.6" y="6360.32" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14097.6" y="6360.32">One per environment</tspan>
+  <tspan x="14097.6" y="6413.76">Git tree and task file changes</tspan>
+  <tspan x="14097.6" y="6467.19">Independent retention choice</tspan>
+</text>
+<text id="k8s-text-0328" class="heading" x="15394.6" y="6237.16" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="15394.6" y="6237.16">Codex-home PVC · RWOP</tspan>
+</text>
+<text id="k8s-text-0329" class="body" x="15394.6" y="6360.32" font-size="42.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="15394.6" y="6360.32">One per environment</tspan>
+  <tspan x="15394.6" y="6413.76">Complete history, auth, pairing</tspan>
+  <tspan x="15394.6" y="6467.19">Upstream remains data owner</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0332" class="heading" x="11532.2" y="6915.51" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="6915.51">Retained stop / start</tspan>
+</text>
+</a>
+<text id="k8s-text-0333" class="body" x="11532.2" y="7040.79" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="7040.79">Stop: fence Hub I/O → scale to zero → prove</tspan>
+  <tspan x="11532.2" y="7097.04">termination.</tspan>
+  <tspan x="11532.2" y="7153.29">Start: original claims → new compute admission →</tspan>
+  <tspan x="11532.2" y="7209.54">same environment / thread.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0336" class="heading" x="13210.9" y="6915.51" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13210.9" y="6915.51">Replacement / lost reply</tspan>
+</text>
+</a>
+<text id="k8s-text-0337" class="body" x="13210.9" y="7040.79" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13210.9" y="7040.79">Reconcile durable intent and exact UID.</tspan>
+  <tspan x="13210.9" y="7097.04">Timeout / 403 / 5xx is uncertainty.</tspan>
+  <tspan x="13210.9" y="7153.29">Use resourceVersion / UID preconditions; no blind retry</tspan>
+  <tspan x="13210.9" y="7209.54">or uncertain turn replay.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0340" class="heading" x="14906.8" y="6915.51" font-size="56.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="14906.8" y="6915.51">Partition / node recovery</tspan>
+</text>
+</a>
+<text id="k8s-text-0341" class="body" x="14906.8" y="7040.79" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14906.8" y="7040.79">RWOP attachment does not prove old execution stopped.</tspan>
+  <tspan x="14906.8" y="7097.04">Require positive execution + storage fencing.</tspan>
+  <tspan x="14906.8" y="7153.29">Unknown → K8S_FENCING_REQUIRED.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0344" class="heading" x="11532.2" y="7664.9" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="7664.9">Backup / restore boundary</tspan>
+</text>
+</a>
+<text id="k8s-text-0345" class="body" x="11532.2" y="7790.17" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="7790.17">Quiesce all required writers; encrypted coordinated backup. Restore only original retained</tspan>
+  <tspan x="11532.2" y="7846.42">claims / namespace UIDs. No cross-cluster or lost-namespace rebinding claim. R2 conflicts</tspan>
+  <tspan x="11532.2" y="7902.67">with current K24 Pod-UID assertion.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="k8s-text-0348" class="heading" x="14109" y="7664.9" font-size="56.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14109" y="7664.9">Deletion boundary</tspan>
+</text>
+</a>
+<text id="k8s-text-0349" class="body" x="14109" y="7790.17" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14109" y="7790.17">Preview exact owned objects; delete by UID. Keep unselected scopes, foreign objects,</tspan>
+  <tspan x="14109" y="7846.42">external PVCs / Secrets and namespaces. No Pod ownerReference may garbage-collect</tspan>
+  <tspan x="14109" y="7902.67">retained data.</tspan>
+</text>
+<text id="k8s-text-0350" class="lane" x="11480.5" y="8246.68" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11480.5" y="8246.68">OPEN REVIEW FINDINGS — DECISIONS REQUIRED BEFORE RATIFICATION</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0353" class="heading" x="11532.2" y="8466.88" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="8466.88">R1 · Live-file semantics</tspan>
+</text>
+</a>
+<text id="k8s-text-0354" class="body" x="11532.2" y="8587.5" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="8587.5">Exact-file subPath pins the old inode; required atomic</tspan>
+  <tspan x="11532.2" y="8643.75">source replacement is unresolved.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0357" class="heading" x="13242.4" y="8466.88" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13242.4" y="8466.88">R2 · Upgrade / backup</tspan>
+</text>
+</a>
+<text id="k8s-text-0358" class="body" x="13242.4" y="8587.5" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13242.4" y="8587.5">Stopping deletes the Pod; K24 currently requires the old</tspan>
+  <tspan x="13242.4" y="8643.75">environment Pod UID to survive.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0361" class="heading" x="14952.7" y="8466.88" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14952.7" y="8466.88">R3 · Logical ID compatibility</tspan>
+</text>
+</a>
+<text id="k8s-text-0362" class="body" x="14952.7" y="8587.5" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14952.7" y="8587.5">New Kubernetes schema narrows IDs that the existing</tspan>
+  <tspan x="14952.7" y="8643.75">Controller accepts.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0365" class="heading" x="11532.2" y="8992.51" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="8992.51">R4 · Namespace UID proof</tspan>
+</text>
+</a>
+<text id="k8s-text-0366" class="body" x="11532.2" y="9113.14" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11532.2" y="9113.14">Background operation promises two-namespace</tspan>
+  <tspan x="11532.2" y="9169.39">verification; grant covers workloads only.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0369" class="heading" x="13242.4" y="8992.51" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13242.4" y="8992.51">R5 · Owner PVC-binding input</tspan>
+</text>
+</a>
+<text id="k8s-text-0370" class="body" x="13242.4" y="9113.14" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13242.4" y="9113.14">Internal binding exists; the owner-facing registration input</tspan>
+  <tspan x="13242.4" y="9169.39">surface is missing.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="k8s-text-0373" class="heading" x="14952.7" y="8992.51" font-size="51.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14952.7" y="8992.51">R6 · Checker label mapping</tspan>
+</text>
+</a>
+<text id="k8s-text-0374" class="body" x="14952.7" y="9113.14" font-size="45" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14952.7" y="9113.14">Checker uses literal IDs instead of the specified hash</tspan>
+  <tspan x="14952.7" y="9169.39">mapping for long / non-label IDs.</tspan>
+</text>
+<text id="k8s-text-0375" class="body" x="11486.3" y="9531.68" font-size="47.25" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="11486.3" y="9531.68">Status: six findings open; protected CODEOWNERS / trust refresh and full validation pending. K01–K32 live results NOT_RUN. G12 remains unaccepted.</tspan>
+</text>
+</svg>

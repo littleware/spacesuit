@@ -1,55 +1,57 @@
-# Spacesuit architecture atlases
+# Spacesuit architecture diagrams
 
-Start with the reuse canvas, then compare the same numbered view in the two
-deployment canvases. Open the `.excalidraw` files in Excalidraw; every component,
-label and connector is editable. Each heading links to its source contract or
-current source file.
+The original Kubernetes diagram and two additional complete diagrams are SVGs,
+using the same visual style as the repository's
+[architecture](../../../docs/assets/spacesuit-architecture.svg) and
+[Radio](../../../docs/assets/spacesuit-radio.svg) diagrams: cream paper,
+charcoal outlines, rounded components, yellow markers and red boundary accents.
+Open each SVG directly in a browser or vector editor and zoom for detail.
+Linked component headings open their source contract or current source file.
 
-| Canvas | Contents |
+| Diagram | Contents |
 |---|---|
-| [Shared core, reuse and adapters](architecture-reuse.excalidraw) | Four views: common core, reuse ledger, alternative launch effects, capability gaps and proof obligations |
-| [Kubernetes deployment](architecture.excalidraw) | Eight views of the proposed WP-026 cluster deployment |
-| [Docker deployment](architecture-docker.excalidraw) | Eight matching views of the existing Docker / OrbStack / Docker Desktop contract |
+| [01 — Kubernetes deployment](architecture.svg) | All six original detailed sections, including every original label, table, caveat, source reference and open finding |
+| [02 — Docker deployment](architecture-docker.svg) | Eight detailed sections covering Docker / OrbStack / Docker Desktop |
+| [03 — Shared core, reuse and adapters](architecture-reuse.svg) | Common core, full reuse ledger, paired launch flows, capability gaps and proof obligations |
 
-The deployment canvases have 5,000 × 3,100-unit frames with 600-unit gutters,
-arranged as two columns and four rows. Each complete deployment canvas spans
-about 10,600 × 14,800 units, including its title. The reuse canvas uses the same
-frame size in two rows. This revision separates connection paths from placement,
-authority, network admission and lifecycle details instead of compressing them
-into the overview. Follow the numbered frames left to right, then down; zoom to
-one frame for reading.
+Each diagram is a separate 16,800 × 10,200-unit canvas. Kubernetes uses three
+columns and two rows; Docker uses four columns and two rows; reuse uses two
+columns and two rows. Read each diagram left to right, then down. The enlarged
+layout adds space around the complete content; none of the original Kubernetes
+content has been summarized or moved into this guide. Small colored markers
+retain the original semantic legends while the component drawings use the
+repository's visual style.
 
-These are explanatory views of the contracts and source at
-`2db2cbe1e04f393367d8ad13aef56b3e1581f385`, revised on 2026-10-07. They do not
+The Kubernetes diagram preserves all 194 text blocks from
+`2db2cbe1e04f393367d8ad13aef56b3e1581f385` verbatim. The two additional diagrams
+preserve the complete Docker and reuse content from
+`915673e31ab23ef772dc6e0c4eba46187804935e`, with line wrapping adjusted where
+needed. These explanatory views were revised on 2026-10-07. They do not
 amend an interface, resolve the [six review findings](../../reports/work-packages/WP-026/review.md),
 authorize implementation or establish a security verdict. Existing contracts
 may themselves still require qualification. The canonical artifacts remain
 the sources of truth.
 
-## Matching views in both deployment canvases
+## Reading the deployment diagrams
 
-| View | Question answered |
-|---|---|
-| 01 — Where the system runs | Where are the owner clients, Hub, Controller, primary and their stores? |
-| 02 — How components communicate | Which paths use Unix sockets, mutual TLS, API exec/forwarding, restricted SSH or upstream Remote? |
-| 03 — Names, identities and isolation | How do logical identity, platform grouping and Linux network namespaces differ? What authorizes a resource effect? |
-| 04 — Authority and credential ownership | Which principal owns each secret and capability? What are the trust limits? |
-| 05 — Network baseline and admission | Which connections are permitted or denied, and what must be verified before work? |
-| 06 — Strong default-deny enforcement | Where are the native gateway/resolver, kernel guard, temporary helper and fail-closed checks? |
-| 07 — Durable state and inputs | What is the data of record, how is it stored, and what survives compute removal? |
-| 08 — Lifecycle, recovery and limits | How do stop, replay, replacement, deletion, updates and failure recovery differ? |
+| Topic | Kubernetes section | Docker section |
+|---|---|---|
+| Component placement and communication | 01 | 01–02 |
+| Names, identity and isolation domains | 02 | 03 |
+| Authority and credentials | 03 | 04 |
+| Network baseline and admission | 04 | 05 |
+| Strong-network enforcement | 05 | 06 |
+| Durable state, lifecycle and recovery | 06 | 07–08 |
 
-Blue is administration/lifecycle; teal is session traffic or shared behavior;
-purple is retained state or a new backend realization; amber is required
-adaptation, unresolved design or a limit; red is denied/unsupported behavior.
-View 01 summarizes responsibility paths. View 02 separates the concrete
-connection mechanisms. Phone/upstream Remote does not go through the Hub's
-Slack adapter. Connection arrows do not imply a second lifecycle coordinator.
+Phone/upstream Remote does not go through the Hub's Slack adapter. Connection
+arrows do not imply a second lifecycle coordinator. The original Kubernetes
+color legend is represented by small semantic markers on the component boxes;
+red text and outlines emphasize denied or unsupported paths.
 
 ## What “reused” means
 
 No measured source-reuse percentage or unchanged-binary claim is possible
-before the Kubernetes implementation exists. The reuse canvas distinguishes
+before the Kubernetes implementation exists. The reuse diagram distinguishes
 unchanged contracts and intended shared behavior from actual implementation
 work. In particular, the same environment-session wire revision is a concrete
 interoperability target; unchanged protocol does not make the entire Hub or
@@ -103,7 +105,8 @@ server and client keys have distinct mounts. Certificates last at most 90 days;
 revocation must close affected connections within 60 seconds. The Hub's forced
 SSH session permits no caller command, PTY, arbitrary tunnel or agent forwarding.
 
-Both view 06 drawings show the **existing local strong-network realization**.
+Kubernetes section 05 and Docker section 06 show the
+**existing local strong-network realization**.
 The Kubernetes version prominently marks it unsupported. It is not a proposed
 Kubernetes sidecar, gateway or node service. Strong mode requires external,
 current proof covering every governed origin, interface, address family,
@@ -124,7 +127,7 @@ host-device requests rather than translating them silently.
 
 ## Source key
 
-Frame footers use these compact keys; the clickable headings point to the same
+Section footers use these compact keys; the clickable headings point to the same
 sources. Review the canonical text for the complete contract and test matrix.
 
 | Key | Source |
@@ -149,4 +152,5 @@ sources. Review the canonical text for the complete contract and test matrix.
 The [specification report](../../reports/work-packages/WP-026/specification.md)
 records diagram checks separately from the unresolved full-validation
 prerequisites and unexecuted cluster/client qualification. G12 remains
-unaccepted. Disposable render helpers and SVG/PNG previews stay untracked.
+unaccepted. The three SVG sources are tracked; disposable render helpers and
+PNG previews stay untracked.

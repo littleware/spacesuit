@@ -1,0 +1,574 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16800 10200" role="img" aria-labelledby="title desc">
+<title id="title">Spacesuit / Shared core / reuse and adapters</title>
+<desc id="desc">Full architecture diagram. The complete original text, component boundaries, connection paths, source references and qualification caveats are retained. Uses the cream, charcoal, yellow authority markers and red boundary accents of the existing Spacesuit repository diagrams. Small semantic markers preserve the original legend.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="26" orient="auto-start-reverse"><path d="M1 1l10 5-10 5z" fill="#1F2022"/></marker></defs>
+<style>text{font-family:Arial,system-ui,sans-serif;fill:#1F2022}.heading{font-weight:700}.body{font-weight:400}.lane{font-weight:700;letter-spacing:2px}a{text-decoration:none}</style>
+<rect x="0" y="0" width="16800" height="10200" rx="100" fill="#F4F1EA"/>
+<rect id="reuse-paper" x="0" y="0" width="16800" height="10200" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<ellipse id="reuse-title-marker" cx="217" cy="205" rx="42" ry="42" fill="#FFC72C" stroke="#1F2022" stroke-width="7"/>
+<rect id="reuse-reuse-rectangle-0011" x="353.92" y="1435.69" width="7692.16" height="1089.88" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
+<rect id="reuse-reuse-rectangle-0015" x="483.2" y="1746.05" width="1761.44" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0015-marker" cx="2209.64" cy="1781.05" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0019" x="2406.24" y="1746.05" width="1761.44" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0019-marker" cx="4132.68" cy="1781.05" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0023" x="4329.28" y="1746.05" width="1761.44" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0023-marker" cx="6055.72" cy="1781.05" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0027" x="6252.32" y="1746.05" width="1761.44" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0027-marker" cx="7978.76" cy="1781.05" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0031" x="353.92" y="2828.71" width="7692.16" height="505.242" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0031-marker" cx="8011.08" cy="2863.71" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0035" x="353.92" y="3738.15" width="3587.52" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0035-marker" cx="3906.44" cy="3773.15" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0039" x="4458.56" y="3738.15" width="3587.52" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0039-marker" cx="8011.08" cy="3773.15" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="reuse-panel-01-marker" cx="316.42" cy="928.797" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="reuse-reuse-rectangle-0054" x="8753.92" y="1471.77" width="1771.14" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0054-marker" cx="10490.1" cy="1506.77" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0057" x="10563.8" y="1471.77" width="2821.54" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0057-marker" cx="13350.4" cy="1506.77" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0060" x="13424.2" y="1471.77" width="3015.46" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0060-marker" cx="16404.6" cy="1506.77" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0063" x="8753.92" y="1731.61" width="1771.14" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0063-marker" cx="10490.1" cy="1766.61" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0067" x="10563.8" y="1731.61" width="2821.54" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0067-marker" cx="13350.4" cy="1766.61" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0071" x="13424.2" y="1731.61" width="3015.46" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0071-marker" cx="16404.6" cy="1766.61" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0075" x="8753.92" y="2186.33" width="1771.14" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0075-marker" cx="10490.1" cy="2221.33" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0079" x="10563.8" y="2186.33" width="2821.54" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0079-marker" cx="13350.4" cy="2221.33" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0083" x="13424.2" y="2186.33" width="3015.46" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0083-marker" cx="16404.6" cy="2221.33" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0087" x="8753.92" y="2641.05" width="1771.14" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0087-marker" cx="10490.1" cy="2676.05" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0091" x="10563.8" y="2641.05" width="2821.54" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0091-marker" cx="13350.4" cy="2676.05" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0095" x="13424.2" y="2641.05" width="3015.46" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0095-marker" cx="16404.6" cy="2676.05" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0099" x="8753.92" y="3095.77" width="1771.14" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0099-marker" cx="10490.1" cy="3130.77" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0103" x="10563.8" y="3095.77" width="2821.54" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0103-marker" cx="13350.4" cy="3130.77" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0107" x="13424.2" y="3095.77" width="3015.46" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0107-marker" cx="16404.6" cy="3130.77" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0111" x="8753.92" y="3550.48" width="1771.14" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0111-marker" cx="10490.1" cy="3585.48" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0115" x="10563.8" y="3550.48" width="2821.54" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0115-marker" cx="13350.4" cy="3585.48" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0119" x="13424.2" y="3550.48" width="3015.46" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0119-marker" cx="16404.6" cy="3585.48" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0123" x="8753.92" y="4005.2" width="1771.14" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0123-marker" cx="10490.1" cy="4040.2" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0127" x="10563.8" y="4005.2" width="2821.54" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0127-marker" cx="13350.4" cy="4040.2" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0131" x="13424.2" y="4005.2" width="3015.46" height="418.629" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0131-marker" cx="16404.6" cy="4040.2" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0135" x="8753.92" y="4589.84" width="7692.16" height="317.581" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0135-marker" cx="16411.1" cy="4624.84" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="reuse-panel-02-marker" cx="8716.42" cy="928.797" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="reuse-reuse-rectangle-0149" x="353.92" y="6483.31" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0149-marker" cx="2532.84" cy="6518.31" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0152" x="3036.48" y="6483.31" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0152-marker" cx="5215.4" cy="6518.31" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0156" x="5719.04" y="6483.31" width="2327.04" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0156-marker" cx="8011.08" cy="6518.31" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0160" x="353.92" y="7053.51" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0160-marker" cx="2532.84" cy="7088.51" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0163" x="3036.48" y="7053.51" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0163-marker" cx="5215.4" cy="7088.51" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0167" x="5719.04" y="7053.51" width="2327.04" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0167-marker" cx="8011.08" cy="7088.51" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0171" x="353.92" y="7623.71" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0171-marker" cx="2532.84" cy="7658.71" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0174" x="3036.48" y="7623.71" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0174-marker" cx="5215.4" cy="7658.71" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0178" x="5719.04" y="7623.71" width="2327.04" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0178-marker" cx="8011.08" cy="7658.71" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0182" x="353.92" y="8193.91" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0182-marker" cx="2532.84" cy="8228.91" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0185" x="3036.48" y="8193.91" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0185-marker" cx="5215.4" cy="8228.91" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0189" x="5719.04" y="8193.91" width="2327.04" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0189-marker" cx="8011.08" cy="8228.91" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0193" x="353.92" y="8764.11" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0193-marker" cx="2532.84" cy="8799.11" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0196" x="3036.48" y="8764.11" width="2213.92" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0196-marker" cx="5215.4" cy="8799.11" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0200" x="5719.04" y="8764.11" width="2327.04" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0200-marker" cx="8011.08" cy="8799.11" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0204" x="353.92" y="9399.27" width="7692.16" height="317.581" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0204-marker" cx="8011.08" cy="9434.27" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="reuse-panel-03-marker" cx="316.42" cy="5723.8" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<rect id="reuse-reuse-rectangle-0215" x="8753.92" y="6281.21" width="2343.2" height="1457.98" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0215-marker" cx="11062.1" cy="6316.21" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0219" x="11420.3" y="6281.21" width="2343.2" height="1457.98" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0219-marker" cx="13728.5" cy="6316.21" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0223" x="14086.7" y="6281.21" width="2359.36" height="1457.98" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0223-marker" cx="16411.1" cy="6316.21" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0227" x="8753.92" y="8056.77" width="3716.8" height="866.129" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0227-marker" cx="12435.7" cy="8091.77" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0231" x="12729.3" y="8056.77" width="3716.8" height="866.129" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0231-marker" cx="16411.1" cy="8091.77" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
+<rect id="reuse-reuse-rectangle-0235" x="8753.92" y="9197.18" width="7692.16" height="440.282" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
+<ellipse id="reuse-reuse-rectangle-0235-marker" cx="16411.1" cy="9232.18" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
+<ellipse id="reuse-panel-04-marker" cx="8716.42" cy="5723.8" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
+<polyline id="reuse-rule" points="180,612 16620,612" fill="none" stroke="#1F2022" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.3"/>
+<polyline id="reuse-reuse-line-0008" points="353.92,1262.46 8046.08,1262.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="2147.68,3332.51 2147.68,3738.15" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="reuse-reuse-arrow-0042" points="2147.68,3332.51 2147.68,3738.15" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline points="6252.32,3332.51 6252.32,3738.15" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="reuse-reuse-arrow-0044" points="6252.32,3332.51 6252.32,3738.15" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<polyline id="reuse-reuse-line-0050" points="8753.92,1262.46 16446.1,1262.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="reuse-reuse-line-0142" points="353.92,6057.46 8046.08,6057.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="reuse-reuse-line-0211" points="8753.92,6057.46 16446.1,6057.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect id="reuse-reuse-rectangle-0005" x="341.92" y="879.137" width="2205.97" height="142.36" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="reuse-reuse-rectangle-0047" x="8741.92" y="879.137" width="2002" height="142.36" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="reuse-reuse-rectangle-0139" x="341.92" y="5674.14" width="1949.89" height="142.36" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<rect id="reuse-reuse-rectangle-0208" x="8741.92" y="5674.14" width="1981" height="142.36" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
+<text id="reuse-title" class="heading" x="320" y="250.8" font-size="120" text-anchor="start" style="fill:#1F2022">
+  <tspan x="320" y="250.8">Shared core / reuse and adapters</tspan>
+</text>
+<text id="reuse-subtitle" class="body" x="178" y="372.12" font-size="48" text-anchor="start" style="fill:#60615F">
+  <tspan x="178" y="372.12">Complete reuse boundaries, implementation seams, paired launch flows and capability limits. Unchanged contracts do not imply an unchanged binary.</tspan>
+</text>
+<text id="reuse-reading" class="body" x="178" y="466.96" font-size="34" text-anchor="start" style="fill:#60615F">
+  <tspan x="178" y="466.96">SPACESUIT  /  ARCHITECTURE  /  SLIDE 03 OF 03  /  Read panels left to right, then down. Zoom in for full detail.</tspan>
+</text>
+<text id="reuse-reuse-text-0006" class="heading" x="353.92" y="978.505" font-size="97.2" text-anchor="start" style="fill:#1F2022">
+  <tspan x="353.92" y="978.505">01 The common core and the adaptation boundary</tspan>
+</text>
+<text id="reuse-reuse-text-0007" class="body" x="362" y="1106.05" font-size="48.6" text-anchor="start" style="fill:#60615F">
+  <tspan x="362" y="1106.05">Green: behavior / protocol retained. Amber: code must be adapted or extracted. Purple: Kubernetes-specific implementation.</tspan>
+</text>
+<text id="reuse-reuse-text-0009" class="body" x="362" y="5013.86" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="362" y="5013.86">SOURCE: plan / provider-code / controller-code / hub-code / session-code — headings link to source; full index in architecture.md</tspan>
+</text>
+<text id="reuse-reuse-text-0010" class="body" x="362" y="5122.13" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="362" y="5122.13">Spacesuit / Reuse target, not a measured source-reuse percentage. Kubernetes remains unimplemented.</tspan>
+</text>
+<text id="reuse-reuse-text-0012" class="lane" x="405.632" y="1526.86" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="405.632" y="1526.86">SHARED PRODUCT BEHAVIOR · NO SECOND SYSTEM</tspan>
+</text>
+<text id="reuse-reuse-text-0013" class="body" x="405.632" y="1609.62" font-size="39.15" text-anchor="start" style="fill:#60615F">
+  <tspan x="405.632" y="1609.62">One set of ownership, authorization, lifecycle and task-continuity rules</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/radio/specs/SPEC-RADIO-001-CORE.md">
+<text id="reuse-reuse-text-0016" class="heading" x="544.608" y="1840.11" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="544.608" y="1840.11">Hub behavior</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0017" class="body" x="544.608" y="1937.71" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="544.608" y="1937.71">Routing / ACLs / delivery</tspan>
+  <tspan x="544.608" y="1999.13">Slack adapters</tspan>
+  <tspan x="544.608" y="2060.56">Optional collaboration semantics</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
+<text id="reuse-reuse-text-0020" class="heading" x="2467.65" y="1840.11" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2467.65" y="1840.11">Controller semantics</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0021" class="body" x="2467.65" y="1937.71" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2467.65" y="1937.71">Admission / journal / replay</tspan>
+  <tspan x="2467.65" y="1999.13">Quota / occupancy / revision</tspan>
+  <tspan x="2467.65" y="2060.56">Partial-delete + uncertainty</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md">
+<text id="reuse-reuse-text-0024" class="heading" x="4390.69" y="1840.11" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4390.69" y="1840.11">Environment payload</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0025" class="body" x="4390.69" y="1937.71" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4390.69" y="1937.71">Agent-session wire v3</tspan>
+  <tspan x="4390.69" y="1999.13">App-server + owned file roots</tspan>
+  <tspan x="4390.69" y="2060.56">Workspace + complete Codex state</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/work-packages/026-kubernetes-hosting/plan.md">
+<text id="reuse-reuse-text-0028" class="heading" x="6313.73" y="1840.11" font-size="54" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6313.73" y="1840.11">Project + update behavior</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0029" class="body" x="6313.73" y="1937.71" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="6313.73" y="1937.71">Public project config</tspan>
+  <tspan x="6313.73" y="1999.13">Compose image authority</tspan>
+  <tspan x="6313.73" y="2060.56">Package lock / activation / notices</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/crates/spacesuit-provider-docker/src/bin/runtime_controller/server.rs">
+<text id="reuse-reuse-text-0032" class="heading" x="415.328" y="2930.39" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="2930.39">Shared behavior does not mean unchanged binaries</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0033" class="body" x="415.328" y="3035.43" font-size="51.3" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="3035.43">Existing Controller service lives in the Docker provider crate. ProviderKind and several plan/authority types are Docker-specific; Hub’s current Controller client uses UnixStream. Preserve the semantics while factoring only the concrete dependencies required by the new backend.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
+<text id="reuse-reuse-text-0036" class="heading" x="415.328" y="3839.83" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="3839.83">Docker realization · existing</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0037" class="body" x="415.328" y="3944.87" font-size="51.3" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="3944.87">Engine API and immutable object receipts</tspan>
+  <tspan x="415.328" y="4011.56">Unix control / administration transport</tspan>
+  <tspan x="415.328" y="4078.25">Container or volume storage + local inputs</tspan>
+  <tspan x="415.328" y="4144.94">Native-host strong enforcement when selected</tspan>
+  <tspan x="415.328" y="4211.63">Existing exec, SSH and package-update transport</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="reuse-reuse-text-0040" class="heading" x="4519.97" y="3839.83" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4519.97" y="3839.83">Kubernetes realization · new / proposed</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0041" class="body" x="4519.97" y="3944.87" font-size="51.3" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4519.97" y="3944.87">One Rust API provider; exact UID / version effects</tspan>
+  <tspan x="4519.97" y="4011.56">Private mTLS control + API exec / forwarding</tspan>
+  <tspan x="4519.97" y="4078.25">RWOP claims + exact external PVC bindings</tspan>
+  <tspan x="4519.97" y="4144.94">CNI isolation / admission; strong mode rejected</tspan>
+  <tspan x="4519.97" y="4211.63">Namespaced manifests; no new operator or broker</tspan>
+</text>
+<text id="reuse-reuse-text-0043" class="body" x="2293.12" y="3488.77" font-size="41.85" text-anchor="start" style="fill:#1F2022">
+  <tspan x="2293.12" y="3488.77">preserve existing path</tspan>
+</text>
+<text id="reuse-reuse-text-0045" class="body" x="4717.12" y="3488.77" font-size="41.85" text-anchor="start" style="fill:#1F2022">
+  <tspan x="4717.12" y="3488.77">implement bounded adapters</tspan>
+</text>
+<text id="reuse-reuse-text-0048" class="heading" x="8753.92" y="978.505" font-size="97.2" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8753.92" y="978.505">02 Reuse ledger: what changes at each seam</tspan>
+</text>
+<text id="reuse-reuse-text-0049" class="body" x="8762" y="1106.05" font-size="48.6" text-anchor="start" style="fill:#60615F">
+  <tspan x="8762" y="1106.05">“Unchanged” refers to the named contract or behavior. Source and binary reuse still require implementation and regression evidence.</tspan>
+</text>
+<text id="reuse-reuse-text-0051" class="body" x="8762" y="5013.86" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="8762" y="5013.86">SOURCE: plan / provider-code / plan-code / controller-code / hub-code — headings link to source; full index in architecture.md</tspan>
+</text>
+<text id="reuse-reuse-text-0052" class="body" x="8762" y="5122.13" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="8762" y="5122.13">Spacesuit / Reuse target, not a measured source-reuse percentage. Kubernetes remains unimplemented.</tspan>
+</text>
+<text id="reuse-reuse-text-0055" class="heading" x="8815.33" y="1564.57" font-size="52.65" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="1564.57">Concern</tspan>
+</text>
+<text id="reuse-reuse-text-0058" class="heading" x="10625.2" y="1564.57" font-size="52.65" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="1564.57">Kept across backends</tspan>
+</text>
+<text id="reuse-reuse-text-0061" class="heading" x="13485.6" y="1564.57" font-size="52.65" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="1564.57">Required change</tspan>
+</text>
+<text id="reuse-reuse-text-0064" class="heading" x="8815.33" y="1776.19" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="1776.19"></tspan>
+</text>
+<text id="reuse-reuse-text-0065" class="body" x="8815.33" y="1850.08" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="1850.08">Hub routing + providers</tspan>
+</text>
+<text id="reuse-reuse-text-0068" class="heading" x="10625.2" y="1776.19" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="1776.19"></tspan>
+</text>
+<text id="reuse-reuse-text-0069" class="body" x="10625.2" y="1850.08" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="1850.08">REUSE: ACL, routes, delivery, Slack and collaboration behavior</tspan>
+</text>
+<text id="reuse-reuse-text-0072" class="heading" x="13485.6" y="1776.19" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="1776.19"></tspan>
+</text>
+<text id="reuse-reuse-text-0073" class="body" x="13485.6" y="1850.08" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="1850.08">ADAPT: Controller connector Unix → private mTLS</tspan>
+</text>
+<text id="reuse-reuse-text-0076" class="heading" x="8815.33" y="2230.91" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="2230.91"></tspan>
+</text>
+<text id="reuse-reuse-text-0077" class="body" x="8815.33" y="2304.8" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="2304.8">Controller</tspan>
+</text>
+<text id="reuse-reuse-text-0080" class="heading" x="10625.2" y="2230.91" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="2230.91"></tspan>
+</text>
+<text id="reuse-reuse-text-0081" class="body" x="10625.2" y="2304.8" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="2304.8">REUSE: journal, admission, replay, quota, partial state</tspan>
+</text>
+<text id="reuse-reuse-text-0084" class="heading" x="13485.6" y="2230.91" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="2230.91"></tspan>
+</text>
+<text id="reuse-reuse-text-0085" class="body" x="13485.6" y="2304.8" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="2304.8">FACTOR: Docker-bound service / effects; no second durable coordinator</tspan>
+</text>
+<text id="reuse-reuse-text-0088" class="heading" x="8815.33" y="2685.62" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="2685.62"></tspan>
+</text>
+<text id="reuse-reuse-text-0089" class="body" x="8815.33" y="2759.52" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="2759.52">Agent session / Codex</tspan>
+</text>
+<text id="reuse-reuse-text-0092" class="heading" x="10625.2" y="2685.62" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="2685.62"></tspan>
+</text>
+<text id="reuse-reuse-text-0093" class="body" x="10625.2" y="2759.52" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="2759.52">UNCHANGED CONTRACT: session wire v3, restricted SSH, app-server + owned paths</tspan>
+</text>
+<text id="reuse-reuse-text-0096" class="heading" x="13485.6" y="2685.62" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="2685.62"></tspan>
+</text>
+<text id="reuse-reuse-text-0097" class="body" x="13485.6" y="2759.52" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="2759.52">ADAPT: endpoint discovery, connection transport and trusted image bootstrap</tspan>
+</text>
+<text id="reuse-reuse-text-0100" class="heading" x="8815.33" y="3140.34" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="3140.34"></tspan>
+</text>
+<text id="reuse-reuse-text-0101" class="body" x="8815.33" y="3214.24" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="3214.24">Plan / config types</tspan>
+</text>
+<text id="reuse-reuse-text-0104" class="heading" x="10625.2" y="3140.34" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="3140.34"></tspan>
+</text>
+<text id="reuse-reuse-text-0105" class="body" x="10625.2" y="3214.24" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="3214.24">REUSE: public project schema and policy meaning</tspan>
+</text>
+<text id="reuse-reuse-text-0108" class="heading" x="13485.6" y="3140.34" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="3140.34"></tspan>
+</text>
+<text id="reuse-reuse-text-0109" class="body" x="13485.6" y="3214.24" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="3214.24">VERSION: closed backend union and observations; existing code has only Docker</tspan>
+</text>
+<text id="reuse-reuse-text-0112" class="heading" x="8815.33" y="3595.06" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="3595.06"></tspan>
+</text>
+<text id="reuse-reuse-text-0113" class="body" x="8815.33" y="3668.95" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="3668.95">Workspace / projections</tspan>
+</text>
+<text id="reuse-reuse-text-0116" class="heading" x="10625.2" y="3595.06" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="3595.06"></tspan>
+</text>
+<text id="reuse-reuse-text-0117" class="body" x="10625.2" y="3668.95" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="3668.95">REUSE: full state, selected copy/live/access semantics</tspan>
+</text>
+<text id="reuse-reuse-text-0120" class="heading" x="13485.6" y="3595.06" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="3595.06"></tspan>
+</text>
+<text id="reuse-reuse-text-0121" class="body" x="13485.6" y="3668.95" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="3668.95">NEW MAPPING: claims / PVC UID bindings; R1 and R5 still block exact behavior</tspan>
+</text>
+<text id="reuse-reuse-text-0124" class="heading" x="8815.33" y="4049.78" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="4049.78"></tspan>
+</text>
+<text id="reuse-reuse-text-0125" class="body" x="8815.33" y="4123.67" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="4123.67">Package update</tspan>
+</text>
+<text id="reuse-reuse-text-0128" class="heading" x="10625.2" y="4049.78" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="4049.78"></tspan>
+</text>
+<text id="reuse-reuse-text-0129" class="body" x="10625.2" y="4123.67" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="10625.2" y="4123.67">REUSE: preparation, lock, observed-idle activation, notices</tspan>
+</text>
+<text id="reuse-reuse-text-0132" class="heading" x="13485.6" y="4049.78" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="4049.78"></tspan>
+</text>
+<text id="reuse-reuse-text-0133" class="body" x="13485.6" y="4123.67" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="13485.6" y="4123.67">ADAPT: provider transport. Docker image-refresh builder unavailable on Kubernetes</tspan>
+</text>
+<text id="reuse-reuse-text-0136" class="heading" x="8815.33" y="4687.71" font-size="58.05" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="4687.71">No supported “100% code reused” number yet</tspan>
+</text>
+<text id="reuse-reuse-text-0137" class="body" x="8815.33" y="4789.66" font-size="49.95" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="4789.66">Session interoperability and unchanged semantics are explicit targets. Claiming a source or binary percentage requires the implemented diff and passing cross-backend journeys.</tspan>
+</text>
+<text id="reuse-reuse-text-0140" class="heading" x="353.92" y="5773.51" font-size="97.2" text-anchor="start" style="fill:#1F2022">
+  <tspan x="353.92" y="5773.51">03 One launch flow, backend-specific effects</tspan>
+</text>
+<text id="reuse-reuse-text-0141" class="body" x="362" y="5901.05" font-size="48.6" text-anchor="start" style="fill:#60615F">
+  <tspan x="362" y="5901.05">Read down the shared steps; compare the two alternative implementations across each row.</tspan>
+</text>
+<text id="reuse-reuse-text-0143" class="body" x="362" y="9808.86" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="362" y="9808.86">SOURCE: runtime / plan / hosting / docker — headings link to source; full index in architecture.md</tspan>
+</text>
+<text id="reuse-reuse-text-0144" class="body" x="362" y="9917.13" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="362" y="9917.13">Spacesuit / Reuse target, not a measured source-reuse percentage. Kubernetes remains unimplemented.</tspan>
+</text>
+<text id="reuse-reuse-text-0145" class="lane" x="353.92" y="6301.83" font-size="52.65" text-anchor="start" style="fill:#1F2022">
+  <tspan x="353.92" y="6301.83">SHARED STEP</tspan>
+</text>
+<text id="reuse-reuse-text-0146" class="lane" x="3036.48" y="6301.83" font-size="52.65" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3036.48" y="6301.83">DOCKER EFFECT</tspan>
+</text>
+<text id="reuse-reuse-text-0147" class="lane" x="5719.04" y="6301.83" font-size="52.65" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5719.04" y="6301.83">KUBERNETES EFFECT</tspan>
+</text>
+<text id="reuse-reuse-text-0150" class="heading" x="415.328" y="6583.72" font-size="60.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="6583.72">1 Prepare + register</tspan>
+</text>
+<text id="reuse-reuse-text-0153" class="heading" x="3097.89" y="6527.88" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="6527.88"></tspan>
+</text>
+<text id="reuse-reuse-text-0154" class="body" x="3097.89" y="6601.78" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="6601.78">Compose-selected immutable image; capture selected bytes / live bindings</tspan>
+</text>
+<text id="reuse-reuse-text-0157" class="heading" x="5780.45" y="6527.88" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="6527.88"></tspan>
+</text>
+<text id="reuse-reuse-text-0158" class="body" x="5780.45" y="6601.78" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="6601.78">Publish image digest; prepared private input + explicit PVC binding</tspan>
+</text>
+<text id="reuse-reuse-text-0161" class="heading" x="415.328" y="7153.92" font-size="60.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="7153.92">2 Authorize + journal</tspan>
+</text>
+<text id="reuse-reuse-text-0164" class="heading" x="3097.89" y="7098.08" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="7098.08"></tspan>
+</text>
+<text id="reuse-reuse-text-0165" class="body" x="3097.89" y="7171.98" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="7171.98">Current Controller admission, operation identity, intent and quota</tspan>
+</text>
+<text id="reuse-reuse-text-0168" class="heading" x="5780.45" y="7098.08" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="7098.08"></tspan>
+</text>
+<text id="reuse-reuse-text-0169" class="body" x="5780.45" y="7171.98" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="7171.98">Same semantics; bind API and namespace UIDs before effects</tspan>
+</text>
+<text id="reuse-reuse-text-0172" class="heading" x="415.328" y="7724.12" font-size="60.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="7724.12">3 Realize exact primary</tspan>
+</text>
+<text id="reuse-reuse-text-0175" class="heading" x="3097.89" y="7668.29" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="7668.29"></tspan>
+</text>
+<text id="reuse-reuse-text-0176" class="body" x="3097.89" y="7742.18" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="7742.18">Docker networks, storage and container; owned immutable IDs</tspan>
+</text>
+<text id="reuse-reuse-text-0179" class="heading" x="5780.45" y="7668.29" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="7668.29"></tspan>
+</text>
+<text id="reuse-reuse-text-0180" class="body" x="5780.45" y="7742.18" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="7742.18">Claims, policy, Service and StatefulSet; UID/version preconditions</tspan>
+</text>
+<text id="reuse-reuse-text-0183" class="heading" x="415.328" y="8294.32" font-size="60.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="8294.32">4 Prove admission</tspan>
+</text>
+<text id="reuse-reuse-text-0186" class="heading" x="3097.89" y="8238.49" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="8238.49"></tspan>
+</text>
+<text id="reuse-reuse-text-0187" class="body" x="3097.89" y="8312.38" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="8312.38">Current ordinary checks; full native strong proof when requested</tspan>
+</text>
+<text id="reuse-reuse-text-0190" class="heading" x="5780.45" y="8238.49" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="8238.49"></tspan>
+</text>
+<text id="reuse-reuse-text-0191" class="body" x="5780.45" y="8312.38" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="8312.38">Trusted bootstrap + real CNI/isolation probes; strong request rejected</tspan>
+</text>
+<text id="reuse-reuse-text-0194" class="heading" x="415.328" y="8864.52" font-size="60.75" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="8864.52">5 Materialize + serve</tspan>
+</text>
+<text id="reuse-reuse-text-0197" class="heading" x="3097.89" y="8808.69" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="8808.69"></tspan>
+</text>
+<text id="reuse-reuse-text-0198" class="body" x="3097.89" y="8882.58" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="3097.89" y="8882.58">Selected inputs → hooks → SSH / app-server → restricted Hub session</tspan>
+</text>
+<text id="reuse-reuse-text-0201" class="heading" x="5780.45" y="8808.69" font-size="1.35" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="8808.69"></tspan>
+</text>
+<text id="reuse-reuse-text-0202" class="body" x="5780.45" y="8882.58" font-size="47.25" text-anchor="start" style="fill:#1F2022">
+  <tspan x="5780.45" y="8882.58">Same payload sequence with PVC paths, cluster endpoints and fresh generation</tspan>
+</text>
+<text id="reuse-reuse-text-0205" class="heading" x="415.328" y="9497.15" font-size="58.05" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="9497.15">Two alternative backends under the same lifecycle</tspan>
+</text>
+<text id="reuse-reuse-text-0206" class="body" x="415.328" y="9599.1" font-size="49.95" text-anchor="start" style="fill:#1F2022">
+  <tspan x="415.328" y="9599.1">Kubernetes does not invoke a Docker daemon, nest Docker, mount a node socket or add a second scheduler. Both paths return the existing readiness, receipt and task-continuity contract.</tspan>
+</text>
+<text id="reuse-reuse-text-0209" class="heading" x="8753.92" y="5773.51" font-size="97.2" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8753.92" y="5773.51">04 Where equivalence ends and proof begins</tspan>
+</text>
+<text id="reuse-reuse-text-0210" class="body" x="8762" y="5901.05" font-size="48.6" text-anchor="start" style="fill:#60615F">
+  <tspan x="8762" y="5901.05">Capability gaps and unresolved decisions remain visible. No shim can erase a security or storage mismatch.</tspan>
+</text>
+<text id="reuse-reuse-text-0212" class="body" x="8762" y="9808.86" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="8762" y="9808.86">SOURCE: plan / hosting / review / acceptance / provider-code — headings link to source; full index in architecture.md</tspan>
+</text>
+<text id="reuse-reuse-text-0213" class="body" x="8762" y="9917.13" font-size="36.45" text-anchor="start" style="fill:#60615F">
+  <tspan x="8762" y="9917.13">Spacesuit / Reuse target, not a measured source-reuse percentage. Kubernetes remains unimplemented.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/work-packages/026-kubernetes-hosting/plan.md">
+<text id="reuse-reuse-text-0216" class="heading" x="8815.33" y="6382.89" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="6382.89">Behavior intentionally retained</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0217" class="body" x="8815.33" y="6487.93" font-size="51.3" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="6487.93">Logical project / environment / thread</tspan>
+  <tspan x="8815.33" y="6554.62">Controller is lifecycle owner</tspan>
+  <tspan x="8815.33" y="6621.31">Hub owns routing + delivery</tspan>
+  <tspan x="8815.33" y="6688">Same restricted session wire</tspan>
+  <tspan x="8815.33" y="6754.69">Complete workspace + Codex state</tspan>
+  <tspan x="8815.33" y="6821.38">Existing update coordination</tspan>
+  <tspan x="8815.33" y="6888.07">Existing useful-work journeys</tspan>
+  <tspan x="8815.33" y="6954.76"></tspan>
+  <tspan x="8815.33" y="7021.45">Target: one product contract, qualified on each supported backend.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md">
+<text id="reuse-reuse-text-0220" class="heading" x="11481.7" y="6382.89" font-size="62.1" text-anchor="start" style="fill:#D83A2E">
+  <tspan x="11481.7" y="6382.89">Capabilities not carried over</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0221" class="body" x="11481.7" y="6487.93" font-size="51.3" text-anchor="start" style="fill:#1F2022">
+  <tspan x="11481.7" y="6487.93">Strong default-deny</tspan>
+  <tspan x="11481.7" y="6554.62">Raw host-engine access</tspan>
+  <tspan x="11481.7" y="6621.31">Private Docker engine</tspan>
+  <tspan x="11481.7" y="6688">Laptop live-file mounts</tspan>
+  <tspan x="11481.7" y="6754.69">Container writable-layer storage</tspan>
+  <tspan x="11481.7" y="6821.38">Extra Compose service Pods</tspan>
+  <tspan x="11481.7" y="6888.07">Privileged / host-device requests</tspan>
+  <tspan x="11481.7" y="6954.76">Docker image-refresh builder</tspan>
+  <tspan x="11481.7" y="7021.45"></tspan>
+  <tspan x="11481.7" y="7088.14">Reject explicitly; no silent translation.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/work-packages/026-kubernetes-hosting/acceptance.md">
+<text id="reuse-reuse-text-0224" class="heading" x="14148.1" y="6382.89" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14148.1" y="6382.89">New proof Kubernetes needs</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0225" class="body" x="14148.1" y="6487.93" font-size="51.3" text-anchor="start" style="fill:#1F2022">
+  <tspan x="14148.1" y="6487.93">Exact API + namespace identities</tspan>
+  <tspan x="14148.1" y="6554.62">Private mTLS and RBAC</tspan>
+  <tspan x="14148.1" y="6621.31">CNI allow / deny behavior</tspan>
+  <tspan x="14148.1" y="6688">CSI durability + single writer</tspan>
+  <tspan x="14148.1" y="6754.69">Positive node / execution fencing</tspan>
+  <tspan x="14148.1" y="6821.38">Trusted bootstrap after replacement</tspan>
+  <tspan x="14148.1" y="6888.07">Real native + Slack + phone clients</tspan>
+  <tspan x="14148.1" y="6954.76">Backup, rollback and retained state</tspan>
+  <tspan x="14148.1" y="7021.45"></tspan>
+  <tspan x="14148.1" y="7088.14">K01–K32 and G12 remain unaccepted.</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
+<text id="reuse-reuse-text-0228" class="heading" x="8815.33" y="8158.45" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="8158.45">Six open review findings</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0229" class="body" x="8815.33" y="8260.96" font-size="48.6" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="8260.96">R1 Exact-file live input cannot follow atomic replacement</tspan>
+  <tspan x="8815.33" y="8324.14">R2 Stop/backup conflicts with unchanged-Pod upgrade check</tspan>
+  <tspan x="8815.33" y="8387.32">R3 Logical identifier schemas are too narrow</tspan>
+  <tspan x="8815.33" y="8450.5">R4 System namespace UID check lacks matching permission</tspan>
+  <tspan x="8815.33" y="8513.68">R5 Owner-facing PVC-binding intake is missing</tspan>
+  <tspan x="8815.33" y="8576.86">R6 Acceptance selector omits required label encoding</tspan>
+</text>
+<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/crates/spacesuit-core/src/backend/provider.rs">
+<text id="reuse-reuse-text-0232" class="heading" x="12790.7" y="8158.45" font-size="62.1" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12790.7" y="8158.45">Existing source proves the extraction is still work</tspan>
+</text>
+</a>
+<text id="reuse-reuse-text-0233" class="body" x="12790.7" y="8260.96" font-size="48.6" text-anchor="start" style="fill:#1F2022">
+  <tspan x="12790.7" y="8260.96">core/backend/provider.rs: typed Provider seam exists</tspan>
+  <tspan x="12790.7" y="8324.14">core/configuration/plan.rs: ProviderKind is Docker-only</tspan>
+  <tspan x="12790.7" y="8387.32">provider-docker/.../server.rs: Docker service + Unix sockets</tspan>
+  <tspan x="12790.7" y="8450.5">radio/runtime_controller_client.rs: UnixStream connector</tspan>
+  <tspan x="12790.7" y="8513.68"></tspan>
+  <tspan x="12790.7" y="8576.86">These are current observations, not a proposed rewrite.</tspan>
+</text>
+<text id="reuse-reuse-text-0236" class="heading" x="8815.33" y="9295.05" font-size="58.05" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="9295.05">Ratification and implementation remain separate steps</tspan>
+</text>
+<text id="reuse-reuse-text-0237" class="body" x="8815.33" y="9397" font-size="49.95" text-anchor="start" style="fill:#1F2022">
+  <tspan x="8815.33" y="9397">Resolve owner decisions and protected validation prerequisites; activate the proposed interface revisions; then implement and run the same behavior tests on both providers. The drawings make no approval or runtime-support claim.</tspan>
+</text>
+<text id="reuse-reuse-text-0001" class="body" x="180" y="10097.6" font-size="24" text-anchor="start" style="fill:#60615F">
+  <tspan x="180" y="10097.6">Spacesuit / one core, two backend realizations</tspan>
+</text>
+<text id="reuse-reuse-text-0002" class="body" x="5660" y="10097.6" font-size="24" text-anchor="start" style="fill:#60615F">
+  <tspan x="5660" y="10097.6">Start here to compare the systems. Reuse is a design target; no Kubernetes code or runtime proof is claimed.</tspan>
+</text>
+<text id="reuse-reuse-text-0003" class="body" x="11140" y="10097.6" font-size="24" text-anchor="start" style="fill:#60615F">
+  <tspan x="11140" y="10097.6">READ LEFT TO RIGHT, THEN DOWN / Match the numbered views across both deployment atlases.</tspan>
+</text>
+</svg>

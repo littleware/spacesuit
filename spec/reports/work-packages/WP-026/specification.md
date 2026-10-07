@@ -89,7 +89,7 @@ resource budgets, supported platform behavior and recovery remain unproven.
 
 ## Architecture diagram amendment — 2026-10-07
 
-Added [an editable Excalidraw canvas](../../../work-packages/026-kubernetes-hosting/architecture.excalidraw)
+Added [an editable Excalidraw canvas]([historical revision])
 and [reading/source guide](../../../work-packages/026-kubernetes-hosting/architecture.md),
 linked from the package spec and quickstart. The six frames cover deployment,
 names and identities, permissions and credentials, Kubernetes network rules,
@@ -161,3 +161,44 @@ and this concise report are authored changes. The earlier full trusted
 validation was not rerun: the recorded protected ownership/integrity and
 Windows tooling blockers remain unresolved. Runtime/client qualification,
 implementation approval and G12 acceptance remain pending.
+
+## Complete SVG diagrams and content preservation — 2026-10-07
+
+The owner requested preservation of the original diagram's complete content,
+two additional diagrams, and the existing repository diagram style, then
+selected SVG instead of Excalidraw. The deliverables are three separate
+16,800 × 10,200-unit SVGs:
+
+- [Kubernetes](../../../work-packages/026-kubernetes-hosting/architecture.svg)
+  retains all six original sections and all 194 original text blocks from
+  `2db2cbe1e04f393367d8ad13aef56b3e1581f385` verbatim.
+- [Docker](../../../work-packages/026-kubernetes-hosting/architecture-docker.svg)
+  retains all 272 text blocks from the complete Docker diagram.
+- [Shared core and adapters](../../../work-packages/026-kubernetes-hosting/architecture-reuse.svg)
+  retains all 120 text blocks from the complete comparison.
+
+The two additional diagrams retain their content from `915673e`, with wrapping
+adjusted where needed. The drawings use the cream background, charcoal rounded
+outlines, yellow markers and red boundary accents of the existing repository
+architecture and Radio SVGs. Small semantic markers preserve the original
+legends. The guide maps corresponding sections. The three task-owned Excalidraw
+files are replaced by these SVGs; the original artifact remains available at
+the pinned historical link above.
+
+Validation performed:
+
+| Check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `git diff --check` | PASS |
+| Original-content comparison | PASS: all 586 source text blocks remain visible in SVG text nodes; zero missing blocks; Kubernetes strings are verbatim |
+| Connections and geometry | PASS: all original lines/arrows retained; component text bounds, unique IDs and canvas bounds checked; routes adjusted around labels |
+| Rendering | PASS: all three complete SVGs and all 18 detail panels rendered; every detail panel visually inspected |
+| Links and artifact inspection | PASS: local/source links resolve; no raster dependency, script, foreignObject, credential marker or machine-private path |
+
+Only the three SVGs, their guide, package entry links and this report are
+retained as authored changes. Temporary authoring/render helpers and PNG
+previews remain untracked. No production behavior, interface or security
+claim changed. Existing R1–R6 findings, full trusted-validation prerequisites,
+unexecuted live qualification and G12 status remain as recorded above.
