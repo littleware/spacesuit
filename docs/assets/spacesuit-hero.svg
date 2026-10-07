@@ -10,7 +10,7 @@
     .tiny{font:700 13px system-ui,sans-serif;letter-spacing:1.3px;fill:#98A3B3}
     .card{fill:#0C111A;stroke:#98A3B3;stroke-width:2.5}
     .rule{fill:none;stroke:#475261;stroke-width:2}
-    .tether{fill:none;stroke:#4CD7E8;stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+    .tether{fill:none;stroke:#A1B8FF;stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
     .gate{fill:#0C111A;stroke:#FFC72C;stroke-width:4}
   </style>
 
@@ -23,7 +23,7 @@
     <path d="M54 116h310" class="rule"/>
     <text class="tiny" x="82" y="101">LOCAL</text>
     <text class="label" x="82" y="153">Codex Remote</text>
-    <text x="82" y="190" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" fill="#4CD7E8">&gt; codex --remote</text>
+    <text x="82" y="190" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18" fill="#A1B8FF">&gt; codex --remote</text>
     <path d="M82 224h22l9 9-9 9H82" fill="none" stroke="#FFC72C" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="126" y="229" width="124" height="8" rx="4" fill="#F5F6F6" opacity=".82"/>
 
@@ -49,7 +49,7 @@
     <text class="small" x="446" y="204">opaque tunnel</text>
 
     <rect class="card" x="422" y="313" width="128" height="100" rx="16"/>
-    <path d="M444 342h20v20h-20zM449 336h10" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M444 342h20v20h-20zM449 336h10" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
     <text class="label" x="476" y="354">Radio</text>
     <text class="small" x="446" y="389">Rust · stdio</text>
 
@@ -61,24 +61,24 @@
 
   <g aria-label="One project environment">
     <rect x="610" y="34" width="454" height="454" rx="46" fill="#1A2331" stroke="#98A3B3" stroke-width="6"/>
-    <rect x="630" y="54" width="414" height="414" rx="34" fill="none" stroke="#4CD7E8" stroke-width="3"/>
+    <rect x="630" y="54" width="414" height="414" rx="34" fill="none" stroke="#A1B8FF" stroke-width="3"/>
     <text class="heading" x="658" y="96">Primary environment</text>
     <text class="small" x="658" y="121">one container · one app-server</text>
     <path d="M658 140h358" class="rule"/>
 
-    <rect class="card" x="658" y="162" width="358" height="92" rx="15" stroke="#4CD7E8"/>
+    <rect class="card" x="658" y="162" width="358" height="92" rx="15" stroke="#A1B8FF"/>
     <circle cx="683" cy="193" r="8" fill="#FFC72C"/>
     <text class="label" x="701" y="199">Official Codex app-server</text>
     <text class="small" x="683" y="228">runtime · one thread · agent tools</text>
 
     <rect class="card" x="658" y="278" width="358" height="70" rx="15"/>
-    <path d="M684 300h27v26h-27zM689 294h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M684 300h27v26h-27zM689 294h13" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
     <text class="label" x="726" y="319">Managed workspace + Git state</text>
 
     <rect class="card" x="658" y="370" width="358" height="70" rx="15"/>
-    <circle cx="683" cy="405" r="6" fill="#4CD7E8"/>
-    <circle cx="702" cy="405" r="6" fill="#4CD7E8"/>
-    <circle cx="721" cy="405" r="6" fill="#4CD7E8"/>
+    <circle cx="683" cy="405" r="6" fill="#A1B8FF"/>
+    <circle cx="702" cy="405" r="6" fill="#A1B8FF"/>
+    <circle cx="721" cy="405" r="6" fill="#A1B8FF"/>
     <text class="label" x="744" y="411">Tools · services · tests</text>
   </g>
 

@@ -3,11 +3,11 @@
   <desc id="desc">Mission Control spans optional official Codex Remote, editor access, and Slack Radio. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio to control the same official Codex app-server and thread inside one primary environment. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
 
   <defs>
-    <marker id="arrow-slate" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
+    <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
       <path d="M1 1l10 5-10 5z" fill="#475261"/>
     </marker>
-    <marker id="arrow-cyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M1 1l10 5-10 5z" fill="#4CD7E8"/>
+    <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#586ABD"/>
     </marker>
     <marker id="arrow-accent" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
       <path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A" stroke-width="1" stroke-linejoin="round"/>
@@ -20,10 +20,10 @@
     .label{font:650 16px system-ui,sans-serif;fill:#0C111A}
     .small{font:14px system-ui,sans-serif;fill:#475261}
     .tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#475261}
-    .card{fill:#FFFFFF;stroke:#98A3B3;stroke-width:2.5}
-    .flow{fill:none;stroke:#475261;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-slate)}
-    .active{fill:none;stroke:#4CD7E8;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-cyan)}
-    .duplex{fill:none;stroke:#4CD7E8;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-start:url(#arrow-cyan);marker-end:url(#arrow-cyan)}
+    .card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}
+    .flow{fill:none;stroke:#475261;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-flow)}
+    .active{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-connection)}
+    .duplex{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-start:url(#arrow-connection);marker-end:url(#arrow-connection)}
   </style>
 
   <rect width="1280" height="700" rx="28" fill="#F5F6F6"/>
@@ -35,7 +35,7 @@
     <text class="heading" x="78" y="98">Owner interfaces</text>
     <text class="small" x="78" y="122">local or anywhere</text>
 
-    <rect x="78" y="145" width="202" height="76" rx="14" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2.5"/>
+    <rect x="78" y="145" width="202" height="76" rx="14" fill="#EFF3FF" stroke="#586ABD" stroke-width="2.5"/>
     <circle cx="103" cy="173" r="7" fill="#FFC72C" stroke="#0C111A" stroke-width="2"/>
     <text class="label" x="122" y="179">Codex Remote</text>
     <text class="small" x="103" y="205">native TUI · optional</text>
@@ -50,7 +50,7 @@
   </g>
 
   <g aria-label="Slack cloud provider">
-    <rect x="340" y="228" width="154" height="82" rx="20" fill="#FFFFFF" stroke="#98A3B3" stroke-width="2.5" stroke-dasharray="7 6"/>
+    <rect x="340" y="228" width="154" height="82" rx="20" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5" stroke-dasharray="7 6"/>
     <text class="label" x="417" y="260" text-anchor="middle">Slack cloud</text>
     <text class="small" x="417" y="285" text-anchor="middle">provider boundary</text>
     <path class="duplex" d="M280 274h60"/>
@@ -61,15 +61,15 @@
     <text x="554" y="99" font-family="system-ui,sans-serif" font-size="19" font-weight="700" fill="#F5F6F6">Trusted host</text>
     <text x="554" y="124" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">native ownership + secrets</text>
 
-    <rect x="554" y="147" width="222" height="58" rx="14" fill="#0C111A" stroke="#4CD7E8" stroke-width="2.5"/>
+    <rect x="554" y="147" width="222" height="58" rx="14" fill="#0C111A" stroke="#A1B8FF" stroke-width="2.5"/>
     <circle cx="580" cy="176" r="7" fill="#FFC72C"/>
     <text x="598" y="182" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#F5F6F6">Remote · loopback</text>
 
-    <rect x="554" y="220" width="222" height="58" rx="14" fill="#0C111A" stroke="#4CD7E8" stroke-width="2.5"/>
-    <path d="M578 241h20v20h-20zM583 235h10" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
+    <rect x="554" y="220" width="222" height="58" rx="14" fill="#0C111A" stroke="#A1B8FF" stroke-width="2.5"/>
+    <path d="M578 241h20v20h-20zM583 235h10" fill="none" stroke="#A1B8FF" stroke-width="2.5" stroke-linejoin="round"/>
     <text x="612" y="255" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#F5F6F6">Radio · stdio</text>
 
-    <rect x="554" y="292" width="222" height="58" rx="14" fill="#F5F6F6" stroke="#98A3B3" stroke-width="2.5"/>
+    <rect x="554" y="292" width="222" height="58" rx="14" fill="#F5F6F6" stroke="#7C8796" stroke-width="2.5"/>
     <text class="label" x="580" y="326">Native Rust controller</text>
   </g>
 
@@ -84,7 +84,7 @@
   </g>
 
   <g aria-label="Managed project environment">
-    <rect x="838" y="42" width="374" height="306" rx="31" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="4"/>
+    <rect x="838" y="42" width="374" height="306" rx="31" fill="#EFF3FF" stroke="#586ABD" stroke-width="4"/>
     <text class="heading" x="868" y="82">Primary project environment</text>
     <text class="small" x="868" y="107">one container · one app-server</text>
 
@@ -94,7 +94,7 @@
     <text class="small" x="893" y="192">runtime · one thread · agent tools</text>
 
     <rect class="card" x="868" y="226" width="314" height="88" rx="14"/>
-    <path d="M894 251h25v23h-25zM899 245h13" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M894 251h25v23h-25zM899 245h13" fill="none" stroke="#586ABD" stroke-width="2.5" stroke-linejoin="round"/>
     <text class="label" x="934" y="263">Workspace + Git state</text>
     <text class="small" x="894" y="293">tools · services · builds · tests</text>
   </g>
@@ -109,7 +109,7 @@
     <text class="heading" x="868" y="429">Explicit authority</text>
     <text class="label" x="868" y="462">Host</text>
     <text class="label" x="955" y="462">Network</text>
-    <text x="1042" y="462" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#F26456">Engines / targets</text>
+    <text x="1042" y="462" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#C64034">Engines / targets</text>
   </g>
 
   <path d="M38 514h1174" stroke="#DBE0E6" stroke-width="2.5"/>
@@ -124,7 +124,7 @@
   <path class="flow" d="M272 618h58V321h224"/>
 
   <g aria-label="Resolved plan">
-    <rect x="372" y="574" width="232" height="88" rx="17" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2.5"/>
+    <rect x="372" y="574" width="232" height="88" rx="17" fill="#EFF3FF" stroke="#586ABD" stroke-width="2.5"/>
     <text class="label" x="400" y="611">Typed resolved plan</text>
     <text class="small" x="400" y="640">redacted · reviewable</text>
   </g>
@@ -137,10 +137,10 @@
     <text class="small" x="732" y="640">create · verify · enforce</text>
   </g>
 
-  <path d="M665 350v188H488v36" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-dasharray="7 6" marker-end="url(#arrow-cyan)"/>
+  <path d="M665 350v188H488v36" fill="none" stroke="#586ABD" stroke-width="3" stroke-dasharray="7 6" marker-end="url(#arrow-connection)"/>
   <text class="tiny" x="680" y="530">COMPILES</text>
 
-  <path d="M990 618h94V486" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-dasharray="7 6" marker-end="url(#arrow-cyan)"/>
+  <path d="M990 618h94V486" fill="none" stroke="#586ABD" stroke-width="3" stroke-dasharray="7 6" marker-end="url(#arrow-connection)"/>
   <text class="tiny" x="1008" y="601">APPLIES</text>
 
   <g aria-label="VS Code editor attach to the managed workspace">

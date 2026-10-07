@@ -62,7 +62,12 @@ card edges were kept. The original colors were then nudged toward the logo: the
 lime accent became Tether Yellow, the navy fields and slate lines lost some
 saturation, the light field moved slightly toward Chalk, and Warning coral moved
 slightly toward red. On light fields the yellow gates and lights gained a Deep
-space outline and the yellow lines a Deep space casing. Raster previews of each
+space outline and the yellow lines a Deep space casing. After comparing five
+candidate themes, the owner chose Periwinkle as the default connection color,
+replacing the original cyan. On light fields the connection lines, light card
+outlines, and coral text use deeper shades for contrast, and the arrowhead
+markers were renamed by role so that a theme change is a pure color swap. The
+themes and rules are recorded in the visual brief. Raster previews of each
 diagram at its native width were produced only for visual review. No image
 generator, traced artwork, embedded raster payload, or external design asset
 was used.
@@ -71,12 +76,12 @@ was used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `60f2fe9f85f2a557a9a86e872c7d7e5019c7417f7481d47c3cb882f29827e6c1` |
-| `spacesuit-architecture-vertical.svg` | `e95445d495ec37dcf8b17f5b4381f1eb276a747b761696013b411ec230ef986d` |
-| `spacesuit-hero.svg` | `b7e2cb35d316d249bb832957469de4939326471ddaba210b8e58bf8417235a04` |
-| `spacesuit-hero-vertical.svg` | `05f00bdacb788c26051baa38c79cdb9822ec7273f6e9ea592e4abc5c5422dc4b` |
-| `spacesuit-radio.svg` | `8f12593a729a27a249a5794d2dea87cccff57a79b30811fff0851d288353a986` |
-| `spacesuit-radio-vertical.svg` | `93f95559da3ed400fda023bf220afc427ee9783386182d62ac26d5faf041361c` |
+| `spacesuit-architecture.svg` | `6366cbe682feea4e31683318e5d8c5826c7f632f798ea6d4cc817d76c9e8528a` |
+| `spacesuit-architecture-vertical.svg` | `721b5ee2000211df42fb4254b2363f770aecf427fe55dc6caf819346ab59fd36` |
+| `spacesuit-hero.svg` | `8f1015b68cda2f8e94715c852fbf182ca1ebf8653d84b375efe4704816ed3e6f` |
+| `spacesuit-hero-vertical.svg` | `cec0c0c6a6da329a307e527c08227ad1b56aa3ffc596fe3ec2c401e98c1107fa` |
+| `spacesuit-radio.svg` | `7a240a41412e2140be94464f4b86df06d9e8aa86a962fe9ea7872d1295b890ae` |
+| `spacesuit-radio-vertical.svg` | `9762f9abd8bdb388b5322bf1abdbac4243c121c583bc1281aed5cbc087e2e26a` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc` |

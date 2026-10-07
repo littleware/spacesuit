@@ -197,48 +197,138 @@ the sole metaphor, exaggerated armor, or claims of invulnerability.
 
 ## Diagrams
 
-The diagrams use a deep-space palette that sits beside the logo: near-neutral
-navy fields, Oxygen cyan connections, and Tether Yellow for ready lights and
-open gates.
+This section is the diagram design system: the themes, tokens, elements, and
+rules for drawing and changing the documentation diagrams. The diagrams use a
+deep-space palette that sits beside the logo: near-neutral navy fields, one
+connection color, and Tether Yellow for ready lights and open gates.
+
+### Themes
+
+A theme sets only the connection color. Each theme has three values: a bright
+shade for dark fields, a deep shade for light fields, and a pale tint for
+focused areas on light fields. Every other token is shared by all themes.
+
+| Theme | Bright, on dark fields | Deep, on light fields | Tint | Character |
+| --- | --- | --- | --- | --- |
+| **Periwinkle (current default)** | `#A1B8FF` | `#586ABD` | `#EFF3FF` | Twilight blue-violet, close to the complement of Tether Yellow. Calm and spacious. |
+| Nebula violet | `#B794FC` | `#805DC0` | `#F5F1FF` | The violet of nebula photographs. The most space-like theme and the strongest contrast with the yellow gates. |
+| Signal blue | `#7DC2FF` | `#2F74BB` | `#EBF5FF` | Same family as the navy fields. Technical, closer to sky or instrument panels than to space. |
+| Oxygen cyan | `#4CD7E8` | `#0098A7` | `#EAF9FC` | The original diagram color. Bright on dark, teal on light. |
+| Mint | `#64D6AF` | `#008764` | `#E9F8F1` | Fresh on dark, but beside yellow gates and coral warnings it reads as a traffic light. Avoid it in diagrams that show gates. |
+
+All six diagrams use the same theme. To change it, replace the current theme's
+three values with the new theme's three values in every diagram, then record
+the new digests (see [Making or changing a diagram](#making-or-changing-a-diagram)).
+Nothing else changes, because marker IDs and class names do not name a color.
+
+### Shared tokens
 
 | Token | HEX | Use |
 | --- | --- | --- |
-| Deep space | `#0C111A` | Dark field and inner cards; primary text on light fields; the outline around yellow on light fields |
+| Deep space | `#0C111A` | Dark field and its cards; primary text on light fields; the outline around yellow on light fields |
 | Panel | `#1A2331` | Trusted host, environment, and terminal surfaces |
-| Raised panel | `#151D29` | Grouping panels on the dark overview |
-| Oxygen cyan | `#4CD7E8` | Trusted connection, focus, and policy flow |
-| Oxygen tint | `#EAF9FC` | Environment field and focused cards on light fields |
-| Tether Yellow | `#FFC72C` | Verified or ready light, open port gate, and accent lines |
-| Warning coral | `#F26456` | Explicit risk or review |
+| Raised panel | `#151D29` | Grouping panels on the dark field |
+| Tether Yellow | `#FFC72C` | Ready lights, open port gates, and accent lines |
+| Warning coral | `#F26456` | Risk and review on dark fields: review gates and warning text |
+| Deep coral | `#C64034` | Warning text on light fields |
 | Cloud | `#F5F6F6` | Light field; primary text on dark fields |
-| White | `#FFFFFF` | Cards on light fields |
-| Slate | `#98A3B3` | Card outlines and inactive lines; secondary text on dark fields |
-| Deep slate | `#475261` | Secondary text and plain links on light fields |
+| White | `#FFFFFF` | Cards and provider boundaries on light fields |
+| Slate | `#98A3B3` | Card outlines, plain links, and secondary text on dark fields |
+| Deep slate outline | `#7C8796` | Card and boundary outlines on light fields |
+| Deep slate | `#475261` | Secondary text and plain flow lines on light fields; rules on dark fields |
 | Rule | `#DBE0E6` | Dividers on light fields |
+
+### Fields
+
+Every diagram starts with one opaque field: a rounded rectangle that fills the
+canvas, with a corner radius of 28 to 30. The field keeps the diagram the same
+on light and dark pages.
+
+- **Dark field**, for the Mission Control overviews (`spacesuit-hero*.svg`):
+  Deep space. Text is Cloud, secondary text is Slate, connections use the
+  bright shade, cards are Deep space with a Slate outline, and grouping panels
+  are Raised panel.
+- **Light field**, for the architecture and Radio diagrams: Cloud. Text is Deep
+  space, secondary text is Deep slate, connections use the deep shade, cards are
+  White with a Deep slate outline, and focused cards and the environment panel
+  use the tint with a deep-shade outline.
+- **Dark islands** on a light field (the trusted host and the project
+  configuration) are Panel. Inside an island, follow the dark-field rules: the
+  cards there are Deep space with a bright-shade outline.
+
+### Elements
+
+Sizes are given for wide diagrams, then narrow ones.
 
 | Element | Treatment |
 | --- | --- |
-| Connection | Oxygen cyan line with cyan arrowheads; dashed where a policy step crosses into the policy lane |
-| Plain link | Slate line on dark fields, Deep slate on light fields |
-| Open port gate | A rounded rectangle set into the line: a Tether Yellow outline on dark fields, a Tether Yellow fill with a Deep space outline on light fields |
-| Review gate | The same rectangle outlined in Warning coral |
-| Verified or ready light | Tether Yellow dot, outlined in Deep space on light fields |
-| Yellow line | Cased in Deep space on light fields |
-| Provider boundary | White panel with a dashed Slate outline |
-| Warning label | Warning coral text |
+| Connection | Theme line, 4 or 5 px, round caps and joins, with the `arrow-connection` marker; a two-way connection has the marker at both ends |
+| Policy step across lanes | Theme line, 3 px, dashed `7 6`, with the `arrow-connection` marker |
+| Plain flow | Deep slate line on light fields and Slate on dark fields, 4 or 5 px, with the `arrow-flow` marker where it has a direction |
+| Open port gate | A rounded rectangle across the line, 28 by 34 to 36 with radius 8 to 9, or 36 by 40 to 42 with radius 10. On dark fields: Deep space fill and a Tether Yellow outline of 4 or 5 px. On light fields: Tether Yellow fill and a Deep space outline of 2.5 or 3 px |
+| Review gate | The open port gate with a Warning coral outline, on dark fields |
+| Ready light | Tether Yellow circle, radius 7, or 8 to 9; on light fields it adds a 2 px Deep space outline |
+| Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
+| Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
+| Warning label | Warning coral text on dark fields, Deep coral text on light fields |
+| Container icon | An outlined square with a short lid line above it, in the connection color |
 
-The overview diagrams sit on a Deep space field and the architecture and Radio
-diagrams on a Cloud field; both are opaque, so each reads the same on light and
-dark pages. Cloud on Deep space is 17.46:1 and Slate on Deep space is 7.40:1.
-Deep space on Cloud is 17.46:1 and Deep slate on Cloud is 7.33:1. Tether Yellow
-is 12.12:1 and Oxygen cyan 10.98:1 on Deep space. On light fields Tether Yellow
-appears only inside a Deep space outline, because it is 1.45:1 on Cloud. Oxygen
-cyan on Cloud is 1.59:1, below the 3:1 graphics target, so arrowheads, gates,
-and labels carry each connection's meaning on light fields. Warning coral is
-6.06:1 on Deep space and 3.12:1 on White.
+Markers use `viewBox="0 0 12 12"` with the path `M1 1l10 5-10 5z`, sized 8 on
+wide diagrams and 5 to 6 on narrow ones.
+
+### Type and spacing
+
+| Role | Wide | Narrow | Weight and tracking |
+| --- | --- | --- | --- |
+| Lane label, capitals | 14 to 15 px | 20 to 22 px | 700, 2.2 to 2.5 px |
+| Heading | 19 to 24 px | 28 px | 700 |
+| Label | 16 to 18 px | 22 to 24 px | 650 |
+| Secondary text | 14 to 15 px | 20 to 22 px | 400 |
+| Caption, capitals | 12 to 13 px | 20 to 22 px | 700, 1.1 to 1.6 px |
+
+Text uses the `system-ui, sans-serif` stack, and commands and configuration use
+the `ui-monospace` stack. Wide diagrams are 1200 to 1280 px and narrow ones
+640 px, set by `viewBox` alone. Keep a margin of 38 to 40 px from the field
+edge, round cards to 14 to 17 and panels to 20 to 34, and keep labels clear of
+lines and card edges.
+
+### Contrast
+
+Contrast is WCAG 2. The targets are 3:1 for lines, outlines, and gates and
+4.5:1 for text.
+
+- Dark field: Cloud 17.46:1, Slate 7.40:1, Tether Yellow 12.12:1, Warning coral
+  6.06:1. Periwinkle bright is 9.74:1; the other bright shades are 7.79:1 to
+  10.98:1.
+- Light field: Deep space 17.46:1, Deep slate 7.33:1, Deep slate outline
+  3.37:1, Deep coral 4.64:1 (5.02:1 on White). Periwinkle deep is 4.61:1; the
+  other deep shades are 3.21:1 to 4.57:1.
+- Tether Yellow is 1.44:1 on Cloud, so on light fields it appears only inside a
+  Deep space outline or casing.
+
+### Making or changing a diagram
+
+1. Start from the closest existing diagram, and keep a wide and a narrow
+   companion for each subject.
+2. Choose the field from its role: an overview uses the dark field, a mechanism
+   uses the light field.
+3. Use only the shared tokens and the current theme. Do not add colors,
+   gradients, filters, shadows, glows, or opacity effects.
+4. Give the SVG a `title` and `desc` that explain the relationships, use system
+   font stacks, and embed no external resource, raster image, font, or script.
+   Use plain punctuation with no em dashes.
+5. Show meaning with shape, line style, and labels as well as color: arrowheads
+   for direction, gates for openings, dashes for policy steps and provider
+   boundaries.
+6. Render at native width and check that no label touches a line or card edge.
+7. Record the SHA-256 of each changed file in `PROVENANCE.md` and in the public
+   content manifest, then recompute `contentRevision` with the algorithm in
+   `IFC-PLATFORM-PUBLIC-CONTENT-001`.
 
 The mark never appears inside explanatory diagrams; their shared palette,
 connection geometry, and boundary shapes carry the identity instead.
+
+### Diagram files
 
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control,
   the local official Codex path, Slack-first Radio, and the equipped Spacesuit

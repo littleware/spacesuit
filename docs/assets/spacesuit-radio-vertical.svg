@@ -3,8 +3,8 @@
   <desc id="desc">The owner uses an ordinary Slack client. Slack stores the private channel and can access its content. The trusted host native Rust controller opens outbound Socket Mode and Web API connections over TCP port 443, then controls the one official Codex app-server and thread inside the project environment through standard input and output with no listener. Spacesuit needs no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client.</desc>
 
   <defs>
-    <marker id="arrow-cyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-      <path d="M1 1l10 5-10 5z" fill="#4CD7E8"/>
+    <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#586ABD"/>
     </marker>
     <marker id="arrow-accent" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto">
       <path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A" stroke-width="1" stroke-linejoin="round"/>
@@ -17,8 +17,8 @@
     .label{font:650 22px system-ui,sans-serif;fill:#0C111A}
     .small{font:20px system-ui,sans-serif;fill:#475261}
     .caption{font:700 20px system-ui,sans-serif;letter-spacing:1.3px;fill:#475261}
-    .card{fill:#FFFFFF;stroke:#98A3B3;stroke-width:3}
-    .duplex{fill:none;stroke:#4CD7E8;stroke-width:5;stroke-linecap:round;marker-start:url(#arrow-cyan);marker-end:url(#arrow-cyan)}
+    .card{fill:#FFFFFF;stroke:#7C8796;stroke-width:3}
+    .duplex{fill:none;stroke:#586ABD;stroke-width:5;stroke-linecap:round;marker-start:url(#arrow-connection);marker-end:url(#arrow-connection)}
   </style>
 
   <rect width="640" height="1170" rx="30" fill="#F5F6F6"/>
@@ -29,7 +29,7 @@
     <text class="heading" x="70" y="118">Mission Control</text>
     <text class="small" x="70" y="151">phone · tablet · desktop</text>
 
-    <rect x="70" y="174" width="210" height="58" rx="15" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="3"/>
+    <rect x="70" y="174" width="210" height="58" rx="15" fill="#EFF3FF" stroke="#586ABD" stroke-width="3"/>
     <text class="label" x="96" y="211">Slack client</text>
     <text class="caption" x="314" y="195">TASK · STEER</text>
     <text class="caption" x="314" y="224">INTERRUPT</text>
@@ -38,12 +38,12 @@
   <path class="duplex" d="M320 258v60"/>
 
   <g aria-label="Slack provider boundary">
-    <rect x="40" y="318" width="560" height="204" rx="26" fill="#FFFFFF" stroke="#98A3B3" stroke-width="4" stroke-dasharray="9 8"/>
+    <rect x="40" y="318" width="560" height="204" rx="26" fill="#FFFFFF" stroke="#7C8796" stroke-width="4" stroke-dasharray="9 8"/>
     <text class="heading" x="70" y="364">Slack cloud</text>
     <text class="small" x="70" y="397">private channel · threads</text>
     <path d="M70 421h500" stroke="#DBE0E6" stroke-width="3"/>
     <text class="caption" x="70" y="454">PROVIDER DISCLOSURE</text>
-    <text x="70" y="484" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#F26456">Slack can read content</text>
+    <text x="70" y="484" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#C64034">Slack can read content</text>
     <text class="small" x="70" y="513">not end-to-end encrypted</text>
   </g>
 
@@ -59,23 +59,23 @@
     <text x="70" y="655" font-family="system-ui,sans-serif" font-size="28" font-weight="700" fill="#F5F6F6">Trusted host</text>
     <text x="70" y="688" font-family="system-ui,sans-serif" font-size="20" fill="#98A3B3">owner-controlled · secrets stay local</text>
 
-    <rect x="70" y="716" width="500" height="70" rx="15" fill="#0C111A" stroke="#4CD7E8" stroke-width="3"/>
-    <path d="M100 737h23v23h-23zM105 731h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
+    <rect x="70" y="716" width="500" height="70" rx="15" fill="#0C111A" stroke="#A1B8FF" stroke-width="3"/>
+    <path d="M100 737h23v23h-23zM105 731h13" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
     <text x="140" y="746" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#F5F6F6">Native Rust controller</text>
     <text x="140" y="775" font-family="system-ui,sans-serif" font-size="20" fill="#98A3B3">stdio · no listener · signed actions</text>
   </g>
 
   <rect x="302" y="842" width="36" height="40" rx="10" fill="#FFC72C" stroke="#0C111A" stroke-width="3"/>
-  <path d="M310 878v-56" fill="none" stroke="#4CD7E8" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
-  <path d="M330 822v56" fill="none" stroke="#4CD7E8" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
+  <path d="M310 878v-56" fill="none" stroke="#586ABD" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-connection)"/>
+  <path d="M330 822v56" fill="none" stroke="#586ABD" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-connection)"/>
 
   <g aria-label="One official Codex app-server and runtime inside the environment">
-    <rect x="40" y="886" width="560" height="188" rx="32" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="5"/>
+    <rect x="40" y="886" width="560" height="188" rx="32" fill="#EFF3FF" stroke="#586ABD" stroke-width="5"/>
     <text class="heading" x="70" y="932">Project environment</text>
     <text class="small" x="70" y="964">same governed boundary</text>
 
     <rect class="card" x="70" y="986" width="228" height="62" rx="15"/>
-    <path d="M100 1005h23v23h-23zM105 999h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M100 1005h23v23h-23zM105 999h13" fill="none" stroke="#586ABD" stroke-width="3" stroke-linejoin="round"/>
     <text class="label" x="140" y="1015">App-server</text>
     <text class="small" x="140" y="1040">official Codex</text>
 
@@ -86,12 +86,12 @@
   </g>
 
   <g aria-label="No network setup owned by Spacesuit">
-    <rect x="40" y="1086" width="190" height="70" rx="27" fill="#FFFFFF" stroke="#98A3B3" stroke-width="2.5"/>
+    <rect x="40" y="1086" width="190" height="70" rx="27" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5"/>
     <text class="label" x="135" y="1116" text-anchor="middle">No inbound</text>
     <text class="label" x="135" y="1142" text-anchor="middle">listener</text>
-    <rect x="250" y="1094" width="140" height="54" rx="27" fill="#FFFFFF" stroke="#98A3B3" stroke-width="2.5"/>
+    <rect x="250" y="1094" width="140" height="54" rx="27" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5"/>
     <text class="label" x="320" y="1128" text-anchor="middle">No VPN</text>
-    <rect x="410" y="1086" width="190" height="70" rx="27" fill="#FFFFFF" stroke="#98A3B3" stroke-width="2.5"/>
+    <rect x="410" y="1086" width="190" height="70" rx="27" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5"/>
     <text class="small" x="505" y="1116" text-anchor="middle">No Spacesuit</text>
     <text class="small" x="505" y="1142" text-anchor="middle">cloud or client</text>
   </g>

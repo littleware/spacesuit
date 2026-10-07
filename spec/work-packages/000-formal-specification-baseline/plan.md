@@ -170,6 +170,14 @@ every logo file with its digest.
   fields carries a Deep space outline. The visual brief's diagram section, the
   provenance index, and the manifest digests describe the result, and
   `contentRevision` is recomputed.
+- Owner decision, 2026-10-07: Periwinkle is the diagrams' default connection
+  theme, replacing the original cyan. Connection lines, light card outlines,
+  and coral text use deeper shades on light fields. The visual brief's diagram
+  section becomes the diagram design system: the themes with Periwinkle as the
+  default and Nebula violet, Signal blue, Oxygen cyan, and Mint as documented
+  alternatives, the shared tokens, element rules, and the steps for making or
+  changing a diagram. The provenance index and the manifest digests describe
+  the result, and `contentRevision` is recomputed.
 
 
 ## Summary of approach
