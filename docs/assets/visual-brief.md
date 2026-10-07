@@ -270,6 +270,7 @@ Sizes are given for wide diagrams, then narrow ones.
 | Ready light | Tether Yellow circle, radius 7, or 8 to 9; on light fields it adds a 2 px Deep space outline |
 | Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
 | Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
+| Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in Deep slate outline on light fields and Slate on dark fields. It has a `PLANNED` caption, secondary-color text, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
 | Warning label | Warning coral text on dark fields, Deep coral text on light fields |
 | Container icon | An outlined square with a short lid line above it, in the connection color |
 
@@ -318,8 +319,8 @@ Contrast is WCAG 2. The targets are 3:1 for lines, outlines, and gates and
    font stacks, and embed no external resource, raster image, font, or script.
    Use plain punctuation with no em dashes.
 5. Show meaning with shape, line style, and labels as well as color: arrowheads
-   for direction, gates for openings, dashes for policy steps and provider
-   boundaries.
+   for direction, gates for openings, dashes for policy steps, provider
+   boundaries, and planned elements.
 6. Render at native width and check that no label touches a line or card edge.
 7. Record the SHA-256 of each changed file in `PROVENANCE.md` and in the public
    content manifest, then recompute `contentRevision` with the algorithm in
@@ -330,11 +331,13 @@ connection geometry, and boundary shapes carry the identity instead.
 
 ### Diagram files
 
-- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control,
-  the local official Codex path, Slack-first Radio, and the equipped Spacesuit
-  environment.
+- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
+  the official Codex Desktop, Codex CLI, and Codex Remote paths, Slack-first
+  Radio, the equipped Spacesuit environment, and the planned slot for other
+  models and agent harnesses.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
-  diagram for native interfaces, environment-side work, policy compilation,
+  diagram for native interfaces (Codex Desktop, Codex CLI, Codex Remote,
+  VS Code, and Slack), environment-side work, policy compilation,
   runtime enforcement, external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
@@ -353,9 +356,14 @@ departed setup-instance marker shows that namespace-scoped kernel
 policy was installed and proved before workload admission. Policy DNS and the
 pass-through gateway belong to the native host controller, with hostname routes
 through the gateway and direct arrows only for explicit IP or CIDR grants.
-Slack is a provider projection, not canonical storage. Slack and optional
-official Codex Remote attach without a required prior disconnect and continue
-the same canonical thread; simultaneous presence is not guaranteed.
+Slack is a provider projection, not canonical storage. Codex Desktop uses
+key-authenticated SSH that terminates in the primary environment and the
+official app-server proxy; the Codex CLI and optional Codex Remote use the
+authenticated host-loopback tunnel. Every client, including Slack, attaches
+without a required prior disconnect and continues the same canonical thread;
+simultaneous presence is not guaranteed. A planned card marks the intended
+support for other models and agent harnesses, such as Claude Code, Claude
+Desktop, and Pi, which stays outside the first version.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.

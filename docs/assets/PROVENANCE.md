@@ -67,7 +67,10 @@ candidate themes, the owner chose Periwinkle as the default connection color,
 replacing the original cyan. On light fields the connection lines, light card
 outlines, and coral text use deeper shades for contrast, and the arrowhead
 markers were renamed by role so that a theme change is a pure color swap. The
-themes and rules are recorded in the visual brief. Raster previews of each
+themes and rules are recorded in the visual brief. Later on 2026-10-07, also
+by owner decision, the Mission Control and architecture diagrams gained Codex
+Desktop and the Codex CLI as clients, with the Desktop SSH path, and a dashed
+planned card for other models and agent harnesses. Raster previews of each
 diagram at its native width were produced only for visual review. No image
 generator, traced artwork, embedded raster payload, or external design asset
 was used.
@@ -76,10 +79,10 @@ was used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `6366cbe682feea4e31683318e5d8c5826c7f632f798ea6d4cc817d76c9e8528a` |
-| `spacesuit-architecture-vertical.svg` | `721b5ee2000211df42fb4254b2363f770aecf427fe55dc6caf819346ab59fd36` |
-| `spacesuit-hero.svg` | `8f1015b68cda2f8e94715c852fbf182ca1ebf8653d84b375efe4704816ed3e6f` |
-| `spacesuit-hero-vertical.svg` | `cec0c0c6a6da329a307e527c08227ad1b56aa3ffc596fe3ec2c401e98c1107fa` |
+| `spacesuit-architecture.svg` | `bc0c1bad25cc63169d6a6a5573e19e2195635721e10faf4d0771906bf1b2aee2` |
+| `spacesuit-architecture-vertical.svg` | `fc8a39dfc8c786edb26a011242f9a0bb52bd8e85671f8cdfc472f92ecbfdaa2d` |
+| `spacesuit-hero.svg` | `16b6a2a88f4dbe558b905c990ab6b991ae83ee06533da77b09c0f6351c75c8f4` |
+| `spacesuit-hero-vertical.svg` | `c628750f9fc8df7ee17e592d475d2c151cde475b39bacd7e89f52a6a01f3159d` |
 | `spacesuit-radio.svg` | `7a240a41412e2140be94464f4b86df06d9e8aa86a962fe9ea7872d1295b890ae` |
 | `spacesuit-radio-vertical.svg` | `9762f9abd8bdb388b5322bf1abdbac4243c121c583bc1281aed5cbc087e2e26a` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
