@@ -1,0 +1,619 @@
+# WP-026 executable acceptance procedures
+
+These procedures define the required observable behavior of the future
+implementation. `acceptance.py check` executes now without a cluster. Product
+commands using `--runtime`, `--registered-project` and `ssh-proxy` are the target
+CLI contract defined by this package and must be implemented before live runs.
+No product command or Kubernetes test has been executed by authoring this file.
+
+`scenarios.json` is the ordered required catalog and TESTCASE mapping. Run all
+K01-K32; run the command subchecks plus the additional steps of their full case.
+Manual native-client and operator actions are executable test procedures and
+must have an observed result. They are not satisfied by automated substitutes.
+
+## Fixtures, commands and verdicts
+
+Freeze exact candidate commit, signed image digests, Codex/client versions,
+Kubernetes patches on minors 1.35 and 1.36, CNI/CSI versions, StorageClass,
+cluster network facts, node/runtime/kernel and fencing/backup commands before
+testing. Run all cases on both amd64 minor boundaries and on arm64 at the
+primary minor. Windows and macOS CLI/Desktop/VS Code clients run K08-K10 on the
+primary cell. Real Slack and phone are required. One real multi-worker cell
+runs both K21 branches; single-node smoke results cannot qualify that case.
+
+Use two dedicated namespaces named `spacesuit-qa-system` and
+`spacesuit-qa-workloads`, or a `spacesuit-qa-` prefixed variant, and a new
+RuntimeId. Before each destructive case, compare the exact namespace and
+object UIDs with the private fixture inventory. Do not use a production cluster
+or a shared namespace. Record preexisting/foreign canary identities; never
+clean up by label selection alone. Ordinary fixtures use two projects and at
+most three environments; fault cases reduce quota/volume sizes instead of
+creating a large workload.
+
+Owner-provisioned prerequisites: CSI with RWOP and tested fsync/rename/locking;
+enforcing CNI; trusted registry/pull access; exact-namespace-get RBAC; owner
+Kubernetes access; private control TLS Secrets; current Codex and Slack
+credentials held only in their approved stores. Fixtures use synthetic secrets
+for disclosure tests. Keep real values, profile/kubeconfig files, private paths,
+raw output, screenshots containing content and transcripts out of reports.
+
+Initialize a project using the candidate's existing `spacesuit init` and
+publish its Compose-selected primary image through the existing owner build
+workflow. The image must contain the current Spacesuit/bootstrap binaries,
+official supported Codex, SSH, Git and Python 3 for the tiny test application.
+Python belongs to this test project, not the Spacesuit product runtime. Set
+these public configuration fields in its generated `.devcontainer/spacesuit.yaml`:
+
+```yaml
+schema_version: '1'
+project:
+  name: wp026-fixture
+workspace:
+  mode: local-only
+storage:
+  workspace: volume
+  codex_home: volume
+container:
+  engine:
+    host: deny
+network:
+  mode: default-allow
+agents:
+  codex:
+    auto_update: false
+```
+
+Keep required generated image/tool fields. Do not copy the generated local
+raw-engine/container-storage defaults into a Kubernetes fixture. For K23,
+explicitly enable the existing update setting. For live inputs, use only the
+private cluster-PVC bindings defined in the IFC. Profile examples are synthetic;
+replace namespace UIDs and local paths with actual verified values privately.
+
+Set the following shell inputs to the installed candidate, private profile,
+initialized fixture and reviewed Kustomize overlay. These are test inputs,
+not product environment-variable requirements:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$Spacesuit = $env:SPACESUIT_QA_BINARY
+$Profile = $env:SPACESUIT_QA_PROFILE
+$Project = $env:SPACESUIT_QA_PROJECT
+$Overlay = $env:SPACESUIT_QA_OVERLAY
+foreach ($value in @($Spacesuit, $Profile, $Project, $Overlay)) {
+  if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing explicit QA input' }
+}
+$Target = Get-Content -LiteralPath $Profile -Raw | ConvertFrom-Json
+$Sys = $Target.systemNamespace.name
+$Work = $Target.workloadNamespace.name
+$ProjectId = 'wp026-fixture'
+$Session = 'qa-wp026'
+function k {
+  & kubectl --kubeconfig $Target.kubeconfigFile --context $Target.context `
+    --request-timeout=30s @args
+  if ($LASTEXITCODE -ne 0) { throw 'Kubernetes command failed; inspect privately' }
+}
+function s {
+  $verb = $args[0]
+  $tail = @($args | Select-Object -Skip 1)
+  & $Spacesuit --runtime $Profile $verb --registered-project $ProjectId `
+    --session $Session @tail
+  if ($LASTEXITCODE -ne 0) { throw 'Product command failed; inspect privately' }
+}
+foreach ($ns in @($Target.systemNamespace, $Target.workloadNamespace)) {
+  $actual = k get namespace $ns.name -o json | ConvertFrom-Json
+  if ($actual.metadata.uid -ne $ns.uid) { throw 'Namespace identity mismatch' }
+}
+```
+
+The helpers expose output for private inspection, not automatic report capture.
+Use direct candidate commands for expected failures so a nonzero exit can be
+asserted. Never record the complete result to evidence by shell redirection.
+`s` applies only to commands with an environment selector; project registration,
+Radio setup, installation and doctor use their normal command shape explicitly.
+
+For primary replacement, use this UID-preconditioned helper after inspecting
+the exact object. Its JSON temporary file contains only synthetic fixture IDs:
+
+```powershell
+function Remove-QaPod($Namespace, $Name, $ExpectedUid) {
+  if ($Namespace -notin @($Sys, $Work)) { throw 'Outside QA namespaces' }
+  $pod = k -n $Namespace get pod $Name -o json | ConvertFrom-Json
+  if ($pod.metadata.uid -ne $ExpectedUid) { throw 'Pod changed' }
+  $options = @{apiVersion='v1'; kind='DeleteOptions'; gracePeriodSeconds=60;
+    preconditions=@{uid=$ExpectedUid}} | ConvertTo-Json -Depth 4 -Compress
+  $temp = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($temp, $options)
+    k delete --raw "/api/v1/namespaces/$Namespace/pods/$Name" -f $temp
+  } finally { Remove-Item -LiteralPath $temp }
+}
+```
+
+Start each case with known healthy preconditions unless it specifically tests
+failed admission. Restore a fault before continuing. A failed assertion is FAIL;
+missing prerequisite/proof is BLOCKED; untouched case is NOT_RUN. No case is
+optional. If collaboration is not advertised, K29's default-off/negative branch
+is required and the enabled branch is explicitly outside that release claim.
+Advertising collaboration additionally requires all enabled K29 steps and G11.
+
+Unless a case specifies a stricter bound: installation/startup 300 s; ordinary
+healthy Pod recovery 180 s; individual API I/O 30 s; fenced-node recovery 300 s
+after storage is available. Native wait expiry reports the still-inspectable
+operation. It never authorizes a second creation or a forced deletion.
+
+Retain one concise table: case/cell, exact command or native action, expected
+and observed result, verdict, timing, sanitized identity equality/inequality,
+cleanup and defect reference. Include 20 scalar samples for each K25 percentile.
+Do not retain raw API dumps, model output or complete stores. Freeze results at
+one candidate revision; changes to a tested behavior invalidate its evidence.
+
+<a id="k01"></a>
+## K01 - Install the existing components
+
+1. Render and inspect `k kustomize $Overlay`; review `k diff -k $Overlay`
+   separately (diff exit 1 means a difference, not an installation failure).
+   Confirm two system StatefulSets only when Radio is enabled, replicas 1,
+   OnDelete, separate RWOP claims, exact RBAC and no public Service/Ingress.
+2. Apply `k apply -k $Overlay`. Wait for the exact Controller/Hub Pods to become
+   Ready, then run `& $Spacesuit --runtime $Profile doctor inspect --format json`.
+3. From an owner client, inspect empty runtime inventory through the existing
+   list/status path. Establish private admin and authenticated Hub control.
+   Verify no environment Pod/claim exists yet and no workstation daemon runs.
+4. PASS: both logical services honor their contracts in <=300 s with pinned
+   imageIDs, correct state mounts, own-only credentials and no extra process.
+   Pod readiness alone is insufficient. Retain installation for subsequent cases.
+
+<a id="k02"></a>
+## K02 - Reject an invalid target or prerequisite
+
+For each independent input below, copy the private QA profile/overlay, change
+only that input, run doctor and attempt register/launch, then discard the copy:
+wrong context/RuntimeId, replaced namespace UID, omitted namespace UID,
+unsupported version/IP family, missing RBAC, unavailable RWOP CSI, non-enforcing
+CNI, wrong architecture/signature and expired API credential. Keep a known
+working control target to distinguish outage from denial.
+
+PASS: a bounded specific reason appears before project execution/credential
+materialization; workload resource/credential counts remain unchanged. Doctor
+must demonstrate actual required capability, not infer it from a class/plugin
+name. A required capability that cannot be observed is BLOCKED.
+
+<a id="k03"></a>
+## K03 - Repeat installation and disable Radio
+
+Reapply the unchanged reviewed overlay twice; compare system/store UIDs and
+RuntimeId. There must be no duplicate journal, Hub or token rotation caused by
+apply. On a separate Radio-disabled QA installation, apply the disabled overlay:
+only the Controller exists, no control TLS listener/Hub credential projection
+exists, and CLI launch/exec/stop still work. Enable Radio through the existing
+owner setup after explicit provisioning; existing environment identity survives.
+Remove only the second test installation's compute after its scopes are stopped.
+
+<a id="k04"></a>
+## K04 - Register a project without compute
+
+```powershell
+& $Spacesuit --runtime $Profile project register --project $Project --format json
+if ($LASTEXITCODE -ne 0) { throw 'Registration failed' }
+k -n $Work get pods,statefulsets,pvc,services
+```
+
+PASS: registration resolves the Compose-selected published digest, captures
+only selected private inputs and enrolls the project with the existing Hub;
+no environment compute/claims or builds occur. Repeat the same registration
+and verify one current definition. Updating inputs preserves existing running
+work. A second client lists/selects the ID without the original checkout.
+`acceptance.py run` automates only the no-compute command subcheck.
+
+<a id="k05"></a>
+## K05 - Launch reuse and perform useful work
+
+Run `s launch --format json`; inspect imageID, Pod/claims, application readiness,
+environment generation and exactly one app-server. Prepare a tiny synthetic
+repository through literal owner exec:
+
+```powershell
+$fixtureCode = @'
+from pathlib import Path
+p = Path('/workspace')
+(p/'total.py').write_text('def total(values):\n    return 0\n')
+(p/'test_total.py').write_text('import unittest\nfrom total import total\nclass Check(unittest.TestCase):\n    def test_values(self):\n        self.assertEqual(total([2, 3]), 5)\n        self.assertEqual(total([-2, 1]), -1)\n        self.assertEqual(total([]), 0)\n')
+'@
+s exec -- python3 -c $fixtureCode
+s launch --connect
+```
+
+In the real official Codex CLI, ask it to fix `total.py`, run the tests and
+explain the result. Outside the model response run
+`s exec -- sh -lc 'cd /workspace && python3 -m unittest -q'` and inspect the actual
+file diff. Record only exact thread identity equality and test outcome.
+Repeat launch twice: Pod UID, thread, app-server process generation and claim
+UIDs stay unchanged while healthy. `acceptance.py run` checks reuse plus fsynced
+synthetic markers; the real task and external test remain mandatory.
+
+<a id="k06"></a>
+## K06 - Fresh occupancy replay and concurrency
+
+Using the existing real Slack Fresh action, request the occupied fixture name;
+expect RTC_CONFLICT and zero mutations. Submit two simultaneous Fresh requests
+for one new session name from separately authorized clients. Exactly one
+environment/claim pair wins; the other gets the current bounded conflict.
+Through the existing contract-test request seam, replay one exact operation ID
+and intent five times, then reuse its key with a different digest. The former
+returns one original outcome; the latter fails. Inspect one quota reservation,
+one set of handles and no second writer. Remove only the new test session.
+
+<a id="k07"></a>
+## K07 - Retain workspace and Codex state through stop/start
+
+Write/fsync distinct small markers in `/workspace` and the actual `CODEX_HOME`;
+save a Git change, exact thread and upstream enrollment. Run `s stop`, observe
+zero primary Pods and retained StatefulSet replicas 0 plus the same two PVC UIDs.
+Restart Controller and verify it does not resurrect this session. Run
+`s launch --format json`, then externally verify both marker digests, saved Git
+change and same-thread continuation. Host keys/pairing persist; compute/process
+generation advances. No uncertain prompt is submitted again. Checker subchecks
+cover markers/claims only. Clean only the synthetic marker files.
+
+<a id="k08"></a>
+## K08 - Continue from Slack with client A offline
+
+Enroll the existing real Slack app and project route with private owner setup.
+In the K05 thread, ask a second useful edit: add a test for `[4, -4, 8]`, fix any
+failure and run tests. Physically disconnect/shut down client A, including its
+API forwarding process, while the task is active. In the same Slack task
+attachment read progress, send a follow-up, exercise native steer/interrupt
+and resume, and receive the final result. Verify the changed file and test
+result through independent client B exec. PASS requires actual useful work on
+the exact original thread/environment; Slack delivery or a bot echo alone fails.
+
+<a id="k09"></a>
+## K09 - Continue the same thread from client B and phone
+
+Give B its own authorized profile; install no Docker and copy no project
+checkout. Launch/connect by registered ID, then use the generated SSH alias in
+official Desktop. B and Slack select the original thread and inspect K08's
+actual workspace change. Pair the phone through the existing Remote flow and
+continue that thread with another small test/edit. Keep one client connected
+while another connects; accept upstream coexistence or clean displacement with
+exact-thread reconnection, never a Spacesuit presence gate or second app-server.
+Close tunnels and reconnect: no resource leak or lifecycle mutation. Repeat the
+native portions on Windows and macOS. Retain no pairing code in evidence.
+
+<a id="k10"></a>
+## K10 - Edit and test through VS Code SSH
+
+Open the generated, host-key-pinned SSH alias using VS Code Remote SSH, select
+`/workspace`, edit a synthetic test and run it in the remote terminal. Confirm
+that CLI and Slack see the same file change and thread workspace. Disconnect
+and reopen VS Code while a Codex task continues. Pod/app-server/claims remain
+the same. Test a mismatched host key: attachment fails rather than accepting a
+new key silently. No local Docker/Dev Containers path is required for this cell.
+
+<a id="k11"></a>
+## K11 - Replace the primary Pod safely
+
+With K07 markers and a completed real task, select the exact fixture Pod and
+call `Remove-QaPod $Work <name> <observed-uid>`. Observe old termination before
+the new writer, repeated trusted admission and both original PVC UIDs. Within
+180 s externally verify digests, Git state and useful same-thread continuation.
+Repeat with an unacknowledged turn; report its uncertainty and zero automatic
+replay. `acceptance.py run` supplies the graceful replacement/marker subcheck.
+
+<a id="k12"></a>
+## K12 - Recover Hub and Controller independently
+
+During a real environment task, separately crash the existing Hub process,
+Controller process, Hub Pod and Controller Pod, restoring each before the next.
+For Pod cases use `Remove-QaPod` on its exact UID; for process cases terminate
+only its known PID through owner API exec, never a name-wide kill.
+The other service and environment Pod UIDs remain unchanged. Hub restart
+recovers acknowledged delivery/routes without duplicates; Controller restart
+recovers journal, pending reservations and stopped intent. CLI/environment
+work continues during Hub loss; healthy direct attachments continue during
+Controller loss; new lifecycle reports unavailable. Recover <=180 s and prove a
+new useful task plus current status afterward.
+
+<a id="k13"></a>
+## K13 - Recover lost replies and interrupted turns
+
+In provider contract tests, drop the response after each admitted create,
+resource patch and UID-delete effect, then restart/retry the Controller request.
+Run the same boundaries against the live API through the candidate's existing
+test transport seam or a private disposable network fault; do not add a product
+proxy. Compare intended digest, returned object UID and resourceVersion.
+There is one effect and one reservation; a foreign same-name replacement is
+never adopted/deleted. Submit an actual task writing a small increment canary;
+disconnect before its outcome and reconnect. Inspect the counter, thread and
+uncertainty rather than resubmitting. Zero duplicate turn executions is required.
+
+<a id="k14"></a>
+## K14 - Separate credentials and API authority
+
+Using owner inspection, enumerate mount paths and service-account projections
+without printing Secret data. Hub receives only Hub state/client TLS; Controller
+only its state/server TLS/projected API token; primary receives neither.
+From the primary (including qualified UID-0 cell) and Hub, attempt token-file
+reads, runtime API mutations, system-state reads and forbidden mounts. All fail.
+As the Controller account, test the exact RBAC allowlist with administrator
+impersonation only in the test client: no system namespace reads, Secret read,
+RBAC write, namespace list, nodes/proxy, token issuance, ephemeral-container
+injection or wildcard effect. Exact workload Namespace GET succeeds. Verify
+actual API denial, not only `auth can-i`; create permission's namespace-wide
+indirect mount authority is the documented trust boundary.
+
+<a id="k15"></a>
+## K15 - Enforce network and peer isolation
+
+Run two environments from distinct projects and one same-project independent
+environment. From each primary and the UID-0 fixture, attempt connections to
+peer SSH/control, system admin/control and configured metadata endpoints over
+every enabled IP family. Use bounded actual requests and a reachable permitted
+control endpoint. Forbidden connections fail. Also attempt actual ungranted
+authenticated cluster/node management operations: all must fail. Reachable
+unauthenticated API discovery is not a credential grant or a denial-test pass;
+Hub's authenticated exact SSH session and normal permitted Internet work pass.
+Remove/break required fixture policy through owner administration during a new
+admission: project hooks and credential release remain blocked. Restore it and
+prove unchanged-plan admission only after fresh verification. Strong hostname
+policy selection is rejected; plain policy installation cannot count as proof.
+
+<a id="k16"></a>
+## K16 - Honor copy live RO RW and auth inputs
+
+For each row create a dedicated tiny synthetic source, register its exact private
+binding, launch, perform the action, then verify both source and destination:
+
+| Input | Action | Required result |
+|---|---|---|
+| copy RO and copy RW | Change host source after capture; attempt primary write | Source never changes from primary; RO denies write; copy changes only after explicit refresh |
+| PVC live RO file/directory | Update source; read and attempt write in primary | New source visible with qualified semantics; write denied; siblings inaccessible |
+| PVC live RW file/directory | Write from both ends; replace source by atomic rename | Exact selected state stays live; no inode-stale approximation or parent exposure |
+| copy auth | Refresh selected private bytes then restart/reconnect | Upstream authentication works; source not written back |
+| unshared auth | Log in only inside the environment | Clients offline do not break valid upstream renewal; home persists |
+| qualified live auth | Exercise actual upstream refresh/write-back and atomic source replacement | Selected source semantics preserved; incompatible CSI/subPath visibly rejected |
+
+Test wrong claim UID, wrong namespace, missing entry, traversal, symlink escape,
+unsafe target, incompatible access mode and laptop live path. All fail before
+credentials/project code. Remove environment resources; external source claims
+and unselected siblings remain. Use synthetic values except the bounded real
+upstream auth check; retain only outcome booleans.
+
+<a id="k17"></a>
+## K17 - Reject unsupported capabilities and malformed authority
+
+Run schema examples with `acceptance.py check`, then replay corresponding bad
+documents at actual preparation/provider entry points. Also select container
+storage, raw/private Docker engine, privileged/host namespaces/devices, extra
+Compose containers, GPU, process-limit capability the cluster cannot enforce,
+IPv6/dual-stack baseline and default-deny hostname mode. Unknown fields,
+arbitrary Pod YAML, API verbs/paths, plugin commands, target overrides and a
+generation plus creation key fail closed. A copied preparation artifact cannot
+authorize another runtime/project. Zero new project execution or credential
+materialization; the exact unsupported capability/reason is visible.
+
+<a id="k18"></a>
+## K18 - Clean partial failures after image storage or admission errors
+
+Individually test missing image digest, denied registry pull, wrong image
+architecture, quota-rejected PVC, Pending PVC, unschedulable primary and failed
+bootstrap/network/SSH/app-server readiness. Use one fixture operation each.
+Observe its classified reason, not Ready, original operation ID and retained
+reservation. Restore the fault and retry that identity: one intended environment
+results. Separately delete a partial creation using its original creation key
+through the existing native/Hub operation contract; no ready generation is
+invented. All selected partial handles disappear, reservation releases only on
+confirmed absence, and foreign canaries/registration remain.
+
+<a id="k19"></a>
+## K19 - Survive API and provider outages
+
+Use the qualification cluster's declared reversible fault procedure to block
+Controller-to-API traffic, then independently block Hub-to-Slack and package
+source access. Keep unrelated traffic healthy. API failure is classified
+within 30 s, never false absent inventory; no blind mutation or cleanup occurs.
+Existing native/agent work continues. Slack obeys existing bounded retries,
+expiry and uncertainty while native lifecycle still works. Package failure
+preserves the installed package. Restore paths, check reconnection/backoff and
+perform one new useful task; no liveness-driven restart loop or replay.
+
+<a id="k20"></a>
+## K20 - Enforce quotas resources and full-disk behavior
+
+Set fixture total/running quota to 2/1. Hold one creation Pending and attempt a
+second running admission; the pending one charges exactly once, replay adds
+zero, and uncertainty cannot free its capacity. Test Kubernetes ResourceQuota
+and unschedulable requests separately from Controller quota. Check rendered and
+actual CPU/memory/ephemeral limits; use a bounded memory fixture to verify OOM
+classification/recovery with retained state.
+
+For ENOSPC, use a dedicated small filesystem/claim populated only by this test;
+record its UID and stop before host/node disks are affected. Exercise a
+workspace write and each journal's acknowledgement boundary. Failed fsync is
+never success. Remove only that test's fill file, restore capacity, restart
+and verify original acknowledged markers/journal. No production data deletion
+is a recovery step. Restore fixture quotas and limits.
+
+<a id="k21"></a>
+## K21 - Recover a fenced node and block an unfenced partition
+
+On the required multi-worker cell, place the fixture writer on a known worker,
+write/fsync markers and start an increment canary. Isolate that worker from the
+control/storage paths using the frozen infrastructure procedure while preserving
+possible old execution. Attempt recovery: K8S_FENCING_REQUIRED, no force-delete
+and no second writer, even after 300 s. Prove the refusal through API state plus
+old-worker execution observation. Merely observing one scheduled Pod fails proof.
+
+Then positively power off/fence the old execution and satisfy the CSI provider's
+storage fencing/detach requirements. Record the exact sanitized fencing result
+and timestamp. Proceed with ordinary controlled replacement; within 300 s of
+reattachment availability verify markers, original claims, same thread and
+useful work. Maximum writers is one; uncertain turn replay is zero. Restore the
+worker only after proving it cannot resume the old writer. Lack of fencing
+access/proof is BLOCKED, not an alternate force-recovery pass.
+
+<a id="k22"></a>
+## K22 - Rotate and revoke credentials without disclosure
+
+Independently rotate projected API credentials, Hub control TLS client/server
+credentials and selected Slack/upstream auth through their existing owner
+flows. Verify the new identity on actual connections, then revoke the old one.
+Old control sessions close within 60 s; expired/unrecognized certificates fail
+even with network reachability. A trusted-chain but unenrolled Hub identity is
+denied. Native owner administration/healthy environment work remain available.
+Renewed projected tokens require no plaintext copy. With unique synthetic
+canaries, scan bounded logs/errors/diagnostic bundles/plan output/manifests;
+no secret, auth file, private path or task content appears. Delete only test
+canary credentials; do not retain scanned content.
+
+<a id="k23"></a>
+## K23 - Update Codex while native clients are offline
+
+Enable the existing WP-025 policy on a disposable registered project. With all
+native clients offline, publish/select a newer verified compatible package
+through the existing approved preparation source/test seam. Observe periodic
+preparation in Controller state without modifying the active package. Keep a
+real task busy and then activity unknown: activation defers. After observed
+idle, activation follows the existing lock/shutdown/notice contract and the
+same thread/home survives. Test manual preparation, no-update, signature/source
+failure and the independent Docker image-builder-unavailable result. A racing
+command reports uncertainty without replay. Disable auto_update and verify no
+preparation/activation side effects. Existing WP-025 timing bounds apply.
+
+<a id="k24"></a>
+## K24 - Upgrade and roll back the deployment
+
+Prepare a qualified previous release and candidate signed set. Follow design
+section 11: quiesce admissions, back up stopped stores, update reviewed digest
+pins and deliberately replace only each system Pod. Environment Pod UIDs stay
+unchanged. Use the existing explicit retained recreate operation for selected
+primaries afterward; compare both claim UIDs and exact threads and run tests.
+Rollback to the compatible previous release and repeat useful work. For an
+incompatible store version, expect K8S_STATE_INCOMPATIBLE with untouched stores;
+restore a coordinated backup while all writers are stopped before retry.
+Applying a new StatefulSet template must never auto-roll a busy environment.
+
+<a id="k25"></a>
+## K25 - Meet measured latency and resource budgets
+
+Use the frozen NFR reference hardware, cached images, healthy CSI and API RTT
+<=50 ms. Warm up once, then collect 20 durations each for existing status,
+attachment through an actual command round trip, and stop-to-useful restart
+with an external deterministic test. Example timing primitive:
+
+```powershell
+$samples = 1..20 | ForEach-Object {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  s status --format json | Out-Null
+  $watch.Stop()
+  $watch.Elapsed.TotalSeconds
+}
+$sorted = @($samples | Sort-Object)
+if ($sorted[18] -gt 5) { throw 'Status p95 exceeds 5 seconds' }
+```
+
+Use nearest-rank p95 (19th of 20), p50, max and all samples; attach <=10 s,
+stopped-to-useful <=90 s. Measure image pull/repository/model/provider delays
+separately and disclose them. Over ten idle minutes with two environments,
+sample actual Hub/Controller process RSS/CPU every 5 s using existing process
+or cluster metrics: combined RSS <=1 GiB, CPU p95 <=0.25 core. Count resident
+processes and bounded store sizes; no new service/queue/history. No metrics
+installation is necessary if existing container process counters suffice.
+
+<a id="k26"></a>
+## K26 - Restore a coordinated backup into retained claims
+
+Use only this task's QA installation and encrypted operator backup tooling.
+Create a known real thread and fsynced files, stop environments via lifecycle,
+stop Hub/Controller after durable flush, and record the original namespace/PVC
+UIDs. Execute the frozen backup command for all four state scopes and required
+external writable inputs; record timestamp and opaque success reference only.
+Restart, make a second distinguishable synthetic change, quiesce again, then
+restore the recovery point into the original retained claims with all writers
+stopped/fenced. Resume and verify exact pre-backup thread, files, enrollment,
+Controller/Hub state and one useful edit/test. RPO is that backup timestamp.
+Changed namespace/claim UIDs are rejected; cross-cluster/namespace-loss restore
+is not claimed. Remove only this case's encrypted test backup after review.
+
+<a id="k27"></a>
+## K27 - Retain uninstall and reinstall installation state
+
+Stop fixture environments; preview native removal of the selected shared
+service compute/access scopes. Remove Hub and Controller independently using
+the existing component-scoped command and explicit confirmation. Compare exact
+remaining system/environment claims, identity and external-input UIDs. Attempt
+removal while another selected scope is still running: warn/refuse unsafe
+network/permission removal. Reapply the reviewed matching release to the same
+namespaces/claims after single-writer proof; RuntimeId, registration, histories
+and pairing survive. Start retained work and verify the original thread/tests.
+Do not delete a namespace or use `kubectl delete -k` as a blanket uninstall.
+
+<a id="k28"></a>
+## K28 - Preserve selected external Kubernetes access
+
+Explicitly project a least-privileged kubeconfig for a separate disposable
+target cluster using the current kubernetes-targets seed/context behavior.
+From the primary, authenticate and create/read/update/delete a tiny ConfigMap
+only in its granted external namespace; test a denied namespace too. Confirm
+that no hosting-cluster token/context was inherited and that projection does
+not start/own a cluster or widen a grant. Verify remote-endpoint
+preservation, file mode/context negatives and rejection of Docker-specific
+loopback rewriting on this backend; K31 retains the local rewrite regression.
+Remove
+only the external ConfigMap created by this case and preserve the user's source.
+
+<a id="k29"></a>
+## K29 - Preserve optional collaboration and its authorization
+
+With collaboration disabled, prove no worker, companion channel/lobby creation
+or collaboration request activity, while ordinary Radio and CLI tasks pass.
+For an advertised enabled cell, require accepted G11 and run its current
+same-project A-to-B question/native-notification/explicit-read/reply journey
+inside two independent cluster environments. Verify real attribution and exact
+task content privately. Wrong-project, copied helper, stale challenge and
+provider-outage cases retain their existing denied/uncertain outcomes. Disable
+on busy tasks without restart or loss of approvals/history; archive/delete
+soft-closes the creator's discussion with retained provider history. No direct
+agent networking or hosting API credential is introduced.
+
+<a id="k30"></a>
+## K30 - Remove only exact owned resources
+
+Keep another environment running, a same-label foreign canary with a different
+UID, external input claims and a registered project. Preview removal for the
+selected fixture; inspect scopes and exact identity, then run
+`s remove --yes --format json`. Verify only its authorized compute, workspace,
+Codex-home, Service/policy and environment registrations are absent; project
+registration/system state/provider history and other objects remain.
+Repeat removal and inject a lost delete reply: one deletion/no broadened scope.
+Repeat with one deliberately retained data scope and with a foreign replacement
+UID before mutation. Retained/foreign objects must survive. The checker cleans
+only a fresh selected fixture and cannot satisfy these full isolation steps.
+
+<a id="k31"></a>
+## K31 - Preserve the existing Docker deployment
+
+On the current qualified local runtime with no --runtime profile, run existing
+workspace tests/lints and the affected WP-024 six journeys, WP-025 update
+journeys, Radio/session client attachment, projection/storage/removal and strong
+mode denial/recovery cases. Use their canonical exact commands/testcases.
+Existing default, configuration semantics, image paths and independent Hub/
+Controller behavior stay unchanged. A supported local request must not route
+to Kubernetes or acquire its new prerequisites. Record actual required results;
+unrelated preexisting failures remain visible and cannot be relabelled as pass.
+
+<a id="k32"></a>
+## K32 - Qualify signed artifacts and freeze support claims
+
+For every matrix cell verify published signatures/digests, architecture,
+SBOM/provenance/licenses, vulnerability/secret/content scans and executable
+installation/upgrade/removal examples using the existing release tools. From
+fresh supported native hosts and the frozen cluster, repeat install, register,
+real useful remote work and exact cleanup with distributed artifacts.
+Run the full trusted specification tooling validation in the same candidate checkout and
+review K01-K31 results, resource budgets and all defects. Zero skipped required
+cells, high/critical security findings or release-blocking defects is required.
+Prepare the concise immutable WP-026 report and request the owner's G12 verdict.
+G12 remains unaccepted until that decision; it does not change G9 or advertise
+untested cluster variants. Preserve only reviewed evidence and task-owned
+retained state explicitly requested by the operator.

@@ -1,0 +1,540 @@
+---
+id: SPEC-BACKEND-KUBERNETES-001-HOSTING
+aliases: []
+type: spec
+title: Existing component deployment and lifecycle on Kubernetes
+status: draft
+module: backend-kubernetes
+owners: ['@emyhrer']
+created: '2026-10-06'
+updated: '2026-10-06'
+implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
+interfaces:
+  provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
+  consumes: [IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
+related_adrs: [ADR-027, ADR-022, ADR-025, ADR-026]
+---
+
+# Kubernetes hosting design
+
+## 1. Unchanged responsibilities
+
+The current Controller owns desired lifecycle, registrations, private prepared
+inputs, inventory, operation IDs, mutation serialization, quotas, journal and
+cleanup authorization. The provider converts authorized effects into Kubernetes
+API operations and returns facts. A StatefulSet is realized compute state,
+not a replacement lifecycle journal. The Hub owns provider connectivity,
+authorization, routes, delivery and its existing optional collaboration child.
+Environment, workspace, projection and Codex modules retain their current roles.
+
+The candidate changes provider selection and deployment location. It does not
+fork the Hub, session protocol, Codex app-server or native client. Existing
+Docker behavior remains a mandatory regression surface.
+
+```mermaid
+flowchart LR
+  C[Remote native clients] -->|authenticated Kubernetes API exec / forwarding| A[Private admin / environment SSH]
+  S[Slack clients] --> P[Slack]
+  M[Phone] --> U[Existing upstream Remote]
+  subgraph K[Owner-provided cluster]
+    subgraph SYS[System namespace: separate Pods]
+      H[Existing Radio Hub + its PVC]
+      R[Existing Runtime Controller + its PVC]
+      H -->|existing bounded frames over private mutual TLS| R
+    end
+    R -->|scoped API credential| API[Kubernetes API]
+    subgraph W[Workload namespace]
+      E[Existing primary image: SSH + session + one app-server]
+      WS[Workspace PVC]
+      CH[Complete Codex-home PVC]
+      E --- WS
+      E --- CH
+    end
+    API -->|standard resources| W
+    H -->|restricted private SSH session| E
+  end
+  H -->|Socket Mode / Web API| P
+  E --> U
+  A --> R
+  A --> E
+```
+
+## 2. Installation resources and images
+
+An administrator provisions two dedicated namespaces, a tested CNI, CSI
+StorageClass, registry access and any namespace quotas before installation.
+Spacesuit installs no cluster, node component, CRD or webhook. The administrator
+also provisions one ClusterRole/Binding granting only get on the exact workload
+Namespace name, so the Controller can verify its UID without namespace listing
+or cluster-wide mutation. This is an explicit infrastructure prerequisite.
+Namespace deletion is never a Spacesuit cleanup operation.
+
+| Resource | Placement and cardinality | Ownership / lifecycle |
+|---|---|---|
+| System StatefulSets | System namespace; `spacesuit-controller` and optional `spacesuit-hub`, each replicas 1, OnDelete, OrderedReady | One existing service per Pod; independent stop/removal/upgrade |
+| System claims | `spacesuit-controller-state` and optional `spacesuit-hub-state` | RWOP, retained, no Pod ownerReference; only respective container mounts |
+| Controller control Service | System namespace when Radio is enabled; `spacesuit-runtime-controller`, ClusterIP TCP 7443 | Only Hub-originated mutually authenticated connections; current bounded frames |
+| Private admin directories | Distinct per-container emptyDir/state paths | CLI reaches existing admin request command by authenticated API exec |
+| Controller ServiceAccount | System namespace, automount false | Explicit projected expiring API token mounted only in Controller |
+| Controller Role / RoleBinding | Workload namespace | Binds the system account to bounded workload API authority |
+| Workload ServiceAccount | Workload namespace, automount false, no RoleBinding | Primary receives no API token or hosting kubeconfig |
+| Installation ConfigMap | System namespace, non-secret immutable release/config identity | Deployment inputs only; never project inventory, operation state or credentials |
+| Headless system Services | System namespace, one per system StatefulSet | Stable service identity; no public ports |
+| TLS credential Secrets | System namespace, owner-provisioned | Controller server key only in Controller; Hub client key only in Hub; no provider tokens or API token in these files |
+| Environment StatefulSet | Workload namespace, one per EnvironmentId, replicas 0 or 1, OnDelete | Controller desired state controls scale and template changes |
+| Environment claims | One workspace and one complete Codex-home claim per EnvironmentId | RWOP; independent retention; retained across scale/delete of compute |
+| Environment headless Service | Workload namespace, one per environment, private SSH port 22 | Exact owned selector; no NodePort, LoadBalancer, externalIP or public ingress |
+| NetworkPolicy | Both namespaces; exact installation/environment selection | Installation control isolation and per-environment peer isolation |
+| Selected input claims / pull Secrets | Owner-provisioned in correct namespace | External references; not adopted or deleted by Spacesuit |
+
+Manifests are a small versioned base with a documented Kustomize overlay.
+`kubectl apply -k` uses an explicit context and reviewed rendered diff.
+Required edits are namespace identities, RuntimeId, immutable images,
+StorageClass, sizes, cluster network facts, resources and quotas. Unknown fields
+in Spacesuit input documents fail. Arbitrary Pod YAML is not a project input.
+
+The installation ConfigMap contains `deployment.json`, exactly the closed
+Deployment document, mounted read-only at `/etc/spacesuit/deployment.json` in
+each system Pod. The proposed internal startup forms are:
+
+```text
+spacesuit-runtime-controller serve --deployment /etc/spacesuit/deployment.json
+spacesuit-radio-hub run --deployment /etc/spacesuit/deployment.json
+```
+
+`--deployment` is an additive startup selector implemented by this package;
+its schemaVersion selects Kubernetes. Omission preserves current local startup.
+Reject simultaneous legacy Docker product/context/endpoint or runtime/quota
+overrides with this file; there is one authority for these installation values.
+Preserve current private state, secrets and admin-socket paths/mount meanings.
+Keep a Pod-local Unix control socket for the existing Controller health command;
+it is never shared with another Pod. Existing Hub health/admin commands stay.
+Local process health must not require an API or provider round trip.
+The Hub's TLS destination is derived exclusively as
+`spacesuit-runtime-controller.<systemNamespace.name>.svc:7443`; no project or
+remote request supplies that endpoint. Native enrollment still authorizes the
+exact RuntimeId in existing private state. Each startup validates the immutable
+file and recorded installation identity before serving requests.
+
+Existing Hub, Controller and project images retain their normal filesystem and
+binary contracts. Build/publish Linux amd64 and arm64 artifacts with existing
+signature, digest, SBOM and license rules. Require an immutable registry digest
+and correct architecture; a mutable tag is resolved and frozen before admission.
+The cluster may use containerd or CRI-O; no Docker daemon is assumed.
+
+## 3. Private connections and least privilege
+
+Hub and Controller use their existing bounded authenticated control framing
+inside a mutually authenticated TLS 1.3 stream to the private Controller Service
+on port 7443. Private administration remains a local Unix socket reached only
+through owner API exec. No operation or payload field is added to remote Hub
+requests. Neither Pod receives the other's state, admin socket or private key.
+Local Docker retains its current Unix transport.
+
+When Radio is enabled, deployment input requires controlTls.controllerSecretName
+and controlTls.hubSecretName. Each Secret contains ca.crt, tls.crt and tls.key,
+mounted as a read-only directory at /run/spacesuit/control-tls in its respective
+container, with mode 0440 and fsGroup matching that signed image's non-root
+service group. Only that service container receives the mount; the key is not
+world-readable. Use no subPath inode pinning.
+Only Secret names appear in deployment inputs. Radio-disabled installation
+creates no Hub, TLS control listener, client Secret mount or runtime authorization.
+
+The operator provisions a private trust root and distinct server/client
+certificates as system-namespace Secrets. The server certificate binds the
+exact Service DNS name and serverAuth usage; the Hub client certificate has
+clientAuth usage and its exact identity is enrolled for this RuntimeId using
+the existing authorization store. Trust-chain success alone does not enroll a
+new caller. Keep existing frame authentication and ACL checks above TLS.
+Do not use a public CA wildcard, TLS termination proxy, plaintext fallback or
+custom cryptography. Existing Rust TLS facilities handle verification.
+
+Certificates have a finite validity selected by the operator (at most 90 days).
+Rotation explicitly enrolls the successor trust/key, reloads without changing
+runtime identity, proves the new connection, then revokes the old one. Old
+connections close within 60 seconds of revocation. Expiry or unknown identity
+makes remote lifecycle unavailable while native private administration and
+healthy environment connections continue. No automatic cert-manager service
+is introduced; missed rotation is visible, not bypassed.
+
+The Controller API token has an API-server audience and rotates through the
+standard projected-token mechanism. Do not copy it into the journal, environment
+definition, image, log or Hub. API TLS validation is mandatory; no insecure
+skip-verification path. Only the native owner profile may use an explicitly
+trusted local kubeconfig credential plugin. The in-cluster Controller never
+executes a project-supplied plugin or inherits a laptop kubeconfig.
+
+| Principal | Exact required authority |
+|---|---|
+| Controller | Workload namespace get/list/watch/create/update/patch/delete on StatefulSets, Pods, PVCs, Services, ConfigMaps and NetworkPolicies; get/create on pods/exec and pods/portforward as required by negotiated streaming transport; get/list/watch Events for bounded diagnostics |
+| Controller identity reader | Cluster-scoped get on only the exact workload Namespace via administrator-provisioned resourceNames; no list/watch or mutation of namespaces |
+| Hub | No Kubernetes role/token; bounded runtime TLS client credential and its own provider/session credentials |
+| Environment | No Kubernetes role/token, system mounts, node socket or host namespaces |
+| Owner installer | Administrator-delegated namespace management for the declared manifests only; no implicit privilege escalation |
+| Owner native client | Read exact installation/workload metadata and exec/forward to system/environment Pods; this is trusted owner administration, not a restricted workload identity |
+| Read-only observer | Explicit separately provisioned read-only access; no exec, port-forward, Secret read or mutation |
+
+No wildcard verbs/resources, broad cluster binding, nodes/proxy, certificate signing,
+RBAC modification, impersonation, service-account token creation, ephemeral
+container injection or deletecollection is granted to the Controller.
+Kubernetes create-Pod authority can indirectly expose namespace Secrets and
+PVCs even without direct read permission; the writable workload namespace is
+therefore an explicit trusted domain. System secrets and unrelated workloads
+must be in other namespaces. [Upstream RBAC guidance](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
+explains this escalation property.
+
+Hub/Controller run non-root with no privilege escalation, dropped Linux
+capabilities, RuntimeDefault seccomp and read-only root filesystems, except
+their declared writable mounts. The primary follows the current explicit
+image/user plan, with no privileged/host-network/PID/IPC mode, no device/node
+mounts and no enforcement-administration capability. Admission rejects any
+unsupported request rather than silently altering it. A qualified UID-0
+negative cell has the same outer restrictions.
+
+## 4. Network realization and admission
+
+The system namespace accepts no workload-originated ingress. Only the Hub may
+reach the private Controller control Service. Hub/Controller
+can initiate the required private SSH connections; the Controller can reach
+the verified Kubernetes API and official package endpoints, and the Hub can
+reach current Slack/provider endpoints. There is no public Spacesuit listener.
+
+Each environment's policies deny unsolicited peer ingress; only the exact
+system namespace/Pod and explicitly approved same-environment traffic may
+reach its SSH endpoint. Other project/environment labels cannot authorize it.
+Default-allow workload Internet egress retains its declared meaning while
+hosting infrastructure, system namespace, peer control surfaces and cloud
+metadata remain outside workload grants. Cluster egress/DNS exceptions are
+derived from administrator-supplied network facts and verified on the exact CNI.
+No implicit kubeconfig, workload identity or cloud metadata credential is added.
+Reachable but unauthorized API discovery is distinguished from runtime
+authority; tests must prove no successful ungranted authenticated operation.
+
+Kubernetes NetworkPolicy is additive and CNI-dependent. It cannot by itself
+satisfy the existing hostname/SNI, DNS/gateway and health-bound strong contract.
+That request fails with `K8S_UNSUPPORTED_CAPABILITY`. A policy object being
+accepted by the API is not a denial test. [Upstream NetworkPolicy limits](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+are the reason the baseline does not claim strong-network equivalence.
+
+Before project-controlled execution:
+
+1. Validate the complete plan, candidate compatibility, namespace identity,
+   quota, image, privileges, storage, source bindings and network facts.
+2. Record exact operation/intent using the existing journal.
+3. Install the owned policy/Service and claims before the primary is admitted.
+4. Start the image's trusted bootstrap with project hooks/app-server withheld;
+   do not execute repository entrypoints or shell initialization files.
+5. Observe Pod UID, container identity, mount/claim identity and imageID.
+   Verify actual network isolation from the target network context with
+   bounded trusted probes and known fixture endpoints. Missing/indeterminate
+   enforcement leaves admission closed.
+6. Materialize selected credentials, start current workspace/projection/hooks/
+   SSH/app-server sequence, and register the exact restricted Hub session.
+7. Mark application Ready only after the existing app-server and session
+   checks pass. Admission evidence binds this compute and current generation.
+
+Every Pod/container replacement returns to trusted bootstrap. When the Controller
+is unavailable, already-admitted healthy work continues; new compute waits
+closed. Probes and image bootstrap are existing component work, not persistent
+policy sidecars. Preflight may create at most one bounded, credential-free
+probe Pod when testing a newly selected cluster capability cannot be done on
+the admitted target. It uses the approved image, exact ownership and immediate
+cleanup; no recurring probe workload or retained data corpus.
+
+## 5. Identity and provider effects
+
+Keep `RuntimeId / ProjectId / EnvironmentId + EnvironmentGeneration /
+CodexThreadId`. A Pod UID/IP/node/container ID is an observation, not an
+environment ID. Namespace name alone is not a runtime binding.
+
+Bind each resource receipt to RuntimeId, project/environment identity where
+applicable, namespace UID, API group/kind/name/UID, generation and intent digest.
+Use fixed discovery labels `spacesuit.runtime`, `spacesuit.project`,
+`spacesuit.session` and `spacesuit.component`; IDs that exceed 63 characters or label syntax use the literal prefix h-
+plus the first 32 lowercase hexadecimal SHA-256 characters of the UTF-8 ID;
+the full identity remains in the private receipt.
+Resource names are `ss-` plus the first 32 lowercase hex characters of
+SHA-256 over UTF-8 RuntimeId, NUL, ProjectId, NUL, EnvironmentId, NUL, scope.
+The same input always produces the same name; collisions with foreign UIDs
+fail. Labels and names alone never authorize adoption or deletion.
+
+Record intended create identity before the API call. On a lost create response,
+GET the deterministic name and validate namespace UID, full ownership annotation,
+intent digest and expected spec. Record the returned UID only for that admitted
+creation. A foreign or divergent object is conflict, never an adopted resource.
+For update/patch use resourceVersion preconditions; for delete use UID
+preconditions. Reinspect on conflict. Never use label-wide deletion or force.
+An API 404 means absence only on a successful authenticated exact GET against
+the bound namespace; transport/403/5xx errors leave state uncertain.
+
+Namespace replacement is detected by an authenticated exact Namespace GET on
+startup and before operation admission, compared with the pinned installation
+UID. Native preflight verifies both namespace UIDs. A changed workload namespace
+requires explicit reconfiguration; names, labels and workload annotations cannot
+substitute for this proof.
+
+## 6. Registration, images and private input transfer
+
+Native preparation reuses the existing bounded capture and private admin
+request command, carried over an authenticated Kubernetes exec stream. Secrets
+use private stdin/files, never argv, manifests, terminal output or public plans.
+One bounded transfer installs atomically in current Controller storage; failure
+leaves the previous registration and discards the temporary selection. No
+resumable upload service or historical input catalog.
+
+Registration from the original initialized project selects the existing Compose
+primary image. If its published image cannot be resolved/verified, report
+`K8S_IMAGE_UNAVAILABLE` and require normal owner build/publish first. No
+Controller build job, daemon or implicit image push is introduced. Registration
+stores the immutable image identity and currently selected source ref; running
+environments are not reconfigured by registration updates.
+
+Normal second-client operation selects a registered project and therefore
+does not require a matching local checkout, Docker, input source or build tool.
+It does not rewrite the existing canonical-root registration identity.
+Explicit registration retains the existing root/name conflict rules.
+
+Copied input uses current one-way semantics. Live input needs a private PVC
+binding containing the exact workload namespace/claim UID, relative source
+path, target, access and required file/directory type. Reject absolute/upward/
+symlink escape, unsafe target and unavailable or incompatible access topology.
+Use Kubernetes safe subPath handling and verify the resulting direct mounted
+file/directory with the current projection rules before work. Mounting the
+entire claim into the primary to expose one selected file is forbidden.
+
+Ordinary input PVCs may use qualified ROX/RWX sharing when explicitly requested.
+Workspace and complete Codex-home claims never share writable storage between
+independent environments. A RWOP input already used elsewhere fails visibly.
+Selected live auth must support the upstream file replacement/refresh behavior;
+a CSI/subPath combination that pins stale file inodes is unsupported for that
+binding. Test an atomic source rename and upstream write-back; do not claim
+live semantics from an initial read alone. Secret/ConfigMap file projection is
+read-only and cannot silently stand in for writable live Codex authentication.
+
+Project credentials are held in the current Controller private-input store and
+selected environment destinations. Provider secrets/session private keys stay
+in Hub state. Registry pull credentials are scoped user-provided Secrets in the
+namespace that pulls the image; they are not mounted into the primary.
+Copy auth refresh requires newly captured selected bytes; upstream token renewal
+and unshared login work in the existing Codex home with clients offline.
+
+## 7. Storage and lifecycle table
+
+Hub/Controller stores use dedicated RWOP CSI claims with durable fsync, atomic
+rename and locking verified by qualification. Environment workspace and complete
+Codex home each use their own RWOP claim. Complete means auth, tasks, SQLite/WAL
+where applicable, enrollment, pairing and other upstream state, not an exported
+transcript subset. SSH host keys and required environment/session private state
+retain their existing owned paths in the appropriate retained scope.
+
+Never attach a claim to two independent writable environments. RWOP constrains
+attachment, but it is not proof of old-process death. [Persistent volume access
+modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) and
+[forced StatefulSet deletion guidance](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/)
+underpin the separate fencing rule below.
+
+| Operation | Kubernetes effect | State/result |
+|---|---|---|
+| Register | No environment resources | Saved definition and existing Hub enrollment |
+| Launch missing | Admit/journal then create exact claims/policy/Service/StatefulSet | Exactly one intended environment, application Ready after checks |
+| Launch existing Ready | Fresh ownership/readiness observation | Same Pod/app-server/generation if healthy |
+| Fresh occupied name | No mutation | Existing `RTC_CONFLICT` and same current environment |
+| Stop retained | Fence/release Hub route I/O; scale exact StatefulSet to 0; prove termination | Claims, project registration, history and enrollment remain |
+| Start retained | Reuse claims, scale to 1, new admission/service recovery | Same environment/thread; refreshed compute/process generation |
+| Recreate | Existing explicit authorization; orderly terminate then replace exact compute | Selected retained scopes preserved; no second writer |
+| Delete full | Stop, remove owned compute/service/policies; delete selected environment claims by UID | Project definition, system state, external inputs and other environments survive |
+| Delete partial creation | Existing creation key selects admitted partial resources | No invented ready generation; reservation remains until absence proved |
+| Retain a selected scope | Keep its exact claim and receipt | No coupled deletion that would lose an omitted scope |
+| Unregister | Forget selected saved definition when permitted | Existing environments and their required inputs retained |
+
+Retained state never has a Pod deletion ownerReference or StatefulSet
+`whenDeleted/whenScaled: Delete` retention policy. Kubernetes garbage collection
+must not translate a compute operation into data removal.
+
+The Kubernetes baseline rejects existing `container` storage mode before
+creation: scaling to zero deletes a Pod and cannot preserve its writable layer
+with the current stop semantics. It never silently converts that selection.
+
+## 8. Failure recovery and fencing
+
+| Failure | Required behavior |
+|---|---|
+| Hub process crash | Existing durable delivery resumes; environment and Controller continue |
+| Controller process crash | Existing tasks/client connections continue; new lifecycle unavailable; restart reconciles existing journal |
+| Hub or Controller Pod replaced | Only its store remounts once; the other service/environment Pods retain identity; no new RuntimeId or route catalog |
+| Primary process/container restart | Trusted admission repeats; recover exact retained environment; do not replay unknown turn |
+| Graceful primary Pod replacement | Observe old termination, advance environment generation, refresh route and reuse both claims |
+| Node unavailable but not proven fenced | Status `K8S_FENCING_REQUIRED`; no force deletion or replacement writer |
+| Node positively powered off/fenced | Administrator provides procedure evidence; storage detaches/fences; ordinary controlled replacement may proceed |
+| API outage or expired runtime token | Bounded error/backoff; existing work continues; no false absent inventory or cleanup |
+| Pending scheduling/PVC/image | Specific visible reason; no false Ready; pending admission counts against quota |
+| Disk full | Failed/uncertain write remains visible; no durable acknowledgement before fsync; recover without erasing journal |
+| Slack/provider outage | Existing Radio retry/expiry/uncertainty; native clients and lifecycle independent |
+
+Use StatefulSet at-most-one behavior and tested CSI attachment fencing, plus
+positive old-execution proof before manual node recovery. Merely deleting an API
+object, expiring a Lease or waiting 300 seconds is insufficient. Operators must
+not use `--force --grace-period=0` to claim recovery. Unknown old execution can
+leave the installation safely blocked indefinitely.
+
+Controller restart reconciles intended replicas against durable lifecycle.
+An explicit stop remains zero; Kubernetes repair cannot resurrect stopped work.
+Unexpected manual scaling/template edits are drift, not accepted intent.
+Do not overwrite a foreign UID or erase evidence to make status look healthy.
+
+## 9. Remote command and client contract
+
+**WP-026 target command:** `spacesuit --runtime PROFILE.json COMMAND` selects
+one explicit owner-local profile. The normal no-profile path stays Docker.
+Every command validates runtime/context/namespace binding before effects.
+No fallback to kubectl's current context, a default namespace or local Docker.
+
+**WP-026 target selector:** `--registered-project PROJECT_ID` selects the saved
+definition and is mutually exclusive with `--project PATH`. It applies to
+launch, status, exec, codex, stop, recreate, remove, auth, remote and relevant
+project-scoped operations. It cannot create a capability or update registration.
+Existing `--session` selects an environment and defaults to `default`.
+Existing interactive removal preview/confirmation and explicit noninteractive
+selectors remain mandatory.
+
+Native private admin uses the existing Controller `admin` command over API
+exec to the exact `controller` container. Hub setup uses its existing private
+admin command in the `hub` container. Payload framing/bounds remain unchanged.
+Owner exec authority is broad trusted access and is never delegated to Slack.
+
+**WP-026 target transport:** `spacesuit ssh-proxy --runtime PROFILE.json
+--registered-project PROJECT_ID --session NAME` emits only the selected SSH
+byte stream on stdout for an OpenSSH ProxyCommand; diagnostics use stderr.
+It resolves the owned current Pod and opens Kubernetes API port-forward to
+port 22 with no local public bind. It accepts no destination/port/command
+override. Existing SSH host-key checks, user authorization and Desktop
+app-server-proxy remain in force. It starts no environment and does not require
+Controller liveness when a previously verified client binding and fresh exact
+resource facts suffice. Unknown/new bindings fail rather than guess.
+
+The generated owner SSH alias names the environment, pins its retained host
+key and uses that proxy. CLI Remote uses the current authenticated loopback
+transport with bounded path-metadata normalization where already applicable.
+Healthy attachment does not reconcile registration or require a Hub.
+Tunnel closure removes only local owned transport resources.
+
+Phone pairing and login use the existing upstream flow, short-lived codes and
+MFA/account prerequisites. Codes and credentials are never test evidence.
+Pairing survives retained replacement; a new independent environment gets its
+own connection. Slack remains outbound Socket Mode. Optional collaboration
+retains current project authorization and native notifications; it is no new
+pod-to-pod message path. VS Code Remote SSH operates inside the existing primary.
+
+## 10. Diagnostics, probes, quotas and resources
+
+Startup checks validate image identity, mounts and local process readiness.
+Readiness reports whether the service can honor its own contract. Liveness
+detects a dead/hung local process, not Slack/API/model reachability. Dependency
+outage must not restart-loop a healthy service or delete environment compute.
+Startup budget is 300 seconds; liveness interval 10 seconds, timeout 2 seconds,
+failure threshold 3; readiness interval 5 seconds, timeout 2 seconds.
+Termination grace is 60 seconds; no timeout bypasses mutation/storage fencing.
+
+Existing diagnostics report safe operation ID, logical target, generation,
+resource kind, bounded reason, pending phase and readiness. Redact private
+paths, keys, source bytes, provider URLs/tokens, raw Kubernetes errors and task
+content. New provider reasons are listed in the IFC; map to existing envelope
+error/status categories instead of inventing a parallel outcome protocol.
+
+Default requests/limits:
+
+| Container | CPU request / limit | Memory request / limit | Writable ephemeral limit |
+|---|---|---|---|
+| Hub | 100m / 500m | 128Mi / 512Mi | 256Mi |
+| Controller | 200m / 1000m | 256Mi / 1Gi | 512Mi |
+| Primary | 500m / 2000m | 1Gi / 4Gi | 2Gi |
+
+Explicit owner resource inputs may change these within admission quotas;
+requests must be positive and not exceed limits. Process limits remain the
+existing explicit capability: reject a requested value the cluster cannot
+enforce. Do not claim memory/CPU limits enforce a process or disk-space bound.
+Default claims: Controller 5Gi, Hub 1Gi, workspace 20Gi, Codex home 5Gi.
+StorageClass capacity is requested, not an automatic application storage quota.
+Report ENOSPC; PVC expansion is an explicit operator action, never implicit.
+
+Reuse Controller defaults of 32 total and 16 running environments unless
+explicitly lowered. Pending creation counts once; exact replay does not double
+charge; uncertainty does not release capacity. Preserve existing socket/queue
+bounds and input retention. API requests time out within 30 seconds, retry
+transport failures with bounded exponential backoff (1-30 seconds, jitter),
+and respect server throttling. A mutation response timeout enters reconciliation,
+never a blind create. Native waiting may time out while the operation remains
+inspectable; there is no lifetime creation-attempt limit.
+
+## 11. Updates, backup, rollback and removal
+
+Keep WP-025 verified package preparation, inactive staging, installed-package
+lock, observed-idle policy, current process generation and user notice.
+Use provider transport to the existing environment package paths. Unknown
+activity defers activation. Independent work can race the approved shutdown
+policy and must report uncertainty without replay. Image refresh builder status
+is unsupported on Kubernetes; package update still works.
+
+For installation image upgrades:
+
+1. Select a signed compatible release set and preview the exact object changes.
+2. Block new lifecycle admission; settle known operations or report explicit
+   unresolved ones. Do not drain indefinitely on model work without owner intent.
+3. For a coordinated recovery point, stop selected environments through existing
+   lifecycle, stop Hub/Controller after durable flush, then back up all required
+   claims plus non-secret manifest/identity metadata using the operator's
+   encrypted CSI/backup tooling. Include external writable input state when the
+   intended recovery claim depends on it.
+4. Replace system images deliberately (OnDelete); validate stored-state
+   compatibility. Resume Controller/Hub without replacing environment Pods.
+5. Replace each selected environment using the existing explicit retained
+   recreate flow, preserving both claims and exact task continuity.
+6. Test useful work and readiness before completing the upgrade report.
+
+No automatic template roll replaces a busy environment. Rollback is to the
+previous qualified release and compatible state; incompatible state requires
+restoring the coordinated backup with all original writers stopped/fenced.
+Quiesced backup avoids claiming crash consistency across independent CSI
+snapshots as application consistency. Disaster recovery RPO is the backup time.
+No new backup controller or online migration system is shipped.
+
+The required backup-restore target is the original retained claims and namespace
+identities, with contents restored only while all writers are stopped. A lost
+namespace/claim UID or cross-cluster restore is outside this baseline; reject
+identity rebinding instead of silently adopting copied state. No full-cluster-loss
+recovery claim is made.
+
+Retained uninstall removes only proven installation compute/access bindings
+after stopping environments and preserving system/environment claims, identity
+and external inputs. It must warn that permissions/network scaffolding required
+by any retained running Pod cannot be removed. Reinstall attaches the exact
+retained claims/RuntimeId after single-writer proof. Explicit purge previews
+individual owned resources and deletes by UID; it preserves namespaces, foreign
+objects, unselected scopes, external PVCs/Secrets and Slack history.
+
+## 12. Qualification matrix and deterministic hooks
+
+Initial target minor versions are Kubernetes 1.35 and 1.36, with exact supported
+patches frozen in the candidate compatibility manifest. Qualify both boundaries
+on Linux amd64; qualify Linux arm64 on the primary minor. Require one real
+multi-worker CSI/CNI cell for node recovery; a single-node local cluster is only
+a development smoke cell. Test IPv4; IPv6-only/dual-stack is unsupported until
+the same denial corpus passes for every enabled family.
+
+The candidate manifest records exact Kubernetes, CNI, CSI, kernel/runtime,
+StorageClass/access mode, architecture, Spacesuit images, Codex/schema,
+Windows/macOS/official client/Slack versions, resource hardware and operator
+fencing procedure. Preflight accepts only advertised cells/capabilities.
+Both native platforms run CLI/Desktop/VS Code journeys on the primary cell;
+real Slack and phone continuation are mandatory, not substituted by bots/fakes.
+
+Tests inject clocks, operation IDs, deterministic identities and API loss/
+conflict boundaries through existing test seams. Live tests use synthetic
+files and small fsynced markers; model tests perform a real edit plus a
+deterministic test command, whose result is checked outside the model response.
+Test workloads are disposable and explicitly named. K01-K32 define all
+required verdicts. Required missing cells remain BLOCKED.
+
+This design is complete for the declared baseline. Additional capability support
+or a different topology requires its own direct amendment and qualification;
+it cannot be added as an undocumented implementation fallback.

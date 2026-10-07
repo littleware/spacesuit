@@ -1,0 +1,111 @@
+---
+type: feature-tasks
+feature_id: '026'
+title: Kubernetes hosting implementation and verification tasks
+status: draft
+owners: ['@emyhrer']
+created: '2026-10-06'
+updated: '2026-10-06'
+plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
+---
+
+# Ordered tasks
+
+Specification delivery starts no production task. Each task includes tests.
+Unexpected service, authority, interface or footprint expansion returns to the
+owner before implementation.
+
+### T001 - Deliver and ratify the complete contract
+- Depends on: []
+- Impacts:
+  - Requirements: [HLR-PLATFORM-011, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
+  - Specs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
+- Steps:
+  1. Finish draft, schemas/examples, threat model, traces and executable procedures.
+  2. Run bounded specification checks; add the two explicit ownership mappings
+     in plan.md through the separately reviewed integrity-refresh procedure,
+     then obtain a passing trusted full validation.
+  3. Record owner decision on ADR-027, capability limits and G12 entry.
+  4. Activate the exact interface/schema revisions in plan.md and rerun validation.
+- Definition of done:
+  - Draft delivery has a concrete report; production entry additionally has
+    the owner's decision and reconciled valid contracts.
+
+### T002 - Implement typed provider and target selection
+- Depends on: [T001]
+- Impacts:
+  - Requirements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001]
+- Steps:
+  1. Implement runtime/namespace UID binding, authentication, preflight and handles.
+  2. Reuse Controller serialization/journal and add UID-preconditioned effects.
+  3. Test foreign targets, unknown fields, replay, conflicts, timeouts and lost replies.
+- Definition of done:
+  - One provider realizes effects without a second lifecycle/store; Docker passes.
+
+### T003 - Package and bootstrap existing components
+- Depends on: [T002]
+- Impacts:
+  - Requirements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-005-ISOLATION]
+  - Specs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
+  - Tests: [TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
+- Steps:
+  1. Add pinned manifests, two-namespace RBAC, separate claims and private mutual-TLS credentials.
+  2. Add provider selection and independent process health/readiness.
+  3. Test install/repeat install, token placement, confinement and failed preflight.
+- Definition of done:
+  - K01-K03 and installation portions of K14-K17 pass without local Docker.
+
+### T004 - Realize registered environments and durable inputs
+- Depends on: [T003]
+- Impacts:
+  - Requirements: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001]
+- Steps:
+  1. Add primary, two retained claims, private Service, exact policies and replica-zero stop.
+  2. Integrate image selection, copy/PVC input, Git/bootstrap and existing updates/auth.
+  3. Test retry, partial deletion, concurrent Fresh and durable stop/recreate.
+- Definition of done:
+  - K04-K07, K11-K13 and K18-K21 provider cases pass with useful file changes.
+
+### T005 - Connect clients to the same work
+- Depends on: [T004]
+- Impacts:
+  - Requirements: [FR-BACKEND-KUBERNETES-004-REMOTE]
+  - Tests: [TC-ACC-BACKEND-KUBERNETES-001]
+- Steps:
+  1. Add profile/registered-project selectors and ephemeral SSH/API transport.
+  2. Enroll existing Hub routes and restricted sessions without Kubernetes authority.
+  3. Run real-task CLI, Desktop, Slack, phone and VS Code journeys with client A offline.
+- Definition of done:
+  - K08-K10 and K28-K29 pass; handshake-only checks do not count.
+
+### T006 - Qualify faults, security and operations
+- Depends on: [T005]
+- Impacts:
+  - Requirements: [FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
+  - Tests: [TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+- Steps:
+  1. Exercise replacement, node fencing/partition refusal, process/API/provider outages.
+  2. Test credential/peer isolation and quota/storage/image errors from every origin.
+  3. Run upgrade/rollback, encrypted backup/restore, retained reinstall and explicit purge.
+  4. Measure fixed timing/resource budgets and exact cleanup beside foreign canaries.
+- Definition of done:
+  - K14-K27 and K30-K32 pass without force, weakened denial or hidden skips.
+
+### T007 - Freeze matrix and submit G12
+- Depends on: [T006]
+- Impacts:
+  - Requirements: [HLR-PLATFORM-011, NFR-PLATFORM-OPS-005]
+  - Tests: [TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+- Steps:
+  1. Run all cases on the frozen version/CNI/CSI/architecture/client matrix and Docker regressions.
+  2. Publish installation, inputs, connection, limits, recovery and cleanup examples.
+  3. Review concise evidence/diff/findings and remove only qualification-owned resources.
+  4. Request the owner verdict; retain failed or blocked cases as unaccepted.
+- Definition of done:
+  - All required cells pass, no high/critical security or release-blocking defect
+    remains, and the owner accepts G12.

@@ -1,0 +1,68 @@
+---
+id: TM-BACKEND-KUBERNETES-001
+aliases: []
+type: threat-model
+title: Kubernetes hosting trust boundaries and failure threats
+status: draft
+module: backend-kubernetes
+owners: ['@emyhrer']
+created: '2026-10-06'
+updated: '2026-10-06'
+interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001]
+data_assets: [runtime-authority, provider-credentials, selected-project-credentials, workspace, codex-home, operation-journal, hub-delivery-state]
+---
+
+# Scope and trust
+
+The trusted base is the single owner, cluster administrator/API/node kernel,
+selected CNI/CSI, verified images and existing privileged Controller. The Hub
+and primary are separate authorities. Project code, model output, attachments,
+repository metadata and provider text cannot grant capabilities. A compromised
+cluster administrator or Controller can reach workload state; this is not
+multi-owner adversarial tenancy.
+
+The system and workload namespaces are separate. Hub and Controller use separate
+Pods and a private mutually authenticated control stream. The Controller API token
+writes only the workload namespace and has at most exact-name namespace identity
+read authority. It cannot create a system-namespace Pod to mount the Hub's
+credentials. Hub and primary have no API token. A native owner with system
+Pod exec is already a trusted administrator; per-container RBAC is not claimed.
+
+## Threats and mitigations
+
+| Threat | Attack/failure | Required mitigation | Verification |
+|---|---|---|---|
+| Spoofing | Ambient context or recreated namespace targets another installation | Explicit profile, RuntimeId and independently verified namespace UID before effects | K02, TC-CON-BACKEND-KUBERNETES-001 |
+| Tampering | Same-name/label foreign object is adopted or deleted | Journaled intent, actual UID/spec checks, resourceVersion and delete UID preconditions | K06, K13, K30 |
+| Elevation | Hub gains cluster authority through mounts or control transport | Token only in Controller; no shared state/admin mounts; mutual TLS plus existing closed control frames | K14, TC-SEC-BACKEND-KUBERNETES-001 |
+| Elevation | Controller creates a Pod mounting Hub secrets | No Pod-write/system-state authority in system namespace | K14 |
+| Disclosure | Workload receives SA/cloud/registry/provider credentials | No token or metadata grant; external enforcement; scoped imagePullSecret not volume; private input boundaries | K14-K17 |
+| Lateral access | Another project reaches SSH/session or data | Exact network selection, unique restricted keys, generation/identity handshake and separate claims | K15, K22 |
+| Tampering | Input subpath/symlink exposes a parent/other claim | Exact PVC UID, safe subPath and direct-entry/target validation; no whole-claim mount to primary | K16-K17 |
+| Repudiation | Missing API reply is treated as success/absence | Existing journal identity; exact reconciliation; bounded uncertainty | K13, K18-K19 |
+| Integrity | Node partition produces two writers | RWOP plus verified old-execution/storage fencing; never timeout force | K11, K21 |
+| Availability | Dependency outage causes restart storm or false deletion | Local liveness only, bounded backoff, retained unknown state and process independence | K12, K18-K20 |
+| Integrity | Partial backup/rollback duplicates or loses task state | Quiesce all relevant writers, coordinate snapshots, verify original claims/identity, no duplicate RuntimeId | K24, K26 |
+| Disclosure | Debugging/evidence leaks raw API errors or task content | Bounded reason classification and synthetic canary redaction tests; no raw report dump | K22, K25, K32 |
+| Authority smuggling | Project/Slack submits YAML, runtime command or privilege | Closed schemas and unchanged remote Controller API; trusted private preparation only | K17, K29 |
+| Containment overclaim | NetworkPolicy accepted as full hostname enforcement | Explicit unsupported capability, not a positive strong-network verdict | K15-K17 |
+
+## Residual risks
+
+Hub and Controller may share a node kernel; separate Pods are not a
+hostile-kernel sandbox. TLS key theft has only the corresponding existing
+bounded control authority and must be revoked. Pod-write authority implies broad access to
+the workload namespace. API/CSI/CNI or registry compromise is in the trusted
+base. Allowed external destinations can relay data under their granted authority.
+No NetworkPolicy or lease is a positive power-off proof for an isolated node.
+A cluster with unverified metadata blocking or unsafe storage cannot pass the
+relevant supported cell. Standard upstream phone/provider dependencies and
+privacy/availability limits remain unchanged.
+
+## Required review
+
+Review the authority design before T002. Review exact implemented manifests,
+Role verbs/resources, token audiences, allowed mounts, bootstrap admission
+and node/backup procedures before live credential-bearing admission. Record
+findings and verification per scenario; zero unresolved high/critical findings
+is required for G12. This draft is not a security acceptance verdict.

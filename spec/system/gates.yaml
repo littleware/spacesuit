@@ -328,6 +328,24 @@ gates:
     unlocks: ["single-project-agent-communication-release"]
 
 
+  - id: "G12"
+    title: "Existing Spacesuit components hosted on Kubernetes"
+    depends_on: ["G10"]
+    required_work_packages: ["WP-026"]
+    direct_contributors: ["WP-026"]
+    report_owner_work_package: "WP-026"
+    acceptance:
+      - "Proposed gate only: the owner ratifies ADR-027, the WP-026 capability matrix and exact interface activation before production implementation. G12 adds no dependency to G9 and changes no prior gate verdict."
+      - "All K01-K32 procedures in WP-026 acceptance.md pass at one frozen candidate. Required cells are both declared Kubernetes minor boundaries on Linux amd64, Linux arm64 on the primary minor, enforcing CNI and durable RWOP CSI, real multi-worker fencing, Windows/macOS native clients, real Slack and phone. No required case or cell is skipped."
+      - "Existing Controller, Hub, primary images, stores, session/app-server protocols and module ownership are reused. Only the bounded provider, private transport and deployment additions occur; no operator, CRD, broker, database or resident workstation bridge appears."
+      - "Actual same-thread useful work continues with client A offline through Slack, client B CLI/Desktop, phone and VS Code SSH. External deterministic tests verify the changed workspace; a handshake or Ready Pod is insufficient."
+      - "Lifecycle replay, stop/recreate, partial creation, resource ownership, quotas, private inputs, isolated credentials, network denial and unsupported-capability rejection preserve the current contract. Every required negative is exercised against actual enforcement."
+      - "Process/Pod recovery, API/provider failures, lost replies and node fencing preserve durable acknowledged state, at-most-one writer and zero automatic replay of uncertain work. Unfenced partitions block safely."
+      - "Existing package updates, measured NFR budgets, compatible upgrade/rollback, coordinated restore into original retained claims, retained reinstall and exact removal pass beside foreign canaries. Signed artifacts and affected Docker regressions pass."
+      - "Optional collaboration is default-off and proves no effects. Advertising it additionally requires accepted G11 and all enabled K29 journeys; G12 never waives that dependency."
+      - "Concise immutable evidence has exact versions/commands, outcomes, timings and cleanup; zero high/critical security or release-blocking defects remain. The owner accepts the report before any hosting support claim."
+    unlocks: ["kubernetes-hosting-release"]
+
 optional_evaluations:
   - id: "WP-018"
     prerequisites: ["G0", "G1", "separate-owner-activation"]

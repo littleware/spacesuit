@@ -1,0 +1,869 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:backend-kubernetes-provider:1.0.0",
+  "title": "Closed Kubernetes hosting deployment and provider inputs",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RuntimeProfile"
+    },
+    {
+      "$ref": "#/$defs/Deployment"
+    },
+    {
+      "$ref": "#/$defs/ClusterInputBinding"
+    },
+    {
+      "$ref": "#/$defs/ResourceHandle"
+    },
+    {
+      "$ref": "#/$defs/ProviderRequestExtension"
+    },
+    {
+      "$ref": "#/$defs/ProviderResponseExtension"
+    }
+  ],
+  "$defs": {
+    "Namespace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "uid"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "Id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "ImageDigest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
+    },
+    "RuntimeProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "runtimeId",
+        "kubeconfigFile",
+        "context",
+        "systemNamespace",
+        "workloadNamespace"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "spacesuit.runtime-profile/v1"
+        },
+        "kind": {
+          "const": "kubernetes"
+        },
+        "runtimeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "kubeconfigFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?:[A-Za-z]:[\\\\/]|/)[^\\r\\n]+$"
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "systemNamespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "uid"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "uid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "workloadNamespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "uid"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "uid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        }
+      }
+    },
+    "Resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cpuRequestMilli",
+        "cpuLimitMilli",
+        "memoryRequestMiB",
+        "memoryLimitMiB",
+        "ephemeralLimitMiB"
+      ],
+      "properties": {
+        "cpuRequestMilli": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "cpuLimitMilli": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "memoryRequestMiB": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "memoryLimitMiB": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "ephemeralLimitMiB": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "Deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "runtimeId",
+        "systemNamespace",
+        "workloadNamespace",
+        "radioEnabled",
+        "images",
+        "storage",
+        "network",
+        "resources",
+        "quotas"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "spacesuit.kubernetes-deployment/v1"
+        },
+        "runtimeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "systemNamespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "uid"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "uid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "workloadNamespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "uid"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "uid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "radioEnabled": {
+          "type": "boolean"
+        },
+        "images": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "controller"
+          ],
+          "properties": {
+            "controller": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
+            },
+            "hub": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "className",
+            "controllerGiB",
+            "hubGiB",
+            "workspaceGiB",
+            "codexHomeGiB"
+          ],
+          "properties": {
+            "className": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "controllerGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "hubGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "workspaceGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "codexHomeGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          }
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ipFamily",
+            "clusterCidrs",
+            "dnsServiceIps",
+            "apiEndpointIps",
+            "metadataIps"
+          ],
+          "properties": {
+            "ipFamily": {
+              "const": "IPv4"
+            },
+            "clusterCidrs": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "dnsServiceIps": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "apiEndpointIps": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "metadataIps": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hub",
+            "controller",
+            "environment"
+          ],
+          "properties": {
+            "hub": {
+              "$ref": "#/$defs/Resources"
+            },
+            "controller": {
+              "$ref": "#/$defs/Resources"
+            },
+            "environment": {
+              "$ref": "#/$defs/Resources"
+            }
+          }
+        },
+        "quotas": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "maxEnvironments",
+            "maxRunningEnvironments"
+          ],
+          "properties": {
+            "maxEnvironments": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            "maxRunningEnvironments": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024
+            }
+          }
+        },
+        "controlTls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "controllerSecretName",
+            "hubSecretName"
+          ],
+          "properties": {
+            "controllerSecretName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "hubSecretName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "radioEnabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "images": {
+                "required": [
+                  "hub"
+                ]
+              }
+            },
+            "required": [
+              "controlTls"
+            ]
+          }
+        }
+      ]
+    },
+    "ClusterInputBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "namespaceUid",
+        "claimName",
+        "claimUid",
+        "relativePath",
+        "targetPath",
+        "entryType",
+        "access"
+      ],
+      "properties": {
+        "kind": {
+          "const": "cluster-pvc"
+        },
+        "namespaceUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "claimName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+        },
+        "claimUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "relativePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*[\\\\\\r\\n])[^/]+(?:/[^/]+)*$"
+        },
+        "targetPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/[^\\r\\n]*$"
+        },
+        "entryType": {
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "access": {
+          "enum": [
+            "read-only",
+            "read-write"
+          ]
+        }
+      }
+    },
+    "EnvironmentSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "environmentId",
+        "session"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "environmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "creationIdempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "generation"
+          ],
+          "not": {
+            "required": [
+              "creationIdempotencyKey"
+            ]
+          }
+        },
+        {
+          "required": [
+            "creationIdempotencyKey"
+          ],
+          "not": {
+            "required": [
+              "generation"
+            ]
+          }
+        }
+      ]
+    },
+    "ResourceHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtimeId",
+        "namespaceUid",
+        "kind",
+        "name",
+        "uid",
+        "resourceVersion",
+        "scope",
+        "intentDigest"
+      ],
+      "properties": {
+        "runtimeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "namespaceUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "kind": {
+          "enum": [
+            "Pod",
+            "StatefulSet",
+            "PersistentVolumeClaim",
+            "Service",
+            "ConfigMap",
+            "NetworkPolicy"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "resourceVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "scope": {
+          "enum": [
+            "workspace",
+            "codex-home",
+            "compute",
+            "session-service",
+            "network-policy",
+            "bootstrap"
+          ]
+        },
+        "intentDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "ProviderRequestExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "effect",
+        "runtimeId",
+        "namespace",
+        "resources"
+      ],
+      "properties": {
+        "kind": {
+          "const": "kubernetes-request"
+        },
+        "effect": {
+          "enum": [
+            "observe",
+            "realize",
+            "set-running",
+            "remove",
+            "execute",
+            "attach"
+          ]
+        },
+        "runtimeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "namespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "uid"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "uid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "environment": {
+          "$ref": "#/$defs/EnvironmentSelection"
+        },
+        "planFingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "imageDigest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
+        },
+        "sourceBindings": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/ClusterInputBinding"
+          }
+        },
+        "resources": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/ResourceHandle"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "effect": {
+                "const": "realize"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "environment",
+              "planFingerprint",
+              "imageDigest",
+              "sourceBindings"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "imageDigest"
+                  ]
+                },
+                {
+                  "required": [
+                    "sourceBindings"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "effect": {
+                "enum": [
+                  "set-running",
+                  "remove",
+                  "execute",
+                  "attach"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "environment",
+              "planFingerprint"
+            ]
+          }
+        }
+      ]
+    },
+    "ProviderResponseExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "runtimeId",
+        "namespace",
+        "observation",
+        "resources",
+        "applicationReady"
+      ],
+      "properties": {
+        "kind": {
+          "const": "kubernetes-response"
+        },
+        "runtimeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+        },
+        "namespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "uid"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+            },
+            "uid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "observation": {
+          "enum": [
+            "present",
+            "absent",
+            "pending",
+            "unknown"
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/ResourceHandle"
+          }
+        },
+        "applicationReady": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "K8S_TARGET_MISMATCH",
+            "K8S_UNSUPPORTED_CAPABILITY",
+            "K8S_PERMISSION_DENIED",
+            "K8S_API_UNAVAILABLE",
+            "K8S_RESOURCE_CONFLICT",
+            "K8S_IMAGE_UNAVAILABLE",
+            "K8S_STORAGE_UNAVAILABLE",
+            "K8S_SCHEDULING_BLOCKED",
+            "K8S_ADMISSION_FAILED",
+            "K8S_FENCING_REQUIRED",
+            "K8S_STATE_INCOMPATIBLE"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "observation": {
+                "enum": [
+                  "absent",
+                  "pending",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "applicationReady": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

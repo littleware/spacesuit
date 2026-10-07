@@ -1,0 +1,55 @@
+---
+id: TC-SEC-BACKEND-KUBERNETES-001
+aliases: []
+type: testcase
+title: Deny credential peer and runtime boundary violations
+status: draft
+module: backend-kubernetes
+owners: ['@emyhrer']
+created: '2026-10-06'
+updated: '2026-10-06'
+level: security
+verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
+spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
+use_case_refs: [UC-KUBERNETES-HOSTING-001]
+automated_by: []
+---
+
+# Deny credential peer and runtime boundary violations
+
+## Preconditions
+
+Use the exact pinned candidate, approved fixture runtime/namespaces and matrix
+defined in [the acceptance runbook](../../../../work-packages/026-kubernetes-hosting/acceptance.md).
+The runtime is disposable, explicitly selected, and contains no user work.
+Obtain operator/owner credentials privately; never store them in fixtures.
+
+## Steps and expected results
+
+Use synthetic credentials and owned fixture endpoints only. Execute the
+runbook's denied filesystem/API/peer probes from Hub and primary, including a
+controlled UID-0 primary with no extra capabilities. Verify token/mount absence
+and actual denial, not just Role YAML. Test namespace scope, system-Pod-create
+denial, unknown fields, stale key/generation, malicious path, RO write,
+metadata access, cloud credential absence and unsupported strong-network input.
+Repeat after replacement and rotation. Match normal behavior through allowed
+paths and verify peers' UIDs/data remain unchanged.
+
+Required cases: K02, K14, K15, K16, K17, K20, K22, K29, K30. Each numbered runbook case has concrete
+setup/actions, observable assertions, deadline and cleanup. PASS requires every
+listed mandatory assertion; a missing implementation/credential/platform or
+unverified observation is BLOCKED, not a skipped success.
+
+## Test data and evidence
+
+A small synthetic Git repository, fsynced canary text and synthetic private
+inputs. Keep exact commands, versions, logical fixture identity comparisons,
+digests/counts, bounded timings and cleanup outcomes only. Do not retain native
+transcripts, copied Codex state, API dumps, real secrets or private paths.
+
+## Automation status
+
+These are complete test intents with executable command/operator procedures.
+The work-package checker implements the identified portable checks. Product
+Rust tests and live acceptance are not yet implemented or executed; no
+`automated_by` link or passing runtime claim is fabricated.

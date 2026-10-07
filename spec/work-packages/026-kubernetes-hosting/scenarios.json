@@ -1,0 +1,295 @@
+{
+  "schemaVersion": "spacesuit.kubernetes-acceptance/v1",
+  "workPackage": "WP-026",
+  "resultPolicy": "All required assertions/cells must pass. Command-check PASS is only its named subcheck; it is never a full scenario or G12 verdict.",
+  "scenarios": [
+    {
+      "id": "K01",
+      "title": "Install the existing components",
+      "required": true,
+      "testcase": "TC-CON-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k01",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K02",
+      "title": "Reject an invalid target or prerequisite",
+      "required": true,
+      "testcase": "TC-CON-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k02",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K03",
+      "title": "Repeat installation and disable Radio",
+      "required": true,
+      "testcase": "TC-CON-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k03",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K04",
+      "title": "Register a project without compute",
+      "required": true,
+      "testcase": "TC-CON-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k04",
+      "commandCheck": true,
+      "realClientRequired": false
+    },
+    {
+      "id": "K05",
+      "title": "Launch reuse and perform useful work",
+      "required": true,
+      "testcase": "TC-CON-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k05",
+      "commandCheck": true,
+      "realClientRequired": true
+    },
+    {
+      "id": "K06",
+      "title": "Fresh occupancy replay and concurrency",
+      "required": true,
+      "testcase": "TC-CON-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k06",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K07",
+      "title": "Retain workspace and Codex state through stop/start",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k07",
+      "commandCheck": true,
+      "realClientRequired": true
+    },
+    {
+      "id": "K08",
+      "title": "Continue from Slack with client A offline",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k08",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K09",
+      "title": "Continue the same thread from client B and phone",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k09",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K10",
+      "title": "Edit and test through VS Code SSH",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k10",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K11",
+      "title": "Replace the primary Pod safely",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k11",
+      "commandCheck": true,
+      "realClientRequired": true
+    },
+    {
+      "id": "K12",
+      "title": "Recover Hub and Controller independently",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k12",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K13",
+      "title": "Recover lost replies and interrupted turns",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k13",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K14",
+      "title": "Separate credentials and API authority",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k14",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K15",
+      "title": "Enforce network and peer isolation",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k15",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K16",
+      "title": "Honor copy live RO RW and auth inputs",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k16",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K17",
+      "title": "Reject unsupported capabilities and malformed authority",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k17",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K18",
+      "title": "Clean partial failures after image storage or admission errors",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k18",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K19",
+      "title": "Survive API and provider outages",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k19",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K20",
+      "title": "Enforce quotas resources and full-disk behavior",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k20",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K21",
+      "title": "Recover a fenced node and block an unfenced partition",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k21",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K22",
+      "title": "Rotate and revoke credentials without disclosure",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k22",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K23",
+      "title": "Update Codex while native clients are offline",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k23",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K24",
+      "title": "Upgrade and roll back the deployment",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k24",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K25",
+      "title": "Meet measured latency and resource budgets",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k25",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K26",
+      "title": "Restore a coordinated backup into retained claims",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k26",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K27",
+      "title": "Retain uninstall and reinstall installation state",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k27",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K28",
+      "title": "Preserve selected external Kubernetes access",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k28",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K29",
+      "title": "Preserve optional collaboration and its authorization",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k29",
+      "commandCheck": false,
+      "realClientRequired": true
+    },
+    {
+      "id": "K30",
+      "title": "Remove only exact owned resources",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k30",
+      "commandCheck": true,
+      "realClientRequired": false
+    },
+    {
+      "id": "K31",
+      "title": "Preserve the existing Docker deployment",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k31",
+      "commandCheck": false,
+      "realClientRequired": false
+    },
+    {
+      "id": "K32",
+      "title": "Qualify signed artifacts and freeze support claims",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k32",
+      "commandCheck": false,
+      "realClientRequired": false
+    }
+  ]
+}

@@ -7,8 +7,12 @@ to replace the superseded native Radio deployment with the installation Hub,
 authenticated environment sessions, optional Runtime Controller,
 multi-project Mission Control, recovery, strong-network separation, and local
 Docker-compatible realization. Kubernetes control-plane realization remains
-deferred; existing kubeconfig projection and external-cluster operation remain
-unchanged. Its corrected G8R contribution and G10 must be
+deferred for implementation. The owner-requested
+[WP-026 Kubernetes hosting draft](work-packages/026-kubernetes-hosting/quickstart.md)
+specifies the same components on a cluster, a bounded provider adapter and
+executable qualification scenarios; proposed G12 is separate from G9. Existing
+kubeconfig projection and external-cluster operation remain unchanged.
+WP-021's corrected G8R contribution and G10 must be
 accepted before final G9. The owner initially activated WP-022 on 2026-10-01,
 then requested its provider-owned redesign before further implementation.
 The 2026-10-03 preparation qualified and validated the earlier candidate. On

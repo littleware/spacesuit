@@ -12,6 +12,7 @@ supports:
 - HLR-PLATFORM-005
 - HLR-PLATFORM-006
 - HLR-PLATFORM-007
+- HLR-PLATFORM-011
 - NFR-PLATFORM-OPS-001
 - NFR-PLATFORM-OPS-002
 - NFR-PLATFORM-OPS-003
@@ -28,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-06'
 ---
 
 # Module boundaries and integration patterns
@@ -56,6 +57,21 @@ packages and activation in its existing store. The builder owns only the fixed
 immutable transformation and provenance, with no runtime-data mounts, application
 state or lifecycle API. Existing modules retain ownership. The Docker provider
 IFC defines the closed job seam; TC-ACC-HOST-CONTROL-003 verifies independence.
+
+WP-026/ADR-027 proposes hosting these same components on Kubernetes. The
+proposed backend-kubernetes adapter sits beside backend-docker behind the
+existing provider boundary; host-control retains admission, lifecycle and
+durable records. Separate Hub and Controller Pods preserve their independent
+authority and removal semantics. Private mutual TLS carries existing bounded
+control frames, while owner administration stays local to each service.
+One primary Pod per environment mounts the existing workspace and complete
+Codex-home scopes on separate claims. No operator, CRD, broker, database or
+resident workstation bridge is introduced. Native connections are transient;
+Radio/session/app-server behavior and module ownership remain unchanged.
+This is a draft deployment extension, activated only by WP-026 T001 and
+qualified independently at proposed G12. It does not alter the current local
+deployment or external Kubernetes target capability.
+
 ```mermaid
 flowchart LR
   User["Developer"] --> Host["host-control"]
