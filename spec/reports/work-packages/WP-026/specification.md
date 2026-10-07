@@ -86,3 +86,38 @@ Before a support claim, complete the ordered implementation tasks, freeze the
 candidate matrix and execute all required native-client, Slack, phone,
 CNI/CSI, recovery/fencing, security and operator cases. Real useful work,
 resource budgets, supported platform behavior and recovery remain unproven.
+
+## Architecture diagram amendment — 2026-10-07
+
+Added [an editable Excalidraw canvas](../../../work-packages/026-kubernetes-hosting/architecture.excalidraw)
+and [reading/source guide](../../../work-packages/026-kubernetes-hosting/architecture.md),
+linked from the package spec and quickstart. The six frames cover deployment,
+names and identities, permissions and credentials, Kubernetes network rules,
+the existing local strong-network contract, and storage/recovery with all six
+open review findings. The file contains 320 editable elements, including six
+named frames. It is an explanatory artifact; no runtime contract was changed.
+
+Local checks:
+
+```text
+python -I -B bin/spec-tools validate schema --profile agent
+python -I -B bin/spec-tools validate traces --profile agent
+python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check
+git diff --check
+```
+
+All passed. The acceptance checker still reports 5 valid examples, 13 rejected
+examples, 32 required scenarios and zero live cases. Diagram checks covered
+unique IDs, all frame memberships and bounds, text dimensions and source/link
+targets. The official `@excalidraw/utils` 0.1.5 renderer successfully exported
+both the entire native scene and each of its six views. Each rendered view was
+visually inspected. The disposable renderer, preview server and generated
+SVG/PNG views are not part of the tracked product or specification sources.
+
+The prior full trusted-validation failure was not rerun for this illustration
+amendment: its protected ownership and tooling blockers remain unresolved.
+The [detailed review](review.md) findings also remain open. The diagram makes
+the Kubernetes strong-network capability rejection explicit; it does not add
+a Kubernetes realization of the native gateway/resolver design or claim any
+new security evidence. All required runtime/manual qualification remains as
+described above.

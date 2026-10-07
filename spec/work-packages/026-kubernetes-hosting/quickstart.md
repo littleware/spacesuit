@@ -4,7 +4,7 @@ feature_id: '026'
 title: Kubernetes hosting specification and verification
 status: draft
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 ---
 
 # WP-026 specification and verification entry point
@@ -13,7 +13,11 @@ This is the complete draft for running the existing Spacesuit components on
 an owner-provided Kubernetes cluster. It authorizes specification delivery;
 it does not claim an implemented or qualified Kubernetes release.
 
-Read in this order:
+Start with the [six-view architecture atlas](architecture.md) and its
+[editable Excalidraw canvas](architecture.excalidraw) for component placement,
+namespaces, permissions, network guarantees and the unresolved design findings.
+
+Then read:
 
 1. [Scope and compatibility](spec.md): preserved behavior, supported baseline,
    explicitly unsupported requests and required outcome.

@@ -5,7 +5,7 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 modules_touched: [platform, host-control, configuration-policy, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
@@ -41,6 +41,8 @@ G12 is a proposed independent acceptance gate; it does not reopen or satisfy G9.
 
 ## Reading and execution
 
+- [Architecture atlas](architecture.md) and [editable Excalidraw canvas](architecture.excalidraw)
+  explain deployment, identities, security, network guarantees and open findings.
 - [Implementation design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md)
   is the normative resource, security, persistence and failure contract.
 - [Provider and deployment inputs](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
