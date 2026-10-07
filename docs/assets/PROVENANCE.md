@@ -55,25 +55,33 @@ The construction code reproduces the SVG masters byte for byte.
 | `spacesuit-radio.svg` | Wide Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited inside the
-Spacesuit repository. On 2026-10-03 the six diagrams were redrawn in the
-visual brief's diagram treatment. The layout and wording were kept, apart from
-a few labels moved clear of lines and card edges; the colors, line styles,
-arrowheads, and gate markers changed. The gate marker is the gleam path of the
-logo symbol, and follows the revised gleam of the same day. Raster previews of
-each diagram at its native width were produced only for visual review. No
-image generator, traced artwork, embedded raster payload, or external design
-asset was used.
+Spacesuit repository. On 2026-10-07, by owner decision, the six diagrams
+returned to their original geometry, line styles, arrowheads, and port gates,
+replacing the 2026-10-03 redraw. The redraw's label moves that cleared lines and
+card edges were kept. The original colors were then nudged toward the logo: the
+lime accent became Tether Yellow, the navy fields and slate lines lost some
+saturation, the light field moved slightly toward Chalk, and Warning coral moved
+slightly toward red. On light fields the yellow gates and lights gained a Deep
+space outline and the yellow lines a Deep space casing. After comparing five
+candidate themes, the owner chose Periwinkle as the default connection color,
+replacing the original cyan. On light fields the connection lines, light card
+outlines, and coral text use deeper shades for contrast, and the arrowhead
+markers were renamed by role so that a theme change is a pure color swap. The
+themes and rules are recorded in the visual brief. Raster previews of each
+diagram at its native width were produced only for visual review. No image
+generator, traced artwork, embedded raster payload, or external design asset
+was used.
 
 ## Canonical sources
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d` |
-| `spacesuit-architecture-vertical.svg` | `91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2` |
-| `spacesuit-hero.svg` | `ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6` |
-| `spacesuit-hero-vertical.svg` | `07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b` |
-| `spacesuit-radio.svg` | `2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7` |
-| `spacesuit-radio-vertical.svg` | `f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761` |
+| `spacesuit-architecture.svg` | `6366cbe682feea4e31683318e5d8c5826c7f632f798ea6d4cc817d76c9e8528a` |
+| `spacesuit-architecture-vertical.svg` | `721b5ee2000211df42fb4254b2363f770aecf427fe55dc6caf819346ab59fd36` |
+| `spacesuit-hero.svg` | `8f1015b68cda2f8e94715c852fbf182ca1ebf8653d84b375efe4704816ed3e6f` |
+| `spacesuit-hero-vertical.svg` | `cec0c0c6a6da329a307e527c08227ad1b56aa3ffc596fe3ec2c401e98c1107fa` |
+| `spacesuit-radio.svg` | `7a240a41412e2140be94464f4b86df06d9e8aa86a962fe9ea7872d1295b890ae` |
+| `spacesuit-radio-vertical.svg` | `9762f9abd8bdb388b5322bf1abdbac4243c121c583bc1281aed5cbc087e2e26a` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc` |
