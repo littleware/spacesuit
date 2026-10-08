@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -36,6 +36,22 @@ effects. Labels are discovery hints, not sufficient ownership. Workload output,
 repository text, Slack content and arbitrary YAML cannot select runtime effects.
 Runtime API failure never relaxes admission or cleanup checks.
 
+Q6 requires one shared network-control planning/admission implementation with
+distinct baseline-isolation and restricted cases. Baseline evidence proves only
+its declared boundaries; future strong mode retains every existing containment
+invariant. Provider-specific topology, listeners, routing and observations must
+be explicit, without a second policy authority. Observe effective policy and
+identity drift while work runs, including additive allows and changed selectors.
+Detected boundary loss uses shared quiescence/stop; unknown strong health closes
+its lease. A baseline observation outage alone preserves healthy admitted work
+and blocks new admission pending fresh proof.
+
+Future strong hosting requires a workload-inaccessible provider-outer guard and
+one per-environment policy Pod for the shared gateway/resolver, with plan-owned
+DNS and no new credential/store authority. The independent guard must retain
+default drop during policy loss and control failure. These approved seams do
+not activate strong hosting; the first delivery still rejects it explicitly.
+
 ## Acceptance criteria
 
 ```gherkin
@@ -45,6 +61,9 @@ Then every ungranted operation is denied without disclosure or cross-target effe
 And the other environment continues useful work
 And an unsupported strong-network request remains a visible preflight error
 ```
+
+Running-policy removal/broadening and stale-observation cases are required in
+K15. A stop request or policy object alone is not proof that packets were denied.
 
 ## Data, errors and evidence
 

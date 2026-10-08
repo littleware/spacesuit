@@ -10,12 +10,13 @@ progress. Production implementation and G12 remain unapproved.
 
 ## Decisions and remaining proposals
 
-Q1, Q3, Q4 and Q5 were approved by the owner on 2026-10-07 in this review
+Q1, Q3, Q4, Q5 and Q6 were approved by the owner on 2026-10-07 in this review
 conversation. Q2 has a concrete researched draft. Q5 preserves existing
 configuration, shares the projection/authentication implementation, maps live
 declarations to exact cluster sources and makes host-to-PVC sync manual.
 Reconnection preserves cluster bytes; upstream Codex renewal remains unchanged.
-Q6–Q9 remain for individual discussion. There is no batch approval or
+Q6 fixes the shared network-control and future provider-outer constraints below.
+Q7–Q9 remain for individual discussion. There is no batch approval or
 production authorization; versioned contract reconciliation is still required.
 
 The comment's D1–D7 preserve the intended outcome: independently running cluster
@@ -24,7 +25,7 @@ inputs, and a credible path to the full strong sandbox. D5 permits deferral of
 strong mode only with the necessary seams fixed now. These directions do not
 by themselves prove a bootstrap, CNI, CSI or concurrent authentication mechanism.
 
-The following records the decisions and remaining Q6–Q9 recommendations. Approval of Q1
+The following records the decisions and remaining Q7–Q9 recommendations. Approval of Q1
 authorizes its draft boundary, requirement and test-intent corrections. It does
 not activate interfaces, decide primary startup or authorize implementation.
 
@@ -35,8 +36,8 @@ not activate interfaces, decide primary startup or authorize implementation.
 | Q3 — control TLS | Approved: preserve Docker's Unix implementation; use simple mutual TLS in Kubernetes with static owner-provisioned material, fixed peer identities and finite operator-selected validity. No automatic 90-day rotation or service restart. | Hosting section 3, runtime-interface draft 6.1, K22, security/contract test intent and the affected diagram text now agree. Renewal may keep the CA and does not revoke old certificates; deliberate revocation removes old trust and proves old-key rejection. No CA service, enrolment store or hot-reload protocol is added. |
 | Q4 — namespace identity | Approved: keep UID pinning and exact-name GET of both namespaces at Controller startup/admission, including background work with clients offline. | This baseline identity check applies to every Kubernetes installation. An administrator-provisioned ClusterRole/ClusterRoleBinding permits only the two Namespace reads; it reveals their metadata/status, adds no authority over their contents and requires no marker store. Runtime proof remains pending. |
 | Q5 — source realization | Approved: existing configuration determines whether/how `auth.json` is shared. The [concrete source seam](#concrete-q5-design-resolve-the-source-share-the-projection-code) retains one projection/authentication implementation; only physical source binding and file/mount effects vary. | Map enabled live declarations to exact PVC/path bindings during private registration. Configured live sharing binds the same writable file across environments; other Codex-home state stays separate. Q2's file helper provides bounded inspection/seeding/manual refresh in one transient Pod. Reconnection never automatically uploads host bytes. Exact closed schema definitions and qualification remain T001/later work. |
-| Q6 — strong-mode path | Proposed: one network-control planning/admission implementation with an explicit baseline-isolation case and the unchanged strict strong-containment case. Pin provider-outer enforcement, the in-cluster Controller, Q2's closed bootstrap/strong lease, plan-owned DNS, constrained workload authority and continuous drift observation. | The [Q6 proposal](#q6--proposed-shared-network-control-and-provider-outer-enforcement) identifies current Docker-only compiler/listener restrictions and exact contract amendments. Reserve one later gateway/resolver Pod per strong environment, outside its primary; baseline adds none and still rejects default-deny. Full strong proof requires qualified enforcement beyond ordinary NetworkPolicy. |
-| Q7 — client dependency | Use the established kube-rs client, generated Kubernetes types and its exec/attach/forward support; isolate a Tokio runtime within the Kubernetes adapter/transport. Preserve synchronous shared lifecycle APIs. | Explicitly acknowledge Tokio/Hyper and streaming dependencies instead of implying the existing synchronous client can do everything. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. Pin compatible versions/features and record transitive/MSRV/license impact before implementation. |
+| Q6 — strong-mode path | Approved: one network-control planning/admission implementation with an explicit baseline-isolation case and the unchanged strict strong-containment case. Pin provider-outer enforcement, the in-cluster Controller, Q2's closed bootstrap/strong lease, plan-owned DNS, constrained workload authority and continuous drift observation. | The [Q6 decision](#q6--approved-shared-network-control-and-provider-outer-enforcement) identifies current Docker-only compiler/listener restrictions and exact contract amendments. Reserve one later gateway/resolver Pod per strong environment, outside its primary; baseline adds none and still rejects default-deny. Full strong proof requires qualified enforcement beyond ordinary NetworkPolicy. |
+| Q7 — client dependency | Proposed: use kube-rs, generated Kubernetes types and its exec/attach/forward support, with one continuing Tokio runtime inside each Kubernetes adapter/transport process. Preserve synchronous shared lifecycle APIs. | The [source-checked Q7 proposal](#q7--proposed-kubernetes-client-and-contained-async-runtime) identifies compatible versions, features, dependency costs, stream ownership and retry/authentication constraints. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. No dependency has been added. |
 | Q8 — verification tiers | Reuse the project's k3d experience for a reproducible local development cell, with explicitly installed enforcing CNI, RWOP-capable CSI and node seccomp profile. Separate automated contract/cluster/headless tests from human Desktop/Slack/phone/operator journeys. | Stock k3d/local-path storage is not evidence of RWOP or cross-node recovery. The multi-worker fencing cell remains separate. Map every observable to a closed command/output field and every catalog subcase to its runner or exact human procedure. No fake provider or handshake substitutes for real work. |
 | Q9 — default project settings | Keep the explicit Kubernetes rejections and document the owner changes: `container.engine.host: deny`, `storage.workspace: volume`, `storage.codex_home: volume`, published image and cluster-resident/copy inputs. | `raw` is an explicit engine-authority request and cannot silently become `deny`; mapping container-local storage to a retained PVC would change ADR-024 semantics. Public configuration remains backend-neutral, while supported values differ. Agents cannot build/run containers in this baseline. |
 
@@ -588,7 +589,7 @@ acceptance still precede production entry. No gate or deployment is claimed.
 
 The owner accepted Q5 on 2026-10-07 after confirming that host-to-PVC sync is
 manual, that existing live mounts see the updated files, and that upstream
-Codex renewal inside the cluster remains unchanged. Q6 is the next individual
+Codex renewal inside the cluster remains unchanged. Q6 was the next individual
 decision. This records design approval, not implementation or interface activation.
 
 Existing configuration already decides whether/how `auth.json` is shared.
@@ -890,14 +891,16 @@ interrupted-transfer and shared-code parity assertions. No interface/schema,
 product code, dependency or deployed resource changes in this reconciliation.
 Closed source/mapping definitions remain required before T001 completion.
 
-## Q6 — proposed shared network-control and provider-outer enforcement
+## Q6 — approved shared network-control and provider-outer enforcement
 
-**Decision for the owner:** adopt S2's six architectural constraints with the
-source-verified refinements below. Keep the first Kubernetes hosting release's
+The owner accepted S2's six architectural constraints with the source-verified
+refinements below on 2026-10-07, then moved the discussion to Q7. Keep the first
+Kubernetes hosting release's
 explicit strong-mode rejection until its complete enforcement implementation
 and qualification exist. Define the extension points now so later strong mode
 adds a provider realization to the shared components, not another policy engine,
-admission state machine or lifecycle owner. This is a Q6 proposal, not approval.
+admission state machine or lifecycle owner. This approves the design constraints;
+it does not activate incomplete interfaces or authorize production work.
 
 ### What can actually be shared
 
@@ -920,11 +923,12 @@ must not overlook:
 | `SPEC-NETWORK-CONTROL-001-ENFORCEMENT` step 5 requires native-host policy services for its local realization | Scope that existing requirement to Docker and define the equivalent workload-inaccessible Kubernetes placement; retain exact route/TLS/health checks |
 | `HostPolicyServiceBinding`, native listener creation and Docker interception/routing | Keep policy/DNS/SNI protocol behavior shared; make physical listener addresses, workload-visible route endpoints and routing realization provider-owned, with exact binding verification |
 
-These are proposed versioned amendments in the owning network-control boundary.
-Current closed contracts remain unchanged while Q6 is discussed. Adding `Allow`
+These approved amendments must be authored in the owning network-control boundary
+before T001 completion. Current closed contracts have not yet been revised. Adding
+`Allow`
 to a Rust enum does not establish compatibility with the current strong schema.
 
-### Six constraints to adopt
+### Six accepted constraints
 
 1. **One shared planning and admission path.** Network-control owns normalized
    intent, origin/attachment inventory, requested private ingress, DNS policy,
@@ -996,9 +1000,10 @@ to a Rust enum does not establish compatibility with the current strong schema.
 
 ### Concrete amendment and qualification boundary
 
-After Q6 approval, reconcile ADR-027, hosting section 4, the relevant package
-and threat/test artifacts, and the scoped network-control interface/design
-extensions listed above. Baseline network facts feed the shared baseline case;
+ADR-027, hosting section 4, FR-005, package and threat/test artifacts now record
+the accepted constraints. The scoped network-control interface/design extensions
+listed above still need their exact versioned definitions during T001.
+Baseline network facts feed the shared baseline case;
 they cannot form a second policy authority. C2/C8 additionally require the exact
 baseline rule/probe matrix before T001 completion: authorized Hub SSH, selected
 DNS, default-allow egress and declared infrastructure/peer exclusions, observed
@@ -1056,3 +1061,167 @@ bounded authoring step; the earlier failed run and protected ownership/trust
 prerequisite remain unresolved. No SVG changed, and no cluster resource, secret,
 source file, packet probe or runtime was created or exercised. Current runtime
 acceptance remains NOT_RUN; no completed T001 or security guarantee is claimed.
+
+## Q7 — proposed Kubernetes client and contained async runtime
+
+**Recommendation for the individual Q7 decision:** accept kube-rs and Tokio
+inside the Kubernetes provider and native Kubernetes transport. Keep core,
+shared lifecycle/setup/CLI semantics and Hub/session code synchronous and free
+of Kubernetes/Tokio types. The selected Controller executable and native CLI
+will acquire transitive async dependencies, but only a Kubernetes operation
+starts the adapter runtime. This is a proposal; Cargo files remain unchanged.
+
+### Source-checked fit and cost
+
+The current workspace uses Rust 1.94/edition 2024, synchronous `ureq 3.4.0` and
+`tungstenite 0.30.0`, with `rustls 0.23.43`/ring already in Cargo.lock. It has
+no Tokio, Hyper or kube dependency. Existing HTTPS/WebSocket libraries do not
+provide Kubernetes object/configuration/watch/remote-command semantics by
+themselves. Implementing all of that locally would enlarge the backend harness.
+
+The inspected release is **kube-rs 4.2.0**, published 2026-07-22. Its tagged
+manifest declares Rust 1.89, edition 2024 and Apache-2.0; it depends on
+**k8s-openapi 0.28.0** (Apache-2.0), whose version features include 1.35 and 1.36.
+This is a compatible candidate at the manifest/API level, not a compiled or
+qualified Spacesuit lockfile. Final exact resolution and transitive review
+must retain Rust 1.94 and pass on the supported native/Linux targets.
+
+| Proposed dependency selection | Purpose and boundary |
+|---|---|
+| `kube = 4.2.0`, defaults off; `client`, `rustls-tls`, `ring`, `ws` | Typed resource API/configuration and upstream exec/attach/port-forward implementation, using the existing TLS/crypto family |
+| `k8s-openapi = 0.28.0`, `std` and exactly `v1_35` selected at the application build boundary | Common stable API types for the existing 1.35/1.36 matrix; no generated first-party API corpus, implicit `latest` feature or multiple version features |
+| Tokio 1.x, exact lockfile selected at implementation | One continuing async executor; explicit runtime/I/O/time/sync features, without first-party `full` feature selection |
+| Standard futures/I/O utilities only as directly used | Bounded streams and cancellation; no custom framework |
+
+The kube client brings Hyper, Tower, Tokio, futures, tokio-util and
+tokio-tungstenite; its own features also enable some Tokio macros/signal support.
+The tagged release uses tokio-tungstenite 0.29, so the existing synchronous
+tungstenite 0.30 is not automatically the same dependency instance. Record any
+duplicate versions in the real lockfile; do not upgrade unrelated Docker code
+just to hide them. Keep rustls/ring selected explicitly and avoid a second TLS
+stack. The workspace's `unsafe_code = forbid` remains for first-party Rust;
+it never meant every transitive crate contains no unsafe implementation.
+
+Do not enable kube `runtime`, `derive`, `admission`, optional OAuth/proxy or
+unstable features without a concrete accepted use. Raw typed `Api::watch`
+provides change signals; the provider invalidates observations and performs
+bounded relist/reinspection after gaps/expiry/errors. No informer store or
+operator reconciliation loop becomes a second lifecycle authority. This small
+observation loop must handle resourceVersion expiry and missed events; the
+shared journal/admission logic remains the decision owner.
+
+### Process and stream ownership
+
+Use one process-lifetime runtime in the Kubernetes adapter, shared by all of
+that process's clients and streams; native CLI instances retain it until their
+last session ends. Start with two I/O workers and at most four blocking-pool workers, bounded
+queues and existing operation quotas. Measure this budget against the existing
+Controller/native resource limits during implementation. Do not create a
+runtime per request/environment or a new process/store. Docker selection and
+the Hub do not start a Kubernetes executor.
+
+Keep the synchronous effect facade narrow. Ordinary calls dispatch bounded
+work and wait on their result from synchronous threads. Interactive byte
+streams use backpressure and an owned cancellation/lifetime guard. No blocking
+shared lifecycle/filesystem/crypto work runs on an async I/O worker, and no
+nested `block_on` is called from it. A multi-thread runtime continues polling
+watches, streams and future strong leases between facade calls; an intermittently
+driven current-thread runtime would freeze them outside `block_on`.
+
+Own the upstream `AttachedProcess`/`Portforwarder` and pump tasks for each session,
+drain stdout/stderr concurrently, inspect exit/status/error channels and bound
+buffering. Closing a stream cancels its pumps and explicitly aborts/joins the
+underlying transport within the existing shutdown budget. A forwarded socket
+or clean WebSocket close is not a successful command result. Distinguish finite
+API/handshake deadlines (the existing 30 seconds) from legitimate long-lived
+sessions; do not apply a blanket 30-second read timeout to idle SSH or leases.
+Full cancellation does not prove the remote process stopped; Q2 and the shared
+operation journal determine the resulting observation/recovery.
+
+### Authority and recovery constraints
+
+- Native configuration comes only from the selected file/context through an
+  explicit custom kubeconfig load. Do not use `Config::infer`, default-context
+  fallback or debug URL overrides. The Controller uses only its projected
+  service-account credential and selected API/CA; native credential plugins
+  cannot enter its image or run from project input. Require verified TLS.
+  Exercise token/CA projection rotation through the library; this is separate
+  from Q3's static Hub-control certificates.
+- Set kube `default_retry` false. Shared operation identity, deadlines and
+  reconciliation control mutation retry; timeout/cancellation stays uncertain.
+  Read/watch reconnect may use bounded backoff, but cannot renew a stale grant.
+  Never replay an exec, host-file upload or command after an uncertain reply.
+- Library exec/attach/forward APIs address Pod names, not immutable container
+  instances. Keep Q2's boot/Pod/container handshake on the same stream before
+  releasing a helper operation, and verify existing SSH/session identity before
+  forwarding useful work. A preflight GET alone does not eliminate replacement
+  races. No transparent stream reconnection substitutes a new Pod/container.
+- The upstream remote-command implementation negotiates WebSocket v5/v4, with
+  stream-close semantics differing between them. Qualify the actual API/proxy
+  path's binary I/O, stdin EOF, status, TTY resize and forwarding behavior. Reject
+  an unsupported path explicitly; do not add an unapproved SPDY/kubectl fallback.
+- Return bounded typed reasons without raw API objects, auth-plugin output,
+  credentials, paths or stream content in evidence. Transport-library success
+  never supplies lifecycle, application-readiness or isolation proof.
+
+### Required implementation evidence and proposed amendment
+
+After Q7 approval, reconcile ADR-027, module/hosting design, plan/tasks and
+contract/integration intent with this dependency/runtime choice. Before adding
+production dependencies, record the exact direct/transitive versions, feature
+graph, licenses and MSRV; run the ordinary build/security/license checks and
+measure binary/startup/thread/memory impact without retaining a bulk corpus.
+No new service or persistent store is justified by this choice.
+
+Required tests cover concurrent streams/watch/lease progress while synchronous
+callers are idle or busy; saturated queues and cancellation; projected credential
+rotation and TLS rejection; response-loss/429/5xx/410 handling without duplicate
+mutations; container replacement during connect; binary stdin/EOF/status/error
+propagation; and stream/process cleanup. Run actual exec/attach/forward paths on
+both supported Kubernetes minors and existing Windows/macOS clients, then the
+shared Docker/Kubernetes conformance and Docker regression suites. No dependency
+resolution, product compilation or cluster experiment was performed for Q7.
+
+Primary sources checked: tagged [kube workspace manifest](https://github.com/kube-rs/kube/blob/4.2.0/Cargo.toml),
+[client manifest](https://github.com/kube-rs/kube/blob/4.2.0/kube-client/Cargo.toml),
+[generated API manifest](https://github.com/Arnavion/k8s-openapi/blob/v0.28.0/Cargo.toml),
+[feature guide](https://kube.rs/features/),
+[configuration API](https://docs.rs/kube-client/4.2.0/kube_client/struct.Config.html),
+[remote-command code](https://github.com/kube-rs/kube/blob/4.2.0/kube-client/src/api/remote_command.rs),
+[port-forward code](https://github.com/kube-rs/kube/blob/4.2.0/kube-client/src/api/portforward.rs),
+[protocol negotiation](https://github.com/kube-rs/kube/blob/4.2.0/kube-client/src/client/upgrade.rs)
+and [Tokio's synchronous bridge guidance](https://tokio.rs/tokio/topics/bridging).
+
+## Q6 reconciliation / Q7 proposal checks — 2026-10-07
+
+This step changes twelve authored files: FR-BACKEND-KUBERNETES-005-ISOLATION,
+SPEC-BACKEND-KUBERNETES-001-HOSTING, TM-BACKEND-KUBERNETES-001,
+TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, ADR-027,
+WP-026 `spec.md`, `plan.md`, `tasks.md`, `acceptance.md`, `architecture.md`, and this report.
+Q6 is accepted and reconciled at the design/test-intent level. Q7 remains the
+next individual dependency/runtime decision; Q8 and Q9 remain open.
+
+Initial checks ran against `e42f33f` plus these local amendments. Concurrent
+diagram commit `e73374e` was then preserved in full; the guide's Q6 status was
+reconciled without changing either new SVG. The focused checks below were
+repeated over the combined draft using the existing repository Python environment.
+The initial PATH interpreter lacked the specification tooling
+dependencies; rerunning with that existing environment produced these results
+without installing anything:
+
+| Exact command/check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate interfaces --profile agent`, `GITHUB_BASE_REF=main` | PASS; no closed interface/schema changed |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 scenarios; zero live cases |
+| `git diff --check` | PASS |
+| Relative Markdown-link check over the twelve changed files | PASS: 49 links, none missing |
+| `git diff --name-only -- crates images Cargo.toml Cargo.lock` | No product/image/dependency changes |
+
+Full trusted validation was not repeated during this bounded authoring step.
+The earlier failed run and protected ownership/trust prerequisite remain
+unresolved. No SVG, production dependency, process, store or cluster resource
+was added. Q6's exact network contracts and baseline matrix still need authoring;
+Q7 has source/API research, without dependency resolution or runtime proof.
+T001 completion, implementation authorization and G12 remain unclaimed.

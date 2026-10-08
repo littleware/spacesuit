@@ -94,8 +94,13 @@ This is baseline installation identity protection, independent of strong-network
 support. Q5 is approved: existing configuration controls shared live/copy
 inputs; private registration maps selected live declarations to PVC paths,
 with one shared projection implementation. Host-to-PVC synchronization is manual;
-reconnecting a laptop preserves the current cluster file. Remaining decisions,
-shared contracts and full trusted validation still block T001 completion.
+reconnecting a laptop preserves the current cluster file. Q6 is approved: one
+network-control planning/admission implementation has distinct baseline and
+restricted cases, explicit hosting/listener seams, running-drift observation
+and a future workload-inaccessible guard plus per-environment policy Pod. The
+baseline adds no strong component and retains explicit strong-mode rejection.
+Remaining decisions, exact shared contracts/baseline network matrix and full
+trusted validation still block T001 completion.
 
 ## Required baseline
 

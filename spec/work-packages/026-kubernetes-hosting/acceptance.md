@@ -388,9 +388,25 @@ authenticated cluster/node management operations: all must fail. Reachable
 unauthenticated API discovery is not a credential grant or a denial-test pass;
 Hub's authenticated exact SSH session and normal permitted Internet work pass.
 Remove/break required fixture policy through owner administration during a new
-admission: project hooks and credential release remain blocked. Restore it and
-prove unchanged-plan admission only after fresh verification. Strong hostname
-policy selection is rejected; plain policy installation cannot count as proof.
+admission: project hooks and credential release remain blocked. Also repeat
+against already-running work with continuous bounded denied requests and a
+reachable allowed control. Separately add an allow policy, change a selected
+identity/selector and change a required endpoint. Verify effective-state drift
+detection and the shared quiesce/stop result; record escaped packets as failures,
+never as successful containment because stop was requested. Restore the exact
+plan and prove recovery only after fresh verification.
+
+Interrupt API/watch observation without changing healthy enforcement: already
+admitted baseline work continues, new admission stays closed, and stale facts
+are not reported as freshly verified. Freeze exact probe endpoints, deadlines,
+output observations and rule mappings before T001 completion; this expanded
+intent is not an executable replacement for that outstanding matrix.
+
+Strong hostname policy selection remains rejected. Future strong qualification
+must prove independent continuous default drop during deletion/broadening,
+policy-service/Controller loss, stale watches, lease expiry and restart across
+all attachments, both address families and all IP protocols. Plain policy
+installation, polling or a later stop cannot supply that proof.
 
 <a id="k16"></a>
 ## K16 - Honor copy live RO RW and auth inputs

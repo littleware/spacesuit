@@ -8,7 +8,7 @@ created: '2026-10-06'
 updated: '2026-10-07'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
-interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
+interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
 risk_level: high
 rollout_strategy: explicit-runtime-profile
 ---
@@ -95,6 +95,12 @@ lower a disposable quota instead of allocating dozens of workspaces.
 7. Reuse WP-025 package preparation, activation lock and notices. Report the
    optional Docker image builder unavailable independently. Keep the current
    optional collaboration worker and default-off behavior.
+8. Implement Q6's shared baseline-isolation planning/admission and continuous
+   effective-policy observation, with the exact rule/probe matrix closed first.
+   Version the restricted hosting topology/listener/evidence seams now; preserve
+   Docker's strict path. A later strong realization needs an independent outer
+   guard and one workload-namespace policy Pod per environment. Baseline creates
+   neither that Pod nor a node component and keeps strong mode unsupported.
 
 Q1 does not authorize replacing Docker's strong-mode startup or privilege
 mechanism. Preserve its native authority, existing supervisor and lease,
@@ -117,18 +123,20 @@ inspection predicate or generic lifecycle conformance result.
 | IFC-CONFIGURATION-POLICY-PLAN-001 v9 | Internal backend union and observations; public project schema unchanged | Activate v10; Docker serialized meaning unchanged; typed consumers compile together |
 | IFC-PROJECTIONS-MATERIALIZATION-001 | Exact PVC UID/path/access in the new provider interface's ClusterInputBinding | Write and activate a scoped major revision for the closed provider-source variant before production |
 | IFC-HOST-CONTROL-RUNTIME-002 v6.1 draft | Q3's private mutual-TLS binding is now authored; existing closed operations, capabilities and receipts | Production activation remains gated; no new Hub authority or frame/schema version; local Unix transport remains |
+| IFC-NETWORK-CONTROL-ENFORCEMENT-001 | Q6-approved closed baseline/restricted cases, hosting topology/in-cluster placement, observed facts and listener/route/effect bindings | Author the scoped versioned definitions and owning design/test amendments before T001 completion; preserve strict strong validation and native Docker behavior; no strong-hosting activation |
 | IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 / wire 3 | Same restricted SSH byte stream | Unmodified Hub/session peers interoperate |
 | Codex / Slack / provider adapters | No protocol or policy change | Existing behavior tests run with both runtime providers |
 
 The [new provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
 and its schema define the current Kubernetes draft inputs. The shared revisions
 listed above are still incomplete: closed plan/provider variants, owner binding
-intake, per-command selection and status observations must be authored and
-validated during T001, before owner ratification or production entry.
+intake, per-command selection, status observations and Q6 network seams must be
+authored and validated during T001, before owner ratification or production entry.
 Existing v1-only assertions and closed discriminants are not silently promoted
-to active support during drafting. Approval reconciliation versions the three
-affected boundaries and additive runtime transport together, updates schemas/consumers and reruns validation
-before T002. It must activate concrete reviewed definitions; implementation
+to active support during drafting. Approval reconciliation versions the affected
+boundaries, runtime transport and Q6 network amendments together, updates
+schemas/consumers and reruns validation before T002. It must activate concrete
+reviewed definitions; implementation
 cannot supply missing contract meaning.
 
 The new module also needs these exact explicit ownership rules, with the same

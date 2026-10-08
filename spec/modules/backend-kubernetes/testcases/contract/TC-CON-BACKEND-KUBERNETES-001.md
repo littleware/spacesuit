@@ -62,6 +62,15 @@ Source review must find one mode-selection and authentication-maintenance
 implementation; provider-specific source resolution and file/mount effects are
 the allowed differences.
 
+For Q6, exercise shared baseline and restricted plan/admission cases without
+allowing baseline observations to form a strong receipt. Verify hosting topology,
+in-cluster placement and physical listener/route facts through the versioned
+network-control seam, retaining the current Docker validators and regression
+cases. Inject policy/selector/endpoint drift, stale watches and reinspection
+failure; only the shared health decision authorizes admission or quiescence.
+Baseline observation outage preserves healthy work while blocking new admission.
+Future strong health failure must expire its lease and require fresh proof.
+
 Review the dependency graph and responsibility-to-source mapping: common CLI
 commands use neutral admin types; service, registration, preparation, setup
 sequencing and updates each have one implementation; adapters contain only
@@ -88,7 +97,7 @@ bounds, static material loading, validity before admission and operation recover
 after an interrupted connection. Certificate maintenance occurs only through
 explicit owner action; K22 supplies real authentication and revocation evidence.
 
-Required cases: K01, K02, K03, K04, K05, K06, K13, K17, K18, K20, K31. Each numbered runbook case has concrete
+Required cases: K01, K02, K03, K04, K05, K06, K13, K15, K17, K18, K20, K31. Each numbered runbook case has concrete
 setup/actions, observable assertions, deadline and cleanup. PASS requires every
 listed mandatory assertion; a missing implementation/credential/platform or
 unverified observation is BLOCKED, not a skipped success.

@@ -41,6 +41,16 @@ and system-namespace contents. Labels/annotations/status of the two selected
 Namespace objects are within the explicit read grant, not evidence of a leak.
 These baseline checks apply independently of strong-network support.
 
+For Q6, K15 mutates policies while admitted environments are running, including
+removal, an additional allow and changed selectors/endpoints. Keep bounded denied
+traffic and a reachable allowed control active. Verify detection, shared
+quiescence/stop and fresh evidence before recovery, recording any escaped packet
+as a failed boundary assertion. An API-observation outage alone preserves healthy
+baseline work and prevents new admission. Later strong qualification additionally
+proves continuous independent default drop during policy/control failure, stale
+health and lease expiry across every attachment/address family/IP protocol.
+No strong Kubernetes result is claimed by the baseline test or by stop alone.
+
 K16 must also prove two environments selecting the same authentication source
 bind the same exact writable file, observe upstream refresh writes and continue
 real work with native clients offline. Verify that only this selected file is

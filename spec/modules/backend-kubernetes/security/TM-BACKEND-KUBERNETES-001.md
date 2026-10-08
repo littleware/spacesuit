@@ -49,6 +49,8 @@ Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 | Disclosure | Debugging/evidence leaks raw API errors or task content | Bounded reason classification and synthetic canary redaction tests; no raw report dump | K22, K25, K32 |
 | Authority smuggling | Project/Slack submits YAML, runtime command or privilege | Closed schemas and unchanged remote Controller API; trusted private preparation only | K17, K29 |
 | Containment overclaim | NetworkPolicy accepted as full hostname enforcement | Explicit unsupported capability, not a positive strong-network verdict | K15-K17 |
+| Running-policy drift | Added allow policy, changed selector or endpoint silently weakens admitted isolation | Watch effective policy/identity plus bounded reinspection; shared quiescence/stop on detected loss and fresh proof before recovery; baseline observation outage alone does not kill healthy work | K15, TC-SEC-BACKEND-KUBERNETES-001 |
+| Future strong fail-open | Policy deletion, control loss or stale watch opens a path before shutdown | Independent workload-inaccessible default-drop guard, shared policy services outside the primary, exact evidence and expiring strong lease; unproven denial/stop cannot pass | Future strong qualification; Q6 boundary in hosting section 4 |
 
 ## Residual risks
 
@@ -62,6 +64,11 @@ Pod-write authority implies broad access to
 the workload namespace. API/CSI/CNI or registry compromise is in the trusted
 base. Allowed external destinations can relay data under their granted authority.
 No NetworkPolicy or lease is a positive power-off proof for an isolated node.
+Q6 reserves the future policy Pod inside the workload namespace without any
+hosting token or selected private input; the system ingress boundary remains.
+NetworkPolicy alone cannot supply the independent all-protocol default-drop
+floor. The concrete CNI/node mechanism and installation authority remain future
+strong qualification prerequisites; no new node authority is implied.
 A cluster with unverified metadata blocking or unsafe storage cannot pass the
 relevant supported cell. Standard upstream phone/provider dependencies and
 privacy/availability limits remain unchanged.

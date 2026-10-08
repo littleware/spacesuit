@@ -39,13 +39,15 @@ planned element, and a dashed gray outline marks something another party
 provides. Red text marks a present limitation.
 
 The diagrams show the design at `e42f33f4d7420ee7f1ec5dd53858967e4f3e9267`:
-Q1, Q3, Q4 and Q5 approved, Q2 and Q6 proposed. Three elements rest on
-something still open and must be redrawn if it settles differently:
+Q1, Q3, Q4 and Q5 were approved, with Q2 and Q6 proposed at that revision.
+The owner subsequently accepted Q6's six constraints on 2026-10-07; its policy
+Pod remains planned and strong hosting remains unimplemented and unqualified.
+The following elements retain these design or qualification dependencies:
 
 | Element | Open item |
 |---|---|
 | Admission supervisor that starts closed until the Controller admits it; node seccomp profile | Q2 |
-| Strong network mode with a policy gateway and resolver, drawn as planned | Q6 |
+| Strong network mode with a policy gateway and resolver, drawn as planned | Q6 design constraints approved; exact contracts and later enforcement qualification pending |
 | "Kubernetes API · tunnel" for the Codex CLI | The hosting design names the current authenticated loopback transport without fixing its Kubernetes stream |
 
 | Topic | Kubernetes diagram | Docker section |
@@ -142,8 +144,8 @@ arbitrary tunnel or agent forwarding. Docker keeps its current Unix control path
 Docker section 06 shows the **existing local strong-network realization**.
 It is not a proposed Kubernetes sidecar, gateway or node service. The
 Kubernetes diagrams label egress as default-allow today and draw strong
-network mode as planned; its policy gateway and resolver follow the Q6
-proposal, which is not approved. Strong mode requires external,
+network mode as planned; its policy gateway and resolver follow Q6's approved
+design constraints, without implementation or runtime proof. Strong mode requires external,
 current proof covering every governed origin, interface, address family,
 protocol and alternate authority path; the workload cannot administer its
 kernel guard. The short-lived helper must be removed before admission. There

@@ -11,7 +11,7 @@ updated: '2026-10-07'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
-  consumes: [IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
+  consumes: [IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
 related_adrs: [ADR-027, ADR-022, ADR-025, ADR-026]
 ---
 
@@ -376,6 +376,70 @@ admission and explicit acceptance qualification may create at most one bounded, 
 probe Pod when testing a newly selected cluster capability cannot be done on
 the admitted target. It uses the approved image, exact ownership and immediate
 cleanup; no recurring probe workload or retained data corpus.
+
+### Approved Q6 network-control seam
+
+The owner accepted Q6 on 2026-10-07. Keep one network-control implementation
+for normalized intent, origin/attachment inventory, routes, DNS, admission,
+evidence validation, health decisions and quiescence. Its closed baseline case
+proves only declared installation/control/peer isolation. Its restricted case
+retains the complete strong contract; default-allow input must never acquire
+a strong-containment receipt by bypassing current default-deny validation.
+
+Before T001 completion, write the versioned network-control amendments for
+these two cases, the hosting-provider topology and in-cluster Controller,
+provider-observed facts, and physical listener/route bindings. The current
+compiler/receipts are Docker-local, `ProviderOuterTopology` fixes native-host
+placement, and `HostPolicyServices::start` binds native loopback listeners.
+Reuse its DNS/SNI/TLS behavior through an explicit listener/endpoint seam;
+those restrictions cannot be removed by renaming the provider. The existing
+Docker strong realization and mandatory verification remain unchanged.
+
+Both modes use Q2's trusted closed bootstrap and fresh Pod/container/boot
+binding. Baseline opens once after verified admission; future strong adds the
+existing three-second stdin lease through API attach. EOF, invalid/stale input
+or expiry closes execution. Automatic container restart returns to closed
+bootstrap. Keep trusted transient administrative capabilities separate from
+workload authority. The initially qualified strong workload has zero Linux
+capabilities, no hosting token/host namespaces/ungoverned attachment, and
+explicit `dnsPolicy: None`/`dnsConfig` pointing only at its policy resolver.
+Other explicit privilege requests retain their eligibility/support meaning;
+they are never silently stripped or presumed verified.
+
+Future strong hosting reserves one policy Pod per environment in the workload
+namespace, outside the primary, running the shared gateway/resolver with exact
+private endpoints. Controller owns it through the same resource set/journal.
+Only the selected environment reaches its ports; it carries no hosting API
+token, workspace, auth file or new persistent store. The primary remains the
+sole application/state writer. The system namespace still accepts no workload
+ingress. Baseline creates no policy Pod; future resources count against the
+admitted footprint and require their own qualification.
+
+The provider-outer kernel/CNI guard stays outside workload authority and covers
+every attachment, both address families and all IP protocols for the future
+strong cell. Provider effects realize/inspect the program and exact identities,
+report health/drift, and revoke/isolate through shared decisions. Hostname grants
+traverse shared policy services; direct resolved-IP access is not an equivalent
+grant. Preserve explicit IP/CIDR routes, anti-spoofing and end-to-end upstream
+TLS. The qualified CNI/node profile must keep default drop independently of
+policy deletion and control-process loss. Q6 selects no node daemon and grants
+no node-admin authority; its exact mechanism, installation authority and full
+negative matrix are prerequisites to later strong activation. Ordinary
+NetworkPolicy, watch polling and a subsequent stop cannot prove zero leakage.
+
+Observe effective policies, selected identities/attachments, DNS, endpoints and
+enforcement health continuously through watches and bounded reinspection.
+Include additive allow policies and selector changes. Detected boundary loss
+blocks new work and uses shared quiescence/stop, with fresh proof before recovery.
+Baseline API-observation failure alone preserves healthy admitted work under
+Q4 while blocking new admission and a fresh-verification claim. Future strong
+treats stale/unknown required health as failure and expires the lease; its outer
+guard remains independent. An unproven stop or denial remains visibly unproven.
+
+The exact baseline rule/probe matrix from deployment facts, including DNS/NAT,
+declared exclusions, reachable controls and drift outcomes, is still required
+before T001 completion. The existing IPv4-only baseline remains; the future
+strong dual-family obligation does not silently extend baseline support.
 
 ## 5. Identity and provider effects
 
