@@ -1,7 +1,8 @@
 # WP-026 current specification state
 
-Candidate: `6cdf4b989edb79bd93c3851ca98f8f13b5bc35ed`, followed only by this
-evidence update. This is a specification and bounded feasibility change. No production
+Validated candidate: `ef8d7cc2f42bbde83e9fc3ac71461ccda23a8a36`, followed only by
+this evidence update and line-ending normalization of the bootstrap audit note.
+This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
 
@@ -35,16 +36,17 @@ advertised cells require complete qualification.
 | Shared provider conformance in `acceptance.py check` | PASS: 10 equal definitions, independently recomputed fingerprints, Radio accepted by three readers, six unknown-component/fingerprint rejections |
 | Browser render of the three revised SVGs | PASS: no text outside canvas; native-size visual inspection, with corrected Remote origin and readable object/shared-component grids |
 | `python -I -B bin/spec-tools validate interfaces` | PASS after the revision commit and again at the candidate above |
-| Exact-base trusted bootstrap | FAIL at `a284cbc0f5471b46c50260bfef03f95a808639e2`: accepted root verified, validator exit 1 after 322230 ms; no full validation PASS |
-| `python -I -B bin/spec-tools validate tests` | 336 tests in 339.158 s: 335 pass; one repository CODEOWNERS test fails on the two missing rules below |
+| Exact-base trusted bootstrap | PASS at the validated candidate: approved root verified, validator exit 0 after 350534 ms |
+| Tooling unit tests in the full trusted run | PASS; the two explicit Kubernetes ownership rules resolve the previous CODEOWNERS failure |
+| `python -I -B bin/spec-tools validate codeowners --profile agent` | PASS after the approved two-line addition |
 | Focused `--profile agent` arbitrations, clarifications, code-linkage and sensitive-changes | PASS |
 | Pinned `--profile agent` work-package-front-door and workflow-policy | PASS; the final added/modified artifact mapping is explicit |
 | `python -I -B bin/spec-tools validate drift --profile agent` | Exit 0 with a Windows decoding warning reading `origin/main`'s NFR-PLATFORM-OPS-004; not a clean scan of that file |
-| CODEOWNERS integrity preparation | PASS: accepted root reproduced; 212 protected files; only the proposed two-line ownership addition changes the new root; approval pending |
+| Approved CODEOWNERS integrity refresh | PASS: old root reproduced; 212 protected files; only the two-line ownership addition changes the approved root |
 
-The trusted run stops at the failing tooling test, so it does not establish the
-remaining gates. They were diagnosed separately as listed above. Full trusted
-validation must run again after the separately reviewed ownership refresh.
+The full trusted run passes the tooling suite and every configured gate. The
+earlier focused drift check's Windows decoding warning remains a known limit;
+the bootstrap's bounded receipt does not expose per-gate warnings.
 No complete live acceptance case has run. The [feasibility report](feasibility.md)
 contains the measured non-root, network, real Codex and retained-storage probes
 and the limits of those results.
@@ -52,37 +54,38 @@ and the limits of those results.
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
 ```text
-python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit a284cbc0f5471b46c50260bfef03f95a808639e2
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit ef8d7cc2f42bbde83e9fc3ac71461ccda23a8a36
 ```
 
-Private machine paths are omitted. The bootstrap was byte-matched to that
-externally trusted base; no validator or accepted trust anchor was changed.
-The follow-up adds the required artifact impact list and makes post-probe
-read-back freshness explicit. Its focused checks pass; it is not covered by a
-new successful full receipt. Pinned diagnostic commands used the same base/root,
-`--head-ref 6cdf4b989edb79bd93c3851ca98f8f13b5bc35ed` for the final front-door
-check, and `--expected-base-commit` plus `--expected-enforcement-root-digest`.
+Private machine paths are omitted. The external bootstrap is byte-identical to
+both the original trusted base and the approved policy base. The latter adds only
+CODEOWNERS, its anchor and the audit note to original product baseline
+`bd319daa553f6fbd47fc657f3cdf11dbc23304c7`; merging it preserves the complete
+WP-026 product delta for validation. No validator or ignored tooling changed.
+The receipt records `status: passed`, the exact base/head above, and enforcement
+root `sha256:12055e285050c011628d4d72c95554ac0a64b61ebf12cd7f905dbcaa3f46ec5d`.
 
-## Reviewable ownership integrity refresh
+## Approved ownership integrity refresh
 
-The missing rules are exactly:
+The owner approved these exact rules on 2026-10-08, and they are now present:
 
 ```text
 /spec/modules/backend-kubernetes/ @emyhrer
 /spec/system/interfaces/backend-kubernetes/ @emyhrer
 ```
 
-They follow the existing backend-docker ownership pair. No owner, permission,
+They follow the existing backend-docker ownership pair. The existing wildcard
+already assigned the same owner. No repository permission,
 validator, skill, bootstrap or ignored tool byte changes. The old accepted root
 reproduces before the addition:
 `sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
-The proposed root is:
+The approved current root is:
 `sha256:12055e285050c011628d4d72c95554ac0a64b61ebf12cd7f905dbcaa3f46ec5d`.
-Proposed CODEOWNERS SHA-256:
+Reviewed CODEOWNERS SHA-256:
 `6d3462c2c1672761d289595690ee076466565d02f75dc9e2da4e92922e5a1255`.
-This is an audited proposal, not an accepted replacement anchor. The
-[bootstrap policy](../../../../.github/spec-tools/README.md) requires a separately
-reviewed integrity refresh before the accepted anchor can change.
+The separately reviewed refresh is recorded in policy commit
+`0491cfdb509d3b24b910e1fdd3508a94b7b319ac` and the
+[bootstrap audit note](../../../../.github/spec-tools/README.md).
 
 ## Remaining entry blockers and unproven claims
 
@@ -95,9 +98,9 @@ reviewed integrity refresh before the accepted anchor can change.
 - A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
   live-auth storage semantics remain unqualified. Single-node RWO probes do not
   establish these claims. Required automatic real-client paths remain unproven.
-- The exact CODEOWNERS/trust refresh above requires separate review, followed by
-  complete trusted validation and the package's owner ratification. No complete
-  runtime, strong containment, release or G12 claim is made.
+- The CODEOWNERS/trust refresh and full specification validation are complete.
+  Package owner ratification and the required feasibility remain outstanding.
+  No complete runtime, strong containment, release or G12 claim is made.
 
 ## Shared Radio contract correction
 
