@@ -69,6 +69,10 @@ the complete hostname-restricted network path. No build/run/Compose/published-
 port success, revised supervisor success, workspace-write sandbox success or
 G12 acceptance is claimed.
 
+The task-owned API port-forward and exact k3d node are stopped. The private
+synthetic fixture is retained for a possible next trial, pending owner direction; no running probe
+compute remains.
+
 ## Default-mode device proposal awaiting owner direction
 
 The private rootless engine requires a TAP device in its nested network

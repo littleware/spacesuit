@@ -1,7 +1,7 @@
 # WP-026 current specification state
 
-Candidate: `e62719aa4b1bd8af9a3663a39edfb71b021b98ea` plus the current review
-amendment. This is a specification and bounded feasibility change. No production
+Candidate: `6cdf4b989edb79bd93c3851ca98f8f13b5bc35ed`, followed only by this
+evidence update. This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
 
@@ -34,12 +34,17 @@ advertised cells require complete qualification.
 | PowerShell runbook parsing | PASS: all six command blocks |
 | Shared provider conformance in `acceptance.py check` | PASS: 10 equal definitions, independently recomputed fingerprints, Radio accepted by three readers, six unknown-component/fingerprint rejections |
 | Browser render of the three revised SVGs | PASS: no text outside canvas; native-size visual inspection, with corrected Remote origin and readable object/shared-component grids |
-| Exact-base trusted bootstrap | FAIL: accepted root verified, validator exit 1 after 323899 ms; this receipt is not full validation PASS |
-| Focused interface validation before the remaining consumer edits | FAIL: the current v4 provider's predecessor is read as v2 while the changed v3 is still HEAD; rerun after the revision commit, without changing the declared v3 predecessor |
+| `python -I -B bin/spec-tools validate interfaces` | PASS after the revision commit and again at the candidate above |
+| Exact-base trusted bootstrap | FAIL at `a284cbc0f5471b46c50260bfef03f95a808639e2`: accepted root verified, validator exit 1 after 322230 ms; no full validation PASS |
+| `python -I -B bin/spec-tools validate tests` | 336 tests in 339.158 s: 335 pass; one repository CODEOWNERS test fails on the two missing rules below |
+| Focused `--profile agent` arbitrations, clarifications, code-linkage and sensitive-changes | PASS |
+| Pinned `--profile agent` work-package-front-door and workflow-policy | PASS; the final added/modified artifact mapping is explicit |
+| `python -I -B bin/spec-tools validate drift --profile agent` | Exit 0 with a Windows decoding warning reading `origin/main`'s NFR-PLATFORM-OPS-004; not a clean scan of that file |
 | CODEOWNERS integrity preparation | PASS: accepted root reproduced; 212 protected files; only the proposed two-line ownership addition changes the new root; approval pending |
 
-The post-commit interface check and complete required validation remain pending.
-A previous revision's PASS is not a result for this candidate.
+The trusted run stops at the failing tooling test, so it does not establish the
+remaining gates. They were diagnosed separately as listed above. Full trusted
+validation must run again after the separately reviewed ownership refresh.
 No complete live acceptance case has run. The [feasibility report](feasibility.md)
 contains the measured non-root, network, real Codex and retained-storage probes
 and the limits of those results.
@@ -47,11 +52,16 @@ and the limits of those results.
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
 ```text
-python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit e62719aa4b1bd8af9a3663a39edfb71b021b98ea
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit a284cbc0f5471b46c50260bfef03f95a808639e2
 ```
 
 Private machine paths are omitted. The bootstrap was byte-matched to that
 externally trusted base; no validator or accepted trust anchor was changed.
+The follow-up adds the required artifact impact list and makes post-probe
+read-back freshness explicit. Its focused checks pass; it is not covered by a
+new successful full receipt. Pinned diagnostic commands used the same base/root,
+`--head-ref 6cdf4b989edb79bd93c3851ca98f8f13b5bc35ed` for the final front-door
+check, and `--expected-base-commit` plus `--expected-enforcement-root-digest`.
 
 ## Reviewable ownership integrity refresh
 
