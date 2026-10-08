@@ -7,8 +7,8 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
-version: 3.0.0
+updated: '2026-10-07'
+version: 3.0.1
 provided_by:
   module: projections
   spec: SPEC-PROJECTIONS-001-MATERIALIZATION
@@ -28,6 +28,11 @@ deprecation_date: null
   scoped Radio attachment and result plans/receipts.
 
 ## Contract definition
+
+Version 3.0.1 clarifies existing file-object binding and source-replacement
+semantics. It changes no schema, wire value, source authority or consumer
+operation. The proposed Kubernetes provider-source variant remains a separate
+WP-026 interface amendment; this clarification does not activate it.
 
 The schema publishes `ProjectionPlan`, `ProjectionSource`, `ProjectionTarget`,
 `FileProjectionTarget`, `EnvironmentProjectionTarget`,
@@ -71,6 +76,13 @@ source binding, never a generic ordinary-file target.
   Selecting it is an explicit path-scoped expansion of environment authority,
   so no host-write denial is claimed for that source. Copied targets are owned
   snapshots and never write back.
+  A live file binds the selected file object: in-place writes are visible to
+  its holders. Replacing the source pathname by rename does not retarget an
+  existing file binding; an explicit retained recreation establishes a binding
+  to the new file. A selected directory exposes changes to entries within that
+  directory, including replacement of a child. These semantics apply to both
+  Docker bind mounts and Kubernetes file/directory subPath mounts. They grant
+  no transactional or concurrent-writer guarantee for an application's bytes.
 - INV-3: Every target consumes a configuration-policy `TargetClaim` that was
   globally validated before source reads or backend mutation; collisions are
   independent of declaration order.
@@ -82,6 +94,9 @@ source binding, never a generic ordinary-file target.
   empty or unstable copy sources retain a prior complete snapshot or none.
   An unavailable/unsafe live binding is reported, never silently copied or
   broadened to a parent directory. Cleanup never deletes the host source.
+  The file-object semantics in INV-2 apply; authentication does not authorize
+  a parent-directory mount to follow source replacement. Qualification must
+  exercise the selected upstream version's actual refresh/write-back path.
 
 - INV-4a: For copy mode, `RefreshDecision` has exactly three truthful outcomes. A
   `synchronized` decision requires an available source and real

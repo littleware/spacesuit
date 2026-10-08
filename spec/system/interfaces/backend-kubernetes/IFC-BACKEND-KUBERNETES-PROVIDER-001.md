@@ -37,7 +37,27 @@ plans are direct arguments owned by their current modules, not arbitrary JSON
 inside the extension. The plan's activation step adds the Kubernetes backend
 variant to that closed union before implementation.
 
+Logical identities retain the existing Controller `id` type (1–128 ASCII
+characters with the existing case and punctuation grammar) and
+`environmentInstanceId` session type (1–64 lowercase portable characters,
+including a final `.`, `_` or `-`). The local `Id` and `Session` schema definitions
+are identical to those shared definitions; the checker compares them and
+exercises their boundaries. Kubernetes name/label limits apply only after the
+resource encoding in design section 5. They never narrow a logical identity.
+
 ## Provider methods and consumed types
+
+Q1 fixes the lifecycle entry point as core's existing `RuntimeBackend` port,
+consumed by the generic Controller. Shared service code also owns prepared
+launch/Fresh completion, which that trait does not expose. The hosting design's
+shared implementation boundary governs both paths. Kubernetes supplies concrete
+effects and transport behind that boundary, not a separate lifecycle service.
+
+The six-effect representation below and in the draft schema is not yet a closed
+mapping to `RuntimeBackend` and the host-control operation envelope. Review A1
+remains open for that mapping, including an explicit start/stop discriminator;
+Q2 must close the portable startup/execution effects. These drafts cannot be
+used to implement a second lifecycle vocabulary or treated as ready interfaces.
 
 | Method/effect | Inputs | Result |
 |---|---|---|

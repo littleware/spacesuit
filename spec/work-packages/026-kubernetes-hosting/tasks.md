@@ -5,7 +5,7 @@ title: Kubernetes hosting implementation and verification tasks
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
@@ -24,6 +24,8 @@ owner before implementation.
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Finish draft, schemas/examples, threat model, traces and executable procedures.
+     Q1's shared boundary is owner-approved; close the remaining decisions,
+     exact effect signatures and operation-envelope mapping before ratification.
   2. Run bounded specification checks; add the two explicit ownership mappings
      in plan.md through the separately reviewed integrity-refresh procedure,
      then obtain a passing trusted full validation.
@@ -33,18 +35,26 @@ owner before implementation.
   - Draft delivery has a concrete report; production entry additionally has
     the owner's decision and reconciled valid contracts.
 
-### T002 - Implement typed provider and target selection
+### T002 - Extract shared runtime and implement typed provider selection
 - Depends on: [T001]
 - Impacts:
   - Requirements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE]
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Implement runtime/namespace UID binding, authentication, preflight and handles.
-  2. Reuse Controller serialization/journal and add UID-preconditioned effects.
-  3. Test foreign targets, unknown fields, replay, conflicts, timeouts and lost replies.
+  1. Establish common lifecycle/service conformance cases with Docker. Move the
+     Controller service/executable, admin/preparation types, registration,
+     prepared launch/Fresh completion, setup sequencing and Codex updates to
+     the shared runtime boundary. Preserve core's `RuntimeBackend` port and
+     switch common CLI commands to the neutral admin API; verify Docker first.
+  2. Implement runtime/namespace UID binding, authentication, preflight and
+     handles, then compose Kubernetes effects with the same shared orchestration.
+  3. Run the same conformance cases with both backends for foreign targets,
+     replay, Fresh conflicts, retention, update failures, timeouts and lost
+     replies. Review dependency direction and single ownership of shared code.
 - Definition of done:
-  - One provider realizes effects without a second lifecycle/store; Docker passes.
+  - One shared runtime drives both adapters without duplicate service/setup/
+    update orchestration or state; conformance and Docker regression pass.
 
 ### T003 - Package and bootstrap existing components
 - Depends on: [T002]

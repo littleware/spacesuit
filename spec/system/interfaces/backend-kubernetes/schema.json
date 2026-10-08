@@ -46,8 +46,8 @@
     "Id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64,
-      "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
     },
     "Digest": {
       "type": "string",
@@ -79,10 +79,7 @@
           "const": "kubernetes"
         },
         "runtimeId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "kubeconfigFile": {
           "type": "string",
@@ -195,10 +192,7 @@
           "const": "spacesuit.kubernetes-deployment/v1"
         },
         "runtimeId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "systemNamespace": {
           "type": "object",
@@ -517,22 +511,13 @@
       ],
       "properties": {
         "projectId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "environmentId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "session": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Session"
         },
         "generation": {
           "type": "integer",
@@ -540,9 +525,7 @@
           "maximum": 2147483647
         },
         "creationIdempotencyKey": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
+          "$ref": "#/$defs/Id"
         }
       },
       "oneOf": [
@@ -583,10 +566,7 @@
       ],
       "properties": {
         "runtimeId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "namespaceUid": {
           "type": "string",
@@ -658,10 +638,7 @@
           ]
         },
         "runtimeId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "namespace": {
           "type": "object",
@@ -783,10 +760,7 @@
           "const": "kubernetes-response"
         },
         "runtimeId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$"
+          "$ref": "#/$defs/Id"
         },
         "namespace": {
           "type": "object",
@@ -864,6 +838,12 @@
           }
         }
       ]
+    },
+    "Session": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
     }
   }
 }

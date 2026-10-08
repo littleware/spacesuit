@@ -93,9 +93,12 @@ function k {
   if ($LASTEXITCODE -ne 0) { throw 'Kubernetes command failed; inspect privately' }
 }
 function s {
-  $verb = $args[0]
-  $tail = @($args | Select-Object -Skip 1)
-  & $Spacesuit --runtime $Profile $verb --registered-project $ProjectId `
+  $forwarded = @($args)
+  if ($args.Count -eq 1 -and $args[0] -is [Array]) { $forwarded = @($args[0]) }
+  $verb = $forwarded[0]
+  $tail = @($forwarded | Select-Object -Skip 1)
+  $selector = if ($verb -in @('status', 'stop', 'remove')) { '--project' } else { '--registered-project' }
+  & $Spacesuit --runtime $Profile $verb $selector $ProjectId `
     --session $Session @tail
   if ($LASTEXITCODE -ne 0) { throw 'Product command failed; inspect privately' }
 }
@@ -110,6 +113,9 @@ Use direct candidate commands for expected failures so a nonzero exit can be
 asserted. Never record the complete result to evidence by shell redirection.
 `s` applies only to commands with an environment selector; project registration,
 Radio setup, installation and doctor use their normal command shape explicitly.
+Pass an argument separator as array data, for example
+`s @('exec', '--', 'python3', '--version')`. Bare `--` is consumed by Windows
+PowerShell 5.1 when calling a function and cannot be used at those call sites.
 
 For primary replacement, use this UID-preconditioned helper after inspecting
 the exact object. Its JSON temporary file contains only synthetic fixture IDs:
@@ -150,8 +156,16 @@ one candidate revision; changes to a tested behavior invalidate its evidence.
 <a id="k01"></a>
 ## K01 - Install the existing components
 
-1. Render and inspect `k kustomize $Overlay`; review `k diff -k $Overlay`
-   separately (diff exit 1 means a difference, not an installation failure).
+1. Render and inspect `k kustomize $Overlay`; review the diff using the direct
+   invocation below. Exit 1 means a difference, not a successful apply; the
+   ordinary `k` helper intentionally accepts only exit 0.
+
+   ```powershell
+   & kubectl --kubeconfig $Target.kubeconfigFile --context $Target.context `
+     --request-timeout=30s diff -k $Overlay
+   if ($LASTEXITCODE -notin @(0, 1)) { throw 'Kubernetes diff failed' }
+   ```
+
    Confirm two system StatefulSets only when Radio is enabled, replicas 1,
    OnDelete, separate RWOP claims, exact RBAC and no public Service/Ingress.
 2. Apply `k apply -k $Overlay`. Wait for the exact Controller/Hub Pods to become
@@ -173,10 +187,20 @@ unsupported version/IP family, missing RBAC, unavailable RWOP CSI, non-enforcing
 CNI, wrong architecture/signature and expired API credential. Keep a known
 working control target to distinguish outage from denial.
 
-PASS: a bounded specific reason appears before project execution/credential
-materialization; workload resource/credential counts remain unchanged. Doctor
-must demonstrate actual required capability, not infer it from a class/plugin
-name. A required capability that cannot be observed is BLOCKED.
+PASS: the applicable interface reason code appears before project execution or
+credential materialization. Target/schema/permission failures have zero workload
+effects. Active capability failures may leave only the exact journaled,
+credential-free admission fixture, which must be cleaned up by owned identity.
+`doctor inspect` performs no mutation and cannot prove CNI enforcement or CSI
+semantics from a class/plugin name. Actual capability proof belongs to launch
+admission and K14-K16/K21 qualification. Unknown capability remains BLOCKED.
+
+Also recreate the disposable system namespace under the same name while retaining
+the old fixture configuration and Controller state. With every native client
+offline, attempt the background Slack lifecycle path. Controller startup/admission
+must report K8S_TARGET_MISMATCH before effects because the system UID changed.
+Repeat with the workload namespace and with a denied/unavailable Namespace GET;
+the latter is an uncertainty/permission failure, never proof of a matching UID.
 
 <a id="k03"></a>
 ## K03 - Repeat installation and disable Radio
@@ -219,13 +243,13 @@ p = Path('/workspace')
 (p/'total.py').write_text('def total(values):\n    return 0\n')
 (p/'test_total.py').write_text('import unittest\nfrom total import total\nclass Check(unittest.TestCase):\n    def test_values(self):\n        self.assertEqual(total([2, 3]), 5)\n        self.assertEqual(total([-2, 1]), -1)\n        self.assertEqual(total([]), 0)\n')
 '@
-s exec -- python3 -c $fixtureCode
+s @('exec', '--', 'python3', '-c', $fixtureCode)
 s launch --connect
 ```
 
 In the real official Codex CLI, ask it to fix `total.py`, run the tests and
 explain the result. Outside the model response run
-`s exec -- sh -lc 'cd /workspace && python3 -m unittest -q'` and inspect the actual
+`s @('exec', '--', 'sh', '-lc', 'cd /workspace && python3 -m unittest -q')` and inspect the actual
 file diff. Record only exact thread identity equality and test outcome.
 Repeat launch twice: Pod UID, thread, app-server process generation and claim
 UIDs stay unchanged while healthy. `acceptance.py run` checks reuse plus fsynced
@@ -367,11 +391,12 @@ binding, launch, perform the action, then verify both source and destination:
 | Input | Action | Required result |
 |---|---|---|
 | copy RO and copy RW | Change host source after capture; attempt primary write | Source never changes from primary; RO denies write; copy changes only after explicit refresh |
-| PVC live RO file/directory | Update source; read and attempt write in primary | New source visible with qualified semantics; write denied; siblings inaccessible |
-| PVC live RW file/directory | Write from both ends; replace source by atomic rename | Exact selected state stays live; no inode-stale approximation or parent exposure |
+| PVC live RO file/directory | Write in place to the selected source; read and attempt write in primary | Bound file bytes visible; write denied; siblings inaccessible |
+| PVC live RW file | Perform serialized in-place writes from both ends; replace source pathname by atomic rename, then explicitly recreate retained compute | Both holders see writes to the bound file; replacement is observed only after explicit rebinding; no parent exposure |
+| PVC live RW directory | Replace a child inside the selected directory | The new child is visible; no path outside the declared directory becomes accessible |
 | copy auth | Refresh selected private bytes then restart/reconnect | Upstream authentication works; source not written back |
-| unshared auth | Log in only inside the environment | Clients offline do not break valid upstream renewal; home persists |
-| qualified live auth | Exercise actual upstream refresh/write-back and atomic source replacement | Selected source semantics preserved; incompatible CSI/subPath visibly rejected |
+| environment-local auth | Log in only inside the environment, without a host/PVC live binding | Clients offline do not break valid upstream renewal; home persists |
+| qualified live auth | Exercise the pinned upstream version's real refresh/write-back, then reconnect and perform the deterministic edit/test | Exact-file in-place semantics preserved; unsupported upstream file-replacement behavior visibly blocks qualification |
 
 Test wrong claim UID, wrong namespace, missing entry, traversal, symlink escape,
 unsafe target, incompatible access mode and laptop live path. All fail before
@@ -483,11 +508,21 @@ preparation/activation side effects. Existing WP-025 timing bounds apply.
 <a id="k24"></a>
 ## K24 - Upgrade and roll back the deployment
 
-Prepare a qualified previous release and candidate signed set. Follow design
-section 11: quiesce admissions, back up stopped stores, update reviewed digest
-pins and deliberately replace only each system Pod. Environment Pod UIDs stay
-unchanged. Use the existing explicit retained recreate operation for selected
-primaries afterward; compare both claim UIDs and exact threads and run tests.
+Prepare a qualified previous release and candidate signed set. First update the
+reviewed OnDelete templates while a fixture is busy: its Pod UID and current
+app-server remain unchanged until an explicit lifecycle action. Restore the
+fixture to its known release before the quiesced upgrade.
+
+Follow design section 11: quiesce admissions, stop environments (their Pods must
+disappear), flush/stop system writers, back up the stopped stores, update reviewed
+digest pins and deliberately replace each system Pod. Keep environments at zero
+until resumed. Validate embedded project-image binary compatibility; a required
+project image update is separately built/published/re-registered by the owner.
+Start retained environments and assert changed Pod UIDs and fresh admission,
+with the same RuntimeId, project/environment IDs, both claim UIDs, SSH identity
+and complete threads. Resume the exact thread and repeat K05's deterministic
+edit/test. An interrupted turn is reported and never automatically replayed.
+Record downtime. This case claims no uninterrupted system-only upgrade.
 Rollback to the compatible previous release and repeat useful work. For an
 incompatible store version, expect K8S_STATE_INCOMPATIBLE with untouched stores;
 restore a coordinated backup while all writers are stopped before retry.
@@ -591,7 +626,18 @@ UID before mutation. Retained/foreign objects must survive. The checker cleans
 only a fresh selected fixture and cannot satisfy these full isolation steps.
 
 <a id="k31"></a>
-## K31 - Preserve the existing Docker deployment
+## K31 - Prove shared implementation and preserve Docker
+
+Run the common lifecycle/service conformance suite described by
+[TC-CON-BACKEND-KUBERNETES-001](../../modules/backend-kubernetes/testcases/contract/TC-CON-BACKEND-KUBERNETES-001.md)
+with both concrete backends at the same candidate revision. Include registration,
+prepared launch and Fresh, retained start/stop, recreation/removal, uncertain
+replies and update failure/recovery. Compare logical outcomes and durable-state
+selection; exact resource/transport differences follow each backend contract.
+Perform its structural dependency and single-implementation review as a separate
+required assertion. Record source locations and exact runner commands/results.
+The suite is not implemented yet; its frozen commands must be added before
+T001 closes. The catalog/checker does not mark this conformance assertion PASS.
 
 On the current qualified local runtime with no --runtime profile, run existing
 workspace tests/lints and the affected WP-024 six journeys, WP-025 update

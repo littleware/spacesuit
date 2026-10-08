@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -30,8 +30,11 @@ target and RO/RW mode. The Controller verifies compatible attachment topology,
 direct file/directory semantics and least path exposure. RO writes fail; RW
 writes reach that selected source. Copy is one-way. A live laptop path is not
 a cluster binding and fails explicitly; no silent snapshot or widened mount.
-Codex copy/unshared credentials renew in their existing destination. Live auth
-requires an explicitly selected cluster file and tested upstream atomic writes.
+Copied credentials and credentials created by an environment-local Codex login
+renew in their existing destination. Live auth requires an explicitly selected
+cluster file and verification of the upstream version's in-place write-back
+against IFC-PROJECTIONS-MATERIALIZATION-001 INV-2/INV-4. Source-path replacement
+requires explicit rebinding; it is not a promised live-file refresh mechanism.
 Neither hosting credentials nor whole home directories are projected.
 
 ## Acceptance criteria
@@ -46,7 +49,9 @@ And a live laptop source is rejected without copying its credential
 
 ## Data, errors and evidence
 
-Validate K04, K14-K17, K23 and K28. Test missing/foreign claim, unsafe subpath, live rename, access-mode conflict, unavailable image/auth and unsupported storage modes.
+Validate K04, K14-K17, K23 and K28. Test missing/foreign claim, unsafe subpath,
+in-place file visibility, directory child replacement, explicit file rebinding,
+access-mode conflict, unavailable image/auth and unsupported storage modes.
 Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
 Individual I/O is bounded; retry does not authorize another target, broaden
 policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the

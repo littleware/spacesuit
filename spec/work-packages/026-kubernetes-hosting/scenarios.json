@@ -275,7 +275,7 @@
     },
     {
       "id": "K31",
-      "title": "Preserve the existing Docker deployment",
+      "title": "Prove shared implementation and preserve Docker",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k31",

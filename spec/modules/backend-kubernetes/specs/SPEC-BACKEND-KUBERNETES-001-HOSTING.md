@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
@@ -30,6 +30,88 @@ Environment, workspace, projection and Codex modules retain their current roles.
 The candidate changes provider selection and deployment location. It does not
 fork the Hub, session protocol, Codex app-server or native client. Existing
 Docker behavior remains a mandatory regression surface.
+
+### Shared implementation boundary
+
+The owner approved this boundary as review decision Q1 on 2026-10-07. It is a
+required extraction within WP-026; implementation still waits for T001.
+
+| Single shared implementation | Backend-specific responsibility |
+|---|---|
+| Controller state machine, journal, concurrency, quotas and admission decisions | Observe and manage exact Docker resources or Kubernetes objects |
+| Controller service/executable and private admin request/response types | Backend connection, resource identity and transport wiring |
+| Registration, preparation, Fresh creation/completion, recreation and Codex updates | Realize authorized compute, storage, mounts and network controls |
+| Setup sequence and required outcomes | Establish those outcomes through the approved primary start contract |
+| CLI command semantics, validation and result formatting | Concrete engine/build operations or Kubernetes API operations |
+| Hub routing, authorization, delivery and environment-session behavior | Backend endpoint discovery and connection transports |
+
+Use one shared runtime crate for orchestration currently housed in the Docker
+crate. Neutral contracts and effect ports belong in core; the executable
+selects concrete adapters. Provider crates depend on neutral contracts and
+must not depend on the CLI or shared runtime orchestration. This keeps the
+dependency direction acyclic without another service, journal or store.
+
+The existing `spacesuit_core::runtime_control::RuntimeBackend` is the lifecycle
+port consumed by the generic Controller. Preserve its registered-project,
+resource-fingerprint, observation, native-delete, removal, partial-creation
+removal, retained-stop, start, restart and maintenance semantics. A shared
+implementation may compose backend effects behind this port. Do not introduce
+a second lifecycle vocabulary or independent Kubernetes lifecycle coordinator.
+The generic `backend::Provider` envelope alone does not establish this reuse.
+
+Fresh creation is not a method on `RuntimeBackend`. Its claim/completion and
+prepared-launch path must also use the shared service. Move and rename
+`DockerRuntimeControllerService`, `DockerControllerAdminRequest` and
+`DockerControllerAdminResponse`; extract the neutral prepared-project/launch
+data, registration, setup sequencing and update orchestration from the Docker
+crate. Preserve their current logical meaning, state ownership and wire
+compatibility while moving them. Keep Docker resource realization, engine
+access and image building in the Docker adapter.
+
+Backend effects cover compute/storage realization and inspection, bounded
+transfer and execution, byte streams and network realization under an approved
+plan. Their exact signatures and primary startup/security mechanism must be
+closed during T001 after Q2. In particular, Docker exec-as-user and detached
+exec are not assumed portable primitives. Q1 does not approve an alternate
+Kubernetes setup sequence or an arbitrary root-command service.
+
+TC-CON-BACKEND-KUBERNETES-001 and K31 require the same lifecycle conformance
+cases with both backends, including the shared service's Fresh and update
+paths. Structural review must show one implementation of these responsibilities
+and a backend-neutral admin dependency from common CLI commands. Passing Docker
+regressions alone does not prove this requirement.
+
+### Preserve the Docker strong-network realization
+
+Q1's shared behavior does not require identical container entrypoints or
+privilege-transition mechanisms. The existing Docker strong path remains the
+reference realization in WP-010 and IFC-NETWORK-CONTROL-ENFORCEMENT-001. Its
+native enforcement owner, gateway/resolver, restricted primary with no added
+capabilities, exact admission-supervisor process tree, disabled autonomous
+restart, stdin-bound admission lease, helper-removal proof and fresh
+namespace-bound admission are not replaced by the Kubernetes startup work.
+Docker continues to select runtime-user processes through its external engine.
+
+In particular, a supervisor that changes from UID 0 to the runtime user inside
+the primary cannot be assumed compatible with Docker's `--cap-drop ALL`
+baseline. Adding identity-changing capabilities, starting extra children before
+admission or changing the supervisor identity/lease is a security mechanism
+change, not a consequence of sharing orchestration. It requires a separate
+reviewed amendment and qualification before adoption. Do not weaken existing
+inspection or tests to accept a replacement mechanism. New image versions
+still require their own current admission evidence; prior receipts do not carry
+over to changed images or compute.
+
+The [concrete Q2 proposal](../../../work-packages/026-kubernetes-hosting/q2-primary-start.md)
+now defines Kubernetes startup and process control: a transient Rust execution
+helper, capability-free bootstrap and plan-constrained workloads, a mode in the
+existing admission supervisor, native API attach/exec, and one shared seccomp
+source with resolved OCI node profiles. It includes the exact trusted/workload
+capability split and privilege-mode mapping, protected helper packaging,
+detachment, fresh-start binding and regression obligations. It is a researched
+design for owner review, not an approved replacement of Docker's mechanism or
+a Kubernetes runtime qualification result. Selection is no longer deferred to
+a future feasibility package.
 
 ```mermaid
 flowchart LR
@@ -64,8 +146,8 @@ flowchart LR
 An administrator provisions two dedicated namespaces, a tested CNI, CSI
 StorageClass, registry access and any namespace quotas before installation.
 Spacesuit installs no cluster, node component, CRD or webhook. The administrator
-also provisions one ClusterRole/Binding granting only get on the exact workload
-Namespace name, so the Controller can verify its UID without namespace listing
+also provisions one ClusterRole/Binding granting only get on the exact system
+and workload Namespace names, so the Controller can verify both UIDs without namespace listing
 or cluster-wide mutation. This is an explicit infrastructure prerequisite.
 Namespace deletion is never a Spacesuit cleanup operation.
 
@@ -83,7 +165,7 @@ Namespace deletion is never a Spacesuit cleanup operation.
 | TLS credential Secrets | System namespace, owner-provisioned | Controller server key only in Controller; Hub client key only in Hub; no provider tokens or API token in these files |
 | Environment StatefulSet | Workload namespace, one per EnvironmentId, replicas 0 or 1, OnDelete | Controller desired state controls scale and template changes |
 | Environment claims | One workspace and one complete Codex-home claim per EnvironmentId | RWOP; independent retention; retained across scale/delete of compute |
-| Environment headless Service | Workload namespace, one per environment, private SSH port 22 | Exact owned selector; no NodePort, LoadBalancer, externalIP or public ingress |
+| Environment headless Service | Workload namespace, one per environment, private SSH port 2222 and targetPort 2222 | Existing runtime-user sshd; exact owned selector; no NodePort, LoadBalancer, externalIP or public ingress |
 | NetworkPolicy | Both namespaces; exact installation/environment selection | Installation control isolation and per-environment peer isolation |
 | Selected input claims / pull Secrets | Owner-provisioned in correct namespace | External references; not adopted or deleted by Spacesuit |
 
@@ -167,7 +249,7 @@ executes a project-supplied plugin or inherits a laptop kubeconfig.
 | Principal | Exact required authority |
 |---|---|
 | Controller | Workload namespace get/list/watch/create/update/patch/delete on StatefulSets, Pods, PVCs, Services, ConfigMaps and NetworkPolicies; get/create on pods/exec and pods/portforward as required by negotiated streaming transport; get/list/watch Events for bounded diagnostics |
-| Controller identity reader | Cluster-scoped get on only the exact workload Namespace via administrator-provisioned resourceNames; no list/watch or mutation of namespaces |
+| Controller identity reader | Cluster-scoped get on only the exact system and workload Namespace names via administrator-provisioned resourceNames; no list/watch or mutation of namespaces |
 | Hub | No Kubernetes role/token; bounded runtime TLS client credential and its own provider/session credentials |
 | Environment | No Kubernetes role/token, system mounts, node socket or host namespaces |
 | Owner installer | Administrator-delegated namespace management for the declared manifests only; no implicit privilege escalation |
@@ -194,8 +276,8 @@ negative cell has the same outer restrictions.
 ## 4. Network realization and admission
 
 The system namespace accepts no workload-originated ingress. Only the Hub may
-reach the private Controller control Service. Hub/Controller
-can initiate the required private SSH connections; the Controller can reach
+reach the private Controller control Service. The Hub
+can initiate the required private SSH connections; the Controller uses API exec and can reach
 the verified Kubernetes API and official package endpoints, and the Hub can
 reach current Slack/provider endpoints. There is no public Spacesuit listener.
 
@@ -236,7 +318,9 @@ Before project-controlled execution:
 Every Pod/container replacement returns to trusted bootstrap. When the Controller
 is unavailable, already-admitted healthy work continues; new compute waits
 closed. Probes and image bootstrap are existing component work, not persistent
-policy sidecars. Preflight may create at most one bounded, credential-free
+policy sidecars. `doctor inspect` is read-only: it reports known qualification,
+identity and prerequisite observations and never creates a probe. Launch
+admission and explicit acceptance qualification may create at most one bounded, credential-free
 probe Pod when testing a newly selected cluster capability cannot be done on
 the admitted target. It uses the approved image, exact ownership and immediate
 cleanup; no recurring probe workload or retained data corpus.
@@ -267,11 +351,15 @@ preconditions. Reinspect on conflict. Never use label-wide deletion or force.
 An API 404 means absence only on a successful authenticated exact GET against
 the bound namespace; transport/403/5xx errors leave state uncertain.
 
-Namespace replacement is detected by an authenticated exact Namespace GET on
-startup and before operation admission, compared with the pinned installation
-UID. Native preflight verifies both namespace UIDs. A changed workload namespace
-requires explicit reconfiguration; names, labels and workload annotations cannot
-substitute for this proof.
+Namespace replacement is detected by authenticated exact GETs of both Namespace
+names on Controller startup and before every operation admission, including
+Slack/background work with all native clients offline. Compare each result with
+its pinned installation UID. Native preflight performs the same two checks.
+A changed UID fails with K8S_TARGET_MISMATCH; an unavailable/forbidden check
+leaves admission closed with the corresponding uncertainty/permission reason.
+Either namespace changing requires explicit reconfiguration; names, labels and
+workload annotations cannot substitute for this proof. This also protects fresh
+creation, where no pre-existing object UID can establish the installation scope.
 
 ## 6. Registration, images and private input transfer
 
@@ -305,10 +393,15 @@ entire claim into the primary to expose one selected file is forbidden.
 Ordinary input PVCs may use qualified ROX/RWX sharing when explicitly requested.
 Workspace and complete Codex-home claims never share writable storage between
 independent environments. A RWOP input already used elsewhere fails visibly.
-Selected live auth must support the upstream file replacement/refresh behavior;
-a CSI/subPath combination that pins stale file inodes is unsupported for that
-binding. Test an atomic source rename and upstream write-back; do not claim
-live semantics from an initial read alone. Secret/ConfigMap file projection is
+Live file and directory behavior is defined once in
+IFC-PROJECTIONS-MATERIALIZATION-001 INV-2/INV-4. An exact-file subPath binding
+exposes in-place writes to the bound file; renaming a replacement over its
+source pathname requires explicit retained recreation to bind the new file.
+A directory binding follows replacement of a child within that selected directory.
+Authentication still binds only its selected file. Qualify the selected Codex
+version's real in-place refresh/write-back; if that version requires rebinding,
+report incompatibility before claiming live authentication support.
+Secret/ConfigMap file projection is
 read-only and cannot silently stand in for writable live Codex authentication.
 
 Project credentials are held in the current Controller private-input store and
@@ -316,7 +409,7 @@ selected environment destinations. Provider secrets/session private keys stay
 in Hub state. Registry pull credentials are scoped user-provided Secrets in the
 namespace that pulls the image; they are not mounted into the primary.
 Copy auth refresh requires newly captured selected bytes; upstream token renewal
-and unshared login work in the existing Codex home with clients offline.
+and environment-local login work in the existing Codex home with clients offline.
 
 ## 7. Storage and lifecycle table
 
@@ -389,10 +482,15 @@ one explicit owner-local profile. The normal no-profile path stays Docker.
 Every command validates runtime/context/namespace binding before effects.
 No fallback to kubectl's current context, a default namespace or local Docker.
 
-**WP-026 target selector:** `--registered-project PROJECT_ID` selects the saved
-definition and is mutually exclusive with `--project PATH`. It applies to
-launch, status, exec, codex, stop, recreate, remove, auth, remote and relevant
-project-scoped operations. It cannot create a capability or update registration.
+**WP-026 target selector:** commands whose existing `--project PATH` selects a
+checkout (launch, exec, codex and corresponding checkout-based operations) gain
+`--registered-project PROJECT_ID` to select a saved definition; those two inputs
+are mutually exclusive. Status, stop and remove already use `--project PROJECT_ID`
+for registered identity and retain that spelling and grammar. Do not add a
+second alias or reinterpret those commands' existing selector as a path.
+Each command's exact selector and machine-output delta must be written in the
+host-control revision before T001 can complete. Selection cannot create a
+capability or update registration.
 Existing `--session` selects an environment and defaults to `default`.
 Existing interactive removal preview/confirmation and explicit noninteractive
 selectors remain mandatory.
@@ -406,7 +504,7 @@ Owner exec authority is broad trusted access and is never delegated to Slack.
 --registered-project PROJECT_ID --session NAME` emits only the selected SSH
 byte stream on stdout for an OpenSSH ProxyCommand; diagnostics use stderr.
 It resolves the owned current Pod and opens Kubernetes API port-forward to
-port 22 with no local public bind. It accepts no destination/port/command
+container port 2222 with no local public bind. It accepts no destination/port/command
 override. Existing SSH host-key checks, user authorization and Desktop
 app-server-proxy remain in force. It starts no environment and does not require
 Controller liveness when a previously verified client binding and fresh exact
@@ -486,11 +584,22 @@ For installation image upgrades:
    encrypted CSI/backup tooling. Include external writable input state when the
    intended recovery claim depends on it.
 4. Replace system images deliberately (OnDelete); validate stored-state
-   compatibility. Resume Controller/Hub without replacing environment Pods.
-5. Replace each selected environment using the existing explicit retained
-   recreate flow, preserving both claims and exact task continuity.
-6. Test useful work and readiness before completing the upgrade report.
+   compatibility and resume Controller/Hub. Environment StatefulSets remain at
+   zero until explicitly resumed; their old Pods were deleted by retained stop.
+5. Check each registered project image's embedded Spacesuit binaries against
+   the release compatibility set. Retain a compatible pin. If an image change
+   is required, the owner rebuilds/publishes it through the existing project
+   workflow and re-registers it before explicitly applying retained recreation.
+   A system-image update alone never changes a project's image.
+6. Start the selected retained environments. New Pod UIDs and fresh admission
+   are required; RuntimeId, project/environment identity, both claim UIDs,
+   SSH identity and complete Codex history survive. Report interrupted turns
+   without replay; resuming the same thread does not mean an uninterrupted turn.
+7. Test useful work and readiness before completing the upgrade report.
 
+This is a quiesced upgrade with explicit downtime. No uninterrupted system-only
+upgrade or online backup is claimed. Test template non-rollout separately,
+before quiescing, while the original busy Pod still exists.
 No automatic template roll replaces a busy environment. Rollback is to the
 previous qualified release and compatible state; incompatible state requires
 restoring the coordinated backup with all original writers stopped/fenced.

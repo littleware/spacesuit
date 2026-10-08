@@ -60,7 +60,7 @@ Controller executable identical.
 | Boundary | Retained behavior or contract | Required adaptation in the draft |
 |---|---|---|
 | Radio Hub | Routing, authorization, delivery, Slack/provider adapters and optional collaboration semantics | Private Controller connector uses mutual TLS for Kubernetes; current client is Unix-socket based |
-| Runtime Controller | Admission, durable journal, replay, revision, occupancy, quota, partial-delete selection and uncertainty | Factor concrete Docker service/effect dependencies; retain one state owner |
+| Runtime Controller | Admission, durable journal, replay, revision, occupancy, quota, partial-delete selection and uncertainty | Q1 requires one shared service/executable, admin types, registration, Fresh/prepared launch, setup sequencing and updates; adapters supply effects |
 | Environment session | Restricted SSH and session wire v3; app-server and fixed owned file roots | Backend endpoint discovery, exec/forwarding and trusted Kubernetes bootstrap |
 | Configuration | Public project schema and policy meaning | Version the closed internal backend union, observations and affected private interfaces before production |
 | Workspace / projections | Complete selected state, copy/live semantics and access intent | Claims and exact external PVC bindings; R1/R5 remain unresolved |
@@ -69,8 +69,10 @@ Controller executable identical.
 
 Current source supports the distinction:
 
-- [Typed Provider seam](../../../crates/spacesuit-core/src/backend/provider.rs)
-  exists, but does not by itself make all call sites provider-neutral.
+- [RuntimeBackend lifecycle port](../../../crates/spacesuit-core/src/runtime_control/contract.rs)
+  is consumed by the generic Controller. The separate
+  [Provider envelope seam](../../../crates/spacesuit-core/src/backend/provider.rs)
+  does not by itself establish shared lifecycle or Fresh behavior.
 - [Plan types](../../../crates/spacesuit-core/src/configuration/plan.rs) have a
   Docker-only `ProviderKind` and Docker-specific observations.
 - [Controller server](../../../crates/spacesuit-provider-docker/src/bin/runtime_controller/server.rs)
@@ -86,6 +88,13 @@ adaptations. It does not add a second Hub, a second operation journal, an
 operator, CRD, mesh, broker, node agent or resident workstation bridge. Docker
 remains a separate backend path. Kubernetes does not realize environments by
 calling through a Docker daemon.
+
+The owner approved Q1's shared-code boundary on 2026-10-07. The hosting design,
+plan and K31 now require the extraction and common conformance suite. The SVGs
+retain their complete reviewed content; their reuse notes describe the earlier
+baseline and will be reconciled after the remaining review decisions. This
+approval establishes required source sharing, not measured reuse or completed
+implementation. Startup effects and the draft operation mapping remain open.
 
 ## Security distinctions preserved
 

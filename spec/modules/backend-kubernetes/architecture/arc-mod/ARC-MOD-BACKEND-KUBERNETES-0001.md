@@ -21,6 +21,15 @@ effects and byte transports. Native client-side transport is ephemeral. Shared
 provider envelopes retain operation ID, idempotency key and intent digest.
 No generic YAML, shell command or arbitrary Pod spec crosses the provider seam.
 
+The owner-approved Q1 boundary requires one shared runtime implementation of
+the Controller service/executable, admin protocol, registration, prepared
+launch/Fresh completion, setup sequencing and update orchestration. The generic
+Controller continues to consume core's existing `RuntimeBackend` port; the
+shared runtime composes Docker or Kubernetes effects behind it. This module
+owns Kubernetes resource/API effects and transport, not a second implementation
+of those sequences. Shared contracts stay in core and adapter selection stays
+at the executable boundary. The exact primary startup effects remain pending Q2.
+
 ## Data stores
 
 No new store. Exact namespace/resource UIDs, intent digests and provider facts

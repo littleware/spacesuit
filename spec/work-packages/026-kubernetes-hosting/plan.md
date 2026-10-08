@@ -5,12 +5,12 @@ title: Kubernetes hosting delivery and qualification
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
 risk_level: high
-rollout_strategy: feature-flag
+rollout_strategy: explicit-runtime-profile
 ---
 
 # Delivery plan
@@ -37,7 +37,7 @@ This package adds no dependency to existing G9.
 | Item | Change | Necessity |
 |---|---|---|
 | Resident services | Zero new logical services; separate existing Hub/Controller Pods, existing primary per environment | Preserve independent lifecycle, failure and credential boundaries |
-| Provider code | One Rust Kubernetes adapter; factor only concrete Docker assumptions | Nested Docker or a node socket would bypass Pod lifecycle and enlarge authority |
+| Runtime/provider code | One shared runtime crate extracting common orchestration, plus one Rust Kubernetes adapter | Q1 requires one implementation of key behavior; backends supply infrastructure effects and transport |
 | Runtime dependencies | Pinned Rust Kubernetes client/generated API types and existing Rust TLS support for API, exec, forwarding and private control | No resident kubectl subprocess or bespoke SDK/cryptography |
 | Application stores | Existing Controller and Hub stores on separate claims | No duplicate lifecycle journal, database, broker or CRD state |
 | Environment storage | Two logical durable scopes become two claims; selected input PVCs remain external | Independent retention and at-most-one writer |
@@ -45,11 +45,15 @@ This package adds no dependency to existing G9.
 | Native transport | Ephemeral API exec/port-forward to existing admin/SSH/app-server paths | No resident workstation bridge |
 | Verification | One portable checker, finite scenario catalog and command/operator runbook | No evidence service or transcript archive |
 
-Expected production areas: shared Rust runtime/lifecycle code, a Kubernetes
-provider crate, native transport selection, necessary image startup hooks,
-manifests and focused tests. The Controller executable may move to a
-provider-neutral crate; its name, logical service, stores, semantics and process
-count remain. Do not turn this into a general framework extraction.
+Expected production areas: one shared runtime crate, a Kubernetes provider
+crate, native transport selection, necessary image startup hooks, manifests
+and focused tests. Q1 requires moving the Controller service/executable, admin
+types, registration, prepared launch/Fresh completion, setup sequencing and
+update orchestration out of the Docker crate. Neutral contracts and effect
+ports remain in core; adapters depend on those contracts, and the executable
+selects adapters. The common CLI uses the shared admin API. Names, logical
+services, stores, semantics and process count remain. Concrete startup effects
+await Q2; this is a bounded extraction of existing responsibilities.
 
 Authored specification files are one package plus directly needed requirements,
 architecture/interface/security and test intent. Generated views and ignored
@@ -60,7 +64,11 @@ lower a disposable quota instead of allocating dozens of workspaces.
 ## Reuse and bounded changes
 
 1. Keep Controller admission, journal, replay, revision, occupancy, quotas,
-   partial-delete selection and uncertainty. Replace concrete engine effects.
+   partial-delete selection and uncertainty behind the existing `RuntimeBackend`
+   port. Share service-level Fresh and prepared-launch behavior as well as the
+   generic state machine; replace concrete engine effects. Establish the common
+   conformance harness with Docker before adding Kubernetes effects, then run
+   the same supported behavioral cases with both backends.
 2. Keep image binaries and paths. Trusted Kubernetes bootstrap precedes project
    hooks; existing app-server/SSH/session recovery handles startup.
 3. Preserve Hub control/session message contracts. Wrap existing bounded
@@ -76,6 +84,18 @@ lower a disposable quota instead of allocating dozens of workspaces.
    optional Docker image builder unavailable independently. Keep the current
    optional collaboration worker and default-off behavior.
 
+Q1 does not authorize replacing Docker's strong-mode startup or privilege
+mechanism. Preserve its native authority, existing supervisor and lease,
+no-added-capability baseline, disabled autonomous restart and current
+admission/helper/probe order. Backend-specific process creation is allowed
+behind shared behavior. The [Q2 design proposal](q2-primary-start.md) now fixes
+the Kubernetes mechanism, supported privilege mapping and qualification cases;
+it does not defer mechanism selection to another work package. Its transient
+helper and node-profile packaging remain proposed additions for owner review.
+Any proposed change to the accepted Docker mechanism needs a separate reviewed
+security amendment and the owning network-control qualification, not a relaxed
+inspection predicate or generic lifecycle conformance result.
+
 ## Interface analysis and activation
 
 | Boundary | Proposed change | Compatibility |
@@ -83,17 +103,21 @@ lower a disposable quota instead of allocating dozens of workspaces.
 | IFC-BACKEND-KUBERNETES-PROVIDER-001 v1 | Closed Kubernetes target, resource and effect facts | New provider; Docker contract unchanged |
 | IFC-HOST-CONTROL-OPERATIONS-001 v6 | Runtime-profile / registered-project selection and closed provider observations | Activate v7 before production; old readers reject unfamiliar variants |
 | IFC-CONFIGURATION-POLICY-PLAN-001 v9 | Internal backend union and observations; public project schema unchanged | Activate v10; Docker serialized meaning unchanged; typed consumers compile together |
-| IFC-PROJECTIONS-MATERIALIZATION-001 | Exact PVC UID/path/access as defined by the new appendix | Activate a scoped major revision for the closed provider-source variant before production |
+| IFC-PROJECTIONS-MATERIALIZATION-001 | Exact PVC UID/path/access in the new provider interface's ClusterInputBinding | Write and activate a scoped major revision for the closed provider-source variant before production |
 | IFC-HOST-CONTROL-RUNTIME-002 v6 | Add private mutual-TLS transport binding as v6.1; existing closed operations, capabilities and receipts | No new Hub authority or frame/schema version; local Unix transport remains |
 | IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 / wire 3 | Same restricted SSH byte stream | Unmodified Hub/session peers interoperate |
 | Codex / Slack / provider adapters | No protocol or policy change | Existing behavior tests run with both runtime providers |
 
-The new schema and interface appendix define all proposed inputs now.
+The [new provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
+and its schema define the current Kubernetes draft inputs. The shared revisions
+listed above are still incomplete: closed plan/provider variants, owner binding
+intake, per-command selection and status observations must be authored and
+validated during T001, before owner ratification or production entry.
 Existing v1-only assertions and closed discriminants are not silently promoted
 to active support during drafting. Approval reconciliation versions the three
 affected boundaries and additive runtime transport together, updates schemas/consumers and reruns validation
-before T002. It activates the definitions here; it does not leave their meaning
-to implementation.
+before T002. It must activate concrete reviewed definitions; implementation
+cannot supply missing contract meaning.
 
 The new module also needs these exact explicit ownership rules, with the same
 owner already assigned by the repository defaults:
@@ -115,7 +139,7 @@ governance step is complete.
 | Layer | Required evidence |
 |---|---|
 | Draft | Full trusted specification tooling; strict schemas/examples; checker compile/help/catalog checks; local links and diff |
-| Contract | Target binding, unknown fields, UID/resourceVersion preconditions, timeout vs absence, replay, admission and retention |
+| Contract | Target binding, unknown fields, UID/resourceVersion preconditions, timeout vs absence, replay, admission and retention; common lifecycle/Fresh/update conformance with both backends and structural sharing review |
 | Regression | Workspace tests/lints and affected installed Docker lifecycle/session/update/projection/client journeys |
 | Cluster | All K01-K32, immutable images, real CNI/CSI, both architectures |
 | Clients | Windows/macOS CLI, Desktop SSH, VS Code SSH, real Slack and phone same-thread useful work |

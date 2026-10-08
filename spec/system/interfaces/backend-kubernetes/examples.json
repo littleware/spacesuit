@@ -594,5 +594,90 @@
         "hubSecretName": "spacesuit-hub-tls"
       }
     }
+  ],
+  "identityCases": [
+    {
+      "type": "Id",
+      "value": "runtime:qa",
+      "valid": true,
+      "label": "h-86b46934a241c5ffe1c87da67c27a433"
+    },
+    {
+      "type": "Id",
+      "value": "Runtime-A",
+      "valid": true,
+      "label": "Runtime-A"
+    },
+    {
+      "type": "Id",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true,
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "type": "Id",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true,
+      "label": "h-ffe054fe7ae0cb6dc65c3af9b61d5209"
+    },
+    {
+      "type": "Id",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "type": "Id",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "type": "Id",
+      "value": "qa-",
+      "valid": true,
+      "label": "h-855455e95c7ef0d499abe130a7cbc874"
+    },
+    {
+      "type": "Id",
+      "value": "qa.",
+      "valid": true,
+      "label": "h-89e7d3b6065fe892fedecb2e25684c83"
+    },
+    {
+      "type": "Id",
+      "value": "qa,other=x",
+      "valid": false
+    },
+    {
+      "type": "Id",
+      "value": "",
+      "valid": false
+    },
+    {
+      "type": "Session",
+      "value": "qa_",
+      "valid": true,
+      "label": "h-07e76207cb0e5809196e3290942aa0b8"
+    },
+    {
+      "type": "Session",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true,
+      "label": "h-ffe054fe7ae0cb6dc65c3af9b61d5209"
+    },
+    {
+      "type": "Session",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "type": "Session",
+      "value": "Runtime-A",
+      "valid": false
+    },
+    {
+      "type": "Session",
+      "value": "_qa",
+      "valid": false
+    }
   ]
 }

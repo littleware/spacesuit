@@ -29,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-06'
+updated: '2026-10-07'
 ---
 
 # Module boundaries and integration patterns
@@ -71,6 +71,16 @@ Radio/session/app-server behavior and module ownership remain unchanged.
 This is a draft deployment extension, activated only by WP-026 T001 and
 qualified independently at proposed G12. It does not alter the current local
 deployment or external Kubernetes target capability.
+
+The owner-approved WP-026 Q1 boundary requires a single shared runtime
+implementation for the Controller service/executable, admin protocol,
+registration, prepared launch/Fresh completion, setup sequencing and Codex
+update orchestration. The generic Controller's existing `RuntimeBackend` port
+remains in core. Backends implement infrastructure effects and transports;
+neutral contracts remain in core and the executable selects concrete adapters.
+Common CLI commands consume the shared admin API. Hub/session behavior remains
+shared. This extraction adds no logical service or store and does not transfer
+module data ownership. Exact primary startup effects await Q2 and T001 closure.
 
 ```mermaid
 flowchart LR

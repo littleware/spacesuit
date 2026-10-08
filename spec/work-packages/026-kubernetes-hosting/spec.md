@@ -66,7 +66,7 @@ test environment is BLOCKED, never PASS.
 | Existing component | Kubernetes placement | Required reuse |
 |---|---|---|
 | Radio Hub | Existing image/process in its own system-namespace Pod | Slack Socket Mode, ACLs, Mission Control, attachments, delivery, optional WP-022 worker and existing Hub store |
-| Runtime Controller | Existing logical service/image, with Kubernetes provider selected | Inventory, registration, journal, quotas, replay, lifecycle decisions and update policy |
+| Runtime Controller | One shared service/executable, with the selected backend | Inventory, registration, journal, quotas, replay, prepared launch/Fresh completion, lifecycle/setup sequencing and Codex update orchestration |
 | Agent environment | One primary container in a single-replica StatefulSet per environment | Existing project image, trusted bootstrap, SSH, session binary, Codex app-server, tools and hooks |
 | Workspace / Codex home | Separate persistent claims per environment | Existing paths, Git behavior, complete upstream state, identity and retention |
 | Native Spacesuit / official clients | Owner's remote workstation or phone | Existing command intentions, CLI Remote, Desktop SSH/proxy, phone Remote and VS Code SSH |
@@ -77,6 +77,14 @@ client, cloud service, model proxy, operator, CRD, service mesh or general build
 service is introduced. The only new product adapter realizes the existing
 provider responsibilities against the Kubernetes API. First-party runtime
 changes remain Rust.
+
+Owner decision Q1 (2026-10-07) requires one shared runtime implementation and
+common CLI command semantics/admin API. Core retains the existing
+`RuntimeBackend` lifecycle port and neutral contracts; adapters supply physical
+effects and transport, selected at the executable boundary. The design's
+shared implementation section defines extraction from the Docker crate. K31
+must prove conformance with both backends and single ownership of the shared
+sequences. Q2 and remaining contract decisions still block T001 completion.
 
 ## Required baseline
 

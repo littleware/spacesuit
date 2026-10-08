@@ -72,9 +72,23 @@ def validator():
     return Draft202012Validator(schema)
 
 
+def label_value(identity):
+    if len(identity) <= 63 and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", identity):
+        return identity
+    return "h-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+
+
 def check():
     v = validator()
     examples = load(CONTRACT / "examples.json")
+    shared = load(REPO / "spec/system/interfaces/host-control/runtime-controller.schema.json")["$defs"]
+    for local, existing in (("Id", "id"), ("Session", "environmentInstanceId")):
+        require(v.schema["$defs"][local] == shared[existing], "logical identity contract drift")
+    for item in examples["identityCases"]:
+        identity = v.evolve(schema={"$ref": "#/$defs/" + item["type"]})
+        require(identity.is_valid(item["value"]) == item["valid"], "identity boundary mismatch")
+        if "label" in item:
+            require(label_value(item["value"]) == item["label"], "label encoding mismatch")
     for item in examples["valid"]:
         require(v.is_valid(item), "valid schema fixture rejected")
         semantic(item)
@@ -99,6 +113,7 @@ def check():
     print(json.dumps({"scope": "specification-only", "verdict": "PASS",
                       "valid_examples": len(examples["valid"]),
                       "rejected_examples": len(examples["invalid"]) + len(examples.get("invalidSemantic", [])),
+                      "identity_cases": len(examples["identityCases"]),
                       "required_scenarios": len(scenarios), "live_cases_run": 0}))
 
 
@@ -130,7 +145,8 @@ class Cluster:
     def __init__(self, args):
         self.args = args
         self.profile = load(args.profile)
-        require(validator().is_valid(self.profile), "invalid runtime profile")
+        v = validator()
+        require(v.is_valid(self.profile), "invalid runtime profile")
         semantic(self.profile)
         p = self.profile
         require(p.get("schemaVersion") == "spacesuit.runtime-profile/v1" and
@@ -138,14 +154,14 @@ class Cluster:
         require(p["runtimeId"] == args.allow_disposable_runtime, "disposable runtime not confirmed")
         require(all(p[k]["name"].startswith("spacesuit-qa-") for k in
                     ("systemNamespace", "workloadNamespace")), "only dedicated QA namespaces are allowed")
-        require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", args.session) is not None, "unsafe fixture session")
-        require(re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", args.project_id) is not None, "unsafe fixture project ID")
+        require(v.evolve(schema={"$ref": "#/$defs/Session"}).is_valid(args.session), "invalid fixture session")
+        require(v.evolve(schema={"$ref": "#/$defs/Id"}).is_valid(args.project_id), "invalid fixture project ID")
         self.kbase = [args.kubectl, "--kubeconfig", p["kubeconfigFile"], "--context", p["context"],
                       "--request-timeout=30s"]
         self.ns = p["workloadNamespace"]["name"]
-        self.selector = ",".join(("spacesuit.runtime=" + p["runtimeId"],
-                                  "spacesuit.project=" + args.project_id,
-                                  "spacesuit.session=" + args.session))
+        self.selector = ",".join(("spacesuit.runtime=" + label_value(p["runtimeId"]),
+                                  "spacesuit.project=" + label_value(args.project_id),
+                                  "spacesuit.session=" + label_value(args.session)))
         for key in ("systemNamespace", "workloadNamespace"):
             expected = p[key]
             current = json.loads(command(self.kbase + ["get", "namespace", expected["name"], "-o", "json"]))
@@ -155,8 +171,9 @@ class Cluster:
             raise Blocked("WP-026 runtime-profile command is not implemented by this executable")
 
     def s(self, verb, *tail):
+        selector = "--project" if verb in ("status", "stop", "remove") else "--registered-project"
         return command([self.args.spacesuit, "--runtime", str(Path(self.args.profile).resolve()), verb,
-                        "--registered-project", self.args.project_id, "--session", self.args.session,
+                        selector, self.args.project_id, "--session", self.args.session,
                         *tail], timeout=300)
 
     def objects(self, resource):
