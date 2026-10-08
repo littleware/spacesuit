@@ -10,12 +10,13 @@ progress. Production implementation and G12 remain unapproved.
 
 ## Decisions and remaining proposals
 
-Q1, Q3 and Q4 were approved by the owner on 2026-10-07 in this review conversation.
-Q2 has a concrete researched draft. In Q5, the owner reaffirmed that existing
-configuration already decides whether/how `auth.json` is shared. Preserve that
-contract and reuse its implementation across Docker and Kubernetes. The source
-declaration choice and Q6–Q9 remain for individual discussion; there is
-no batch approval or production authorization.
+Q1, Q3, Q4 and Q5 were approved by the owner on 2026-10-07 in this review
+conversation. Q2 has a concrete researched draft. Q5 preserves existing
+configuration, shares the projection/authentication implementation, maps live
+declarations to exact cluster sources and makes host-to-PVC sync manual.
+Reconnection preserves cluster bytes; upstream Codex renewal remains unchanged.
+Q6–Q9 remain for individual discussion. There is no batch approval or
+production authorization; versioned contract reconciliation is still required.
 
 The comment's D1–D7 preserve the intended outcome: independently running cluster
 work, shared key components, small backend harnesses, optional Hub, live cluster
@@ -23,7 +24,7 @@ inputs, and a credible path to the full strong sandbox. D5 permits deferral of
 strong mode only with the necessary seams fixed now. These directions do not
 by themselves prove a bootstrap, CNI, CSI or concurrent authentication mechanism.
 
-The following records the decisions and remaining Q5–Q9 recommendations. Approval of Q1
+The following records the decisions and remaining Q6–Q9 recommendations. Approval of Q1
 authorizes its draft boundary, requirement and test-intent corrections. It does
 not activate interfaces, decide primary startup or authorize implementation.
 
@@ -33,8 +34,8 @@ not activate interfaces, decide primary startup or authorize implementation.
 | Q2 — primary startup | Defined for review in the [Q2 proposal](../../../work-packages/026-kubernetes-hosting/q2-primary-start.md): shared setup/admission, unchanged native Docker strong mechanics, a transient Kubernetes execution helper, the existing supervisor/tini, and one shared seccomp source resolved to OCI node profiles. | The trusted API-exec context has six fixed administrative capabilities; bootstrap and ordinary workload processes drop them. Protected static helper packaging, separate bootstrap UID, exact per-mode authority, fresh-start binding, detached spawn and file effects are specified. Linux mechanism checks passed; Kubernetes implementation/qualification is not claimed. No further feasibility package is needed to choose Q2's mechanism. Owner ratification and the remaining interface decisions still precede production implementation. |
 | Q3 — control TLS | Approved: preserve Docker's Unix implementation; use simple mutual TLS in Kubernetes with static owner-provisioned material, fixed peer identities and finite operator-selected validity. No automatic 90-day rotation or service restart. | Hosting section 3, runtime-interface draft 6.1, K22, security/contract test intent and the affected diagram text now agree. Renewal may keep the CA and does not revoke old certificates; deliberate revocation removes old trust and proves old-key rejection. No CA service, enrolment store or hot-reload protocol is added. |
 | Q4 — namespace identity | Approved: keep UID pinning and exact-name GET of both namespaces at Controller startup/admission, including background work with clients offline. | This baseline identity check applies to every Kubernetes installation. An administrator-provisioned ClusterRole/ClusterRoleBinding permits only the two Namespace reads; it reveals their metadata/status, adds no authority over their contents and requires no marker store. Runtime proof remains pending. |
-| Q5 — source realization | Existing configuration determines whether/how `auth.json` is shared. The [concrete source-seam proposal](#concrete-q5-proposal-resolve-the-source-share-the-projection-code) retains one projection/authentication implementation and substitutes only the selected physical source binding and file/mount effects. | Map enabled live declarations to exact PVC/path bindings during private registration. Configured live sharing binds the same writable file across environments; the remaining Codex homes stay separate. Q2's proposed file helper provides bounded source inspection/seeding/refresh in one transient Pod. The closed mapping/source definitions remain proposed; no new sharing policy or authentication redesign is authorized. |
-| Q6 — strong-mode path | Use existing network-control plan/admission types for baseline isolation. Pin `provider-outer` as the later strong topology, an in-cluster Controller placement, closed-on-start compute, plan-owned DNS, workload capability restrictions and continuous policy-drift observation. Permit future per-environment policy-service resources without changing logical environment ownership. | Baseline still rejects default-deny. One primary/application writer does not mean one Pod of any kind forever. A later gateway/resolver uses the existing core policy implementation outside the workload. Plain NetworkPolicy acceptance never proves the full strong contract; local-node, NAT, additive policy and API-bypass cases need explicit qualification. No gateway Pod or node daemon is added by this draft correction. |
+| Q5 — source realization | Approved: existing configuration determines whether/how `auth.json` is shared. The [concrete source seam](#concrete-q5-design-resolve-the-source-share-the-projection-code) retains one projection/authentication implementation; only physical source binding and file/mount effects vary. | Map enabled live declarations to exact PVC/path bindings during private registration. Configured live sharing binds the same writable file across environments; other Codex-home state stays separate. Q2's file helper provides bounded inspection/seeding/manual refresh in one transient Pod. Reconnection never automatically uploads host bytes. Exact closed schema definitions and qualification remain T001/later work. |
+| Q6 — strong-mode path | Proposed: one network-control planning/admission implementation with an explicit baseline-isolation case and the unchanged strict strong-containment case. Pin provider-outer enforcement, the in-cluster Controller, Q2's closed bootstrap/strong lease, plan-owned DNS, constrained workload authority and continuous drift observation. | The [Q6 proposal](#q6--proposed-shared-network-control-and-provider-outer-enforcement) identifies current Docker-only compiler/listener restrictions and exact contract amendments. Reserve one later gateway/resolver Pod per strong environment, outside its primary; baseline adds none and still rejects default-deny. Full strong proof requires qualified enforcement beyond ordinary NetworkPolicy. |
 | Q7 — client dependency | Use the established kube-rs client, generated Kubernetes types and its exec/attach/forward support; isolate a Tokio runtime within the Kubernetes adapter/transport. Preserve synchronous shared lifecycle APIs. | Explicitly acknowledge Tokio/Hyper and streaming dependencies instead of implying the existing synchronous client can do everything. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. Pin compatible versions/features and record transitive/MSRV/license impact before implementation. |
 | Q8 — verification tiers | Reuse the project's k3d experience for a reproducible local development cell, with explicitly installed enforcing CNI, RWOP-capable CSI and node seccomp profile. Separate automated contract/cluster/headless tests from human Desktop/Slack/phone/operator journeys. | Stock k3d/local-path storage is not evidence of RWOP or cross-node recovery. The multi-worker fencing cell remains separate. Map every observable to a closed command/output field and every catalog subcase to its runner or exact human procedure. No fake provider or handshake substitutes for real work. |
 | Q9 — default project settings | Keep the explicit Kubernetes rejections and document the owner changes: `container.engine.host: deny`, `storage.workspace: volume`, `storage.codex_home: volume`, published image and cluster-resident/copy inputs. | `raw` is an explicit engine-authority request and cannot silently become `deny`; mapping container-local storage to a retained PVC would change ADR-024 semantics. Public configuration remains backend-neutral, while supported values differ. Agents cannot build/run containers in this baseline. |
@@ -583,7 +584,12 @@ No live Kubernetes/TLS qualification was run. Remaining owner decisions, exact
 shared-contract amendments, full trusted validation and the package's runtime
 acceptance still precede production entry. No gate or deployment is claimed.
 
-## Q5 — shared authentication preserved; source declaration proposed
+## Q5 — approved shared source binding and manual host refresh
+
+The owner accepted Q5 on 2026-10-07 after confirming that host-to-PVC sync is
+manual, that existing live mounts see the updated files, and that upstream
+Codex renewal inside the cluster remains unchanged. Q6 is the next individual
+decision. This records design approval, not implementation or interface activation.
 
 Existing configuration already decides whether/how `auth.json` is shared.
 Preserve that behavior, including shared live-file and upstream refresh behavior
@@ -596,7 +602,7 @@ supply only the physical source binding and bounded file operations: Docker
 binds the selected host file; Kubernetes binds its selected PVC-backed file.
 Keep one authentication implementation and a small typed source/effect seam.
 
-### Recommended declaration boundary
+### Selected declaration boundary
 
 Use one private mapping document in the existing owner registration flow. Each
 entry selects an enabled live declaration by its existing mechanism and ID,
@@ -608,7 +614,8 @@ namespace/claim UIDs against the selected installation. Derive target and access
 from the accepted project plan; the mapping cannot override them or add targets.
 The internal `ClusterInputBinding` retains its pinned identities and file/type/
 access facts. Existing registrations never adopt replacement claims silently.
-The closed owner input schema/selector follows the Q5 decision before implementation.
+The approved boundary must be expressed in a closed owner input schema/selector
+during T001, before implementation.
 
 Several inputs/projects may explicitly select the same claim and file. One
 shared claim can cover the common case; a claim per input is unnecessary.
@@ -636,7 +643,7 @@ workload namespace: the system-namespace Controller cannot mount that claim.
 The helper has no API token, listener or retained state. Reuse the selected
 trusted product binaries and bounded file-transfer rules, check exact Pod/claim
 identity and remove the helper by UID. Exact grants/limits and failure handling
-must be authored after approval; no resident service or extra store is proposed.
+must be authored during T001; no resident service or extra store is proposed.
 
 Before mounting a workload file, verify an existing regular file or seed it
 only under explicit owner selection. Validate traversal, type and permissions;
@@ -748,11 +755,11 @@ bounded correction and remains failed; no new full-validation or runtime pass
 is claimed. The concrete source seam proposed below still requires its reviewed
 interface amendment and runtime qualification.
 
-### Concrete Q5 proposal: resolve the source, share the projection code
+### Concrete Q5 design: resolve the source, share the projection code
 
-This is the proposed implementation boundary for the owner's existing
-requirements. It does not add a sharing switch, change a project declaration,
-activate a new interface version or authorize production implementation.
+The owner accepted this implementation boundary for the existing requirements.
+It does not add a sharing switch, change a project declaration, activate a new
+interface version or authorize production implementation.
 
 The current source shows the exact extraction required:
 
@@ -862,7 +869,7 @@ authentication-maintenance implementation. No live result is claimed here.
 This elaboration changes this report and clarifies the private-claim scope in
 hosting section 7. It creates no code, schema, dependency, Pod, volume or probe.
 The source registration document and exact closed source-port definitions remain
-proposed Q5 contract work; they are not silently activated by this report.
+required Q5 contract work; design approval does not silently activate them.
 
 Drafting checks for this two-file elaboration passed:
 `python -I -B bin/spec-tools validate schema --profile agent`,
@@ -872,3 +879,180 @@ Drafting checks for this two-file elaboration passed:
 and `git diff --check`. The earlier full trusted failure remains unresolved;
 this bounded proposal did not rerun or replace that result. No interface schema
 or product code changed, and no Kubernetes storage/authentication test ran.
+
+## Q5 approval reconciliation — 2026-10-07
+
+The owner accepted the source realization and clarified manual host sync before
+moving to Q6. FR-003, hosting section 6, ADR-027, package spec/plan/tasks, K16 and
+contract/security test intent now record that decision. The acceptance wording
+distinguishes reconnect, explicit host transfer and upstream renewal, and adds
+interrupted-transfer and shared-code parity assertions. No interface/schema,
+product code, dependency or deployed resource changes in this reconciliation.
+Closed source/mapping definitions remain required before T001 completion.
+
+## Q6 — proposed shared network-control and provider-outer enforcement
+
+**Decision for the owner:** adopt S2's six architectural constraints with the
+source-verified refinements below. Keep the first Kubernetes hosting release's
+explicit strong-mode rejection until its complete enforcement implementation
+and qualification exist. Define the extension points now so later strong mode
+adds a provider realization to the shared components, not another policy engine,
+admission state machine or lifecycle owner. This is a Q6 proposal, not approval.
+
+### What can actually be shared
+
+The existing network-control implementation owns route derivation, active Codex
+endpoints, private Hub ingress, TLS/SNI policy, verification, health and typed
+quiescence. The gateway/resolver protocol logic in
+`crates/spacesuit-core/src/network_control/services.rs` is reusable. Its current
+`HostPolicyServices::start` binds native loopback listeners and its bindings
+contain synthetic IPv4 addresses/native loopback ports; relocation requires a
+small explicit endpoint/listener binding seam, not an unchanged binary claim.
+
+There are additional concrete restrictions that the review's recommendation
+must not overlook:
+
+| Current source/contract | Required scoped extension |
+|---|---|
+| `IFC-NETWORK-CONTROL-ENFORCEMENT-001` INV-9 and `schema.json` `EffectiveNetworkInput.defaultEgress` fix strong input to `deny`; `compile_network_control` rejects default-allow | Share common plan/identity/route/admission machinery through a closed baseline-versus-restricted case. Preserve all restricted-case validation; never manufacture a strong-containment proof for baseline isolation |
+| Rust `NetworkProvider` allows only Docker; `NetworkPolicyPlan` and observed receipts use `LocalSingleContainerTopology`; validators reject other placements | Add the hosting-provider/topology variants and provider-observed facts explicitly. Keep the native branch and its tests unchanged |
+| Schema `ProviderOuterTopology.controllerPlacement` is fixed to `native-host-process`, and its existing provider discriminator is `kubernetes-targets` | Add an in-cluster trusted Controller placement and a distinct hosting-provider case. External-cluster target access does not become hosting authority |
+| `SPEC-NETWORK-CONTROL-001-ENFORCEMENT` step 5 requires native-host policy services for its local realization | Scope that existing requirement to Docker and define the equivalent workload-inaccessible Kubernetes placement; retain exact route/TLS/health checks |
+| `HostPolicyServiceBinding`, native listener creation and Docker interception/routing | Keep policy/DNS/SNI protocol behavior shared; make physical listener addresses, workload-visible route endpoints and routing realization provider-owned, with exact binding verification |
+
+These are proposed versioned amendments in the owning network-control boundary.
+Current closed contracts remain unchanged while Q6 is discussed. Adding `Allow`
+to a Rust enum does not establish compatibility with the current strong schema.
+
+### Six constraints to adopt
+
+1. **One shared planning and admission path.** Network-control owns normalized
+   intent, origin/attachment inventory, requested private ingress, DNS policy,
+   allowed endpoints, evidence validation, health decisions and quiescence.
+   Kubernetes translates authorized effects and returns physical observations.
+   A baseline-isolation result proves only its declared control/peer boundaries;
+   a restricted result still requires the complete strong verification record.
+   Neither provider configuration nor a successful API request creates a grant.
+
+2. **One Kubernetes startup contract.** Keep Q2's trusted closed bootstrap and
+   fresh Pod/container/boot binding. Default allow opens once after its required
+   checks and healthy admitted work survives Controller disconnection. Strong
+   mode uses the same handshake plus the three-second stdin lease over API
+   attach; EOF, invalid/stale input or expiry closes execution. Automatic
+   kubelet restart starts only the closed bootstrap and needs fresh admission.
+   S2's statement that stdin cannot fit is superseded by Q2's research. The
+   lease stops execution; independent outer enforcement still protects packets.
+
+3. **Preserve workload authority and make DNS explicit.** Use Q2's separation
+   between trusted transient administrative capabilities and workload authority.
+   The restricted workload has no enforcement-administration capabilities,
+   including NET_ADMIN/NET_RAW/BPF/SYS_ADMIN, hosting API credential, host
+   namespace or extra ungoverned attachment. Its initially qualified strong cell
+   is the zero-capability workload. Explicit other privilege requests keep
+   their current eligibility/support meaning; do not silently strip them or
+   describe expanded authority as verified. Pod DNS settings are derived from
+   the accepted plan. Strong mode selects only its policy resolver, with
+   `dnsPolicy: None` and explicit `dnsConfig`; ambient cluster DNS is no fallback.
+
+4. **Reserve the existing policy services outside the primary.** For later
+   strong mode, use one per-environment policy Pod in the existing workload
+   namespace for the shared gateway/resolver code, plus its exact internal
+   endpoints. Controller owns its lifecycle through the same resource set and
+   operation journal. It carries no hosting token, workspace, auth file or new
+   persistent store. Only the selected environment reaches its policy ports;
+   it is not a general proxy. The primary remains the sole application/state
+   writer. A separate trusted policy Pod does not relax that rule, and placing
+   it in the workload namespace preserves the system namespace's no-workload
+   ingress boundary. Baseline creates no policy Pod. Future limits/resources
+   count against admitted quotas and require the strong-mode contract/evidence.
+
+5. **Fix the outer enforcement target and its evidence port.** The kernel/CNI
+   enforcement point stays outside all workload processes' authority and covers
+   every attachment and IPv4/IPv6 protocol. The provider port must realize and
+   inspect the compiled program against exact origins/attachments, return bound
+   policy/resource/endpoint identities, observe health and drift, and revoke or
+   isolate through the shared failure path. Hostname grants traverse the shared
+   resolver/gateway; they never become unrestricted direct resolved-IP grants.
+   Preserve explicit IP/CIDR routing, anti-spoofing and end-to-end upstream TLS.
+   Node/control-plane/metadata paths, NAT, direct Pod/Service addressing,
+   additional allow policies and alternate protocols need actual external proof.
+   A later qualified CNI/node enforcement profile must provide default drop
+   independently of per-environment policy deletion and control-process health.
+   Ordinary NetworkPolicy alone is not that profile. Q6 does not grant Controller
+   node-administration authority or select/install a new node daemon.
+
+6. **Check running state, with truthful failure handling.** Use provider watches
+   and bounded reinspection for effective policies, selected identities,
+   attachments, DNS, policy-service endpoints and enforcement health. Include
+   extra additive policies and changed selectors, not only owned-object deletion.
+   Detected boundary loss blocks new work and uses the shared quiesce/stop path;
+   repair requires fresh current evidence. A baseline API-observation outage
+   alone preserves already-running work under Q4, while preventing new admission
+   and any claim of fresh verification. Strong mode treats stale/unknown required
+   health as failure and expires the lease. Polling followed by shutdown cannot
+   prove zero escaped packets: the independent default-drop floor must hold
+   during deletion, crashes and partitions. An unproven stop/denial is reported
+   as such, never as successful containment.
+
+### Concrete amendment and qualification boundary
+
+After Q6 approval, reconcile ADR-027, hosting section 4, the relevant package
+and threat/test artifacts, and the scoped network-control interface/design
+extensions listed above. Baseline network facts feed the shared baseline case;
+they cannot form a second policy authority. C2/C8 additionally require the exact
+baseline rule/probe matrix before T001 completion: authorized Hub SSH, selected
+DNS, default-allow egress and declared infrastructure/peer exclusions, observed
+address-family/NAT behavior, bounded reachable controls, missing-proof results
+and running-drift actions. That matrix remains outstanding; this proposal does
+not claim the existing prose is implementation-complete.
+
+The first hosting delivery adds no strong policy Pod or new node component.
+Strong activation later requires its exact CNI/node mechanism, installation
+authority, listener/routing bindings, bounded footprint and complete existing
+negative/failure matrix. This is provider realization work behind the defined
+seam. A provider that cannot keep the required outer boundary closed remains
+unsupported; source reuse or a topology name cannot replace that proof. Native
+Docker strong mode keeps its current mechanism and mandatory regression suite.
+
+Required evidence includes denied continuous traffic during policy removal or
+broadening; gateway/resolver/Controller/inspector loss; stale watches; Pod and
+container restart; node/metadata/API alternatives; both address families and
+all IP protocols; preserved application-level allow paths; current boot/plan
+binding; and exact quiescence/recovery with no stale admission replay. Default
+allow separately proves the isolation it claims and continued healthy work
+during Controller loss. No live Kubernetes networking experiment ran here.
+
+Primary references checked for the proposal:
+[Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+documents additive allows, local-node exceptions, protocol limitations and
+undefined ordering relative to address rewriting. Those limits are why a policy
+object/watch cannot supply the strong proof by itself.
+[Pod DNS configuration](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-s-dns-policy)
+defines explicit `None`/`dnsConfig` selection.
+[Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core-resources/pod-v1/)
+defines the attach/stdin fields used by Q2; runtime qualification remains required.
+
+## Q5 reconciliation / Q6 proposal checks — 2026-10-07
+
+This drafting step changes ten authored files: FR-BACKEND-KUBERNETES-003-INPUTS,
+SPEC-BACKEND-KUBERNETES-001-HOSTING, TC-CON-BACKEND-KUBERNETES-001,
+TC-SEC-BACKEND-KUBERNETES-001, ADR-027, WP-026 `spec.md`, `plan.md`, `tasks.md`,
+`acceptance.md`, and this review-response report. Q5 is approved and reconciled
+at the design/test-intent level; Q6 remains a proposal for individual decision.
+
+| Exact command/check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate interfaces --profile agent`, `GITHUB_BASE_REF=main` | PASS; no interface/schema changed |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 scenarios; zero live cases |
+| `git diff --check` | PASS |
+| Relative Markdown-link check over changed files | PASS: 20 links, none missing |
+| `git diff --name-only -- crates images Cargo.toml Cargo.lock` | No product/image/dependency changes |
+
+These commands use the existing repository interpreter against `f3477d0` plus
+the local amendments. Full trusted validation was not repeated during this
+bounded authoring step; the earlier failed run and protected ownership/trust
+prerequisite remain unresolved. No SVG changed, and no cluster resource, secret,
+source file, packet probe or runtime was created or exercised. Current runtime
+acceptance remains NOT_RUN; no completed T001 or security guarantee is claimed.

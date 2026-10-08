@@ -470,8 +470,8 @@ report incompatibility before claiming live authentication support.
 Secret/ConfigMap file projection is
 read-only and cannot silently stand in for writable live Codex authentication.
 
-Q5 preserves the existing configuration's authentication selection and live/copy
-behavior. Environments selecting the same live source mount the same exact
+Owner-approved Q5 preserves the existing configuration's authentication
+selection and live/copy behavior. Environments selecting the same live source mount the same exact
 cluster file read/write, so upstream Codex refresh writes reach that source
 and are visible through the shared binding. Keep the remaining complete Codex
 home private to each environment. Preserve the existing authentication interface,
@@ -480,6 +480,51 @@ does not introduce an auth broker or take over upstream token refresh.
 The shared projection implementation owns these semantics. The backend seam
 only resolves and realizes the physical selected source and its bounded file
 operations; it does not re-evaluate whether authentication should be shared.
+
+### Q5: shared source resolution and manual host refresh
+
+Use a private registration mapping from an existing enabled declaration's
+mechanism and ID to a workload-namespace PVC and relative path. Only live RO,
+live RW and Codex authentication with live delivery accept such a binding.
+Registration observes/pins namespace and claim UIDs, verifies type/ownership
+and derives target/access from the accepted plan. The mapping cannot enable a
+disabled declaration, turn copy into live or choose a new target. Multiple
+projects may bind the same selected file. Updating registration does not rebind
+already running environments.
+
+Keep the existing shared compiler, target validation, capture, permissions,
+live/copy decisions and authentication-maintenance orchestration. Replace the
+mandatory host-path representation with a closed private source reference:
+native host path or opaque provider binding. Docker keeps its existing path
+resolution and exact bind mounts. Kubernetes resolves the registered binding
+and renders the selected PVC `subPath`; it never interprets a source as the
+Controller's own home. Provider handles alone grant no authority. The exact
+versioned source/mapping schemas remain required T001 contract work.
+
+Use Q2's proposed trusted file helper in one transient Pod in the workload
+namespace for an admitted inspect, initial-seed or refresh operation, including
+when no environment exists. Reuse shared file validation and the existing
+private transfer, operation journal, quotas and byte/deadline bounds; auth
+capture stays bounded to 16 MiB. The helper mounts only the selected input claim,
+has no API token, listener or retained store, and is removed by exact Pod UID.
+It must not run project code. Validate selected-path containment, file type,
+ownership and permissions before creating a consuming workload file mount.
+
+Host-to-PVC refresh is manual. While a laptop is disconnected, environments use
+the cluster source and upstream Codex can renew its shared auth file there.
+Reconnection, attachment, launch and retained start do not upload host files or
+replay an earlier seed. An explicit refresh captures the current selected host
+source and validates the complete private transfer before writing. Existing
+live files are updated through their bound file objects, preserving mounted
+inodes; a new file is created only by explicit initial seeding before consumers
+are admitted. There is no automatic reverse synchronization.
+
+A disconnected client inspects the existing operation's outcome before retry.
+Partial or uncertain writes stay visible and cannot trigger blind replay over
+subsequent cluster changes. This preserves ordinary shared-file semantics; it
+does not claim transactional coordination with upstream writers. Authentication
+maintenance retains the existing selected-process restart/recovery behavior;
+source refresh alone does not restart every consumer or take over token renewal.
 
 Project credentials are held in the current Controller private-input store and
 selected environment destinations. Provider secrets/session private keys stay

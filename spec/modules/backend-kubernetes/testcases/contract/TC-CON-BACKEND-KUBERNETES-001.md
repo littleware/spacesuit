@@ -52,6 +52,16 @@ backend resource/transport differences. Inject failure at common operation
 boundaries and supplement real effects with deterministic contract fault cases.
 Unit fakes alone do not establish conformance of either concrete backend.
 
+For Q5, run the same configuration cases through the shared projection path on
+both providers: disabled/live/copy authentication, ordinary live RO/RW inputs,
+source selection, target/access validation, unavailable/unsafe source and copy
+retain-prior/none outcomes. A private cluster mapping cannot enable a declaration
+or override its mode, target or access. Reconnection does not capture/upload a
+host source. K16 supplies real shared-file/manual-refresh and helper-failure proof.
+Source review must find one mode-selection and authentication-maintenance
+implementation; provider-specific source resolution and file/mount effects are
+the allowed differences.
+
 Review the dependency graph and responsibility-to-source mapping: common CLI
 commands use neutral admin types; service, registration, preparation, setup
 sequencing and updates each have one implementation; adapters contain only

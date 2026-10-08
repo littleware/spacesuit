@@ -404,10 +404,18 @@ binding, launch, perform the action, then verify both source and destination:
 | PVC live RO file/directory | Write in place to the selected source; read and attempt write in primary | Bound file bytes visible; write denied; siblings inaccessible |
 | PVC live RW file | Perform serialized in-place writes from both ends; replace source pathname by atomic rename, then explicitly recreate retained compute | Both holders see writes to the bound file; replacement is observed only after explicit rebinding; no parent exposure |
 | PVC live RW directory | Replace a child inside the selected directory | The new child is visible; no path outside the declared directory becomes accessible |
+| manual host refresh | Disconnect the laptop, update the synthetic PVC file from a bound environment, then reconnect/attach; explicitly refresh from the selected host source afterward | Reconnection leaves the cluster bytes untouched; explicit refresh updates the same file object and both existing mounts observe the new value; no automatic reverse sync |
 | copy auth | Refresh selected private bytes then restart/reconnect | Upstream authentication works; source not written back |
 | environment-local auth | Log in only inside the environment, without a host/PVC live binding | Clients offline do not break valid upstream renewal; home persists |
 | qualified live auth | Exercise the pinned upstream version's real refresh/write-back, then reconnect and perform the deterministic edit/test | Exact-file in-place semantics preserved; unsupported upstream file-replacement behavior visibly blocks qualification |
 | shared live auth | Run two environments against the same selected cluster auth file; exercise actual upstream refresh/write-back, including concurrent use, then continue each real edit/test with the native client offline | Both bind the same exact RW file and see refreshed state; existing authentication behavior is preserved, while all other Codex-home/workspace/history state stays separate |
+
+For explicit host refresh, interrupt an upload before the complete bounded value
+is validated: the selected target must remain unchanged. Interrupt the helper
+during a write or lose its completion reply: report the actual failed/uncertain
+outcome and reconcile the existing operation, without blindly replaying old
+bytes over a subsequent cluster change. Verify exact helper cleanup and no
+exposure of sibling sources. Use synthetic values for all byte comparisons.
 
 Test wrong claim UID, wrong namespace, missing entry, traversal, symlink escape,
 unsafe target, incompatible access mode and laptop live path. All fail before

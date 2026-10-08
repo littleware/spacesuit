@@ -42,6 +42,15 @@ cluster file read/write, including upstream refresh writes. Their remaining
 Codex-home state stays independent; source realization does not redesign login
 or token refresh.
 
+Q5 is owner-approved on 2026-10-07. Private registration maps existing enabled
+live declarations to exact cluster sources; target and access remain derived
+from the accepted project plan. One shared projection/authentication pipeline
+serves both providers through physical source and file/mount effects. Host
+seeding/refresh is explicit and one-way. Reconnection or ordinary launch never
+automatically overwrites a cluster source; upstream Codex renewal inside the
+cluster retains its existing behavior. Manual refresh of an existing live file
+writes in place so existing bindings observe the updated bytes.
+
 ## Acceptance criteria
 
 ```gherkin

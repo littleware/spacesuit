@@ -90,8 +90,11 @@ uses mutual TLS with static owner-provisioned material and no automatic 90-day
 rotation or service restart. Q4 is also approved: retain namespace UID binding
 and the two exact Namespace reads at Controller startup/operation admission.
 This is baseline installation identity protection, independent of strong-network
-support. Remaining decisions, shared contracts and full
-trusted validation still block T001 completion.
+support. Q5 is approved: existing configuration controls shared live/copy
+inputs; private registration maps selected live declarations to PVC paths,
+with one shared projection implementation. Host-to-PVC synchronization is manual;
+reconnecting a laptop preserves the current cluster file. Remaining decisions,
+shared contracts and full trusted validation still block T001 completion.
 
 ## Required baseline
 
@@ -125,8 +128,9 @@ trusted validation still block T001 completion.
 | Selected copied files, context, secrets and copy authentication | Supported through bounded private registration |
 | Live RO/RW input from an explicitly registered cluster PVC | Supported with exact claim UID, relative path, access and compatible topology |
 | Live laptop file or node hostPath | Rejected; never silently copied or broadened to a parent |
-| Unshared Codex login and upstream token renewal | Supported in retained Codex home |
-| Live Codex auth on a cluster file | Supported only through an explicit PVC binding and verified file semantics |
+| Environment-local Codex login and upstream token renewal | Supported in retained Codex home |
+| Live Codex auth on a cluster file | Existing configuration controls sharing; environments selecting one source bind that exact RW file, with verified file semantics |
+| Host refresh of selected cluster inputs | Explicit bounded one-way transfer; in-place update of existing live files; no automatic sync on reconnect |
 | Default-allow workload networking | Supported with installation control/peer isolation and an accurate authority report |
 | Existing default-deny hostname/gateway/enforcement-health contract | Unsupported; reject before credential delivery or project execution |
 | Host engine `deny` | Supported; no node socket, raw runtime endpoint or hosting credential reaches a workload |

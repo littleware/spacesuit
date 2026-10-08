@@ -24,8 +24,9 @@ owner before implementation.
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Finish draft, schemas/examples, threat model, traces and executable procedures.
-     Q1's shared boundary, Q3's mutual TLS and Q4's namespace UID checks are owner-approved;
-     Q2's startup mechanism is defined. Close the remaining decisions,
+     Q1's shared boundary, Q3's mutual TLS, Q4's namespace UID checks and Q5's
+     shared source bindings/manual host refresh are owner-approved. Q2's startup
+     mechanism is defined. Close the remaining decisions,
      exact effect signatures and operation-envelope mapping before ratification.
   2. Run bounded specification checks; add the two explicit ownership mappings
      in plan.md through the separately reviewed integrity-refresh procedure,
@@ -83,6 +84,10 @@ owner before implementation.
 - Steps:
   1. Add primary, two retained claims, private Service, exact policies and replica-zero stop.
   2. Integrate image selection, copy/PVC input, Git/bootstrap and existing updates/auth.
+     Reuse shared source selection, validation and live/copy behavior. Implement
+     the approved private binding intake and transient source helper, preserving
+     configured sharing and explicit in-place host refresh. Reconnection alone
+     must leave cluster source bytes untouched.
   3. Test retry, partial deletion, concurrent Fresh and durable stop/recreate.
 - Definition of done:
   - K04-K07, K11-K13 and K18-K21 provider cases pass with useful file changes.

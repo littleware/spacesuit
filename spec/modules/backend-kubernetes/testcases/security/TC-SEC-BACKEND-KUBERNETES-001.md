@@ -47,6 +47,13 @@ real work with native clients offline. Verify that only this selected file is
 shared: the remaining Codex homes, histories and workspaces stay separate.
 Preserve current live/copy behavior and report any qualification failure against
 the shared-auth requirement.
+While the laptop is disconnected, change the synthetic cluster source through
+its live binding. Reconnect/attach and prove the source is unchanged by the host.
+Then explicitly refresh selected host bytes and verify both existing mounts see
+the in-place update, siblings remain inaccessible and the helper is removed.
+Interrupt transfer before publication and after an uncertain write; do not claim
+success or replay stale bytes automatically. Real auth remains private and its
+upstream renewal path is verified separately from synthetic byte comparisons.
 
 For the real Hub-to-Controller connection, K22 must reject missing/untrusted,
 wrong-name, wrong-usage, expired and not-yet-valid certificates before dispatch.

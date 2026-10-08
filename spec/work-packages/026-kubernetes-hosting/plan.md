@@ -85,8 +85,13 @@ lower a disposable quota instead of allocating dozens of workspaces.
    networking modes require them, including work with native clients offline.
 5. Keep Compose as project image/build authority; publish before registration
    and resolve the result to a registry digest.
-6. Bind explicit cluster PVC inputs through private prepared-input data,
-   retaining path, copy, RO/RW and auth semantics.
+6. Implement owner-approved Q5: map enabled live declarations to exact PVC/path
+   bindings in private registration, retaining path, copy, RO/RW and auth semantics.
+   Use one shared projection/authentication pipeline with a typed physical source
+   reference. Reuse Q2's file helper in one transient workload-namespace Pod for
+   bounded inspection/seeding/manual refresh. Reconnection never automatically
+   uploads a host source; existing live files are updated in place. Author the
+   closed mapping/source schemas before production entry.
 7. Reuse WP-025 package preparation, activation lock and notices. Report the
    optional Docker image builder unavailable independently. Keep the current
    optional collaboration worker and default-off behavior.
