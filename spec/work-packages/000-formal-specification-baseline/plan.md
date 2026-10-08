@@ -205,6 +205,14 @@ every logo file with its digest.
   existed. The visual brief adds the harness group and the client grouping
   rule, and the page alt text, manifest records, provenance index, and
   `contentRevision` are updated.
+- Owner decision, 2026-10-08: Radio reaches the owner through a chat provider,
+  as Codex Remote does through OpenAI's relay. Slack is the current provider,
+  and Discord, Matrix, Telegram, Teams, and similar providers are planned. They
+  stay outside the first version, as the "other Radio transports" line in
+  `docs/project/product-scope.md` records. All six diagrams, including the
+  two Radio diagrams, show them as one planned element beside Slack. The
+  visual brief adds the provider rule, and the page alt text, manifest
+  records, provenance index, and `contentRevision` are updated.
 
 
 ## Summary of approach

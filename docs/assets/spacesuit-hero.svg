@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 794" role="img" aria-labelledby="title desc">
   <title id="title">Mission Control connects to one governed Spacesuit environment</title>
-  <desc id="desc">The owner works through clients that belong to one agent harness, or through Slack Radio, the only client that works with any harness. The official Codex app-server runs today, and its direct clients are the Codex CLI, Codex Desktop, and a phone paired through Codex Remote. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and standard input and output with no listener for Radio. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
+  <desc id="desc">The owner works through clients that belong to one agent harness, or through Radio, the only client that works with any harness. Radio uses Slack today, and Discord, Matrix, Telegram, and Teams are planned. The official Codex app-server runs today, and its direct clients are the Codex CLI, Codex Desktop, and a phone paired through Codex Remote. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and standard input and output with no listener for Radio. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
 
   <style>
     .lane{font:700 15px system-ui,sans-serif;letter-spacing:2.4px;fill:#98A3B3}
@@ -19,7 +19,7 @@
     .gate{fill:#0C111A;stroke:#FFC72C;stroke-width:4}
   </style>
 
-  <rect width="1280" height="760" rx="30" fill="#0C111A"/>
+  <rect width="1280" height="794" rx="30" fill="#0C111A"/>
 
   <g aria-label="Mission Control owner interfaces">
     <text class="lane" x="54" y="52">MISSION CONTROL</text>
@@ -36,19 +36,23 @@
     <text class="label" x="82" y="348">Phone</text>
     <text class="small" x="82" y="372">Codex Remote · paired</text>
 
-    <rect class="panel" x="54" y="424" width="310" height="112" rx="22"/>
+    <rect class="panel" x="54" y="424" width="310" height="146" rx="22"/>
     <path d="M54 466h310" class="rule"/>
     <text class="tiny" x="82" y="451">ANY HARNESS</text>
-    <text class="label" x="82" y="496">Slack · Radio</text>
-    <text class="small" x="82" y="520">one client for every harness</text>
+    <text class="label" x="82" y="500">Radio</text>
+    <text class="small" x="82" y="524">Slack today</text>
+    <rect class="planned" x="188" y="480" width="160" height="74" rx="14"/>
+    <text class="tiny planned-caption" x="204" y="500">PLANNED</text>
+    <text class="label" x="204" y="523" style="font-size:16px">Discord · Matrix</text>
+    <text class="small" x="204" y="543" style="font-size:14px">Telegram · Teams</text>
 
-    <rect class="planned" x="54" y="556" width="310" height="112" rx="22"/>
-    <path d="M54 598h310" class="rule"/>
-    <text class="tiny planned-caption" x="82" y="583">PLANNED · DIRECT CLIENTS</text>
-    <text class="label" x="82" y="632">Claude Code</text>
-    <text class="small" x="82" y="656">Claude Desktop</text>
-    <path d="M220 616v36" class="rule"/>
-    <text class="label" x="240" y="644">Pi clients</text>
+    <rect class="planned" x="54" y="590" width="310" height="112" rx="22"/>
+    <path d="M54 632h310" class="rule"/>
+    <text class="tiny planned-caption" x="82" y="617">PLANNED · DIRECT CLIENTS</text>
+    <text class="label" x="82" y="666">Claude Code</text>
+    <text class="small" x="82" y="690">Claude Desktop</text>
+    <path d="M220 650v36" class="rule"/>
+    <text class="label" x="240" y="678">Pi clients</text>
   </g>
 
   <g aria-label="Trusted host session paths">
@@ -90,8 +94,8 @@
   </g>
 
   <g aria-label="One project environment">
-    <rect x="610" y="34" width="454" height="654" rx="46" fill="#1A2331" stroke="#98A3B3" stroke-width="6"/>
-    <rect x="630" y="54" width="414" height="614" rx="34" fill="none" stroke="#A1B8FF" stroke-width="3"/>
+    <rect x="610" y="34" width="454" height="688" rx="46" fill="#1A2331" stroke="#98A3B3" stroke-width="6"/>
+    <rect x="630" y="54" width="414" height="648" rx="34" fill="none" stroke="#A1B8FF" stroke-width="3"/>
     <text class="heading" x="658" y="98">Primary environment</text>
     <text class="small" x="658" y="124">one container · one agent harness</text>
     <path d="M658 146h358" class="rule"/>
@@ -114,34 +118,34 @@
     <text class="tiny planned-caption" x="990" y="412" text-anchor="end">PLANNED</text>
     <text class="small" x="689" y="438">for Pi clients</text>
 
-    <rect class="card" x="648" y="490" width="378" height="70" rx="15"/>
-    <path d="M674 513h24v23h-24zM679 507h12" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="716" y="532">Managed workspace + Git state</text>
+    <rect class="card" x="648" y="496" width="378" height="80" rx="15"/>
+    <path d="M674 524h24v23h-24zM679 518h12" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
+    <text class="label" x="716" y="543">Managed workspace + Git state</text>
 
-    <rect class="card" x="648" y="576" width="378" height="70" rx="15"/>
-    <circle cx="675" cy="611" r="6" fill="#A1B8FF"/>
-    <circle cx="694" cy="611" r="6" fill="#A1B8FF"/>
-    <circle cx="713" cy="611" r="6" fill="#A1B8FF"/>
-    <text class="label" x="736" y="617">Tools · services · tests</text>
+    <rect class="card" x="648" y="596" width="378" height="80" rx="15"/>
+    <circle cx="675" cy="636" r="6" fill="#A1B8FF"/>
+    <circle cx="694" cy="636" r="6" fill="#A1B8FF"/>
+    <circle cx="713" cy="636" r="6" fill="#A1B8FF"/>
+    <text class="label" x="736" y="642">Tools · services · tests</text>
   </g>
 
   <g aria-label="Explicit authority gates">
-    <text class="lane" x="1096" y="176">AUTHORITY GATES</text>
+    <text class="lane" x="1096" y="193">AUTHORITY GATES</text>
 
-    <path d="M1064 256h50" stroke="#98A3B3" stroke-width="5"/>
-    <rect x="1098" y="239" width="28" height="34" rx="8" class="gate"/>
-    <text class="label" x="1142" y="262">Host inputs</text>
+    <path d="M1064 273h50" stroke="#98A3B3" stroke-width="5"/>
+    <rect x="1098" y="256" width="28" height="34" rx="8" class="gate"/>
+    <text class="label" x="1142" y="279">Host inputs</text>
 
-    <path d="M1064 361h50" stroke="#98A3B3" stroke-width="5"/>
-    <rect x="1098" y="344" width="28" height="34" rx="8" class="gate"/>
-    <text class="label" x="1142" y="367">Network</text>
+    <path d="M1064 378h50" stroke="#98A3B3" stroke-width="5"/>
+    <rect x="1098" y="361" width="28" height="34" rx="8" class="gate"/>
+    <text class="label" x="1142" y="384">Network</text>
 
-    <path d="M1064 466h50" stroke="#98A3B3" stroke-width="5"/>
-    <rect x="1098" y="449" width="28" height="34" rx="8" fill="#0C111A" stroke="#F26456" stroke-width="4"/>
-    <text class="label" x="1142" y="467">Engines</text>
-    <text class="small" x="1142" y="491">+ targets</text>
-    <text x="1098" y="522" font-family="system-ui,sans-serif" font-size="13" font-weight="700" letter-spacing="1.1" fill="#F26456">REVIEW AUTHORITY</text>
+    <path d="M1064 483h50" stroke="#98A3B3" stroke-width="5"/>
+    <rect x="1098" y="466" width="28" height="34" rx="8" fill="#0C111A" stroke="#F26456" stroke-width="4"/>
+    <text class="label" x="1142" y="484">Engines</text>
+    <text class="small" x="1142" y="508">+ targets</text>
+    <text x="1098" y="539" font-family="system-ui,sans-serif" font-size="13" font-weight="700" letter-spacing="1.1" fill="#F26456">REVIEW AUTHORITY</text>
   </g>
 
-  <text class="lane" x="54" y="728">NATIVE CONTROL · ONE ENVIRONMENT · EXPLICIT AUTHORITY</text>
+  <text class="lane" x="54" y="762">NATIVE CONTROL · ONE ENVIRONMENT · EXPLICIT AUTHORITY</text>
 </svg>

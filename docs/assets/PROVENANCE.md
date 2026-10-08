@@ -79,7 +79,10 @@ decision, the planned card split by side: the client side groups clients by
 harness, with planned Claude Code, Claude Desktop, and Pi clients and Slack
 Radio as the only client for any harness, and the environment gains an agent
 harness group with the Codex app-server today and planned Claude Agent SDK and
-Pi harness cards. Raster previews of each
+Pi harness cards. Later on 2026-10-08, also by owner decision, all six
+diagrams gained a planned element for Discord, Matrix, Telegram, and Teams as
+future Radio providers beside Slack, and the Slack cloud box in the
+architecture diagrams is labeled as Radio's provider. Raster previews of each
 diagram at its native width were produced only for visual review. No image
 generator, traced artwork, embedded raster payload, or external design asset
 was used.
@@ -88,12 +91,12 @@ was used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff` |
-| `spacesuit-architecture-vertical.svg` | `20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07` |
-| `spacesuit-hero.svg` | `c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf` |
-| `spacesuit-hero-vertical.svg` | `e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff` |
-| `spacesuit-radio.svg` | `7a240a41412e2140be94464f4b86df06d9e8aa86a962fe9ea7872d1295b890ae` |
-| `spacesuit-radio-vertical.svg` | `9762f9abd8bdb388b5322bf1abdbac4243c121c583bc1281aed5cbc087e2e26a` |
+| `spacesuit-architecture.svg` | `b81fa1712d356d9fcadd437a4b1ec8f70ad16bb9626d10da1a48c272aef11fe5` |
+| `spacesuit-architecture-vertical.svg` | `5f8022f610ad8c9693e3fadb612dc420ba7b92ac1dee9bc0095ec787a4a83cd4` |
+| `spacesuit-hero.svg` | `471fedc7631de225a15d294e982f901209bec65d21e8c9803746c9febff4b2b1` |
+| `spacesuit-hero-vertical.svg` | `48f19de9c0a82bddf8246c2e260a05e23c8c09e33eecdfc00cc6577faee88b80` |
+| `spacesuit-radio.svg` | `a6ee6cca1f631d31f987df148928ee2d5d3ee9f19f634e203a787d884c9ed68e` |
+| `spacesuit-radio-vertical.svg` | `b8604088876b46b2f7d597f4600e249ad8dfcc1ee594ffeb25f1dcc09d2efb44` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc` |
