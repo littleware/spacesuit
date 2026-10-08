@@ -6267,6 +6267,18 @@ fn render_message_requests_with_owner_notification(
                 }
                 ControllerBlocks::ModelCatalog => model_catalog_blocks(chunk),
             };
+            // Slack displays blocks instead of the fallback text. Keep the
+            // deliberate owner mention in that displayed surface as well.
+            if let Some(prefix) = notification_prefix
+                .as_ref()
+                .filter(|_| provider_mentions_owner)
+                && let Some(blocks) = request["blocks"].as_array_mut()
+            {
+                blocks.push(json!({
+                    "type": "context",
+                    "elements": [{"type": "mrkdwn", "text": prefix}]
+                }));
+            }
         }
         requests.push(request);
     }
@@ -12010,6 +12022,23 @@ mod tests {
                     None,
                 )
                 .unwrap();
+                if matches!(
+                    envelope.presentation,
+                    OutboundPresentation::InnerApproval { .. }
+                        | OutboundPresentation::RequestUserInput { .. }
+                ) {
+                    let visible_mentions = original
+                        .iter()
+                        .filter_map(|request| request["blocks"].as_array())
+                        .flatten()
+                        .filter_map(|block| block["elements"].as_array())
+                        .flatten()
+                        .filter(|element| {
+                            element["type"] == "mrkdwn" && element["text"] == "<@UOWNER> "
+                        })
+                        .count();
+                    assert_eq!(visible_mentions, usize::from(notification_owner.is_some()));
+                }
                 for labels in [
                     ("Current project", "Current objective"),
                     ("Renamed project", "Renamed task"),
@@ -12385,7 +12414,16 @@ mod tests {
                     request["client_msg_id"],
                     render_message_requests(&envelope).unwrap()[0]["client_msg_id"],
                 );
-                assert_eq!(request["blocks"].as_array().unwrap().len(), 2);
+                assert_eq!(
+                    request["blocks"].as_array().unwrap().len(),
+                    2 + usize::from(notification_owner.is_some())
+                );
+                if notification_owner.is_some() {
+                    assert_eq!(
+                        request["blocks"][2],
+                        json!({"type":"context","elements":[{"type":"mrkdwn","text":"<@UOWNER> "}]})
+                    );
+                }
                 assert_eq!(request["blocks"][0]["text"]["type"], "plain_text");
                 assert_eq!(request["blocks"][0]["text"]["text"], expected_preview);
                 let controls = request["blocks"][1]["elements"].as_array().unwrap();
