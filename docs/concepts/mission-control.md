@@ -8,7 +8,7 @@ runtime component or agent client.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-hero-vertical.svg">
-    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives the owner Codex Desktop, the Codex CLI, Codex Remote, or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates, where support for other models and harnesses is planned">
+    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives the owner the Codex CLI, Codex Desktop, a phone paired through Codex Remote, or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates, where support for other models and harnesses is planned">
   </picture>
 </div>
 

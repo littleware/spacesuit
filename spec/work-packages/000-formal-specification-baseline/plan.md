@@ -178,15 +178,19 @@ every logo file with its digest.
   alternatives, the shared tokens, element rules, and the steps for making or
   changing a diagram. The provenance index and the manifest digests describe
   the result, and `contentRevision` is recomputed.
-- Owner decision, 2026-10-07: the wide and narrow Mission Control and
-  architecture diagrams show Codex Desktop and the Codex CLI as clients beside
-  Codex Remote, VS Code, and Slack, with Desktop on its key-authenticated SSH
-  path and the CLI and Remote on the host-loopback tunnel. A dashed planned card
-  shows the intended support for other models and agent harnesses, such as
-  Claude Code, Claude Desktop, and Pi. That support stays outside the first
-  version, as `docs/project/product-scope.md` records, and the diagrams label
-  it as planned. The visual brief adds the planned element, and the page alt
-  text, manifest records, provenance index, and `contentRevision` are updated.
+- Owner decision, 2026-10-07, corrected 2026-10-08: the wide and narrow
+  Mission Control and architecture diagrams show the Codex CLI, Codex Desktop,
+  and a phone paired through Codex Remote as clients beside VS Code and Slack.
+  The CLI uses the host-loopback tunnel, and Desktop uses its key-authenticated
+  SSH path or Codex Remote. Codex Remote clients reach OpenAI's relay, which the
+  environment's app-server dials out to through the host egress allowlist, as
+  the 2026-09-04 Remote amendment in `SPEC-RADIO-003` describes. A dashed
+  planned card in the connection color shows the intended support for other
+  models and agent harnesses, such as Claude Code, Claude Desktop, and Pi. That
+  support stays outside the first version, as `docs/project/product-scope.md`
+  records, and the diagrams label it as planned. The visual brief adds the
+  planned element and the relay drawing rule, and the page alt text, manifest
+  records, provenance index, and `contentRevision` are updated.
 
 
 ## Summary of approach

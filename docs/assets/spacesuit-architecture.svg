@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 812" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Mission Control, trusted host, environment, and policy architecture</title>
-  <desc id="desc">Mission Control spans the official Codex CLI, Codex Desktop, and optional Codex Remote, editor access, and Slack Radio. Through the trusted host, Codex Desktop uses key-authenticated SSH, the Codex CLI and Codex Remote use an authenticated host-loopback opaque tunnel, and Radio uses standard input and output with no listener, all reaching the same official Codex app-server and thread inside one primary environment. Support for other models and agent harnesses, such as Claude Code, Claude Desktop, and Pi, is planned. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
+  <desc id="desc">Mission Control spans a phone paired through Codex Remote, Codex Desktop, the Codex CLI, editor access, and Slack Radio. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the environment's app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, the Codex CLI uses an authenticated host-loopback opaque tunnel, and Radio uses standard input and output with no listener. Every path reaches the same official Codex app-server and thread inside one primary environment. Support for other models and agent harnesses, such as Claude Code, Claude Desktop, and Pi, is planned. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
@@ -22,7 +22,8 @@
     .tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#475261}
     .card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}
     .focus{fill:#EFF3FF;stroke:#586ABD;stroke-width:2.5}
-    .planned{fill:none;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}
+    .planned{fill:none;stroke:#586ABD;stroke-width:2.5;stroke-dasharray:7 6}
+    .planned-caption{fill:#586ABD}
     .host-card{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
     .host-label{font:650 16px system-ui,sans-serif;fill:#F5F6F6}
     .light{fill:#FFC72C;stroke:#0C111A;stroke-width:2}
@@ -39,75 +40,90 @@
   <text class="lane" x="38" y="43">MISSION CONTROL</text>
 
   <g aria-label="Owner interfaces">
-    <rect class="card" x="50" y="62" width="290" height="372" rx="23"/>
+    <rect class="card" x="50" y="62" width="290" height="432" rx="23"/>
     <text class="heading" x="78" y="98">Owner interfaces</text>
     <text class="small" x="78" y="122">local or anywhere</text>
 
     <rect class="focus" x="78" y="140" width="234" height="60" rx="14"/>
     <circle class="light" cx="102" cy="160" r="7"/>
-    <text class="label" x="120" y="166">Codex Desktop</text>
-    <text class="small" x="102" y="189">SSH · app-server proxy</text>
+    <text class="label" x="120" y="166">Phone</text>
+    <text class="small" x="102" y="189">Codex Remote · paired</text>
 
-    <rect class="focus" x="78" y="210" width="234" height="60" rx="14"/>
-    <circle class="light" cx="102" cy="230" r="7"/>
-    <text class="label" x="120" y="236">Codex CLI</text>
-    <text class="small" x="102" y="259">native TUI · codex --remote</text>
+    <rect class="focus" x="78" y="230" width="234" height="60" rx="14"/>
+    <circle class="light" cx="102" cy="250" r="7"/>
+    <text class="label" x="120" y="256">Codex Desktop</text>
+    <text class="small" x="102" y="279">SSH or Codex Remote</text>
 
-    <rect class="focus" x="78" y="280" width="234" height="60" rx="14"/>
-    <circle class="light" cx="102" cy="300" r="7"/>
-    <text class="label" x="120" y="306">Codex Remote</text>
-    <text class="small" x="102" y="329">paired phone · optional</text>
+    <rect class="focus" x="78" y="320" width="234" height="60" rx="14"/>
+    <circle class="light" cx="102" cy="340" r="7"/>
+    <text class="label" x="120" y="346">Codex CLI</text>
+    <text class="small" x="102" y="369">native TUI · host loopback</text>
 
-    <rect class="card" x="78" y="350" width="110" height="60" rx="14"/>
-    <text class="label" x="98" y="376">VS Code</text>
-    <text class="small" x="98" y="398">attach</text>
+    <rect class="card" x="78" y="410" width="110" height="60" rx="14"/>
+    <text class="label" x="98" y="436">VS Code</text>
+    <text class="small" x="98" y="458">attach</text>
 
-    <rect class="card" x="202" y="350" width="110" height="60" rx="14"/>
-    <text class="label" x="222" y="376">Slack</text>
-    <text class="small" x="222" y="398">Radio</text>
+    <rect class="card" x="202" y="410" width="110" height="60" rx="14"/>
+    <text class="label" x="222" y="436">Slack</text>
+    <text class="small" x="222" y="458">Radio</text>
+  </g>
+
+  <g aria-label="OpenAI Codex Remote relay">
+    <rect x="366" y="132" width="154" height="68" rx="20" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5" stroke-dasharray="7 6"/>
+    <text class="label" x="443" y="161" text-anchor="middle">OpenAI cloud</text>
+    <text class="small" x="443" y="185" text-anchor="middle">Codex Remote relay</text>
+    <path class="active" d="M312 170h54"/>
+    <path class="active" d="M312 240h80v-40"/>
   </g>
 
   <g aria-label="Slack cloud provider">
-    <rect x="366" y="339" width="154" height="82" rx="20" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5" stroke-dasharray="7 6"/>
-    <text class="label" x="443" y="371" text-anchor="middle">Slack cloud</text>
-    <text class="small" x="443" y="396" text-anchor="middle">provider boundary</text>
-    <path class="duplex" d="M312 380h54"/>
+    <rect x="366" y="399" width="154" height="82" rx="20" fill="#FFFFFF" stroke="#7C8796" stroke-width="2.5" stroke-dasharray="7 6"/>
+    <text class="label" x="443" y="431" text-anchor="middle">Slack cloud</text>
+    <text class="small" x="443" y="456" text-anchor="middle">provider boundary</text>
+    <path class="duplex" d="M312 440h54"/>
   </g>
 
   <g aria-label="Trusted host controller and connectors">
-    <rect x="548" y="62" width="260" height="443" rx="26" fill="#1A2331" stroke="#98A3B3" stroke-width="3"/>
+    <rect x="548" y="62" width="260" height="509" rx="26" fill="#1A2331" stroke="#98A3B3" stroke-width="3"/>
     <text x="576" y="99" font-family="system-ui,sans-serif" font-size="19" font-weight="700" fill="#F5F6F6">Trusted host</text>
     <text x="576" y="124" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">native ownership + secrets</text>
 
     <rect class="host-card" x="572" y="141" width="212" height="58" rx="14"/>
     <circle cx="598" cy="170" r="7" fill="#FFC72C"/>
-    <text class="host-label" x="616" y="176">SSH · loopback</text>
+    <text class="host-label" x="616" y="176">Egress · allowlist</text>
 
-    <rect class="host-card" x="572" y="246" width="212" height="58" rx="14"/>
-    <circle cx="598" cy="275" r="7" fill="#FFC72C"/>
-    <text class="host-label" x="616" y="281">Remote · loopback</text>
+    <rect class="host-card" x="572" y="231" width="212" height="58" rx="14"/>
+    <circle cx="598" cy="260" r="7" fill="#FFC72C"/>
+    <text class="host-label" x="616" y="266">SSH · loopback</text>
 
-    <rect class="host-card" x="572" y="351" width="212" height="58" rx="14"/>
-    <path d="M596 371h20v20h-20zM601 365h10" fill="none" stroke="#A1B8FF" stroke-width="2.5" stroke-linejoin="round"/>
-    <text class="host-label" x="630" y="386">Radio · stdio</text>
+    <rect class="host-card" x="572" y="321" width="212" height="58" rx="14"/>
+    <circle cx="598" cy="350" r="7" fill="#FFC72C"/>
+    <text class="host-label" x="616" y="356">CLI · loopback</text>
 
-    <rect x="572" y="423" width="212" height="58" rx="14" fill="#F5F6F6" stroke="#7C8796" stroke-width="2.5"/>
-    <text class="label" x="596" y="458">Native Rust controller</text>
+    <rect class="host-card" x="572" y="411" width="212" height="58" rx="14"/>
+    <path d="M596 431h20v20h-20zM601 425h10" fill="none" stroke="#A1B8FF" stroke-width="2.5" stroke-linejoin="round"/>
+    <text class="host-label" x="630" y="446">Radio · stdio</text>
+
+    <rect x="572" y="489" width="212" height="58" rx="14" fill="#F5F6F6" stroke="#7C8796" stroke-width="2.5"/>
+    <text class="label" x="596" y="524">Native Rust controller</text>
   </g>
 
-  <g aria-label="Codex and Radio paths into the environment">
-    <path class="active" d="M312 170h260"/>
-    <rect class="gate" x="436" y="152" width="28" height="36" rx="9"/>
-    <text class="tiny" x="450" y="140" text-anchor="middle">KEY-AUTH SSH</text>
+  <g aria-label="Client and provider paths through the trusted host">
+    <path d="M572 170h-52" fill="none" stroke="#0C111A" stroke-width="6" stroke-linecap="round"/>
+    <path d="M572 170h-52" fill="none" stroke="#FFC72C" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-accent)"/>
+    <text class="tiny" x="443" y="121" text-anchor="middle">ENVIRONMENT OPENS 443</text>
 
-    <path class="link" d="M312 310h46v-35"/>
-    <path class="active" d="M312 240h46v35h214"/>
-    <rect class="gate" x="446" y="257" width="28" height="36" rx="9"/>
-    <text class="tiny" x="460" y="245" text-anchor="middle">AUTH HOST LOOPBACK</text>
+    <path class="active" d="M312 260h260"/>
+    <rect class="gate" x="456" y="242" width="28" height="36" rx="9"/>
+    <text class="tiny" x="470" y="230" text-anchor="middle">KEY-AUTH SSH</text>
 
-    <path d="M572 380h-52" fill="none" stroke="#0C111A" stroke-width="6" stroke-linecap="round"/>
-    <path d="M572 380h-52" fill="none" stroke="#FFC72C" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-accent)"/>
-    <text class="tiny" x="443" y="328" text-anchor="middle">HOST OPENS 443</text>
+    <path class="active" d="M312 350h260"/>
+    <rect class="gate" x="446" y="332" width="28" height="36" rx="9"/>
+    <text class="tiny" x="460" y="320" text-anchor="middle">AUTH HOST LOOPBACK</text>
+
+    <path d="M572 440h-52" fill="none" stroke="#0C111A" stroke-width="6" stroke-linecap="round"/>
+    <path d="M572 440h-52" fill="none" stroke="#FFC72C" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-accent)"/>
+    <text class="tiny" x="443" y="389" text-anchor="middle">HOST OPENS 443</text>
   </g>
 
   <g aria-label="Managed project environment">
@@ -122,8 +138,8 @@
     <text class="small" x="933" y="214">one thread for every client</text>
 
     <rect class="planned" x="908" y="266" width="294" height="86" rx="14"/>
-    <text class="tiny" x="933" y="290">PLANNED</text>
-    <text x="933" y="314" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#475261">Any model or harness</text>
+    <text class="tiny planned-caption" x="933" y="290">PLANNED</text>
+    <text class="label" x="933" y="314">Any model or harness</text>
     <text class="small" x="933" y="338">Claude Code · Claude Desktop · Pi</text>
 
     <rect class="card" x="908" y="366" width="294" height="88" rx="14"/>
@@ -132,9 +148,9 @@
     <text class="small" x="934" y="433">tools · services · builds · tests</text>
   </g>
 
-  <path class="active" d="M784 170h124"/>
-  <path class="active" d="M784 275h48v-73h76"/>
-  <path class="active" d="M784 380h72v-146h52"/>
+  <path class="active" d="M908 170H784"/>
+  <path class="link" d="M784 260h40M784 350h40"/>
+  <path class="active" d="M784 440h40V226h84"/>
 
   <g aria-label="Explicit authority gates">
     <path class="flow" d="M1055 478v28"/>
@@ -155,7 +171,7 @@
     <text x="78" y="752" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">owner-authored contract</text>
   </g>
 
-  <path class="flow" d="M272 730h58V452h242"/>
+  <path class="flow" d="M272 730h58V518h242"/>
 
   <g aria-label="Resolved plan">
     <rect x="372" y="686" width="232" height="88" rx="17" fill="#EFF3FF" stroke="#586ABD" stroke-width="2.5"/>
@@ -171,16 +187,16 @@
     <text class="small" x="732" y="752">create · verify · enforce</text>
   </g>
 
-  <path class="step" d="M680 481v179H488v26"/>
+  <path class="step" d="M680 571v89H488v26"/>
   <text class="tiny" x="695" y="652">COMPILES</text>
 
   <path class="step" d="M990 730h104V596"/>
   <text class="tiny" x="1008" y="713">APPLIES</text>
 
   <g aria-label="VS Code editor attach to the managed workspace">
-    <path d="M133 410v120h711V420h64" fill="none" stroke="#F5F6F6" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
-    <path class="active" d="M133 410v120h711V420h64"/>
-    <rect class="gate" x="866" y="402" width="28" height="36" rx="9"/>
-    <text class="tiny" x="360" y="516">EDITOR ATTACH</text>
+    <path d="M133 470v120h715V410h60" fill="none" stroke="#F5F6F6" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path class="active" d="M133 470v120h715V410h60"/>
+    <rect class="gate" x="866" y="392" width="28" height="36" rx="9"/>
+    <text class="tiny" x="360" y="576">EDITOR ATTACH</text>
   </g>
 </svg>

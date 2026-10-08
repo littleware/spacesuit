@@ -270,7 +270,7 @@ Sizes are given for wide diagrams, then narrow ones.
 | Ready light | Tether Yellow circle, radius 7, or 8 to 9; on light fields it adds a 2 px Deep space outline |
 | Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
 | Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
-| Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in Deep slate outline on light fields and Slate on dark fields. It has a `PLANNED` caption, secondary-color text, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
+| Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in the theme's deep shade on light fields and its bright shade on dark fields. It has a `PLANNED` caption in the same color, a primary-color title, secondary-color detail, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
 | Warning label | Warning coral text on dark fields, Deep coral text on light fields |
 | Container icon | An outlined square with a short lid line above it, in the connection color |
 
@@ -332,21 +332,22 @@ connection geometry, and boundary shapes carry the identity instead.
 ### Diagram files
 
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
-  the official Codex Desktop, Codex CLI, and Codex Remote paths, Slack-first
+  the official Codex CLI, Codex Desktop, and Codex Remote paths, Slack-first
   Radio, the equipped Spacesuit environment, and the planned slot for other
   models and agent harnesses.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
-  diagram for native interfaces (Codex Desktop, Codex CLI, Codex Remote,
-  VS Code, and Slack), environment-side work, policy compilation,
+  diagram for native interfaces (a phone on Codex Remote, Codex Desktop,
+  Codex CLI, VS Code, and Slack), the OpenAI relay and Slack cloud provider
+  boundaries, environment-side work, policy compilation,
   runtime enforcement, external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
   native Rust controller drives the official app-server inside the selected
   environment. The Radio-only path uses backend exec/attach and standard input
-  and output with no listener; an optional official Codex Remote path uses an
-  authenticated controller-owned backend raw tunnel to expose the WebSocket
-  only on host loopback, with no container port publication or general
-  forwarding path, and continues the same app-server thread.
+  and output with no listener; the optional Codex CLI path (`codex --remote`)
+  uses an authenticated controller-owned backend raw tunnel to expose the
+  WebSocket only on host loopback, with no container port publication or
+  general forwarding path, and continues the same app-server thread.
 - `spacesuit-hero.svg`, `spacesuit-architecture.svg`, and
   `spacesuit-radio.svg`: wide companions for focused documentation and site
   layouts that can support their horizontal detail.
@@ -358,8 +359,13 @@ pass-through gateway belong to the native host controller, with hostname routes
 through the gateway and direct arrows only for explicit IP or CIDR grants.
 Slack is a provider projection, not canonical storage. Codex Desktop uses
 key-authenticated SSH that terminates in the primary environment and the
-official app-server proxy; the Codex CLI and optional Codex Remote use the
-authenticated host-loopback tunnel. Every client, including Slack, attaches
+official app-server proxy, or Codex Remote. Codex Remote is the app-server's
+remote control through OpenAI's relay: a paired phone and Desktop in remote
+mode connect to the relay, and the environment dials out to it through the
+host egress allowlist, so nothing listens for them on the host. Draw the relay
+as a provider boundary and the environment's outbound line in Tether Yellow.
+The Codex CLI uses the authenticated host-loopback tunnel. Every client,
+including Slack, attaches
 without a required prior disconnect and continues the same canonical thread;
 simultaneous presence is not guaranteed. A planned card marks the intended
 support for other models and agent harnesses, such as Claude Code, Claude
