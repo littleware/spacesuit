@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1052" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1195" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit on Docker: the containers on the owner's computer and how they connect</title>
-  <desc id="desc">The Docker deployment of one Spacesuit installation, drawn as the same grid as the Kubernetes objects view: one row per workload and one column each for compute, authority, storage and network. Everything runs in a Docker engine, from Docker Desktop or OrbStack, on the owner's computer, so it runs only while that computer is on. Owner clients use the engine socket, the only administrative door, and engine exec streams reach the Hub, Controller and primary containers. The trusted Compose project spacesuit-system holds two containers. The optional spacesuit-radio-hub runs only when Radio is on, has no engine socket, holds Slack and session keys in its retained state and secrets volumes, publishes no port, and opens connections only to Slack and to environment SSH. spacesuit-runtime-controller is always on, holds the engine socket as a bind mount, which is full engine authority, keeps its journal, registrations and prepared inputs in a retained volume, and serves a Unix control socket on a shared volume that the Hub mounts. Because it holds the engine socket, the Controller reaches every container on the engine, not only Spacesuit's. Each session is one primary container that stop keeps and start resumes. It runs the project image built or pulled on this computer, its processes are started by engine exec as the runtime user, it runs sshd on port 2222 and the Codex app-server under the development seccomp profile. The project decides whether the environment gets the raw host engine, which is host engine authority, or none. The workspace and Codex home live in the container layer or in volumes and are kept when it is stopped, and live inputs are bind mounts of selected host files or directories. The project network publishes sshd only on host loopback and lets the Hub join for SSH on port 2222. Egress is default-allow unless strong network mode is selected; that mode is available today with a native host gateway and resolver, and a kernel default-deny program in the container. The Hub opens the outbound connection to Slack and the environment opens outbound connections to OpenAI and the Internet. There is no public listener and no Spacesuit cloud.</desc>
+  <desc id="desc">The Docker deployment of one Spacesuit installation, drawn as the same grid as the Kubernetes objects view: one row per workload and one column each for compute, authority, storage and network. Everything runs in a Docker engine, from Docker Desktop or OrbStack, on the owner's computer, so it runs only while that computer is on. Owner clients use the engine socket, the only administrative door, and engine exec streams reach the Hub, Controller and primary containers. The trusted Compose project spacesuit-system holds two containers. The optional spacesuit-radio-hub runs only when Radio is on, has no engine socket, holds Slack and session keys in its retained state and secrets volumes, publishes no port, and opens connections only to Slack and to environment SSH. spacesuit-runtime-controller is always on, holds the engine socket as a bind mount, which is full engine authority, keeps its journal, registrations and prepared inputs in a retained volume, and serves a Unix control socket on a shared volume that the Hub mounts. Because it holds the engine socket, the Controller reaches every container on the engine, not only Spacesuit's. Each session is one primary container that stop keeps and start resumes. It runs the project image built or pulled on this computer, its processes are started by engine exec as the runtime user, and it runs sshd on port 2222 and the Codex app-server under the development seccomp profile. The project decides whether the environment gets the raw host engine or none, and raw access voids strong network mode. The workspace and Codex home live in the container layer or in volumes and are kept when it is stopped, and live inputs are bind mounts of selected host files or directories. The project network publishes sshd only on host loopback and lets the Hub join for SSH on port 2222. In strong network mode a kernel program in the container's network namespace denies all traffic in and out by default; it is set and proven from outside before work starts and the workload cannot change it. The only way out is then through the policy resolver and gateway, which run in a native controller process on the trusted host, outside every container, and pass only declared names, ports and addresses to OpenAI and the Internet. Strong mode is off by default, and without it egress is direct. The Hub opens the outbound connection to Slack. There is no public listener and no Spacesuit cloud.</desc>
 
   <defs>
     <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -29,6 +29,7 @@
     .island-heading{font:700 19px system-ui,sans-serif;fill:#F5F6F6}
     .island-small{font:14px system-ui,sans-serif;fill:#98A3B3}
     .island-tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#98A3B3}
+    .island-warning{fill:#F26456}
     .island-name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#F5F6F6}
     .host-card{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
     .host-label{font:650 16px system-ui,sans-serif;fill:#F5F6F6}
@@ -40,7 +41,7 @@
     .step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow-connection)}
   </style>
 
-  <rect width="1280" height="1052" rx="28" fill="#F5F6F6"/>
+  <rect width="1280" height="1195" rx="28" fill="#F5F6F6"/>
     <text class="lane" x="38" y="43">OUTSIDE THE ENGINE</text>
   <g aria-label="Owner clients, engine provider and Slack">
     <rect class="card" x="38" y="62" width="300" height="70" rx="20"/>
@@ -124,8 +125,8 @@
     <rect class="card" x="386" y="761" width="244" height="125" rx="14"/>
     <text class="tiny" x="404" y="785">ENGINE ACCESS</text>
     <text class="label" x="404" y="808">Set by the project</text>
-    <text class="small" x="404" y="830">raw host engine or none</text>
-    <text class="small warning" x="404" y="850">raw is host engine authority</text>
+    <text class="small" x="404" y="830">raw host engine, or none</text>
+    <text class="small warning" x="404" y="850">raw access voids strong mode</text>
     <rect class="card" x="638" y="666" width="265" height="105" rx="14"/>
     <text class="tiny" x="656" y="690">CONTAINER LAYER OR VOLUMES</text>
     <text class="label" x="656" y="713">Workspace + Codex home</text>
@@ -135,16 +136,16 @@
     <text class="tiny" x="656" y="805">BIND MOUNTS · FROM THE HOST</text>
     <text class="label" x="656" y="828">Live inputs</text>
     <text class="small" x="656" y="850">selected files or directories</text>
-    <rect class="card" x="911" y="666" width="265" height="125" rx="14"/>
+    <rect class="card" x="911" y="666" width="265" height="105" rx="14"/>
     <text class="tiny" x="929" y="690">PROJECT NETWORK</text>
     <text class="label" x="929" y="713">Loopback and Hub only</text>
     <text class="small" x="929" y="735">sshd published on 127.0.0.1</text>
     <text class="small" x="929" y="755">the Hub joins for SSH on 2222</text>
-    <text class="small" x="929" y="775">egress: default-allow unless strong</text>
-    <rect class="card" x="911" y="801" width="265" height="85" rx="14"/>
-    <text class="tiny" x="929" y="825">AVAILABLE TODAY</text>
-    <text class="label" x="929" y="848">Strong network mode</text>
-    <text class="small" x="929" y="870">host gateway · kernel default-deny</text>
+    <rect class="card" x="911" y="781" width="265" height="105" rx="14"/>
+    <text class="tiny" x="929" y="805">STRONG MODE · KERNEL</text>
+    <text class="label" x="929" y="828">Default-deny, in and out</text>
+    <text class="small" x="929" y="850">set and proven from outside</text>
+    <text class="small" x="929" y="870">the workload cannot change it</text>
   </g>
   <g aria-label="Owner clients use the engine socket">
     <path class="active" d="M200 132V194"/>
@@ -170,22 +171,35 @@
     <path class="active" d="M1216 706H1176"/>
     <rect class="gate" x="1198" y="564" width="36" height="28" rx="9"/>
   </g>
-  <g aria-label="Environment egress to OpenAI and the Internet">
-    <path class="accent-casing" d="M1176 769H1216V931"/>
-    <path class="accent" d="M1176 769H1216V950"/>
+  <g aria-label="Trusted host: the native controller process with the policy resolver and gateway">
+    <rect class="island" x="430" y="964" width="750" height="115" rx="26"/>
+    <text class="island-heading" x="456" y="1002">Trusted host</text>
+    <text class="island-small" x="456" y="1026">native controller process, one per project</text>
+    <text class="island-small island-warning" x="456" y="1048">off by default: egress is direct without it</text>
+    <rect class="host-card" x="812" y="980" width="350" height="85" rx="14"/>
+    <text class="island-tiny" x="830" y="1004">STRONG MODE</text>
+    <text class="host-label" x="830" y="1027">Policy resolver + gateway</text>
+    <text class="island-small" x="830" y="1049">only declared names, ports and addresses</text>
   </g>
-  <g aria-label="OpenAI cloud and the Internet">
-    <text class="tiny" x="1202" y="942" text-anchor="end">ENVIRONMENT OPENS OUTBOUND</text>
-    <rect class="provider" x="1002" y="950" width="240" height="64" rx="20"/>
-    <text class="label" x="1122" y="977" text-anchor="middle">OpenAI cloud + Internet</text>
-    <text class="small" x="1122" y="1000" text-anchor="middle">model · Codex Remote relay · tools</text>
+  <g aria-label="In strong mode all environment egress passes the kernel program and then the gateway on the trusted host">
+    <path class="active" d="M1176 821H1216V1021.5H1162"/>
+    <rect class="gate" x="1198" y="843" width="36" height="28" rx="9"/>
+    <text class="tiny" x="1198" y="946" text-anchor="end">THE ONLY WAY OUT</text>
+  </g>
+  <g aria-label="OpenAI cloud and the Internet, reached only on allowed routes in strong mode">
+    <rect class="provider" x="38" y="989.5" width="240" height="64" rx="20"/>
+    <text class="label" x="158" y="1016.5" text-anchor="middle">OpenAI cloud + Internet</text>
+    <text class="small" x="158" y="1039.5" text-anchor="middle">model · Codex Remote relay · tools</text>
+    <text class="tiny" x="354" y="1005.5" text-anchor="middle">ALLOWED ROUTES</text>
+    <path class="accent-casing" d="M430 1021.5H297"/>
+    <path class="accent" d="M430 1021.5H278"/>
   </g>
   <g aria-label="What holds for the Docker deployment">
-    <rect class="pill" x="38" y="957" width="222" height="50" rx="25"/>
-    <text class="label" x="149" y="988" text-anchor="middle">No public listener</text>
-    <rect class="pill" x="278" y="957" width="232" height="50" rx="25"/>
-    <text class="label" x="394" y="988" text-anchor="middle">No Spacesuit cloud</text>
-    <rect class="pill" x="528" y="957" width="318" height="50" rx="25"/>
-    <text class="label" x="687" y="988" text-anchor="middle">Runs while this computer is on</text>
+    <rect class="pill" x="38" y="1107" width="222" height="50" rx="25"/>
+    <text class="label" x="149" y="1138" text-anchor="middle">No public listener</text>
+    <rect class="pill" x="278" y="1107" width="232" height="50" rx="25"/>
+    <text class="label" x="394" y="1138" text-anchor="middle">No Spacesuit cloud</text>
+    <rect class="pill" x="528" y="1107" width="318" height="50" rx="25"/>
+    <text class="label" x="687" y="1138" text-anchor="middle">Runs while this computer is on</text>
   </g>
 </svg>

@@ -276,3 +276,27 @@ Validation performed:
 
 Full trusted validation was not repeated for this diagram change. No
 production behavior, interface or security claim changed.
+
+## Strong network mode drawn where it acts — 2026-10-07
+
+The owner pointed out that strong network mode appeared as a label inside the
+environment with egress passing around it, although its purpose is a complete
+guarantee enforced outside the workload. All four diagrams are corrected:
+
+- Docker: the environment's egress leaves through a kernel guard, "the only
+  way out", into the policy resolver and gateway drawn in a trusted host
+  island outside the engine, and only then reaches the Internet. The diagram
+  states that the mode is off by default and that raw engine access voids it.
+  Source: the network-control guide and the current provider.
+- Kubernetes objects and overview: the planned element moves out of the
+  environment to beside the way out. It names the node default-deny the
+  workload cannot change and the policy Pod for the resolver and gateway, per
+  Q6's approved constraints, and states that it is not built yet. The
+  environment's network cell gains the admission check instead.
+- Shared components: the Kubernetes strong-mode row names the same two parts.
+
+The diagrams now have 79, 90, 88 and 73 text blocks. The schema and trace
+validators, `acceptance.py check`, `git diff --check`, the relative link check,
+the design-system lint and the browser measurement were repeated on this
+change with the same PASS results, and all four were rendered and inspected.
+Full trusted validation was not repeated.
