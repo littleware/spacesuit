@@ -7,7 +7,7 @@ owners: ['@emyhrer']
 created: '2026-08-24'
 updated: '2026-10-07'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
-interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
+interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
 - FR-CONFIGURATION-POLICY-001-CONFIG
 - FR-CONFIGURATION-POLICY-007-RADIO
@@ -752,6 +752,16 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- Issue 180: `FR-CONFIGURATION-POLICY-001-CONFIG`,
+  `SPEC-CONFIGURATION-POLICY-001-PLAN`, `TC-CON-CONFIGURATION-POLICY-001`,
+  `FR-RADIO-004-AGENT-DRIVER`, `FR-RADIO-011-NOTIFICATIONS`,
+  `SPEC-CODEX-002-CONTROL`, `SPEC-RADIO-002-SLACK`,
+  `IFC-RADIO-AGENT-DRIVER-001`, `IFC-RADIO-PROVIDER-001` and their schemas,
+  plus the shared-bundle review in `IFC-CODEX-SESSION-001`,
+  `TC-CON-RADIO-001`, `TC-ACC-RADIO-001` and `TC-ACC-RADIO-003`: enable and
+  qualify real Default-mode questions, preserve complete choice semantics and
+  configured permissions, and require explicit answer/continuation evidence.
 
 - `TC-ACC-RADIO-001` and `SPEC-RADIO-001-CORE`: create new Radio tasks with
   the equivalent native permission profile and verify saved full-access and

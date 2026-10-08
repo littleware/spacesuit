@@ -8,7 +8,7 @@ created: '2026-08-24'
 updated: '2026-10-07'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
 requirements_impacted: [FR-CONFIGURATION-POLICY-001-CONFIG, HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
-interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
+interfaces_touched: [IFC-CODEX-SESSION-001, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
 risk_level: high
 rollout_strategy: replacement-before-release
 ---
@@ -35,6 +35,8 @@ state migration on 2026-10-07. Implement under the existing WP-021 entry gates:
 - Add optional versioned `choiceDetails` to the existing question records:
   version 1, `allowOther`, and position-aligned nullable `optionDescriptions`.
   Version the two IFCs and update their direct schemas and consumers together.
+  The shared Codex bundle also requires a session-IFC version review; its own
+  records and behavior do not change.
   Absence retains the existing question semantics and serializes identically;
   do not rewrite current saved envelopes, digests, routes or delivery identities.
   Test retained-state reads explicitly. Unsupported detail versions fail visibly

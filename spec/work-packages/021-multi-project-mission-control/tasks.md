@@ -11,27 +11,6 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 
 # Tasks: Radio control plane and multi-project Mission Control
 
-### T019 - Enable and qualify native structured questions (issue 180)
-- Depends on: [T001, T004]
-- Impacts:
-  - Requirements: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-011-NOTIFICATIONS]
-  - Specs: [SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-CODEX-002-CONTROL, SPEC-RADIO-002-SLACK]
-  - Interfaces: [IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
-  - Tests: [TC-CON-CONFIGURATION-POLICY-001, TC-CON-RADIO-001, TC-ACC-RADIO-001, TC-ACC-RADIO-003]
-- Steps:
-  1. Qualify actual upstream Default-mode requests, answers, feature configuration
-     and retained-task permissions; validate this bounded canonical amendment.
-  2. Implement feature defaults, ordinary driver negotiation, versioned question
-     details and native Slack controls/strict answers with existing authority.
-  3. Test retained-state compatibility, malformed/secret and stale/replayed inputs,
-     exact first-response wins, notification policies and eligible approvals.
-  4. Run complete local package checks and prove real Slack Web and physical-phone
-     answer/continuation. Record publication, mention and observed push separately.
-- Definition of done:
-  - Real questions work through ordinary registration and same-task continuation;
-    unsupported-only, modal-only or unobserved phone results cannot close issue 180.
-  - Concise result records exact commands, outcomes and every unproven claim.
-
 **T007/T013 issue 113 replay (2026-09-22):** Correct same-route recovery of a
 proven dispatched turn across refreshed plan/driver observations. Test retained
 active work, terminal delivery, repeated recovery, crossed targets and refusal
@@ -887,3 +866,24 @@ records exact source/artifacts, deterministic remote Delete coverage and
 cleanup. Final trusted review and merge remain pending. The separately
 observed Codex updater quiescence defect belongs to WP-006 T008; physical
 mobile and aggregate gates remain outside this result.
+
+### T019 - Enable and qualify native structured questions (issue 180)
+- Depends on: [T001, T004]
+- Impacts:
+  - Requirements: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-011-NOTIFICATIONS]
+  - Specs: [SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-CODEX-002-CONTROL, SPEC-RADIO-002-SLACK]
+  - Interfaces: [IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
+  - Tests: [TC-CON-CONFIGURATION-POLICY-001, TC-CON-RADIO-001, TC-ACC-RADIO-001, TC-ACC-RADIO-003]
+- Steps:
+  1. Qualify actual upstream Default-mode requests, answers, feature configuration
+     and retained-task permissions; validate this bounded canonical amendment.
+  2. Implement feature defaults, ordinary driver negotiation, versioned question
+     details and native Slack controls/strict answers with existing authority.
+  3. Test retained-state compatibility, malformed/secret and stale/replayed inputs,
+     exact first-response wins, notification policies and eligible approvals.
+  4. Run complete local package checks and prove real Slack Web and physical-phone
+     answer/continuation. Record publication, mention and observed push separately.
+- Definition of done:
+  - Real questions work through ordinary registration and same-task continuation;
+    unsupported-only, modal-only or unobserved phone results cannot close issue 180.
+  - Concise result records exact commands, outcomes and every unproven claim.
