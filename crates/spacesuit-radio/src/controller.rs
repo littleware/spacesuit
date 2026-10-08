@@ -48,7 +48,8 @@ pub(crate) fn provider_questions(
                 question.text.clone(),
                 mode,
                 options,
-            )
+            )?
+            .with_choice_details(question.choice_details.clone())
         })
         .collect()
 }
@@ -2400,30 +2401,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     self.driver.request_user_input_qualified(),
                     expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
                 )?;
-                let questions = questions
-                    .iter()
-                    .map(|question| {
-                        let (mode, options) = match question.response_mode {
-                            QuestionResponseMode::SingleChoice => (
-                                ProviderQuestionResponseMode::SingleChoice,
-                                Some(question.options.clone()),
-                            ),
-                            QuestionResponseMode::MultipleChoice => (
-                                ProviderQuestionResponseMode::MultipleChoice,
-                                Some(question.options.clone()),
-                            ),
-                            QuestionResponseMode::FreeText => {
-                                (ProviderQuestionResponseMode::FreeText, None)
-                            }
-                        };
-                        ProviderInteractiveQuestion::new(
-                            question.question_id.clone(),
-                            question.text.clone(),
-                            mode,
-                            options,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let questions = provider_questions(questions)?;
                 output = Some((
                     OutboundPresentation::RequestUserInput {
                         interaction_correlation_ref: correlation,
@@ -6029,6 +6007,7 @@ mod tests {
                     target,
                     request_ref: opaque("question-request-external-client"),
                     questions: vec![crate::InteractiveQuestion {
+                        choice_details: None,
                         question_id: id("question-external-client"),
                         text: BoundedText::new("Which path should Codex use?").unwrap(),
                         response_mode: crate::QuestionResponseMode::SingleChoice,

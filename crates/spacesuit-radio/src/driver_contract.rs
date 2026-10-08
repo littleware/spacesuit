@@ -279,7 +279,7 @@ pub fn accepted_driver_compatibility(
         runtime_version,
         runtime_digest.clone(),
         architecture,
-        RequestUserInputCapability::UnsupportedFailVisible,
+        RequestUserInputCapability::G1rAccepted,
     )
 }
 
@@ -1014,6 +1014,8 @@ pub struct InteractiveQuestion {
     pub response_mode: QuestionResponseMode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<BoundedText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_details: Option<crate::QuestionChoiceDetails>,
 }
 
 impl InteractiveQuestion {
@@ -1029,6 +1031,12 @@ impl InteractiveQuestion {
                 RadioErrorCode::DriverAuthority,
                 "driver interactive question options do not match its response mode",
             ));
+        }
+        if let Some(details) = &self.choice_details {
+            details.validate(
+                self.options.len(),
+                self.response_mode == QuestionResponseMode::SingleChoice,
+            )?;
         }
         Ok(())
     }

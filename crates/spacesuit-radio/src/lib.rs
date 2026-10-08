@@ -69,8 +69,9 @@ pub use contract::{
     ProviderConversation, ProviderDeliveryReceipt, ProviderHealth, ProviderHealthState,
     ProviderIdentity, ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderModelOption,
     ProviderModelServiceTier, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
-    ProviderRoute, ProviderRouteCandidate, ProviderWatermark, RadioFence, RadioId, RadioTimestamp,
-    RadioV1Limits, RemotePrincipal, environment_credential_replacement_ref,
+    ProviderRoute, ProviderRouteCandidate, ProviderWatermark, QuestionChoiceDetails, RadioFence,
+    RadioId, RadioTimestamp, RadioV1Limits, RemotePrincipal,
+    environment_credential_replacement_ref,
 };
 pub use controller::{CodexDriverPort, RadioController};
 pub use driver::{

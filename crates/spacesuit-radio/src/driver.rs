@@ -24,8 +24,9 @@ use crate::{
     DriverRouteBinding, DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode,
     DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord, DriverThreadState,
     EnvironmentAppServerPoll, EnvironmentSession, InteractiveQuestion, MediaClass, OpaqueRef,
-    OutboundAttachment, QuestionResponseMode, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
-    RequestUserInputCapability, ResultArtifactSource, TurnTarget, result::ResultStaging,
+    OutboundAttachment, QuestionChoiceDetails, QuestionResponseMode, RadioError, RadioErrorCode,
+    RadioId, RadioTimestamp, RequestUserInputCapability, ResultArtifactSource, TurnTarget,
+    result::ResultStaging,
 };
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -125,7 +126,21 @@ fn question_display_allocation(
                 )?
                 .checked_add(question.options.iter().try_fold(0_usize, |bytes, option| {
                     bytes.checked_add(option.as_str().len())
-                })?)
+                })?)?
+                .checked_add(match &question.choice_details {
+                    None => 0,
+                    Some(details) => details.option_descriptions.iter().try_fold(
+                        details
+                            .option_descriptions
+                            .capacity()
+                            .checked_mul(size_of::<Option<BoundedText>>())?,
+                        |bytes, description| {
+                            bytes.checked_add(
+                                description.as_ref().map_or(0, |text| text.as_str().len()),
+                            )
+                        },
+                    )?,
+                })
         },
     )
 }
@@ -230,7 +245,7 @@ impl DriverStatusHandshake {
             statusline_items,
             model: optional_status_text(config.get("model"))?,
             reasoning_effort: optional_status_text(config.get("model_reasoning_effort"))?,
-            approval_policy: optional_status_text(config.get("approval_policy"))?,
+            approval_policy: approval_policy_text(config.get("approval_policy"))?,
             sandbox_mode: optional_status_text(config.get("sandbox_mode"))?,
             codex_release,
         })
@@ -314,6 +329,30 @@ fn optional_status_text(value: Option<&Value>) -> Result<Option<String>, RadioEr
         ));
     }
     Ok(Some(value.to_owned()))
+}
+
+fn approval_policy_text(value: Option<&Value>) -> Result<Option<String>, RadioError> {
+    match value {
+        Some(Value::Object(_)) => bounded_status_json(value, "approval policy").map(Some),
+        _ => optional_status_text(value),
+    }
+}
+
+fn configured_permission_profile(config: &Value) -> Result<Option<String>, RadioError> {
+    if let Some(profile) = optional_status_text(config.pointer("/config/default_permissions"))? {
+        return Ok(Some(profile));
+    }
+    Ok(
+        match config
+            .pointer("/config/sandbox_mode")
+            .and_then(Value::as_str)
+        {
+            Some("danger-full-access") => Some(":danger-full-access".to_owned()),
+            Some("read-only") => Some(":read-only".to_owned()),
+            Some("workspace-write") => Some(":workspace".to_owned()),
+            _ => None,
+        },
+    )
 }
 
 fn bounded_status_string(value: Option<&Value>, field: &'static str) -> Result<String, RadioError> {
@@ -770,7 +809,38 @@ struct ActiveDriverTurn {
 enum PendingRequestKind {
     CommandApproval,
     FileApproval,
-    RequestUserInput { question_ids: BTreeSet<RadioId> },
+    RequestUserInput {
+        questions: BTreeMap<RadioId, PendingQuestionAnswer>,
+    },
+}
+
+/// Content-free answer constraints remain valid even after the display expires.
+#[derive(Clone)]
+struct PendingQuestionAnswer {
+    mode: QuestionResponseMode,
+    options: BTreeSet<Digest>,
+    allow_other: bool,
+}
+
+impl PendingQuestionAnswer {
+    fn accepts(&self, values: &[BoundedText]) -> bool {
+        let count_valid = match self.mode {
+            QuestionResponseMode::FreeText | QuestionResponseMode::SingleChoice => {
+                values.len() == 1
+            }
+            QuestionResponseMode::MultipleChoice => (1..=10).contains(&values.len()),
+        };
+        let supplied: BTreeSet<_> = values
+            .iter()
+            .map(|text| Digest::of_text(text.as_str()))
+            .collect();
+        count_valid
+            && supplied.len() == values.len()
+            && values.iter().all(|text| !text.as_str().trim().is_empty())
+            && (self.mode == QuestionResponseMode::FreeText
+                || self.allow_other
+                || supplied.is_subset(&self.options))
+    }
 }
 
 #[derive(Clone)]
@@ -933,6 +1003,7 @@ pub struct NativeCodexDriver {
     buffered_events: VecDeque<DriverEventEnvelope>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
+    new_thread_permissions: Option<String>,
     default_selection: ThreadSelection,
     thread_runtime: BTreeMap<OpaqueRef, ThreadRuntimeSnapshot>,
     pending_selection_update: Option<PendingSelectionUpdate>,
@@ -1785,6 +1856,7 @@ impl NativeCodexDriver {
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
+            new_thread_permissions: None,
             default_selection: ThreadSelection::default(),
             thread_runtime: BTreeMap::new(),
             pending_selection_update: None,
@@ -1847,8 +1919,64 @@ impl NativeCodexDriver {
             .as_deref()
             .map(canonical_selection_id)
             .transpose()?;
+        self.new_thread_permissions = configured_permission_profile(&config)?;
+        if self.compatibility.request_user_input_capability()
+            == RequestUserInputCapability::G1rAccepted
+            && !self.native_questions_available()?
+        {
+            self.compatibility.capabilities.request_user_input =
+                RequestUserInputCapability::UnsupportedFailVisible;
+        }
         self.status_handshake = Some(handshake);
         Ok(())
+    }
+
+    fn native_questions_available(&mut self) -> Result<bool, RadioError> {
+        let mut cursor: Option<String> = None;
+        let mut seen = BTreeSet::new();
+        for _ in 0..8 {
+            let response = match self.request(
+                "experimentalFeature/list",
+                json!({"limit":100,"cursor":cursor}),
+            ) {
+                Ok(response) => response,
+                Err(error) if error.code == RadioErrorCode::Unsupported => return Ok(false),
+                Err(error) => return Err(error),
+            };
+            let Some(features) = response
+                .get("data")
+                .and_then(Value::as_array)
+                .filter(|items| items.len() <= 100)
+            else {
+                return Ok(false);
+            };
+            if let Some(feature) = features.iter().find(|feature| {
+                feature.get("name").and_then(Value::as_str)
+                    == Some("default_mode_request_user_input")
+            }) {
+                return Ok(
+                    feature.get("enabled").and_then(Value::as_bool) == Some(true)
+                        && matches!(
+                            feature.get("stage").and_then(Value::as_str),
+                            Some("underDevelopment" | "beta" | "stable")
+                        ),
+                );
+            }
+            let Some(next) = response
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .filter(|value| {
+                    !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
+                })
+            else {
+                return Ok(false);
+            };
+            if !seen.insert(next.to_owned()) {
+                return Ok(false);
+            }
+            cursor = Some(next.to_owned());
+        }
+        Ok(false)
     }
 
     pub fn dispatch(
@@ -2277,7 +2405,13 @@ impl NativeCodexDriver {
             })?)?;
         let cwd = bounded_status_string(response.get("cwd"), "thread cwd")?;
         let approval_policy =
-            bounded_status_string(response.get("approvalPolicy"), "thread approval policy")?;
+            approval_policy_text(response.get("approvalPolicy"))?.ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread response omitted its approval policy",
+                )
+            })?;
         let sandbox_policy = bounded_status_json(response.get("sandbox"), "thread sandbox")?;
         let previous = self.thread_runtime.get(thread_ref).cloned();
         // The native preview concatenates input parts, including controller
@@ -2439,16 +2573,17 @@ impl NativeCodexDriver {
                     "Codex workspace project is missing; launch the environment again to register it",
                 )
             })?;
-            let response = self.request(
-                "thread/start",
-                json!({
-                    "cwd": "/workspace",
-                    "projectId": project_id.as_str(),
-                    "approvalPolicy": "never",
-                    "permissions": ":danger-full-access",
-                    "ephemeral": false
-                }),
-            )?;
+            let mut params = json!({
+                "cwd": "/workspace",
+                "projectId": project_id.as_str(),
+                "ephemeral": false
+            });
+            // Native config owns approvals. Persist the equivalent effective
+            // permission profile so an ordinary reload preserves that choice.
+            if let Some(profile) = &self.new_thread_permissions {
+                params["permissions"] = json!(profile);
+            }
+            let response = self.request("thread/start", params)?;
             if response
                 .pointer("/thread/projectId")
                 .and_then(Value::as_str)
@@ -3474,7 +3609,7 @@ impl NativeCodexDriver {
                 DriverServerRequestState::Stale,
             );
         }
-        let PendingRequestKind::RequestUserInput { question_ids } = &pending.kind else {
+        let PendingRequestKind::RequestUserInput { questions } = &pending.kind else {
             self.pending.insert(request_ref.clone(), pending);
             return self.server_request_result(
                 command_id,
@@ -3483,11 +3618,15 @@ impl NativeCodexDriver {
                 DriverServerRequestState::Stale,
             );
         };
-        let supplied: BTreeSet<_> = answers
-            .iter()
-            .map(|answer| answer.question_id.clone())
-            .collect();
-        if &supplied != question_ids {
+        let supplied: BTreeSet<_> = answers.iter().map(|answer| &answer.question_id).collect();
+        if answers.len() != questions.len()
+            || supplied.len() != answers.len()
+            || !answers.iter().all(|answer| {
+                questions
+                    .get(&answer.question_id)
+                    .is_some_and(|question| question.accepts(&answer.values))
+            })
+        {
             self.pending.insert(request_ref.clone(), pending);
             return self.server_request_result(
                 command_id,
@@ -4311,7 +4450,6 @@ impl NativeCodexDriver {
                 }
             }
             "item/tool/requestUserInput" => {
-                let retained_id = upstream_id.clone();
                 match self.request_user_input(
                     upstream_id,
                     params,
@@ -4320,7 +4458,7 @@ impl NativeCodexDriver {
                     content_digest,
                 ) {
                     Ok(event) => Ok(event),
-                    Err(_) => self.fail_request_user_input(retained_id, target),
+                    Err(_) => self.fail_request_user_input(target),
                 }
             }
             _ => {
@@ -4352,113 +4490,107 @@ impl NativeCodexDriver {
         if self.compatibility.request_user_input_capability()
             != RequestUserInputCapability::G1rAccepted
         {
-            return self.fail_request_user_input(upstream_id, target);
+            return Err(driver_error(
+                RadioErrorCode::Unsupported,
+                false,
+                "native structured questions are unavailable",
+            ));
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct NativeQuestion {
+            id: String,
+            question: String,
+            #[serde(default)]
+            is_secret: bool,
+            #[serde(default)]
+            is_other: bool,
+            options: Option<Vec<NativeOption>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct NativeOption {
+            label: String,
+            description: Option<String>,
+        }
+        let malformed = || {
+            driver_error(
+                RadioErrorCode::Unsupported,
+                false,
+                "native structured question is malformed",
+            )
+        };
+        if params
+            .get("isBlocking")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return Err(malformed());
         }
         let questions = params
             .get("questions")
             .and_then(Value::as_array)
-            .ok_or_else(|| {
-                driver_error(
-                    RadioErrorCode::Unsupported,
-                    false,
-                    "requestUserInput omitted its questions",
-                )
-            })?;
-        if !(1..=32).contains(&questions.len()) {
-            return Err(driver_error(
-                RadioErrorCode::Unsupported,
-                false,
-                "requestUserInput question count is outside its bound",
-            ));
-        }
+            .filter(|questions| (1..=32).contains(&questions.len()))
+            .ok_or_else(malformed)?;
         let mut normalized = Vec::with_capacity(questions.len());
-        let mut question_ids = BTreeSet::new();
-        for question in questions {
-            if question
-                .get("isSecret")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
+        let mut constraints = BTreeMap::new();
+        for value in questions {
+            let question: NativeQuestion =
+                serde_json::from_value(value.clone()).map_err(|_| malformed())?;
+            if question.is_secret {
+                return Err(malformed());
+            }
+            let id = RadioId::new(question.id)?;
+            let text = BoundedText::new(question.question)?;
+            let (options, choice_details) = match question.options {
+                None if !question.is_other => (Vec::new(), None),
+                Some(values) if (1..=20).contains(&values.len()) => {
+                    let mut options = Vec::with_capacity(values.len());
+                    let mut descriptions = Vec::with_capacity(values.len());
+                    for option in values {
+                        options.push(BoundedText::new(option.label)?);
+                        descriptions.push(
+                            option
+                                .description
+                                .filter(|text| !text.is_empty())
+                                .map(BoundedText::new)
+                                .transpose()?,
+                        );
+                    }
+                    (
+                        options,
+                        Some(QuestionChoiceDetails::new(question.is_other, descriptions)),
+                    )
+                }
+                _ => return Err(malformed()),
+            };
+            let mode = if options.is_empty() {
+                QuestionResponseMode::FreeText
+            } else {
+                QuestionResponseMode::SingleChoice
+            };
+            let option_digests: BTreeSet<_> = options
+                .iter()
+                .map(|text| Digest::of_text(text.as_str()))
+                .collect();
+            if option_digests.len() != options.len()
+                || constraints
+                    .insert(
+                        id.clone(),
+                        PendingQuestionAnswer {
+                            mode,
+                            options: option_digests,
+                            allow_other: question.is_other,
+                        },
+                    )
+                    .is_some()
             {
-                return Err(driver_error(
-                    RadioErrorCode::Unsupported,
-                    false,
-                    "secret requestUserInput cannot be presented through Radio",
-                ));
-            }
-            let id = RadioId::new(
-                question
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        driver_error(
-                            RadioErrorCode::Unsupported,
-                            false,
-                            "requestUserInput question omitted its identity",
-                        )
-                    })?
-                    .to_owned(),
-            )?;
-            if !question_ids.insert(id.clone()) {
-                return Err(driver_error(
-                    RadioErrorCode::Unsupported,
-                    false,
-                    "requestUserInput repeated a question identity",
-                ));
-            }
-            let text = BoundedText::new(
-                question
-                    .get("question")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        driver_error(
-                            RadioErrorCode::Unsupported,
-                            false,
-                            "requestUserInput question omitted its text",
-                        )
-                    })?
-                    .to_owned(),
-            )?;
-            let options = question
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .map(|option| {
-                            BoundedText::new(
-                                option
-                                    .get("label")
-                                    .and_then(Value::as_str)
-                                    .ok_or_else(|| {
-                                        driver_error(
-                                            RadioErrorCode::Unsupported,
-                                            false,
-                                            "requestUserInput option omitted its label",
-                                        )
-                                    })?
-                                    .to_owned(),
-                            )
-                        })
-                        .collect::<Result<Vec<_>, RadioError>>()
-                })
-                .transpose()?
-                .unwrap_or_default();
-            if options.len() > 20 {
-                return Err(driver_error(
-                    RadioErrorCode::Unsupported,
-                    false,
-                    "requestUserInput option count is outside its bound",
-                ));
+                return Err(malformed());
             }
             normalized.push(InteractiveQuestion {
                 question_id: id,
                 text,
-                response_mode: if options.is_empty() {
-                    QuestionResponseMode::FreeText
-                } else {
-                    QuestionResponseMode::SingleChoice
-                },
+                response_mode: mode,
                 options,
+                choice_details,
             });
         }
         let display = self.retain_pending_display(
@@ -4469,7 +4601,9 @@ impl NativeCodexDriver {
             request_ref.clone(),
             PendingRequest {
                 upstream_id,
-                kind: PendingRequestKind::RequestUserInput { question_ids },
+                kind: PendingRequestKind::RequestUserInput {
+                    questions: constraints,
+                },
                 target: target.clone(),
                 content_digest,
                 display,
@@ -4484,13 +4618,8 @@ impl NativeCodexDriver {
 
     fn fail_request_user_input(
         &mut self,
-        upstream_id: Value,
         target: TurnTarget,
     ) -> Result<DriverEventEnvelope, RadioError> {
-        self.wire.send(&json!({
-            "id": upstream_id,
-            "result": { "answers": {} }
-        }))?;
         let thread_ref = self.active_thread_ref()?;
         self.send_unobserved_request(
             "turn/interrupt",
@@ -4503,7 +4632,7 @@ impl NativeCodexDriver {
             target,
             outcome: DriverTerminalOutcome::Failed,
             text: BoundedText::new(
-                "This pinned Codex app-server tuple cannot safely present requestUserInput.",
+                "Codex's structured question is unsupported or malformed; this turn was stopped without answering it.",
             )?,
             error_code: Some(DriverTerminalErrorCode::Unsupported),
         })?;
@@ -4670,6 +4799,16 @@ impl NativeCodexDriver {
                         return Ok(result.clone());
                     }
                     if valid_response_envelope
+                        && method == "experimentalFeature/list"
+                        && value.pointer("/error/code").and_then(Value::as_i64) == Some(-32601)
+                    {
+                        return Err(driver_error(
+                            RadioErrorCode::Unsupported,
+                            false,
+                            "native question feature discovery is unavailable",
+                        ));
+                    }
+                    if valid_response_envelope
                         && matches!(method, "thread/read" | "thread/resume")
                         && value.get("result").is_none()
                         && value.get("error").is_some_and(|error| {
@@ -4750,6 +4889,7 @@ impl NativeCodexDriver {
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
+            new_thread_permissions: Some(":danger-full-access".to_owned()),
             default_selection: ThreadSelection::default(),
             thread_runtime: BTreeMap::new(),
             pending_selection_update: None,
@@ -5303,7 +5443,17 @@ mod tests {
         Arc<Mutex<FakeState>>,
         NewDriverThreadBinding,
     ) {
-        let compatibility = compatibility();
+        driver_with_compatibility(inbound, compatibility())
+    }
+
+    fn driver_with_compatibility(
+        inbound: Vec<Value>,
+        compatibility: AcceptedDriverCompatibility,
+    ) -> (
+        NativeCodexDriver,
+        Arc<Mutex<FakeState>>,
+        NewDriverThreadBinding,
+    ) {
         let binding = binding(&compatibility);
         let state = Arc::new(Mutex::new(FakeState {
             inbound: inbound.into(),
@@ -5318,6 +5468,202 @@ mod tests {
             Box::<MappedAttachmentResolver>::default() as Box<dyn StagedAttachmentResolver>,
         );
         (driver, state, binding)
+    }
+
+    fn question_handshake(feature_response: Value, policy: Value, sandbox: &str) -> Vec<Value> {
+        vec![
+            json!({"id":"spacesuit-radio-1","result":{"platformFamily":"unix","platformOs":"linux"}}),
+            json!({"id":"spacesuit-radio-2","result":{"config":{
+                "model":"gpt-test","model_reasoning_effort":"high","approval_policy":policy,"sandbox_mode":sandbox
+            }}}),
+            feature_response,
+        ]
+    }
+
+    fn question_compatibility() -> AcceptedDriverCompatibility {
+        crate::accepted_driver_compatibility(
+            "0.160.0",
+            &digest("runtime"),
+            DriverArchitecture::LinuxAmd64,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn ordinary_factory_negotiates_questions_and_preserves_configured_permissions() {
+        for (policy, sandbox, profile, native_sandbox, answer) in [
+            (
+                json!("never"),
+                "danger-full-access",
+                ":danger-full-access",
+                "dangerFullAccess",
+                "Cobalt",
+            ),
+            (
+                json!("on-request"),
+                "read-only",
+                ":read-only",
+                "readOnly",
+                "Moonstone",
+            ),
+            (
+                json!({"granular":{"sandbox_approval":true,"rules":false}}),
+                "workspace-write",
+                ":workspace",
+                "workspaceWrite",
+                "Cobalt",
+            ),
+        ] {
+            let mut inbound = question_handshake(
+                json!({"id":"spacesuit-radio-3","result":{
+                    "data":[{"name":"default_mode_request_user_input","stage":"underDevelopment","enabled":true}],"nextCursor":null
+                }}),
+                policy.clone(),
+                sandbox,
+            );
+            inbound.extend([
+                json!({"id":"spacesuit-radio-4","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+                json!({"id":"spacesuit-radio-5","result":{
+                    "thread":{"projectId":"workspace-project","id":"factory-question-thread-reference","status":{"type":"idle"}},
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace","approvalPolicy":policy,"sandbox":{"type":native_sandbox}
+                }}),
+                json!({"id":"spacesuit-radio-6","result":{"turn":{"id":"factory-question-turn-reference"}}}),
+                json!({"id":77,"method":"item/tool/requestUserInput","params":{
+                    "threadId":"factory-question-thread-reference","turnId":"factory-question-turn-reference","isBlocking":false,
+                    "questions":[{"id":"color","question":"Which color should the report use?","isSecret":false,"isOther":true,
+                        "options":[{"label":"Cobalt","description":"A cool blue."},{"label":"Amber","description":"A warm orange."}]}]
+                }}),
+                json!({"method":"turn/completed","params":{"threadId":"factory-question-thread-reference","turn":{
+                    "id":"factory-question-turn-reference","status":"completed","itemsView":"summary",
+                    "items":[{"type":"agentMessage","id":"final-item","phase":"final_answer","text":format!("Report color: {answer}.")}]
+                }}}),
+            ]);
+            let (mut driver, wire, binding) =
+                driver_with_compatibility(inbound, question_compatibility());
+            driver.initialize().unwrap();
+            assert!(driver.request_user_input_qualified());
+            driver
+                .dispatch(
+                    DriverCommandEnvelope::new(
+                        id("question-command"),
+                        id("question-start"),
+                        0,
+                        DriverBinding::New(binding.clone()),
+                        DriverCommand::start(
+                            Some(BoundedText::new("Choose a report color").unwrap()),
+                            vec![],
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let DriverEvent::RequestUserInput {
+                target,
+                request_ref,
+                questions,
+            } = driver.poll_event().unwrap().unwrap().event
+            else {
+                panic!("expected native question")
+            };
+            let provider = crate::controller::provider_questions(&questions).unwrap();
+            assert_eq!(provider[0].choice_details, questions[0].choice_details);
+            assert!(provider[0].choice_details.as_ref().unwrap().allow_other);
+            assert_eq!(
+                provider[0]
+                    .choice_details
+                    .as_ref()
+                    .unwrap()
+                    .option_descriptions[0]
+                    .as_ref()
+                    .unwrap()
+                    .as_str(),
+                "A cool blue."
+            );
+            let existing = crate::ExistingDriverThreadBinding::from_new(
+                binding,
+                OpaqueRef::new("factory-question-thread-reference").unwrap(),
+                1,
+            )
+            .unwrap();
+            let result = driver
+                .dispatch(
+                    DriverCommandEnvelope::new(
+                        id("answer-command"),
+                        id("answer-once"),
+                        1,
+                        DriverBinding::Existing(existing),
+                        DriverCommand::ResolveRequestUserInput {
+                            target: target.clone(),
+                            request_ref: request_ref.clone(),
+                            answers: vec![crate::DriverQuestionAnswer {
+                                question_id: id("color"),
+                                values: vec![BoundedText::new(answer).unwrap()],
+                            }],
+                        },
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            assert!(matches!(
+                result[0].event,
+                DriverEvent::ServerRequestResult {
+                    state: crate::DriverServerRequestState::Applied,
+                    ..
+                }
+            ));
+            let replay = driver
+                .resolve_request_user_input(&id("replayed-answer"), &target, &request_ref, &[])
+                .unwrap();
+            assert!(matches!(
+                replay.event,
+                DriverEvent::ServerRequestResult {
+                    state: crate::DriverServerRequestState::Stale,
+                    ..
+                }
+            ));
+            let DriverEvent::Terminal { text, outcome, .. } =
+                driver.poll_event().unwrap().unwrap().event
+            else {
+                panic!("expected same-task continuation")
+            };
+            assert_eq!(outcome, crate::DriverTerminalOutcome::Succeeded);
+            assert_eq!(text.as_str(), format!("Report color: {answer}."));
+            let sent = &wire.lock().unwrap().outbound;
+            let start = sent
+                .iter()
+                .find(|frame| frame["method"] == "thread/start")
+                .unwrap();
+            assert!(start["params"].get("approvalPolicy").is_none());
+            assert_eq!(start["params"]["permissions"], profile);
+            assert_eq!(
+                sent.iter()
+                    .filter(|frame| frame.get("result").is_some())
+                    .collect::<Vec<_>>(),
+                vec![&json!({"id":77,"result":{"answers":{"color":{"answers":[answer]}}}})]
+            );
+        }
+        assert_eq!(super::configured_permission_profile(&json!({"config":{"default_permissions":"project-custom","sandbox_mode":"danger-full-access"}})).unwrap().as_deref(), Some("project-custom"));
+    }
+
+    #[test]
+    fn question_negotiation_keeps_unavailable_and_malformed_features_unqualified() {
+        for response in [
+            json!({"result":{"data":[],"nextCursor":null}}),
+            json!({"result":{"data":[{"name":"default_mode_request_user_input","enabled":false,"stage":"underDevelopment"}],"nextCursor":null}}),
+            json!({"result":{"data":[{"name":"default_mode_request_user_input","enabled":true,"stage":"removed"}],"nextCursor":null}}),
+            json!({"result":{"data":[{"name":"default_mode_request_user_input","enabled":"true","stage":"stable"}],"nextCursor":null}}),
+            json!({"error":{"code":-32601,"message":"Method not found"}}),
+        ] {
+            let mut response = response;
+            response["id"] = json!("spacesuit-radio-3");
+            let (mut driver, _, _) = driver_with_compatibility(
+                question_handshake(response, json!("never"), "danger-full-access"),
+                question_compatibility(),
+            );
+            driver.initialize().unwrap();
+            assert!(!driver.request_user_input_qualified());
+        }
     }
 
     // TC-INT-RADIO-001 / FR-RADIO-004-AGENT-DRIVER: only an exact valid
@@ -5848,7 +6194,7 @@ mod tests {
             assert_eq!(sent[0]["method"], "project/list");
             assert_eq!(sent[1]["method"], "thread/start");
             assert_eq!(sent[1]["params"]["projectId"], "workspace-project");
-            assert_eq!(sent[1]["params"]["approvalPolicy"], "never");
+            assert!(sent[1]["params"].get("approvalPolicy").is_none());
             assert_eq!(sent[1]["params"]["permissions"], ":danger-full-access");
             assert_eq!(sent[2]["method"], "turn/start");
         }
@@ -7892,6 +8238,107 @@ mod tests {
         }})
     }
 
+    fn home_question_request(allow_other: bool) -> Value {
+        json!({"id":77,"method":"item/tool/requestUserInput","params":{
+            "threadId":"home-display-thread","turnId":"home-display-turn","isBlocking":false,
+            "questions":[{"id":"choice","question":"Choose a color","isSecret":false,"isOther":allow_other,
+                "options":[{"label":"Cobalt","description":"Cool blue"},{"label":"Amber","description":"Warm orange"}]}]
+        }})
+    }
+
+    #[test]
+    fn malformed_native_questions_stop_without_an_answer() {
+        for patch in [
+            json!({"isSecret":true}),
+            json!({"isSecret":"false"}),
+            json!({"isOther":"true"}),
+            json!({"options":"Cobalt"}),
+            json!({"options":[]}),
+            json!({"options":null,"isOther":true}),
+            json!({"options":[{"label":"Cobalt","description":false}]}),
+            json!({"options":[{"label":"Cobalt"},{"label":"Cobalt"}]}),
+        ] {
+            let (mut driver, wire, _) = home_pending_driver();
+            let mut request = home_question_request(false);
+            request["params"]["questions"][0]
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let event = driver.process_server_request(request).unwrap().unwrap();
+            assert!(matches!(
+                event.event,
+                DriverEvent::Terminal {
+                    outcome: crate::DriverTerminalOutcome::Failed,
+                    error_code: Some(crate::DriverTerminalErrorCode::Unsupported),
+                    ..
+                }
+            ));
+            let sent = &wire.lock().unwrap().outbound;
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["method"], "turn/interrupt");
+            assert!(sent[0].get("result").is_none());
+            assert!(driver.pending.is_empty());
+        }
+    }
+
+    #[test]
+    fn question_answers_are_checked_against_native_constraints_after_display_release() {
+        let (mut driver, wire, target) = home_pending_driver();
+        let event = driver
+            .process_server_request(home_question_request(false))
+            .unwrap()
+            .unwrap();
+        let DriverEvent::RequestUserInput { request_ref, .. } = event.event else {
+            panic!("expected question")
+        };
+        driver.pending.get_mut(&request_ref).unwrap().display = None;
+        for values in [
+            vec!["Moonstone"],
+            vec!["Cobalt", "Amber"],
+            vec!["Cobalt", "Cobalt"],
+            vec![" "],
+        ] {
+            let event = driver
+                .resolve_request_user_input(
+                    &id("invalid-answer"),
+                    &target,
+                    &request_ref,
+                    &[crate::DriverQuestionAnswer {
+                        question_id: id("choice"),
+                        values: values
+                            .into_iter()
+                            .map(|text| BoundedText::new(text).unwrap())
+                            .collect(),
+                    }],
+                )
+                .unwrap();
+            assert!(matches!(
+                event.event,
+                DriverEvent::ServerRequestResult {
+                    state: crate::DriverServerRequestState::Stale,
+                    ..
+                }
+            ));
+            assert!(wire.lock().unwrap().outbound.is_empty());
+            assert_eq!(driver.pending.len(), 1);
+        }
+        driver
+            .resolve_request_user_input(
+                &id("valid-answer"),
+                &target,
+                &request_ref,
+                &[crate::DriverQuestionAnswer {
+                    question_id: id("choice"),
+                    values: vec![BoundedText::new("Cobalt").unwrap()],
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            wire.lock().unwrap().outbound,
+            vec![json!({"id":77,"result":{"answers":{"choice":{"answers":["Cobalt"]}}}})]
+        );
+    }
+
     fn home_approval_ref(
         driver: &mut NativeCodexDriver,
         request_id: usize,
@@ -8282,6 +8729,7 @@ mod tests {
             BoundedText::new("🪐").unwrap(),
         ];
         let questions = vec![crate::InteractiveQuestion {
+            choice_details: None,
             question_id: id("q1"),
             text: BoundedText::new("選択").unwrap(),
             response_mode: crate::QuestionResponseMode::SingleChoice,
@@ -9470,7 +9918,8 @@ mod tests {
             }
         ));
         let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent[3], json!({"id":77,"result":{"answers":{}}}));
-        assert_eq!(sent[4]["method"], "turn/interrupt");
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[3]["method"], "turn/interrupt");
+        assert!(sent.iter().all(|frame| frame.get("result").is_none()));
     }
 }

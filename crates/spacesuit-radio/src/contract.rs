@@ -724,6 +724,52 @@ pub enum ProviderQuestionResponseMode {
     FreeText,
 }
 
+/// Versioned native choice semantics. Absence preserves existing saved records.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuestionChoiceDetails {
+    #[serde(deserialize_with = "question_choice_version")]
+    version: u8,
+    pub allow_other: bool,
+    pub option_descriptions: Vec<Option<BoundedText>>,
+}
+
+fn question_choice_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    match u8::deserialize(deserializer)? {
+        1 => Ok(1),
+        _ => Err(serde::de::Error::custom(
+            "unsupported question choice details version",
+        )),
+    }
+}
+
+impl QuestionChoiceDetails {
+    pub fn new(allow_other: bool, option_descriptions: Vec<Option<BoundedText>>) -> Self {
+        Self {
+            version: 1,
+            allow_other,
+            option_descriptions,
+        }
+    }
+
+    pub(crate) fn validate(
+        &self,
+        option_count: usize,
+        single_choice: bool,
+    ) -> Result<(), RadioError> {
+        if self.version != 1
+            || !(1..=20).contains(&option_count)
+            || self.option_descriptions.len() != option_count
+            || (self.allow_other && !single_choice)
+        {
+            return Err(malformed(
+                "question choice details do not match its options and response mode",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderInteractiveQuestion {
@@ -732,6 +778,8 @@ pub struct ProviderInteractiveQuestion {
     pub response_mode: ProviderQuestionResponseMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<BoundedText>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_details: Option<QuestionChoiceDetails>,
 }
 
 impl ProviderInteractiveQuestion {
@@ -746,12 +794,22 @@ impl ProviderInteractiveQuestion {
             text,
             response_mode,
             options,
+            choice_details: None,
         };
         value.validate()?;
         Ok(value)
     }
 
-    fn validate(&self) -> Result<(), RadioError> {
+    pub fn with_choice_details(
+        mut self,
+        details: Option<QuestionChoiceDetails>,
+    ) -> Result<Self, RadioError> {
+        self.choice_details = details;
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), RadioError> {
         match self.response_mode {
             ProviderQuestionResponseMode::SingleChoice
             | ProviderQuestionResponseMode::MultipleChoice => {
@@ -767,6 +825,12 @@ impl ProviderInteractiveQuestion {
                 return Err(malformed("free-text question cannot contain options"));
             }
             ProviderQuestionResponseMode::FreeText => {}
+        }
+        if let Some(details) = &self.choice_details {
+            details.validate(
+                self.options.as_ref().map_or(0, Vec::len),
+                self.response_mode == ProviderQuestionResponseMode::SingleChoice,
+            )?;
         }
         Ok(())
     }
@@ -1866,6 +1930,67 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn question_details_preserve_current_saved_envelopes_and_reject_unknown_versions() {
+        use super::*;
+        let question: ProviderInteractiveQuestion = serde_json::from_value(json!({
+            "questionId":"color","text":"Choose a color","responseMode":"single-choice","options":["Cobalt","Amber"]
+        })).unwrap();
+        let envelope = ProviderOutboundEnvelope::new(
+            id("presentation-1"),
+            id("job-1"),
+            Some(id("command-1")),
+            id("correlation-1"),
+            ProviderConversation::private(
+                ProviderIdentity::slack(id("install-1"), id("team-1"), id("app-1")),
+                id("channel-1"),
+                id("thread-1"),
+            ),
+            OutboundPresentation::RequestUserInput {
+                interaction_correlation_ref: OpaqueRef::new("saved-question-correlation").unwrap(),
+                questions: vec![question],
+            },
+            NotificationHint::Attention,
+        )
+        .unwrap();
+        let saved = serde_json::to_vec(&envelope).unwrap();
+        assert!(!String::from_utf8_lossy(&saved).contains("choiceDetails"));
+        let restored =
+            ProviderOutboundEnvelope::from_json(&serde_json::from_slice(&saved).unwrap()).unwrap();
+        assert_eq!(serde_json::to_vec(&restored).unwrap(), saved);
+        let mut value = serde_json::to_value(restored).unwrap();
+        assert_eq!(
+            Digest::of_json(&value).unwrap(),
+            Digest::of_json(&serde_json::to_value(&envelope).unwrap()).unwrap()
+        );
+        value["presentation"]["questions"][0]["choiceDetails"] = json!({
+            "version":1,"allowOther":true,"optionDescriptions":["Cool blue",null]
+        });
+        let rich = ProviderOutboundEnvelope::new(
+            envelope.presentation_id,
+            envelope.job_id,
+            envelope.command_id,
+            envelope.correlation_id,
+            envelope.conversation,
+            serde_json::from_value(value["presentation"].clone()).unwrap(),
+            envelope.notification_hint,
+        )
+        .unwrap();
+        value = serde_json::to_value(&rich).unwrap();
+        let rich = ProviderOutboundEnvelope::from_json(&value).unwrap();
+        assert_eq!(serde_json::to_value(&rich).unwrap(), value);
+        let rich_value = value.clone();
+        value["presentation"]["questions"][0]["choiceDetails"]["version"] = json!(2);
+        assert!(ProviderOutboundEnvelope::from_json(&value).is_err());
+        value = rich_value.clone();
+        value["presentation"]["questions"][0]["choiceDetails"]["optionDescriptions"] =
+            json!([null]);
+        assert!(ProviderOutboundEnvelope::from_json(&value).is_err());
+        value = rich_value;
+        value["presentation"]["questions"][0]["responseMode"] = json!("multiple-choice");
+        assert!(ProviderOutboundEnvelope::from_json(&value).is_err());
     }
     #[test]
     fn provider_v4_serializes_every_presentation_acknowledgement_receipt_and_health_state() {

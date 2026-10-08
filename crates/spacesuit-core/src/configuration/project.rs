@@ -112,6 +112,9 @@ fn expand_codex_configuration(value: &Value) -> Result<Value, ConfigurationError
         .or_insert_with(|| json!("never"));
     root.entry("sandbox_mode")
         .or_insert_with(|| json!("danger-full-access"));
+    object_member(root, "features", "/agents/codex/configuration/features")?
+        .entry("default_mode_request_user_input")
+        .or_insert_with(|| json!(true));
 
     for (source, target) in [
         ("/agents/codex/model", "model"),
@@ -1508,6 +1511,10 @@ container:
                 configuration["sandbox_mode"], "danger-full-access",
                 "{agents}"
             );
+            assert_eq!(
+                configuration["features"]["default_mode_request_user_input"],
+                true
+            );
         }
     }
 
@@ -1542,9 +1549,26 @@ container:
             assert_eq!(configuration["notify"], serde_json::json!(["notify-owner"]));
             assert_eq!(
                 configuration["features"],
-                serde_json::json!({"multi_agent": true})
+                serde_json::json!({"multi_agent": true, "default_mode_request_user_input": true})
             );
         }
+    }
+
+    #[test]
+    fn codex_question_default_preserves_explicit_disable_and_rejects_nonobject_features() {
+        let mut source: serde_json::Value = serde_json::json!({
+            "agents": {"codex": {"configuration": {
+                "features": {"default_mode_request_user_input": false, "multi_agent": true}
+            }}}
+        });
+        let expanded = super::expand_codex_configuration(&source).unwrap();
+        assert_eq!(
+            expanded["features"]["default_mode_request_user_input"],
+            false
+        );
+        assert_eq!(expanded["features"]["multi_agent"], true);
+        source["agents"]["codex"]["configuration"]["features"] = serde_json::json!(false);
+        assert!(super::expand_codex_configuration(&source).is_err());
     }
 
     #[test]
