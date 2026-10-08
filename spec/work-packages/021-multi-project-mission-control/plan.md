@@ -44,6 +44,9 @@ state migration on 2026-10-07. Implement under the existing WP-021 entry gates:
 - Render native choice controls and a separate optional alternative-answer
   input. Require exactly one explicit answer per question; opening/dismissing
   a form never answers. Keep option descriptions out of signed answer metadata.
+  Task-thread launchers carry the existing opaque correlation and resolve the
+  authorized retained display, avoiding Slack's button-value limit. Existing
+  posted controls remain readable and use the same pending-request checks.
 - Default the upstream feature on through existing managed Codex configuration,
   preserving explicit configuration. Qualify start and retained-task reload.
   Native 0.160.0 ignores config overrides when resuming an already-loaded thread;

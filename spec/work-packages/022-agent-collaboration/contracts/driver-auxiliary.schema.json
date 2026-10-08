@@ -48,16 +48,16 @@
           "const": "readiness"
         },
         "route": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
         },
         "threadRef": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
         },
         "target": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/TurnTarget"
         },
         "itemRef": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/Id"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/Id"
         },
         "observationConnection": {
           "type": "string",
@@ -97,16 +97,16 @@
           "const": "completion"
         },
         "route": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
         },
         "threadRef": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
         },
         "target": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/TurnTarget"
         },
         "itemRef": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/Id"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/Id"
         },
         "observationConnection": {
           "type": "string",
@@ -150,7 +150,7 @@
           "const": "catalog_request"
         },
         "route": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
         },
         "cursor": {
           "anyOf": [
@@ -191,7 +191,7 @@
           "const": "catalog_page"
         },
         "route": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
         },
         "tasks": {
           "type": "array",
@@ -207,7 +207,7 @@
             ],
             "properties": {
               "threadRef": {
-                "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+                "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
               },
               "model": {
                 "anyOf": [
@@ -271,10 +271,10 @@
           "const": "2.0.0"
         },
         "route": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
         },
         "threadRef": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
         },
         "kind": {
           "const": "inbox_input"
@@ -302,10 +302,10 @@
               "const": "2.0.0"
             },
             "route": {
-              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+              "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
             },
             "threadRef": {
-              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+              "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
             },
             "kind": {
               "const": "inbox_outcome"
@@ -314,7 +314,7 @@
               "const": "accepted"
             },
             "target": {
-              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget"
+              "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/TurnTarget"
             }
           }
         },
@@ -333,10 +333,10 @@
               "const": "2.0.0"
             },
             "route": {
-              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+              "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
             },
             "threadRef": {
-              "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+              "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
             },
             "kind": {
               "const": "inbox_outcome"
@@ -371,10 +371,10 @@
           "const": "2.0.0"
         },
         "route": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/DriverRouteBinding"
         },
         "threadRef": {
-          "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef"
+          "$ref": "urn:spacesuit:interface:codex:8.0.0#/$defs/OpaqueRef"
         },
         "kind": {
           "const": "task_lifecycle"
