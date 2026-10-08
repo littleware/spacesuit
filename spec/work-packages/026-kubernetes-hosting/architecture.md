@@ -1,29 +1,27 @@
 # Spacesuit architecture diagrams
 
-Two Kubernetes diagrams explain this package. Each covers one subject and
-keeps to what a reader needs first; the design and interface documents hold
-the full detail. Two earlier canvases give supporting Docker and reuse detail.
+Four diagrams explain this package. Each covers one subject and keeps to what
+a reader needs first; the design and interface documents hold the full detail.
 
 | Diagram | Contents |
 |---|---|
 | [Kubernetes overview](architecture.svg) | Owner clients and their paths into the cluster, the system namespace, one project environment, and the shared components with their Docker and Kubernetes adapters |
 | [Kubernetes objects](architecture-objects.svg) | The objects in each namespace as a grid: one row per workload and one column each for compute, identity, storage and network |
-| [Docker deployment](architecture-docker.svg) | Earlier canvas: eight detailed sections covering Docker / OrbStack / Docker Desktop |
-| [Shared core, reuse and adapters](architecture-reuse.svg) | Earlier canvas: common core, full reuse ledger, paired launch flows, capability gaps and proof obligations |
+| [Docker deployment](architecture-docker.svg) | The existing Docker deployment on the owner's computer, drawn as the same grid: compute, authority, storage and network |
+| [Shared components and adapters](architecture-reuse.svg) | Each shared component beside what the Docker adapter and the Kubernetes adapter supply for it |
 
-The two Kubernetes diagrams follow the diagram design system in
+All four follow the diagram design system in
 [the visual brief](../../../docs/assets/visual-brief.md) on `main`: Periwinkle
 theme, light field, 1280 units wide. That section was added to `main` after
 this branch was cut. Their component names come from the current crates,
-images and Compose file, and their placement comes from the hosting design.
-They replace the earlier six-section Kubernetes canvas, which remains in this
-branch's history.
+images and Compose file. Kubernetes placement comes from the hosting design,
+and the Docker facts come from the current Docker provider and Compose file.
+They replace the earlier six-section Kubernetes canvas and the earlier Docker
+and reuse canvases, which remain in this branch's history.
 
-The Docker and reuse canvases are unchanged 16,800 × 10,200-unit drawings in
-the earlier cream style, with their content from
-`915673e31ab23ef772dc6e0c4eba46187804935e`. Docker uses four columns and two
-rows; reuse uses two columns and two rows. Read them left to right, then down,
-and zoom for detail. Their linked headings open the source contract or file.
+The Docker diagram uses the same rows and columns as the Kubernetes objects
+view, so the two can be compared cell by cell. Its second column is authority,
+because Docker has an engine socket where Kubernetes has accounts and roles.
 
 All four are explanatory views. They do not amend an interface, resolve the
 [six review findings](../../reports/work-packages/WP-026/review.md),
@@ -31,14 +29,15 @@ authorize implementation or establish a security verdict. Existing contracts
 may themselves still require qualification. The canonical artifacts remain
 the sources of truth.
 
-## Reading the Kubernetes diagrams
+## Reading the diagrams
 
 A yellow gate marks an authenticated opening. A yellow line is a connection
-the cluster opens outward. A dashed outline in the connection color marks a
+opened outward from inside. A dashed outline in the connection color marks a
 planned element, and a dashed gray outline marks something another party
-provides. Red text marks a present limitation.
+provides. Red text marks a present limitation. Strong network mode is a solid
+card in the Docker diagram because it is available there today.
 
-The diagrams show the design at `e42f33f4d7420ee7f1ec5dd53858967e4f3e9267`:
+The Kubernetes diagrams show the design at `e42f33f4d7420ee7f1ec5dd53858967e4f3e9267`:
 Q1, Q3, Q4 and Q5 were approved, with Q2 and Q6 proposed at that revision.
 The owner subsequently accepted Q6's six constraints on 2026-10-07; its policy
 Pod remains planned and strong hosting remains unimplemented and unqualified.
@@ -50,14 +49,17 @@ The following elements retain these design or qualification dependencies:
 | Strong network mode with a policy gateway and resolver, drawn as planned | Q6 design constraints approved; exact contracts and later enforcement qualification pending |
 | "Kubernetes API · tunnel" for the Codex CLI | The hosting design names the current authenticated loopback transport without fixing its Kubernetes stream |
 
-| Topic | Kubernetes diagram | Docker section |
+The shared components diagram shows the boundary the owner approved as Q1.
+Its Kubernetes column also depends on the first two rows of the table above.
+
+| Topic | Kubernetes diagram | Docker diagram |
 |---|---|---|
-| Component placement and communication | Overview | 01–02 |
-| Names, identity and isolation domains | Objects, identity column | 03 |
-| Authority and credentials | Objects, identity column | 04 |
-| Network baseline and admission | Objects, network column | 05 |
-| Strong-network enforcement | Planned element only | 06 |
-| Durable state, lifecycle and recovery | Objects, storage column; recovery is in the hosting design | 07–08 |
+| Component placement and communication | Overview | Whole grid |
+| Names, identity and isolation domains | Objects, identity column | Authority column |
+| Authority and credentials | Objects, identity column | Authority column |
+| Network baseline and admission | Objects, network column | Network column |
+| Strong-network enforcement | Planned element only | Available element only; the network enforcement design has the mechanism |
+| Durable state, lifecycle and recovery | Objects, storage column; recovery is in the hosting design | Storage column |
 
 Phone/upstream Remote does not go through the Hub's Slack adapter. Connection
 arrows do not imply a second lifecycle coordinator.
@@ -65,9 +67,11 @@ arrows do not imply a second lifecycle coordinator.
 ## What “reused” means
 
 No measured source-reuse percentage or unchanged-binary claim is possible
-before the Kubernetes implementation exists. The reuse diagram distinguishes
-unchanged contracts and intended shared behavior from actual implementation
-work. In particular, the same environment-session wire revision is a concrete
+before the Kubernetes implementation exists. The shared components diagram
+shows the approved boundary: what must be one implementation and what each
+adapter supplies. The table below separates unchanged contracts and intended
+shared behavior from actual implementation work, which the diagram does not
+measure. In particular, the same environment-session wire revision is a concrete
 interoperability target; unchanged protocol does not make the entire Hub or
 Controller executable identical.
 
@@ -105,9 +109,8 @@ calling through a Docker daemon.
 
 The owner approved Q1's shared-code boundary on 2026-10-07. The hosting design,
 plan and K31 now require the extraction and common conformance suite. The
-overview's lower lane shows that boundary. The reuse canvas retains its
-complete reviewed content; its notes describe the earlier baseline and will be
-reconciled after the remaining review decisions. This
+overview's lower lane and the shared components diagram show that boundary as
+approved, not as extracted code. This
 approval establishes required source sharing, not measured reuse or completed
 implementation. Startup effects and the draft operation mapping remain open.
 
@@ -141,8 +144,11 @@ revocation removes old trust and proves old-key rejection after deliberate
 maintenance. The Hub's forced SSH session permits no caller command, PTY,
 arbitrary tunnel or agent forwarding. Docker keeps its current Unix control path.
 
-Docker section 06 shows the **existing local strong-network realization**.
-It is not a proposed Kubernetes sidecar, gateway or node service. The
+The Docker diagram shows the **existing local strong-network realization** as
+one available element: a native host gateway and resolver with a kernel
+default-deny program in the container. Its mechanism is in the network
+enforcement design. It is not a proposed Kubernetes sidecar, gateway or node
+service. The
 Kubernetes diagrams label egress as default-allow today and draw strong
 network mode as planned; its policy gateway and resolver follow Q6's approved
 design constraints, without implementation or runtime proof. Strong mode requires external,
@@ -162,12 +168,13 @@ verified containment. Kubernetes rejects raw/private engine, laptop live-file,
 container writable-layer storage, extra Compose service Pod and privileged or
 host-device requests rather than translating them silently.
 
-## Source key
+## Sources
 
-Section footers in the Docker and reuse canvases use these compact keys; the
-clickable headings point to the same sources. The two Kubernetes diagrams
-carry no footers: their sources are `hosting` and `ifc`. Review the canonical
-text for the complete contract and test matrix.
+The diagrams carry no source footers. The Kubernetes diagrams draw on
+`hosting` and `ifc`, the Docker diagram on `docker`, `controller`, `radio`,
+`session`, `network` and `storage`, and the shared components diagram on
+`plan`, `runtime` and the source links in the reuse discussion above. Review
+the canonical text for the complete contract and test matrix.
 
 | Key | Source |
 |---|---|

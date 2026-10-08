@@ -42,8 +42,8 @@ G12 is a proposed independent acceptance gate; it does not reopen or satisfy G9.
 ## Reading and execution
 
 - [Architecture guide](architecture.md): the Kubernetes [overview](architecture.svg) and [objects](architecture-objects.svg) diagrams
-  explain deployment, identities, storage and network paths; the earlier [Docker](architecture-docker.svg) and
-  [shared-core / adapter](architecture-reuse.svg) canvases give supporting detail.
+  explain deployment, identities, storage and network paths; the [Docker](architecture-docker.svg) diagram shows the
+  existing deployment in the same grid, and the [shared components](architecture-reuse.svg) diagram shows what each adapter supplies.
 - [Implementation design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md)
   is the normative resource, security, persistence and failure contract.
 - [Provider and deployment inputs](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)

@@ -238,3 +238,41 @@ Validation performed:
 Full trusted validation was not repeated for this diagram change. No
 production behavior, interface or security claim changed. Render helpers and
 PNG previews remain untracked.
+
+## Docker and shared components diagrams redrawn — 2026-10-07
+
+The owner asked for the Docker and reuse canvases to be updated in the same
+way. Both are replaced at their existing paths:
+
+- [Docker deployment](../../../work-packages/026-kubernetes-hosting/architecture-docker.svg)
+  uses the same grid as the Kubernetes objects view. Its facts come from the
+  current Docker provider, the system Compose file and the images.
+- [Shared components and adapters](../../../work-packages/026-kubernetes-hosting/architecture-reuse.svg)
+  lists each shared component beside what each adapter supplies. It shows the
+  boundary approved as Q1, not extracted code or measured reuse.
+
+The earlier canvases remain at the pinned historical links for
+[Docker]([historical revision])
+and [reuse]([historical revision]).
+They had 272 and 120 text blocks; the replacements have 81 and 73. The guide,
+package spec and quickstart links describe all four diagrams.
+
+Two statements from an early draft of the Docker diagram were removed because
+the current provider contradicts them: a project can request a privileged
+container, and a project can give its environment the host engine socket.
+
+Validation performed:
+
+| Check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 required scenarios; zero live cases |
+| `git diff --check` | PASS |
+| Relative Markdown links in the four changed documents | PASS: 68 links, none missing |
+| Design-system lint of both SVGs | PASS: well-formed XML; only the shared tokens and the Periwinkle theme; no gradient, filter, opacity, script, raster or external reference; middle dot is the only non-ASCII character |
+| Browser measurement of both SVGs at native width | PASS: no label overlaps another label, a card border or a line |
+| Rendering | PASS: both rendered at native width and at twice native width and visually inspected |
+
+Full trusted validation was not repeated for this diagram change. No
+production behavior, interface or security claim changed.

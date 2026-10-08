@@ -1,1288 +1,191 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16800 10200" role="img" aria-labelledby="title desc">
-<title id="title">Spacesuit / Docker / full architecture</title>
-<desc id="desc">Full architecture diagram. The complete original text, component boundaries, connection paths, source references and qualification caveats are retained. Uses the cream, charcoal, yellow authority markers and red boundary accents of the existing Spacesuit repository diagrams. Small semantic markers preserve the original legend.</desc>
-<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="26" orient="auto-start-reverse"><path d="M1 1l10 5-10 5z" fill="#1F2022"/></marker></defs>
-<style>text{font-family:Arial,system-ui,sans-serif;fill:#1F2022}.heading{font-weight:700}.body{font-weight:400}.lane{font-weight:700;letter-spacing:2px}a{text-decoration:none}</style>
-<rect x="0" y="0" width="16800" height="10200" rx="100" fill="#F4F1EA"/>
-<rect id="docker-paper" x="0" y="0" width="16800" height="10200" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<ellipse id="docker-title-marker" cx="217" cy="205" rx="42" ry="42" fill="#FFC72C" stroke="#1F2022" stroke-width="7"/>
-<rect id="docker-docker-rectangle-0011" x="253.12" y="1450.12" width="791.52" height="2497.34" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
-<rect id="docker-docker-rectangle-0015" x="1277.44" y="1450.12" width="1319.2" height="2497.34" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
-<rect id="docker-docker-rectangle-0018" x="2876" y="1450.12" width="1070.88" height="2497.34" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
-<rect id="docker-docker-rectangle-0022" x="315.2" y="1818.23" width="667.36" height="548.548" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0022-marker" cx="947.56" cy="1853.23" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0026" x="1355.04" y="1818.23" width="1164" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0026-marker" cx="2484.04" cy="1853.23" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0030" x="315.2" y="3016.37" width="667.36" height="541.331" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0030-marker" cx="947.56" cy="3051.37" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0034" x="1355.04" y="3016.37" width="1164" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0034-marker" cx="2484.04" cy="3051.37" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0038" x="2969.12" y="1818.23" width="884.64" height="678.468" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0038-marker" cx="3818.76" cy="1853.23" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0042" x="2969.12" y="3016.37" width="884.64" height="606.29" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0042-marker" cx="3818.76" cy="3051.37" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0056" x="253.12" y="4171.21" width="1125.2" height="562.984" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0056-marker" cx="1343.32" cy="4206.21" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0060" x="1533.52" y="4171.21" width="1125.2" height="562.984" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0060-marker" cx="2623.72" cy="4206.21" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0064" x="2813.92" y="4171.21" width="1132.96" height="562.984" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0064-marker" cx="3911.88" cy="4206.21" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-01-marker" cx="215.62" cy="921.237" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0075" x="4453.12" y="1486.21" width="814.8" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0075-marker" cx="5232.92" cy="1521.21" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0078" x="7037.2" y="1486.21" width="1109.68" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0078-marker" cx="8111.88" cy="1521.21" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0083" x="4453.12" y="2070.85" width="814.8" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0083-marker" cx="5232.92" cy="2105.85" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0086" x="7037.2" y="2070.85" width="1109.68" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0086-marker" cx="8111.88" cy="2105.85" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0091" x="4453.12" y="2655.48" width="814.8" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0091-marker" cx="5232.92" cy="2690.48" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0094" x="7037.2" y="2655.48" width="1109.68" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0094-marker" cx="8111.88" cy="2690.48" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0099" x="4453.12" y="3240.12" width="814.8" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0099-marker" cx="5232.92" cy="3275.12" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0102" x="7037.2" y="3240.12" width="1109.68" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0102-marker" cx="8111.88" cy="3275.12" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0107" x="4453.12" y="3824.76" width="814.8" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0107-marker" cx="5232.92" cy="3859.76" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0110" x="7037.2" y="3824.76" width="1109.68" height="433.065" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0110-marker" cx="8111.88" cy="3859.76" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0115" x="4453.12" y="4503.23" width="3693.76" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0115-marker" cx="8111.88" cy="4538.23" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-02-marker" cx="4415.62" cy="921.237" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0126" x="8653.12" y="1515.08" width="1125.2" height="923.871" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0126-marker" cx="9743.32" cy="1550.08" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0130" x="9933.52" y="1515.08" width="1125.2" height="923.871" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0130-marker" cx="11023.7" cy="1550.08" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0134" x="11213.9" y="1515.08" width="1132.96" height="923.871" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0134-marker" cx="12311.9" cy="1550.08" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0139" x="8653.12" y="2872.02" width="830.32" height="584.637" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0139-marker" cx="9448.44" cy="2907.02" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0144" x="9607.6" y="2872.02" width="830.32" height="584.637" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0144-marker" cx="10402.9" cy="2907.02" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0149" x="10562.1" y="2872.02" width="830.32" height="584.637" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0149-marker" cx="11357.4" cy="2907.02" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0154" x="11516.6" y="2872.02" width="830.32" height="584.637" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0154-marker" cx="12311.9" cy="2907.02" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0158" x="8653.12" y="3781.45" width="1784.8" height="931.089" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0158-marker" cx="10402.9" cy="3816.45" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0162" x="10562.1" y="3781.45" width="1784.8" height="931.089" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0162-marker" cx="12311.9" cy="3816.45" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-03-marker" cx="8615.62" cy="921.237" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0173" x="12853.1" y="1507.86" width="850.496" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0173-marker" cx="13668.6" cy="1542.86" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0176" x="13722.2" y="1507.86" width="1479.06" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0176-marker" cx="15166.3" cy="1542.86" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0179" x="15219.9" y="1507.86" width="1323.86" height="216.532" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0179-marker" cx="16508.8" cy="1542.86" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0182" x="12853.1" y="1767.7" width="850.496" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0182-marker" cx="13668.6" cy="1802.7" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0186" x="13722.2" y="1767.7" width="1479.06" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0186-marker" cx="15166.3" cy="1802.7" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0190" x="15219.9" y="1767.7" width="1323.86" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0190-marker" cx="16508.8" cy="1802.7" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0194" x="12853.1" y="2207.98" width="850.496" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0194-marker" cx="13668.6" cy="2242.98" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0198" x="13722.2" y="2207.98" width="1479.06" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0198-marker" cx="15166.3" cy="2242.98" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0202" x="15219.9" y="2207.98" width="1323.86" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0202-marker" cx="16508.8" cy="2242.98" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0206" x="12853.1" y="2648.27" width="850.496" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0206-marker" cx="13668.6" cy="2683.27" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0210" x="13722.2" y="2648.27" width="1479.06" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0210-marker" cx="15166.3" cy="2683.27" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0214" x="15219.9" y="2648.27" width="1323.86" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0214-marker" cx="16508.8" cy="2683.27" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0218" x="12853.1" y="3088.55" width="850.496" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0218-marker" cx="13668.6" cy="3123.55" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0222" x="13722.2" y="3088.55" width="1479.06" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0222-marker" cx="15166.3" cy="3123.55" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0226" x="15219.9" y="3088.55" width="1323.86" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0226-marker" cx="16508.8" cy="3123.55" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0230" x="12853.1" y="3528.83" width="850.496" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0230-marker" cx="13668.6" cy="3563.83" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0234" x="13722.2" y="3528.83" width="1479.06" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0234-marker" cx="15166.3" cy="3563.83" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0238" x="15219.9" y="3528.83" width="1323.86" height="404.194" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0238-marker" cx="16508.8" cy="3563.83" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0242" x="12853.1" y="4214.52" width="1784.8" height="548.548" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0242-marker" cx="14602.9" cy="4249.52" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0246" x="14762.1" y="4214.52" width="1784.8" height="548.548" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0246-marker" cx="16511.9" cy="4249.52" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-04-marker" cx="12815.6" cy="921.237" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0257" x="253.12" y="6295.65" width="850.496" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0257-marker" cx="1068.62" cy="6330.65" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0260" x="1122.24" y="6295.65" width="1424.74" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0260-marker" cx="2511.98" cy="6330.65" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0263" x="2565.6" y="6295.65" width="1378.18" height="216.532" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0263-marker" cx="3908.78" cy="6330.65" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0266" x="253.12" y="6555.48" width="850.496" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0266-marker" cx="1068.62" cy="6590.48" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0270" x="1122.24" y="6555.48" width="1424.74" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0270-marker" cx="2511.98" cy="6590.48" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0274" x="2565.6" y="6555.48" width="1378.18" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0274-marker" cx="3908.78" cy="6590.48" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0278" x="253.12" y="6974.11" width="850.496" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0278-marker" cx="1068.62" cy="7009.11" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0282" x="1122.24" y="6974.11" width="1424.74" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0282-marker" cx="2511.98" cy="7009.11" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0286" x="2565.6" y="6974.11" width="1378.18" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0286-marker" cx="3908.78" cy="7009.11" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0290" x="253.12" y="7392.74" width="850.496" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0290-marker" cx="1068.62" cy="7427.74" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0294" x="1122.24" y="7392.74" width="1424.74" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0294-marker" cx="2511.98" cy="7427.74" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0298" x="2565.6" y="7392.74" width="1378.18" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0298-marker" cx="3908.78" cy="7427.74" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0302" x="253.12" y="7811.37" width="850.496" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0302-marker" cx="1068.62" cy="7846.37" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0306" x="1122.24" y="7811.37" width="1424.74" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0306-marker" cx="2511.98" cy="7846.37" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0310" x="2565.6" y="7811.37" width="1378.18" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0310-marker" cx="3908.78" cy="7846.37" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0314" x="253.12" y="8230" width="850.496" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0314-marker" cx="1068.62" cy="8265" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0318" x="1122.24" y="8230" width="1424.74" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0318-marker" cx="2511.98" cy="8265" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0322" x="2565.6" y="8230" width="1378.18" height="382.54" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0322-marker" cx="3908.78" cy="8265" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0326" x="253.12" y="8908.47" width="1784.8" height="692.903" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0326-marker" cx="2002.92" cy="8943.47" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0330" x="2162.08" y="8908.47" width="1784.8" height="692.903" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0330-marker" cx="3911.88" cy="8943.47" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-05-marker" cx="215.62" cy="5716.24" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0341" x="4453.12" y="6209.03" width="3693.76" height="375.323" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0341-marker" cx="8111.88" cy="6244.03" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0344" x="4453.12" y="6836.98" width="931.2" height="1573.47" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
-<rect id="docker-docker-rectangle-0348" x="4522.96" y="7176.21" width="791.52" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0348-marker" cx="5279.48" cy="7211.21" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0351" x="5741.28" y="6836.98" width="1334.72" height="1573.47" rx="45" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-dasharray="20 16"/>
-<rect id="docker-docker-rectangle-0355" x="5818.88" y="7176.21" width="1179.52" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0355-marker" cx="6963.4" cy="7211.21" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0359" x="7440.72" y="7176.21" width="706.16" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0359-marker" cx="8111.88" cy="7211.21" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0369" x="4453.12" y="8634.19" width="1125.2" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0369-marker" cx="5543.32" cy="8669.19" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0373" x="5733.52" y="8634.19" width="1125.2" height="938.306" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0373-marker" cx="6823.72" cy="8669.19" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0377" x="7013.92" y="8634.19" width="1132.96" height="938.306" rx="45" fill="#F4F1EA" stroke="#D83A2E" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0377-marker" cx="8111.88" cy="8669.19" rx="9" ry="9" fill="#D83A2E" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-06-marker" cx="4415.62" cy="5716.24" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0388" x="8653.12" y="6302.86" width="951.376" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0388-marker" cx="9569.5" cy="6337.86" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0391" x="9623.12" y="6302.86" width="1494.58" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0391-marker" cx="11082.7" cy="6337.86" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0394" x="11136.3" y="6302.86" width="1207.46" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0394-marker" cx="12308.8" cy="6337.86" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0397" x="8653.12" y="6562.7" width="951.376" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0397-marker" cx="9569.5" cy="6597.7" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0401" x="9623.12" y="6562.7" width="1494.58" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0401-marker" cx="11082.7" cy="6597.7" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0405" x="11136.3" y="6562.7" width="1207.46" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0405-marker" cx="12308.8" cy="6597.7" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0409" x="8653.12" y="6995.77" width="951.376" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0409-marker" cx="9569.5" cy="7030.77" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0413" x="9623.12" y="6995.77" width="1494.58" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0413-marker" cx="11082.7" cy="7030.77" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0417" x="11136.3" y="6995.77" width="1207.46" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0417-marker" cx="12308.8" cy="7030.77" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0421" x="8653.12" y="7428.83" width="951.376" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0421-marker" cx="9569.5" cy="7463.83" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0425" x="9623.12" y="7428.83" width="1494.58" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0425-marker" cx="11082.7" cy="7463.83" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0429" x="11136.3" y="7428.83" width="1207.46" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0429-marker" cx="12308.8" cy="7463.83" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0433" x="8653.12" y="7861.9" width="951.376" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0433-marker" cx="9569.5" cy="7896.9" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0437" x="9623.12" y="7861.9" width="1494.58" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0437-marker" cx="11082.7" cy="7896.9" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0441" x="11136.3" y="7861.9" width="1207.46" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0441-marker" cx="12308.8" cy="7896.9" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0445" x="8653.12" y="8294.96" width="951.376" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0445-marker" cx="9569.5" cy="8329.96" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0449" x="9623.12" y="8294.96" width="1494.58" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0449-marker" cx="11082.7" cy="8329.96" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0453" x="11136.3" y="8294.96" width="1207.46" height="396.976" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0453-marker" cx="12308.8" cy="8329.96" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0457" x="8653.12" y="9009.52" width="1784.8" height="613.508" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0457-marker" cx="10402.9" cy="9044.52" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0461" x="10562.1" y="9009.52" width="1784.8" height="613.508" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0461-marker" cx="12311.9" cy="9044.52" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-07-marker" cx="8615.62" cy="5716.24" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<rect id="docker-docker-rectangle-0472" x="12853.1" y="6302.86" width="850.496" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0472-marker" cx="13668.6" cy="6337.86" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0475" x="13722.2" y="6302.86" width="1479.06" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0475-marker" cx="15166.3" cy="6337.86" rx="9" ry="9" fill="#6751c7" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0478" x="15219.9" y="6302.86" width="1323.86" height="216.532" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0478-marker" cx="16508.8" cy="6337.86" rx="9" ry="9" fill="#7854a3" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0481" x="12853.1" y="6562.7" width="850.496" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0481-marker" cx="13668.6" cy="6597.7" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0485" x="13722.2" y="6562.7" width="1479.06" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0485-marker" cx="15166.3" cy="6597.7" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0489" x="15219.9" y="6562.7" width="1323.86" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0489-marker" cx="16508.8" cy="6597.7" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0493" x="12853.1" y="6988.55" width="850.496" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0493-marker" cx="13668.6" cy="7023.55" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0497" x="13722.2" y="6988.55" width="1479.06" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0497-marker" cx="15166.3" cy="7023.55" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0501" x="15219.9" y="6988.55" width="1323.86" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0501-marker" cx="16508.8" cy="7023.55" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0505" x="12853.1" y="7414.4" width="850.496" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0505-marker" cx="13668.6" cy="7449.4" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0509" x="13722.2" y="7414.4" width="1479.06" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0509-marker" cx="15166.3" cy="7449.4" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0513" x="15219.9" y="7414.4" width="1323.86" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0513-marker" cx="16508.8" cy="7449.4" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0517" x="12853.1" y="7840.24" width="850.496" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0517-marker" cx="13668.6" cy="7875.24" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0521" x="13722.2" y="7840.24" width="1479.06" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0521-marker" cx="15166.3" cy="7875.24" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0525" x="15219.9" y="7840.24" width="1323.86" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0525-marker" cx="16508.8" cy="7875.24" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0529" x="12853.1" y="8266.09" width="850.496" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0529-marker" cx="13668.6" cy="8301.09" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0533" x="13722.2" y="8266.09" width="1479.06" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0533-marker" cx="15166.3" cy="8301.09" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0537" x="15219.9" y="8266.09" width="1323.86" height="389.758" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0537-marker" cx="16508.8" cy="8301.09" rx="9" ry="9" fill="#63758b" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0541" x="12853.1" y="8966.21" width="1125.2" height="692.903" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0541-marker" cx="13943.3" cy="9001.21" rx="9" ry="9" fill="#087f80" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0545" x="14133.5" y="8966.21" width="1125.2" height="692.903" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0545-marker" cx="15223.7" cy="9001.21" rx="9" ry="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
-<rect id="docker-docker-rectangle-0549" x="15413.9" y="8966.21" width="1132.96" height="692.903" rx="45" fill="#F4F1EA" stroke="#1F2022" stroke-width="5"/>
-<ellipse id="docker-docker-rectangle-0549-marker" cx="16511.9" cy="9001.21" rx="9" ry="9" fill="#2563a6" stroke="#1F2022" stroke-width="2"/>
-<ellipse id="docker-panel-08-marker" cx="12815.6" cy="5716.24" rx="12.5" ry="12.5" fill="#FFC72C" stroke="#1F2022" stroke-width="2.5"/>
-<polyline id="docker-rule" points="180,612 16620,612" fill="none" stroke="#1F2022" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.3"/>
-<polyline id="docker-docker-line-0008" points="253.12,1262.46 3946.88,1262.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="982.56,2078.06 1355.04,2078.06" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0045" points="982.56,2078.06 1355.04,2078.06" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="982.56,3290.65 1355.04,3290.65" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0047" points="982.56,3290.65 1355.04,3290.65" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="1937.04,3016.37 1937.04,2424.52" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0049" points="1937.04,3016.37 1937.04,2424.52" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="2519.04,2078.06 2969.12,2078.06" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0051" points="2519.04,2078.06 2969.12,2078.06" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="2519.04,3290.65 2969.12,3290.65" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0053" points="2519.04,3290.65 2969.12,3290.65" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline id="docker-docker-line-0071" points="4453.12,1262.46 8146.88,1262.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="5267.92,1702.74 7037.2,1702.74" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0080" points="5267.92,1702.74 7037.2,1702.74" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="5267.92,2287.38 7037.2,2287.38" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0088" points="5267.92,2287.38 7037.2,2287.38" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="5267.92,2872.02 7037.2,2872.02" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0096" points="5267.92,2872.02 7037.2,2872.02" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="5267.92,3456.65 7037.2,3456.65" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0104" points="5267.92,3456.65 7037.2,3456.65" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="5267.92,4041.29 7037.2,4041.29" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0112" points="5267.92,4041.29 7037.2,4041.29" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline id="docker-docker-line-0122" points="8653.12,1262.46 12346.9,1262.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="9483.44,3160.73 9607.6,3160.73" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0142" points="9483.44,3160.73 9607.6,3160.73" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="10437.9,3160.73 10562.1,3160.73" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0147" points="10437.9,3160.73 10562.1,3160.73" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="11392.4,3160.73 11516.6,3160.73" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0152" points="11392.4,3160.73 11516.6,3160.73" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline id="docker-docker-line-0169" points="12853.1,1262.46 16546.9,1262.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-line-0253" points="253.12,6057.46 3946.88,6057.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-line-0337" points="4453.12,6057.46 8146.88,6057.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="5818.88,7638.15 5314.48,7638.15" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0362" points="5818.88,7638.15 5314.48,7638.15" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="4522.96,7479.35 4414.32,7479.35 4414.32,6707.06 7774.4,6707.06 7774.4,7176.21" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0364" points="4522.96,7479.35 4414.32,7479.35 4414.32,6707.06 7774.4,6707.06 7774.4,7176.21" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline points="6998.4,7760.85 7440.72,7760.85" fill="none" stroke="#F4F1EA" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-arrow-0366" points="6998.4,7760.85 7440.72,7760.85" fill="none" stroke="#1F2022" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<polyline id="docker-docker-line-0384" points="8653.12,6057.46 12346.9,6057.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline id="docker-docker-line-0468" points="12853.1,6057.46 16546.9,6057.46" fill="none" stroke="#1F2022" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-<rect id="docker-docker-rectangle-0005" x="241.12" y="879.137" width="864" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0068" x="4441.12" y="879.137" width="1128" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0119" x="8641.12" y="879.137" width="1100" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0166" x="12841.1" y="879.137" width="1227.94" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0250" x="241.12" y="5674.14" width="1160" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0334" x="4441.12" y="5674.14" width="1172" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0381" x="8641.12" y="5674.14" width="1352" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<rect id="docker-docker-rectangle-0465" x="12841.1" y="5674.14" width="1044" height="109.6" rx="0" fill="#F4F1EA" stroke="#1F2022" stroke-width="0"/>
-<text id="docker-title" class="heading" x="320" y="250.8" font-size="120" text-anchor="start" style="fill:#1F2022">
-  <tspan x="320" y="250.8">Docker / full architecture</tspan>
-</text>
-<text id="docker-subtitle" class="body" x="178" y="372.12" font-size="48" text-anchor="start" style="fill:#60615F">
-  <tspan x="178" y="372.12">The same system on Docker, OrbStack or Docker Desktop: every detail from the full Docker diagram, including native strong-network enforcement.</tspan>
-</text>
-<text id="docker-reading" class="body" x="178" y="466.96" font-size="34" text-anchor="start" style="fill:#60615F">
-  <tspan x="178" y="466.96">SPACESUIT  /  ARCHITECTURE  /  SLIDE 02 OF 03  /  Read panels left to right, then down. Zoom in for full detail.</tspan>
-</text>
-<text id="docker-docker-text-0006" class="heading" x="253.12" y="954.817" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="253.12" y="954.817">01 Where the system runs</tspan>
-</text>
-<text id="docker-docker-text-0007" class="body" x="257" y="1094.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="257" y="1094.2">Three responsibility domains. Detail and every connection type are expanded in the next views.</tspan>
-</text>
-<text id="docker-docker-text-0009" class="body" x="257" y="5004.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="257" y="5004.98">SOURCE: docker / runtime / radio / session — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0010" class="body" x="257" y="5113.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="257" y="5113.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0012" class="lane" x="277.952" y="1528.14" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="277.952" y="1528.14">OWNER + EXTERNAL CLIENTS</tspan>
-</text>
-<text id="docker-docker-text-0013" class="body" x="277.952" y="1614.52" font-size="29" text-anchor="start" style="fill:#60615F">
-  <tspan x="277.952" y="1614.52">Transient access; no lifecycle store</tspan>
-</text>
-<text id="docker-docker-text-0014" class="body" x="1277.44" y="1363.78" font-size="31" text-anchor="start" style="fill:#60615F">
-  <tspan x="1277.44" y="1363.78">Installation and environment containers use the same selected engine.</tspan>
-</text>
-<text id="docker-docker-text-0016" class="lane" x="1302.27" y="1528.14" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1302.27" y="1528.14">INSTALLATION CONTAINERS</tspan>
-</text>
-<text id="docker-docker-text-0017" class="body" x="1302.27" y="1614.52" font-size="29" text-anchor="start" style="fill:#60615F">
-  <tspan x="1302.27" y="1614.52">Separate Hub and Controller containers</tspan>
-</text>
-<text id="docker-docker-text-0019" class="lane" x="2900.83" y="1528.14" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2900.83" y="1528.14">ENVIRONMENT CONTAINER</tspan>
-</text>
-<text id="docker-docker-text-0020" class="body" x="2900.83" y="1614.52" font-size="29" text-anchor="start" style="fill:#60615F">
-  <tspan x="2900.83" y="1614.52">One primary per environment</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0023" class="heading" x="344.688" y="1904.77" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="344.688" y="1904.77">Native owner tools</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0024" class="body" x="344.688" y="2012.45" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="344.688" y="2012.45">CLI / Desktop / VS Code</tspan>
-  <tspan x="344.688" y="2061.85">Prepare, administer, connect</tspan>
-  <tspan x="344.688" y="2111.25">Selected engine context</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0027" class="heading" x="1384.53" y="1904.77" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1384.53" y="1904.77">Runtime Controller</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0028" class="body" x="1384.53" y="2012.45" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1384.53" y="2012.45">Admission, journal, quota, lifecycle</tspan>
-  <tspan x="1384.53" y="2061.85">Docker provider → engine API</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/radio/specs/SPEC-RADIO-001-CORE.md">
-<text id="docker-docker-text-0031" class="heading" x="344.688" y="3102.92" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="344.688" y="3102.92">Slack provider</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0032" class="body" x="344.688" y="3210.59" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="344.688" y="3210.59">Hub handles authorized messages</tspan>
-  <tspan x="344.688" y="3259.99">Phone / upstream Remote uses the</tspan>
-  <tspan x="344.688" y="3309.39">separate</tspan>
-  <tspan x="344.688" y="3358.79">path in view 02</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/radio/specs/SPEC-RADIO-001-CORE.md">
-<text id="docker-docker-text-0035" class="heading" x="1384.53" y="3102.92" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1384.53" y="3102.92">Radio Hub · when enabled</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0036" class="body" x="1384.53" y="3210.59" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1384.53" y="3210.59">Routing, authorization, delivery</tspan>
-  <tspan x="1384.53" y="3259.99">Own provider + session credentials</tspan>
-  <tspan x="1384.53" y="3309.39">No backend administration authority</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0039" class="heading" x="2998.61" y="1904.77" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2998.61" y="1904.77">Primary workload</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0040" class="body" x="2998.61" y="2012.45" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2998.61" y="2012.45">Trusted bootstrap</tspan>
-  <tspan x="2998.61" y="2061.85">Project hooks + tools</tspan>
-  <tspan x="2998.61" y="2111.25">One Codex app-server</tspan>
-  <tspan x="2998.61" y="2160.65">Workspace + full Codex home</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md">
-<text id="docker-docker-text-0043" class="heading" x="2998.61" y="3102.92" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2998.61" y="3102.92">Existing session services</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0044" class="body" x="2998.61" y="3210.59" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2998.61" y="3210.59">Inside the same primary</tspan>
-  <tspan x="2998.61" y="3259.99">Restricted Hub SSH session</tspan>
-  <tspan x="2998.61" y="3309.39">Native SSH / attach paths</tspan>
-  <tspan x="2998.61" y="3358.79">Fixed app-server + owned roots</tspan>
-</text>
-<text id="docker-docker-text-0046" class="body" x="1036.88" y="1977.29" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1036.88" y="1977.29">private admin</tspan>
-</text>
-<text id="docker-docker-text-0048" class="body" x="1029.12" y="3175.43" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1029.12" y="3175.43">provider traffic</tspan>
-</text>
-<text id="docker-docker-text-0050" class="body" x="2014.64" y="2670.19" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2014.64" y="2670.19">authorized lifecycle requests</tspan>
-</text>
-<text id="docker-docker-text-0052" class="body" x="2588.88" y="1977.29" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2588.88" y="1977.29">realize / inspect</tspan>
-</text>
-<text id="docker-docker-text-0054" class="body" x="2588.88" y="3175.43" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2588.88" y="3175.43">restricted SSH</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0057" class="heading" x="282.608" y="4257.76" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="4257.76">Controller-owned state</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0058" class="body" x="282.608" y="4365.43" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="4365.43">Journal, registered definitions, selected private inputs</tspan>
-  <tspan x="282.608" y="4414.83">Private Controller storage</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/radio/specs/SPEC-RADIO-001-CORE.md">
-<text id="docker-docker-text-0061" class="heading" x="1563.01" y="4257.76" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1563.01" y="4257.76">Hub-owned state</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0062" class="body" x="1563.01" y="4365.43" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1563.01" y="4365.43">Routing + delivery state, keys</tspan>
-  <tspan x="1563.01" y="4414.83">Private Hub storage; no Controller-store access</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/system/architecture/adr/ADR-024.md">
-<text id="docker-docker-text-0065" class="heading" x="2843.41" y="4257.76" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2843.41" y="4257.76">Environment-owned state</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0066" class="body" x="2843.41" y="4365.43" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2843.41" y="4365.43">Workspace + complete Codex home</tspan>
-  <tspan x="2843.41" y="4414.83">Container filesystem or independent volumes</tspan>
-</text>
-<text id="docker-docker-text-0069" class="heading" x="4453.12" y="954.817" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4453.12" y="954.817">02 How components communicate</tspan>
-</text>
-<text id="docker-docker-text-0070" class="body" x="4457" y="1094.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="4457" y="1094.2">Each lane is one connection path. Arrows show the initiator; replies use the same connection.</tspan>
-</text>
-<text id="docker-docker-text-0072" class="body" x="4457" y="5004.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="4457" y="5004.98">SOURCE: runtime / radio / session / network — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0073" class="body" x="4457" y="5113.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="4457" y="5113.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0076" class="heading" x="4482.61" y="1569.94" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="1569.94">Native owner</tspan>
-</text>
-<text id="docker-docker-text-0079" class="heading" x="7066.69" y="1569.94" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7066.69" y="1569.94">Controller admin socket</tspan>
-</text>
-<text id="docker-docker-text-0081" class="body" x="5485.2" y="1538.31" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5485.2" y="1538.31">Private local administration</tspan>
-  <tspan x="5485.2" y="1586.41">Prepared selected inputs</tspan>
-</text>
-<text id="docker-docker-text-0084" class="heading" x="4482.61" y="2154.57" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="2154.57">Radio Hub</tspan>
-</text>
-<text id="docker-docker-text-0087" class="heading" x="7066.69" y="2154.57" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7066.69" y="2154.57">Runtime Controller</tspan>
-  <tspan x="7066.69" y="2210.47">Same bounded operations + ACLs</tspan>
-</text>
-<text id="docker-docker-text-0089" class="body" x="5485.2" y="2122.95" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5485.2" y="2122.95">Private authenticated Unix socket</tspan>
-  <tspan x="5485.2" y="2171.05">Existing bounded framing</tspan>
-</text>
-<text id="docker-docker-text-0092" class="heading" x="4482.61" y="2739.21" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="2739.21">Radio Hub</tspan>
-</text>
-<text id="docker-docker-text-0095" class="heading" x="7066.69" y="2739.21" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7066.69" y="2739.21">Forced agent-session command</tspan>
-  <tspan x="7066.69" y="2795.11">Existing session wire v3</tspan>
-</text>
-<text id="docker-docker-text-0097" class="body" x="5485.2" y="2707.59" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5485.2" y="2707.59">Private SSH :22</tspan>
-  <tspan x="5485.2" y="2755.69">Unique environment credential</tspan>
-</text>
-<text id="docker-docker-text-0100" class="heading" x="4482.61" y="3323.85" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="3323.85">Desktop / VS Code / CLI</tspan>
-</text>
-<text id="docker-docker-text-0103" class="heading" x="7066.69" y="3323.85" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7066.69" y="3323.85">Environment SSH / app-server</tspan>
-  <tspan x="7066.69" y="3379.75">Current host identity checked</tspan>
-</text>
-<text id="docker-docker-text-0105" class="body" x="5485.2" y="3292.22" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5485.2" y="3292.22">Validated host-loopback SSH</tspan>
-  <tspan x="5485.2" y="3340.32">Existing attach / exec transport</tspan>
-</text>
-<text id="docker-docker-text-0108" class="heading" x="4482.61" y="3908.48" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="3908.48">Phone / upstream Remote</tspan>
-</text>
-<text id="docker-docker-text-0111" class="heading" x="7066.69" y="3908.48" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7066.69" y="3908.48">Environment Codex state</tspan>
-  <tspan x="7066.69" y="3964.38">Same useful work / thread required</tspan>
-</text>
-<text id="docker-docker-text-0113" class="body" x="5485.2" y="3876.86" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5485.2" y="3876.86">Existing upstream transport</tspan>
-  <tspan x="5485.2" y="3924.96">Enrollment + pairing retained</tspan>
-</text>
-<text id="docker-docker-text-0116" class="heading" x="4482.61" y="4586.95" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="4586.95">Connection boundaries</tspan>
-</text>
-<text id="docker-docker-text-0117" class="body" x="4482.61" y="4690.88" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="4690.88">Controller has no network listener. Restricted Hub SSH is private and unpublished. Native SSH is separate; an authenticated Remote relay may bind host loopback.</tspan>
-</text>
-<text id="docker-docker-text-0120" class="heading" x="8653.12" y="954.817" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8653.12" y="954.817">03 Names, identities and isolation</tspan>
-</text>
-<text id="docker-docker-text-0121" class="body" x="8657" y="1094.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="8657" y="1094.2">A logical project, a platform resource namespace and a Linux network namespace serve different purposes.</tspan>
-</text>
-<text id="docker-docker-text-0123" class="body" x="8657" y="5004.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="8657" y="5004.98">SOURCE: docker / runtime / network — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0124" class="body" x="8657" y="5113.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="8657" y="5113.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0127" class="heading" x="8682.61" y="1601.63" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="1601.63">Logical identity</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0128" class="body" x="8682.61" y="1709.3" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="1709.3">RuntimeId</tspan>
-  <tspan x="8682.61" y="1758.7">ProjectId</tspan>
-  <tspan x="8682.61" y="1808.1">EnvironmentId + generation</tspan>
-  <tspan x="8682.61" y="1857.5">CodexThreadId</tspan>
-  <tspan x="8682.61" y="1906.9"></tspan>
-  <tspan x="8682.61" y="1956.3">These identities carry continuity.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0131" class="heading" x="9963.01" y="1601.63" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9963.01" y="1601.63">Platform grouping</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0132" class="body" x="9963.01" y="1709.3" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9963.01" y="1709.3">One selected engine / runtime</tspan>
-  <tspan x="9963.01" y="1758.7">Project + session resource grouping</tspan>
-  <tspan x="9963.01" y="1808.1">Owned container / volume / network IDs</tspan>
-  <tspan x="9963.01" y="1857.5"></tspan>
-  <tspan x="9963.01" y="1906.9">A project label is not an OS boundary.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0135" class="heading" x="11243.4" y="1601.63" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11243.4" y="1601.63">Linux network namespace</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0136" class="body" x="11243.4" y="1709.3" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11243.4" y="1709.3">The primary has a concrete netns identity.</tspan>
-  <tspan x="11243.4" y="1758.7">Strong mode binds kernel rules and a fresh nonce to that exact</tspan>
-  <tspan x="11243.4" y="1808.1">identity.</tspan>
-  <tspan x="11243.4" y="1857.5"></tspan>
-  <tspan x="11243.4" y="1906.9">Recreation requires new admission.</tspan>
-</text>
-<text id="docker-docker-text-0137" class="lane" x="8653.12" y="2721.01" font-size="39" text-anchor="start" style="fill:#60615F">
-  <tspan x="8653.12" y="2721.01">RESOURCE EFFECTS MUST FOLLOW THE IDENTITY PROOF</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0140" class="heading" x="8682.61" y="2952.92" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="2952.92">1 Bind target</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0141" class="body" x="8682.61" y="3053.1" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="3053.1">Selected engine identity + context</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0145" class="heading" x="9637.09" y="2952.92" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9637.09" y="2952.92">2 Select owned object</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0146" class="body" x="9637.09" y="3053.1" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9637.09" y="3053.1">Immutable object ID + ownership labels</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0150" class="heading" x="10591.6" y="2952.92" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="10591.6" y="2952.92">3 Validate current state</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0151" class="body" x="10591.6" y="3053.1" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="10591.6" y="3053.1">Applied intent + current provider observations</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0155" class="heading" x="11546" y="2952.92" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11546" y="2952.92">4 Apply exact effect</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0156" class="body" x="11546" y="3053.1" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11546" y="3053.1">Exact owned resource action</tspan>
-  <tspan x="11546" y="3099.9">No implicit context or foreign adoption</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0159" class="heading" x="8682.61" y="3868" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="3868">Names aid discovery</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0160" class="body" x="8682.61" y="3973.79" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="3973.79">Primary name joins spacesuit-, project name and session name. The omitted session is default.</tspan>
-  <tspan x="8682.61" y="4020.59">A name match cannot authorize effects on a foreign resource. A stopped or partial owned environment</tspan>
-  <tspan x="8682.61" y="4067.39">remains addressable through</tspan>
-  <tspan x="8682.61" y="4114.19">current inventory.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md">
-<text id="docker-docker-text-0163" class="heading" x="10591.6" y="3868" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="10591.6" y="3868">Physical state can change</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0164" class="body" x="10591.6" y="3973.79" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="10591.6" y="3973.79">Container ID, process generation, host port and network namespace are current observations.</tspan>
-  <tspan x="10591.6" y="4020.59">Do not derive task identity from a port or a process. Refresh connection facts only after exact ownership and</tspan>
-  <tspan x="10591.6" y="4067.39">service checks.</tspan>
-</text>
-<text id="docker-docker-text-0167" class="heading" x="12853.1" y="954.817" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12853.1" y="954.817">04 Authority and credential ownership</tspan>
-</text>
-<text id="docker-docker-text-0168" class="body" x="12857" y="1094.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="12857" y="1094.2">Security follows the granted authority and verified boundary, not the component’s location or label.</tspan>
-</text>
-<text id="docker-docker-text-0170" class="body" x="12857" y="5004.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="12857" y="5004.98">SOURCE: docker / controller / radio / session — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0171" class="body" x="12857" y="5113.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="12857" y="5113.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0174" class="heading" x="12882.6" y="1587.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="1587.83">Principal</tspan>
-</text>
-<text id="docker-docker-text-0177" class="heading" x="13751.7" y="1587.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="1587.83">Private material / permitted work</tspan>
-</text>
-<text id="docker-docker-text-0180" class="heading" x="15249.4" y="1587.83" font-size="39" text-anchor="start" style="fill:#D83A2E">
-  <tspan x="15249.4" y="1587.83">Boundary</tspan>
-</text>
-<text id="docker-docker-text-0183" class="heading" x="12882.6" y="1811.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="1811.95"></tspan>
-</text>
-<text id="docker-docker-text-0184" class="body" x="12882.6" y="1874.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="1874.66">Owner / operator</tspan>
-</text>
-<text id="docker-docker-text-0187" class="heading" x="13751.7" y="1811.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="1811.95"></tspan>
-</text>
-<text id="docker-docker-text-0188" class="body" x="13751.7" y="1874.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="1874.66">Selected engine access; private admin; input preparation</tspan>
-</text>
-<text id="docker-docker-text-0191" class="heading" x="15249.4" y="1811.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="1811.95"></tspan>
-</text>
-<text id="docker-docker-text-0192" class="body" x="15249.4" y="1874.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="1874.66">Engine administrator is trusted host authority.</tspan>
-</text>
-<text id="docker-docker-text-0195" class="heading" x="12882.6" y="2252.23" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="2252.23"></tspan>
-</text>
-<text id="docker-docker-text-0196" class="body" x="12882.6" y="2314.94" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="2314.94">Runtime Controller</tspan>
-</text>
-<text id="docker-docker-text-0199" class="heading" x="13751.7" y="2252.23" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="2252.23"></tspan>
-</text>
-<text id="docker-docker-text-0200" class="body" x="13751.7" y="2314.94" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="2314.94">Engine effects; journal; registered definitions; private prepared inputs</tspan>
-</text>
-<text id="docker-docker-text-0203" class="heading" x="15249.4" y="2252.23" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="2252.23"></tspan>
-</text>
-<text id="docker-docker-text-0204" class="body" x="15249.4" y="2314.94" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="2314.94">No Hub provider-token store. Workloads cannot access its sockets or journal.</tspan>
-</text>
-<text id="docker-docker-text-0207" class="heading" x="12882.6" y="2692.51" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="2692.51"></tspan>
-</text>
-<text id="docker-docker-text-0208" class="body" x="12882.6" y="2755.22" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="2755.22">Radio Hub</tspan>
-</text>
-<text id="docker-docker-text-0211" class="heading" x="13751.7" y="2692.51" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="2692.51"></tspan>
-</text>
-<text id="docker-docker-text-0212" class="body" x="13751.7" y="2755.22" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="2755.22">Provider + session keys; own route/delivery store; authenticated control client</tspan>
-</text>
-<text id="docker-docker-text-0215" class="heading" x="15249.4" y="2692.51" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="2692.51"></tspan>
-</text>
-<text id="docker-docker-text-0216" class="body" x="15249.4" y="2755.22" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="2755.22">No engine socket or private Controller administration.</tspan>
-</text>
-<text id="docker-docker-text-0219" class="heading" x="12882.6" y="3132.79" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="3132.79"></tspan>
-</text>
-<text id="docker-docker-text-0220" class="body" x="12882.6" y="3195.5" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="3195.5">Primary workload</tspan>
-</text>
-<text id="docker-docker-text-0223" class="heading" x="13751.7" y="3132.79" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="3132.79"></tspan>
-</text>
-<text id="docker-docker-text-0224" class="body" x="13751.7" y="3195.5" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="3195.5">Selected project/auth inputs; tools; workspace; complete Codex home</tspan>
-</text>
-<text id="docker-docker-text-0227" class="heading" x="15249.4" y="3132.79" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="3132.79"></tspan>
-</text>
-<text id="docker-docker-text-0228" class="body" x="15249.4" y="3195.5" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="3195.5">Raw engine access exists only by explicit grant; it gives administrative host</tspan>
-  <tspan x="15249.4" y="3241">authority.</tspan>
-</text>
-<text id="docker-docker-text-0231" class="heading" x="12882.6" y="3573.08" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="3573.08"></tspan>
-</text>
-<text id="docker-docker-text-0232" class="body" x="12882.6" y="3635.78" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="3635.78">Image / input owners</tspan>
-</text>
-<text id="docker-docker-text-0235" class="heading" x="13751.7" y="3573.08" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="3573.08"></tspan>
-</text>
-<text id="docker-docker-text-0236" class="body" x="13751.7" y="3635.78" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="3635.78">Selected image/build inputs; exact live bindings or captured bytes</tspan>
-</text>
-<text id="docker-docker-text-0239" class="heading" x="15249.4" y="3573.08" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="3573.08"></tspan>
-</text>
-<text id="docker-docker-text-0240" class="body" x="15249.4" y="3635.78" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="3635.78">Selected auth sharing is narrower than whole-home sharing.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/environment/specs/SPEC-ENVIRONMENT-005-RADIO-SESSION.md">
-<text id="docker-docker-text-0243" class="heading" x="12882.6" y="4301.06" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="4301.06">Restricted Hub session</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0244" class="body" x="12882.6" y="4406.86" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="4406.86">Forced agent-session command; no caller command, PTY, arbitrary tunnel or agent forwarding. Only fixed</tspan>
-  <tspan x="12882.6" y="4453.66">app-server and owned file-root</tspan>
-  <tspan x="12882.6" y="4500.46">operations.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0247" class="heading" x="14791.6" y="4301.06" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="14791.6" y="4301.06">Trust limit</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0248" class="body" x="14791.6" y="4406.86" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="14791.6" y="4406.86">A raw host-engine endpoint or equivalent broad privilege disqualifies verified containment. A successful</tspan>
-  <tspan x="14791.6" y="4453.66">network probe cannot remove that</tspan>
-  <tspan x="14791.6" y="4500.46">authority.</tspan>
-</text>
-<text id="docker-docker-text-0251" class="heading" x="253.12" y="5749.82" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="253.12" y="5749.82">05 Network baseline and admission</tspan>
-</text>
-<text id="docker-docker-text-0252" class="body" x="257" y="5889.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="257" y="5889.2">Read the allowed and denied paths separately from the strong-default-deny contract in view 06.</tspan>
-</text>
-<text id="docker-docker-text-0254" class="body" x="257" y="9799.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="257" y="9799.98">SOURCE: docker / network / controller — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0255" class="body" x="257" y="9908.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="257" y="9908.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0258" class="heading" x="282.608" y="6375.61" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="6375.61">Path</tspan>
-</text>
-<text id="docker-docker-text-0261" class="heading" x="1151.73" y="6375.61" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="6375.61">Allowed</tspan>
-</text>
-<text id="docker-docker-text-0264" class="heading" x="2595.09" y="6375.61" font-size="39" text-anchor="start" style="fill:#D83A2E">
-  <tspan x="2595.09" y="6375.61">Boundary / denial</tspan>
-</text>
-<text id="docker-docker-text-0267" class="heading" x="282.608" y="6599.73" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="6599.73"></tspan>
-</text>
-<text id="docker-docker-text-0268" class="body" x="282.608" y="6662.44" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="6662.44">Internet egress</tspan>
-</text>
-<text id="docker-docker-text-0271" class="heading" x="1151.73" y="6599.73" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="6599.73"></tspan>
-</text>
-<text id="docker-docker-text-0272" class="body" x="1151.73" y="6662.44" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="6662.44">Ordinary default-allow networking</tspan>
-</text>
-<text id="docker-docker-text-0275" class="heading" x="2595.09" y="6599.73" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="6599.73"></tspan>
-</text>
-<text id="docker-docker-text-0276" class="body" x="2595.09" y="6662.44" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="6662.44">Does not claim destination containment</tspan>
-</text>
-<text id="docker-docker-text-0279" class="heading" x="282.608" y="7018.36" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="7018.36"></tspan>
-</text>
-<text id="docker-docker-text-0280" class="body" x="282.608" y="7081.07" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="7081.07">Hub → primary session</tspan>
-</text>
-<text id="docker-docker-text-0283" class="heading" x="1151.73" y="7018.36" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="7018.36"></tspan>
-</text>
-<text id="docker-docker-text-0284" class="body" x="1151.73" y="7081.07" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="7081.07">Unique key on private environment control network</tspan>
-</text>
-<text id="docker-docker-text-0287" class="heading" x="2595.09" y="7018.36" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="7018.36"></tspan>
-</text>
-<text id="docker-docker-text-0288" class="body" x="2595.09" y="7081.07" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="7081.07">Restricted session is not published to host or Internet</tspan>
-</text>
-<text id="docker-docker-text-0291" class="heading" x="282.608" y="7436.99" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="7436.99"></tspan>
-</text>
-<text id="docker-docker-text-0292" class="body" x="282.608" y="7499.7" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="7499.7">Native client access</tspan>
-</text>
-<text id="docker-docker-text-0295" class="heading" x="1151.73" y="7436.99" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="7436.99"></tspan>
-</text>
-<text id="docker-docker-text-0296" class="body" x="1151.73" y="7499.7" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="7499.7">Validated host-loopback SSH; exact attach / exec paths</tspan>
-</text>
-<text id="docker-docker-text-0299" class="heading" x="2595.09" y="7436.99" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="7436.99"></tspan>
-</text>
-<text id="docker-docker-text-0300" class="body" x="2595.09" y="7499.7" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="7499.7">No app-server container port publication</tspan>
-</text>
-<text id="docker-docker-text-0303" class="heading" x="282.608" y="7855.62" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="7855.62"></tspan>
-</text>
-<text id="docker-docker-text-0304" class="body" x="282.608" y="7918.32" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="7918.32">Declared user services</tspan>
-</text>
-<text id="docker-docker-text-0307" class="heading" x="1151.73" y="7855.62" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="7855.62"></tspan>
-</text>
-<text id="docker-docker-text-0308" class="body" x="1151.73" y="7918.32" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="7918.32">Exact requested publication; current owned allocation</tspan>
-</text>
-<text id="docker-docker-text-0311" class="heading" x="2595.09" y="7855.62" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="7855.62"></tspan>
-</text>
-<text id="docker-docker-text-0312" class="body" x="2595.09" y="7918.32" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="7918.32">Fixed-port conflict fails. Non-loopback exposure requires explicit acknowledgement</tspan>
-</text>
-<text id="docker-docker-text-0315" class="heading" x="282.608" y="8274.25" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="8274.25"></tspan>
-</text>
-<text id="docker-docker-text-0316" class="body" x="282.608" y="8336.95" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="8336.95">Engine channels</tspan>
-</text>
-<text id="docker-docker-text-0319" class="heading" x="1151.73" y="8274.25" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="8274.25"></tspan>
-</text>
-<text id="docker-docker-text-0320" class="body" x="1151.73" y="8336.95" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="1151.73" y="8336.95">Host-engine deny/raw and private-engine deny/allow are separate choices</tspan>
-</text>
-<text id="docker-docker-text-0323" class="heading" x="2595.09" y="8274.25" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="8274.25"></tspan>
-</text>
-<text id="docker-docker-text-0324" class="body" x="2595.09" y="8336.95" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2595.09" y="8336.95">Raw or equivalent broad authority prevents a verified-containment claim</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0327" class="heading" x="282.608" y="8995.01" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="8995.01">Before credentials or work</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0328" class="body" x="282.608" y="9100.81" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="282.608" y="9100.81">Validate exact plan and authority before realization. For strong mode, the full external proof in view 06 gates</tspan>
-  <tspan x="282.608" y="9147.61">hooks, credentials, app-server</tspan>
-  <tspan x="282.608" y="9194.41">and sessions.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0331" class="heading" x="2191.57" y="8995.01" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2191.57" y="8995.01">What must actually be proven</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0332" class="body" x="2191.57" y="9100.81" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="2191.57" y="9100.81">Inspect the actual endpoint, namespace, privilege and publication state. Denial of an engine requires</tspan>
-  <tspan x="2191.57" y="9147.61">absence or unreachability of every</tspan>
-  <tspan x="2191.57" y="9194.41">socket, pipe, proxy and credential path.</tspan>
-</text>
-<text id="docker-docker-text-0335" class="heading" x="4453.12" y="5749.82" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4453.12" y="5749.82">06 Strong default-deny enforcement</tspan>
-</text>
-<text id="docker-docker-text-0336" class="body" x="4457" y="5889.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="4457" y="5889.2">Native-host policy services plus workload-inaccessible kernel enforcement. A living host dependency remains.</tspan>
-</text>
-<text id="docker-docker-text-0338" class="body" x="4457" y="9799.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="4457" y="9799.98">SOURCE: network / health / docker — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0339" class="body" x="4457" y="9908.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="4457" y="9908.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0342" class="lane" x="4482.61" y="6292.76" font-size="43" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="6292.76">CONTAINMENT-ELIGIBLE PLANS ONLY</tspan>
-</text>
-<text id="docker-docker-text-0343" class="body" x="4482.61" y="6396.68" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="6396.68">Raw engine access, privileged execution, host namespaces, enforcement administration or an ungoverned origin invalidate verified containment. Missing proof blocks admission.</tspan>
-</text>
-<text id="docker-docker-text-0345" class="lane" x="4477.95" y="6915" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4477.95" y="6915">NATIVE HOST</tspan>
-</text>
-<text id="docker-docker-text-0346" class="body" x="4477.95" y="7001.37" font-size="29" text-anchor="start" style="fill:#60615F">
-  <tspan x="4477.95" y="7001.37">Per-environment native enforcement owner</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0349" class="heading" x="4552.45" y="7262.76" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4552.45" y="7262.76">Policy gateway + resolver</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0350" class="body" x="4552.45" y="7369.49" font-size="37" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4552.45" y="7369.49">Start before the primary</tspan>
-  <tspan x="4552.45" y="7417.59">Exact endpoint / process identities</tspan>
-  <tspan x="4552.45" y="7465.69">Compiled DNS names only</tspan>
-  <tspan x="4552.45" y="7513.79">TLS SNI equals granted hostname</tspan>
-  <tspan x="4552.45" y="7561.89">End-to-end upstream TLS</tspan>
-  <tspan x="4552.45" y="7609.99">No wildcard / generic proxy</tspan>
-</text>
-<text id="docker-docker-text-0352" class="lane" x="5766.11" y="6915" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5766.11" y="6915">PRIMARY LINUX NETWORK NAMESPACE</tspan>
-</text>
-<text id="docker-docker-text-0353" class="body" x="5766.11" y="7001.37" font-size="29" text-anchor="start" style="fill:#60615F">
-  <tspan x="5766.11" y="7001.37">Same exact namespace identity + fresh nonce</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0356" class="heading" x="5848.37" y="7262.76" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5848.37" y="7262.76">Kernel guard + trusted supervisor</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0357" class="body" x="5848.37" y="7370.43" font-size="38" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5848.37" y="7370.43">Default drop: IPv4 / IPv6, every IP protocol, all interfaces, ingress</tspan>
-  <tspan x="5848.37" y="7419.83">+ egress</tspan>
-  <tspan x="5848.37" y="7469.23"></tspan>
-  <tspan x="5848.37" y="7518.63">Workload has no enforcement capability. Credentials, hooks and</tspan>
-  <tspan x="5848.37" y="7568.03">sessions wait for</tspan>
-  <tspan x="5848.37" y="7617.43">proof.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0360" class="heading" x="7470.21" y="7262.76" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7470.21" y="7262.76">Destination</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0361" class="body" x="7470.21" y="7367.61" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7470.21" y="7367.61">Hostname route only through gateway</tspan>
-  <tspan x="7470.21" y="7413.11"></tspan>
-  <tspan x="7470.21" y="7458.61">Direct IP / CIDR only when explicitly</tspan>
-  <tspan x="7470.21" y="7504.11">granted</tspan>
-  <tspan x="7470.21" y="7549.61"></tspan>
-  <tspan x="7470.21" y="7595.11">Unmatched traffic drops</tspan>
-</text>
-<text id="docker-docker-text-0363" class="body" x="5430.88" y="7364.14" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5430.88" y="7364.14">governed DNS /</tspan>
-  <tspan x="5430.88" y="7404.44">hostname traffic</tspan>
-</text>
-<text id="docker-docker-text-0365" class="body" x="5555.04" y="6642.37" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5555.04" y="6642.37">only compiled hostname routes; no TLS interception</tspan>
-</text>
-<text id="docker-docker-text-0367" class="body" x="7091.52" y="7508.49" font-size="31" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7091.52" y="7508.49">explicit address</tspan>
-  <tspan x="7091.52" y="7548.79">grant only</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0370" class="heading" x="4482.61" y="8720.74" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="8720.74">1 Install, then remove helper</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0371" class="body" x="4482.61" y="8826.54" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="4482.61" y="8826.54">Pinned short-lived setup container joins the final namespace with</tspan>
-  <tspan x="4482.61" y="8873.34">only required</tspan>
-  <tspan x="4482.61" y="8920.14">NET_ADMIN.</tspan>
-  <tspan x="4482.61" y="8966.94">No project state, credential, engine or host-namespace access.</tspan>
-  <tspan x="4482.61" y="9013.74">It must exit and be removed before admission.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md">
-<text id="docker-docker-text-0374" class="heading" x="5763.01" y="8720.74" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5763.01" y="8720.74">2 Inspect and attack the boundary</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0375" class="body" x="5763.01" y="8826.54" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5763.01" y="8826.54">External inspection + allow/deny probes: DNS, direct IP, rebinding,</tspan>
-  <tspan x="5763.01" y="8873.34">tunnels, host /</tspan>
-  <tspan x="5763.01" y="8920.14">peer / metadata paths, spoofing, raw protocols and alternate</tspan>
-  <tspan x="5763.01" y="8966.94">authority channels.</tspan>
-  <tspan x="5763.01" y="9013.74">Open only on current complete proof.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/network-control/requirements/fr/FR-NETWORK-CONTROL-004-HEALTH.md">
-<text id="docker-docker-text-0378" class="heading" x="7043.41" y="8720.74" font-size="46" text-anchor="start" style="fill:#D83A2E">
-  <tspan x="7043.41" y="8720.74">3 Fail closed and prove quiescence</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0379" class="body" x="7043.41" y="8826.54" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="7043.41" y="8826.54">Gateway / resolver / health failure never opens unmatched traffic.</tspan>
-  <tspan x="7043.41" y="8873.34">Revoke admission,</tspan>
-  <tspan x="7043.41" y="8920.14">disconnect and independently prove pause / stop.</tspan>
-  <tspan x="7043.41" y="8966.94">Unproven quiescence is critical-uncontained; no recovery.</tspan>
-</text>
-<text id="docker-docker-text-0382" class="heading" x="8653.12" y="5749.82" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8653.12" y="5749.82">07 Durable state and input materialization</tspan>
-</text>
-<text id="docker-docker-text-0383" class="body" x="8657" y="5889.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="8657" y="5889.2">Four state owners. State retention and storage mechanisms are separate from compute lifetime.</tspan>
-</text>
-<text id="docker-docker-text-0385" class="body" x="8657" y="9799.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="8657" y="9799.98">SOURCE: storage / runtime / radio / docker — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0386" class="body" x="8657" y="9908.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="8657" y="9908.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0389" class="heading" x="8682.61" y="6382.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="6382.83">Owner / scope</tspan>
-</text>
-<text id="docker-docker-text-0392" class="heading" x="9652.61" y="6382.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="6382.83">Data of record</tspan>
-</text>
-<text id="docker-docker-text-0395" class="heading" x="11165.8" y="6382.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="6382.83">Backend realization</tspan>
-</text>
-<text id="docker-docker-text-0398" class="heading" x="8682.61" y="6606.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="6606.95"></tspan>
-</text>
-<text id="docker-docker-text-0399" class="body" x="8682.61" y="6669.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="6669.66">Runtime Controller</tspan>
-</text>
-<text id="docker-docker-text-0402" class="heading" x="9652.61" y="6606.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="6606.95"></tspan>
-</text>
-<text id="docker-docker-text-0403" class="body" x="9652.61" y="6669.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="6669.66">Operation journal, registration, prepared private inputs</tspan>
-</text>
-<text id="docker-docker-text-0406" class="heading" x="11165.8" y="6606.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="6606.95"></tspan>
-</text>
-<text id="docker-docker-text-0407" class="body" x="11165.8" y="6669.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="6669.66">Existing private Controller storage</tspan>
-</text>
-<text id="docker-docker-text-0410" class="heading" x="8682.61" y="7040.01" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="7040.01"></tspan>
-</text>
-<text id="docker-docker-text-0411" class="body" x="8682.61" y="7102.72" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="7102.72">Radio Hub</tspan>
-</text>
-<text id="docker-docker-text-0414" class="heading" x="9652.61" y="7040.01" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="7040.01"></tspan>
-</text>
-<text id="docker-docker-text-0415" class="body" x="9652.61" y="7102.72" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="7102.72">Routing, delivery, provider / session credentials</tspan>
-</text>
-<text id="docker-docker-text-0418" class="heading" x="11165.8" y="7040.01" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="7040.01"></tspan>
-</text>
-<text id="docker-docker-text-0419" class="body" x="11165.8" y="7102.72" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="7102.72">Separate private Hub storage</tspan>
-</text>
-<text id="docker-docker-text-0422" class="heading" x="8682.61" y="7473.08" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="7473.08"></tspan>
-</text>
-<text id="docker-docker-text-0423" class="body" x="8682.61" y="7535.78" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="7535.78">Environment workspace</tspan>
-</text>
-<text id="docker-docker-text-0426" class="heading" x="9652.61" y="7473.08" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="7473.08"></tspan>
-</text>
-<text id="docker-docker-text-0427" class="body" x="9652.61" y="7535.78" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="7535.78">Complete selected workspace state</tspan>
-</text>
-<text id="docker-docker-text-0430" class="heading" x="11165.8" y="7473.08" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="7473.08"></tspan>
-</text>
-<text id="docker-docker-text-0431" class="body" x="11165.8" y="7535.78" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="7535.78">Primary filesystem by default, or independently owned volume</tspan>
-</text>
-<text id="docker-docker-text-0434" class="heading" x="8682.61" y="7906.14" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="7906.14"></tspan>
-</text>
-<text id="docker-docker-text-0435" class="body" x="8682.61" y="7968.85" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="7968.85">Environment Codex home</tspan>
-</text>
-<text id="docker-docker-text-0438" class="heading" x="9652.61" y="7906.14" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="7906.14"></tspan>
-</text>
-<text id="docker-docker-text-0439" class="body" x="9652.61" y="7968.85" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="7968.85">Complete auth, tasks, SQLite/WAL, enrollment, pairing and owned session state</tspan>
-</text>
-<text id="docker-docker-text-0442" class="heading" x="11165.8" y="7906.14" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="7906.14"></tspan>
-</text>
-<text id="docker-docker-text-0443" class="body" x="11165.8" y="7968.85" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="7968.85">Primary filesystem by default, or independently owned volume</tspan>
-</text>
-<text id="docker-docker-text-0446" class="heading" x="8682.61" y="8339.21" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="8339.21"></tspan>
-</text>
-<text id="docker-docker-text-0447" class="body" x="8682.61" y="8401.91" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="8401.91">Selected external inputs</tspan>
-</text>
-<text id="docker-docker-text-0450" class="heading" x="9652.61" y="8339.21" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="8339.21"></tspan>
-</text>
-<text id="docker-docker-text-0451" class="body" x="9652.61" y="8401.91" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="9652.61" y="8401.91">Exact source, path, access and copy/live semantics</tspan>
-</text>
-<text id="docker-docker-text-0454" class="heading" x="11165.8" y="8339.21" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="8339.21"></tspan>
-</text>
-<text id="docker-docker-text-0455" class="body" x="11165.8" y="8401.91" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11165.8" y="8401.91">Captured selected bytes or exact engine-accessible live binding</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/backend-docker/specs/SPEC-BACKEND-DOCKER-001-PROVIDER.md">
-<text id="docker-docker-text-0458" class="heading" x="8682.61" y="9096.06" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="9096.06">Retention rule</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0459" class="body" x="8682.61" y="9201.86" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="8682.61" y="9201.86">Stop retains the primary and its contained state. Replacement streams complete selected trees while the old</tspan>
-  <tspan x="8682.61" y="9248.66">immutable container remains</tspan>
-  <tspan x="8682.61" y="9295.46">recoverable; no permanent host archive.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0462" class="heading" x="10591.6" y="9096.06" font-size="46" text-anchor="start" style="fill:#1F2022">
-  <tspan x="10591.6" y="9096.06">Input authority</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0463" class="body" x="10591.6" y="9201.86" font-size="36" text-anchor="start" style="fill:#1F2022">
-  <tspan x="10591.6" y="9201.86">Capture only selected copied inputs. Live input remains an exact host/engine binding. Private preparation is</tspan>
-  <tspan x="10591.6" y="9248.66">separate from public plans,</tspan>
-  <tspan x="10591.6" y="9295.46">receipts and Hub routing state.</tspan>
-</text>
-<text id="docker-docker-text-0466" class="heading" x="12853.1" y="5749.82" font-size="72" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12853.1" y="5749.82">08 Lifecycle, recovery and limits</tspan>
-</text>
-<text id="docker-docker-text-0467" class="body" x="12857" y="5889.2" font-size="36" text-anchor="start" style="fill:#60615F">
-  <tspan x="12857" y="5889.2">Keep the existing journal and exact ownership. Unknown outcome never becomes successful absence.</tspan>
-</text>
-<text id="docker-docker-text-0469" class="body" x="12857" y="9799.98" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="12857" y="9799.98">SOURCE: controller / runtime / updates / docker — headings link to source; full index in architecture.md</tspan>
-</text>
-<text id="docker-docker-text-0470" class="body" x="12857" y="9908.24" font-size="27" text-anchor="start" style="fill:#60615F">
-  <tspan x="12857" y="9908.24">Spacesuit / Existing Docker contract; this drawing is not new runtime evidence.</tspan>
-</text>
-<text id="docker-docker-text-0473" class="heading" x="12882.6" y="6382.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="6382.83">Operation</tspan>
-</text>
-<text id="docker-docker-text-0476" class="heading" x="13751.7" y="6382.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="6382.83">Backend effect</tspan>
-</text>
-<text id="docker-docker-text-0479" class="heading" x="15249.4" y="6382.83" font-size="39" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="6382.83">Invariant</tspan>
-</text>
-<text id="docker-docker-text-0482" class="heading" x="12882.6" y="6606.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="6606.95"></tspan>
-</text>
-<text id="docker-docker-text-0483" class="body" x="12882.6" y="6669.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="6669.66">Launch / ready</tspan>
-</text>
-<text id="docker-docker-text-0486" class="heading" x="13751.7" y="6606.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="6606.95"></tspan>
-</text>
-<text id="docker-docker-text-0487" class="body" x="13751.7" y="6669.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="6669.66">Journal intent; admit one primary; verify app-server + session</tspan>
-</text>
-<text id="docker-docker-text-0490" class="heading" x="15249.4" y="6606.95" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="6606.95"></tspan>
-</text>
-<text id="docker-docker-text-0491" class="body" x="15249.4" y="6669.66" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="6669.66">Same registered definition and operation identity on replay</tspan>
-</text>
-<text id="docker-docker-text-0494" class="heading" x="12882.6" y="7032.79" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="7032.79"></tspan>
-</text>
-<text id="docker-docker-text-0495" class="body" x="12882.6" y="7095.5" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="7095.5">Stop</tspan>
-</text>
-<text id="docker-docker-text-0498" class="heading" x="13751.7" y="7032.79" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="7032.79"></tspan>
-</text>
-<text id="docker-docker-text-0499" class="body" x="13751.7" y="7095.5" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="7095.5">Stop exact owned primary; retain container and selected state</tspan>
-</text>
-<text id="docker-docker-text-0502" class="heading" x="15249.4" y="7032.79" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="7032.79"></tspan>
-</text>
-<text id="docker-docker-text-0503" class="body" x="15249.4" y="7095.5" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="7095.5">Ordinary unless-stopped does not override an explicit stop</tspan>
-</text>
-<text id="docker-docker-text-0506" class="heading" x="12882.6" y="7458.64" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="7458.64"></tspan>
-</text>
-<text id="docker-docker-text-0507" class="body" x="12882.6" y="7521.35" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="7521.35">Recover services</tspan>
-</text>
-<text id="docker-docker-text-0510" class="heading" x="13751.7" y="7458.64" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="7458.64"></tspan>
-</text>
-<text id="docker-docker-text-0511" class="body" x="13751.7" y="7521.35" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="7521.35">Controller repairs missing services only in owned running ordinary compute</tspan>
-</text>
-<text id="docker-docker-text-0514" class="heading" x="15249.4" y="7458.64" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="7458.64"></tspan>
-</text>
-<text id="docker-docker-text-0515" class="body" x="15249.4" y="7521.35" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="7521.35">Keep healthy app-server and retained host identity; no unknown task replay</tspan>
-</text>
-<text id="docker-docker-text-0518" class="heading" x="12882.6" y="7884.49" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="7884.49"></tspan>
-</text>
-<text id="docker-docker-text-0519" class="body" x="12882.6" y="7947.2" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="7947.2">Replace compute</tspan>
-</text>
-<text id="docker-docker-text-0522" class="heading" x="13751.7" y="7884.49" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="7884.49"></tspan>
-</text>
-<text id="docker-docker-text-0523" class="body" x="13751.7" y="7947.2" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="7947.2">Quiesce old container; transfer complete selected state; retain recoverable source</tspan>
-</text>
-<text id="docker-docker-text-0526" class="heading" x="15249.4" y="7884.49" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="7884.49"></tspan>
-</text>
-<text id="docker-docker-text-0527" class="body" x="15249.4" y="7947.2" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="7947.2">Preserve logical environment/thread; refresh physical generation and routes</tspan>
-</text>
-<text id="docker-docker-text-0530" class="heading" x="12882.6" y="8310.34" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="8310.34"></tspan>
-</text>
-<text id="docker-docker-text-0531" class="body" x="12882.6" y="8373.04" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="8373.04">Delete / unregister</tspan>
-</text>
-<text id="docker-docker-text-0534" class="heading" x="13751.7" y="8310.34" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="8310.34"></tspan>
-</text>
-<text id="docker-docker-text-0535" class="body" x="13751.7" y="8373.04" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="13751.7" y="8373.04">Delete only selected owned resources / scopes</tspan>
-</text>
-<text id="docker-docker-text-0538" class="heading" x="15249.4" y="8310.34" font-size="1" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="8310.34"></tspan>
-</text>
-<text id="docker-docker-text-0539" class="body" x="15249.4" y="8373.04" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15249.4" y="8373.04">Registration and unrelated resources survive; unregister is separate</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md">
-<text id="docker-docker-text-0542" class="heading" x="12882.6" y="9047.12" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="9047.12">Ordinary mode can be unattended</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0543" class="body" x="12882.6" y="9146.35" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="12882.6" y="9146.35">Default-allow work uses the existing runtime Controller after the CLI</tspan>
-  <tspan x="12882.6" y="9191.85">exits.</tspan>
-  <tspan x="12882.6" y="9237.35">The machine hosting the engine must remain available.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md">
-<text id="docker-docker-text-0546" class="heading" x="14163" y="9047.12" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="14163" y="9047.12">Strong mode depends on native host</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0547" class="body" x="14163" y="9146.35" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="14163" y="9146.35">Retains private native claim, gateway, resolver, monitoring and fresh</tspan>
-  <tspan x="14163" y="9191.85">admission.</tspan>
-  <tspan x="14163" y="9237.35">Do not generalize CLI-offline behavior to this mode.</tspan>
-</text>
-<a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/modules/host-control/specs/SPEC-HOST-CONTROL-011-CODEX-UPDATES.md">
-<text id="docker-docker-text-0550" class="heading" x="15443.4" y="9047.12" font-size="40" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15443.4" y="9047.12">Updates reuse the current lock</tspan>
-</text>
-</a>
-<text id="docker-docker-text-0551" class="body" x="15443.4" y="9146.35" font-size="35" text-anchor="start" style="fill:#1F2022">
-  <tspan x="15443.4" y="9146.35">Verified package preparation, inactive staging, observed-idle</tspan>
-  <tspan x="15443.4" y="9191.85">activation and notices.</tspan>
-  <tspan x="15443.4" y="9237.35">Optional Docker image builder is an independent capability.</tspan>
-</text>
-<text id="docker-docker-text-0001" class="body" x="180" y="10097.6" font-size="24" text-anchor="start" style="fill:#60615F">
-  <tspan x="180" y="10097.6">Spacesuit / Docker architecture</tspan>
-</text>
-<text id="docker-docker-text-0002" class="body" x="5660" y="10097.6" font-size="24" text-anchor="start" style="fill:#60615F">
-  <tspan x="5660" y="10097.6">Existing Docker / OrbStack / Docker Desktop contract. Eight views matching the Kubernetes atlas.</tspan>
-</text>
-<text id="docker-docker-text-0003" class="body" x="11140" y="10097.6" font-size="24" text-anchor="start" style="fill:#60615F">
-  <tspan x="11140" y="10097.6">READ LEFT TO RIGHT, THEN DOWN / Match the numbered views across both deployment atlases.</tspan>
-</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1052" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit on Docker: the containers on the owner's computer and how they connect</title>
+  <desc id="desc">The Docker deployment of one Spacesuit installation, drawn as the same grid as the Kubernetes objects view: one row per workload and one column each for compute, authority, storage and network. Everything runs in a Docker engine, from Docker Desktop or OrbStack, on the owner's computer, so it runs only while that computer is on. Owner clients use the engine socket, the only administrative door, and engine exec streams reach the Hub, Controller and primary containers. The trusted Compose project spacesuit-system holds two containers. The optional spacesuit-radio-hub runs only when Radio is on, has no engine socket, holds Slack and session keys in its retained state and secrets volumes, publishes no port, and opens connections only to Slack and to environment SSH. spacesuit-runtime-controller is always on, holds the engine socket as a bind mount, which is full engine authority, keeps its journal, registrations and prepared inputs in a retained volume, and serves a Unix control socket on a shared volume that the Hub mounts. Because it holds the engine socket, the Controller reaches every container on the engine, not only Spacesuit's. Each session is one primary container that stop keeps and start resumes. It runs the project image built or pulled on this computer, its processes are started by engine exec as the runtime user, it runs sshd on port 2222 and the Codex app-server under the development seccomp profile. The project decides whether the environment gets the raw host engine, which is host engine authority, or none. The workspace and Codex home live in the container layer or in volumes and are kept when it is stopped, and live inputs are bind mounts of selected host files or directories. The project network publishes sshd only on host loopback and lets the Hub join for SSH on port 2222. Egress is default-allow unless strong network mode is selected; that mode is available today with a native host gateway and resolver, and a kernel default-deny program in the container. The Hub opens the outbound connection to Slack and the environment opens outbound connections to OpenAI and the Internet. There is no public listener and no Spacesuit cloud.</desc>
+
+  <defs>
+    <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#586ABD"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A" stroke-width="1" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <style>
+    .lane{font:700 14px system-ui,sans-serif;letter-spacing:2.3px;fill:#475261}
+    .heading{font:700 19px system-ui,sans-serif;fill:#0C111A}
+    .label{font:650 16px system-ui,sans-serif;fill:#0C111A}
+    .name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#0C111A}
+    .small{font:14px system-ui,sans-serif;fill:#475261}
+    .tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#475261}
+    .warning{fill:#C64034}
+    .card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}
+    .group{fill:none;stroke:#7C8796;stroke-width:2}
+    .planned{fill:none;stroke:#586ABD;stroke-width:2.5;stroke-dasharray:7 6}
+    .planned-caption{fill:#586ABD}
+    .provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}
+    .pill{fill:#FFFFFF;stroke:#7C8796;stroke-width:2}
+    .island{fill:#1A2331;stroke:#98A3B3;stroke-width:3}
+    .island-heading{font:700 19px system-ui,sans-serif;fill:#F5F6F6}
+    .island-small{font:14px system-ui,sans-serif;fill:#98A3B3}
+    .island-tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#98A3B3}
+    .island-name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#F5F6F6}
+    .host-card{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
+    .host-label{font:650 16px system-ui,sans-serif;fill:#F5F6F6}
+    .gate{fill:#FFC72C;stroke:#0C111A;stroke-width:2.5}
+    .link{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    .active{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-connection)}
+    .accent-casing{fill:none;stroke:#0C111A;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+    .accent{fill:none;stroke:#FFC72C;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-accent)}
+    .step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow-connection)}
+  </style>
+
+  <rect width="1280" height="1052" rx="28" fill="#F5F6F6"/>
+    <text class="lane" x="38" y="43">OUTSIDE THE ENGINE</text>
+  <g aria-label="Owner clients, engine provider and Slack">
+    <rect class="card" x="38" y="62" width="300" height="70" rx="20"/>
+    <text class="label" x="62" y="92">Owner clients</text>
+    <text class="small" x="62" y="116">CLI · Codex Desktop · VS Code</text>
+    <rect class="provider" x="362" y="62" width="380" height="70" rx="20"/>
+    <text class="label" x="386" y="92">Docker Desktop or OrbStack</text>
+    <text class="small" x="386" y="116">the engine runs on the owner's computer</text>
+    <rect class="provider" x="1042" y="62" width="200" height="70" rx="20"/>
+    <text class="label" x="1142" y="92" text-anchor="middle">Slack cloud</text>
+    <text class="small" x="1142" y="116" text-anchor="middle">Socket Mode + Web API</text>
+  </g>
+    <text class="tiny" x="232" y="161">ENGINE SOCKET</text>
+    <text class="lane" x="420" y="161">DOCKER ENGINE · ON THE OWNER'S COMPUTER</text>
+    <text class="tiny" x="1202" y="161" text-anchor="end">HUB OPENS 443</text>
+  <rect class="group" x="38" y="176" width="1204" height="744" rx="26" aria-label="Docker engine on the owner computer"/>
+  <g aria-label="Docker engine">
+    <rect class="card" x="50" y="194" width="1140" height="56" rx="17"/>
+    <text class="heading" x="74" y="229">Docker engine</text>
+    <text class="small" x="236" y="228">the only administrative door · create, exec, attach and copy · the socket is full engine authority</text>
+  </g>
+    <text class="tiny" x="96" y="276">COMPUTE</text>
+    <text class="tiny" x="386" y="276">AUTHORITY</text>
+    <text class="tiny" x="638" y="276">STORAGE</text>
+    <text class="tiny" x="911" y="276">NETWORK</text>
+  <rect class="island" x="82" y="290" width="1108" height="278" rx="26"/>
+  <g aria-label="System containers: Radio Hub and Runtime Controller">
+    <text class="island-heading" x="108" y="326">System containers</text>
+    <text class="island-small" x="108" y="350">trusted · Compose project spacesuit-system</text>
+    <rect class="host-card" x="96" y="368" width="282" height="85" rx="14"/>
+    <text class="island-tiny" x="114" y="392">CONTAINER · OPTIONAL</text>
+    <text class="island-name" x="114" y="415">spacesuit-radio-hub</text>
+    <text class="island-small" x="114" y="437">non-root · only when Radio is on</text>
+    <rect class="host-card" x="386" y="368" width="244" height="85" rx="14"/>
+    <text class="island-tiny" x="404" y="392">CREDENTIALS</text>
+    <text class="host-label" x="404" y="415">No engine socket</text>
+    <text class="island-small" x="404" y="437">holds Slack and session keys</text>
+    <rect class="host-card" x="638" y="368" width="265" height="85" rx="14"/>
+    <text class="island-tiny" x="656" y="392">VOLUMES · RETAINED</text>
+    <text class="host-label" x="656" y="415">Hub state + secrets</text>
+    <text class="island-small" x="656" y="437">routes · Slack credentials</text>
+    <rect class="host-card" x="911" y="368" width="265" height="85" rx="14"/>
+    <text class="island-tiny" x="929" y="392">PROJECT NETWORKS</text>
+    <text class="host-label" x="929" y="415">No published port</text>
+    <text class="island-small" x="929" y="437">out: Slack · environment SSH</text>
+    <rect class="host-card" x="96" y="467" width="282" height="85" rx="14"/>
+    <text class="island-tiny" x="114" y="491">CONTAINER</text>
+    <text class="island-name" x="114" y="514">spacesuit-runtime-controller</text>
+    <text class="island-small" x="114" y="536">always on · no capabilities</text>
+    <rect class="host-card" x="386" y="467" width="244" height="85" rx="14"/>
+    <text class="island-tiny" x="404" y="491">ENGINE SOCKET</text>
+    <text class="host-label" x="404" y="514">Holds the engine socket</text>
+    <text class="island-small" x="404" y="536">bind mount · full authority</text>
+    <rect class="host-card" x="638" y="467" width="265" height="85" rx="14"/>
+    <text class="island-tiny" x="656" y="491">VOLUME · RETAINED</text>
+    <text class="host-label" x="656" y="514">Controller state</text>
+    <text class="island-small" x="656" y="536">journal · registrations · inputs</text>
+    <rect class="host-card" x="911" y="467" width="265" height="85" rx="14"/>
+    <text class="island-tiny" x="929" y="491">UNIX SOCKET</text>
+    <text class="host-label" x="929" y="514">Control socket</text>
+    <text class="island-small" x="929" y="536">shared volume · Hub mounts it</text>
+  </g>
+  <rect x="82" y="588" width="1108" height="314" rx="31" fill="#EFF3FF" stroke="#586ABD" stroke-width="4"/>
+  <g aria-label="Project environments: one primary container per session">
+    <text class="heading" x="108" y="624">Project environments</text>
+    <text class="small" x="108" y="648">one environment per session</text>
+    <rect class="card" x="96" y="666" width="282" height="220" rx="14"/>
+    <text class="tiny" x="114" y="690">CONTAINER · ONE PER SESSION</text>
+    <text class="label" x="114" y="713">Primary container</text>
+    <text class="small" x="114" y="735">stop keeps it · start resumes it</text>
+    <path d="M114 749h246" stroke="#DBE0E6" stroke-width="2"/>
+    <text class="tiny" x="114" y="771">PROCESSES</text>
+    <text class="small" x="114" y="791">project image, built or pulled here</text>
+    <text class="small" x="114" y="811">started by engine exec as the user</text>
+    <text class="small" x="114" y="831">sshd :2222 · Codex app-server</text>
+    <text class="small" x="114" y="851">development seccomp profile</text>
+    <rect class="card" x="386" y="666" width="244" height="85" rx="14"/>
+    <text class="tiny" x="404" y="690">CONTROLLER'S REACH</text>
+    <text class="label" x="404" y="713">The whole engine</text>
+    <text class="small" x="404" y="735">not limited to these containers</text>
+    <rect class="card" x="386" y="761" width="244" height="125" rx="14"/>
+    <text class="tiny" x="404" y="785">ENGINE ACCESS</text>
+    <text class="label" x="404" y="808">Set by the project</text>
+    <text class="small" x="404" y="830">raw host engine or none</text>
+    <text class="small warning" x="404" y="850">raw is host engine authority</text>
+    <rect class="card" x="638" y="666" width="265" height="105" rx="14"/>
+    <text class="tiny" x="656" y="690">CONTAINER LAYER OR VOLUMES</text>
+    <text class="label" x="656" y="713">Workspace + Codex home</text>
+    <text class="small" x="656" y="735">Git tree · history · auth</text>
+    <text class="small" x="656" y="755">kept when stopped</text>
+    <rect class="provider" x="638" y="781" width="265" height="105" rx="14"/>
+    <text class="tiny" x="656" y="805">BIND MOUNTS · FROM THE HOST</text>
+    <text class="label" x="656" y="828">Live inputs</text>
+    <text class="small" x="656" y="850">selected files or directories</text>
+    <rect class="card" x="911" y="666" width="265" height="125" rx="14"/>
+    <text class="tiny" x="929" y="690">PROJECT NETWORK</text>
+    <text class="label" x="929" y="713">Loopback and Hub only</text>
+    <text class="small" x="929" y="735">sshd published on 127.0.0.1</text>
+    <text class="small" x="929" y="755">the Hub joins for SSH on 2222</text>
+    <text class="small" x="929" y="775">egress: default-allow unless strong</text>
+    <rect class="card" x="911" y="801" width="265" height="85" rx="14"/>
+    <text class="tiny" x="929" y="825">AVAILABLE TODAY</text>
+    <text class="label" x="929" y="848">Strong network mode</text>
+    <text class="small" x="929" y="870">host gateway · kernel default-deny</text>
+  </g>
+  <g aria-label="Owner clients use the engine socket">
+    <path class="active" d="M200 132V194"/>
+    <rect class="gate" x="182" y="162" width="36" height="28" rx="9"/>
+  </g>
+  <g aria-label="Engine exec streams into the Hub, Controller and primary containers">
+    <path class="link" d="M60 250V803"/>
+    <path class="active" d="M60 410.5H96"/>
+    <path class="active" d="M60 509.5H96"/>
+    <path class="active" d="M60 803H96"/>
+  </g>
+  <g aria-label="The engine socket gives the Controller every container on this engine">
+    <path class="step" d="M508 552V666"/>
+    <text class="tiny" x="524" y="628">ENGINE SOCKET · EVERY CONTAINER</text>
+  </g>
+  <g aria-label="Radio Hub opens the outbound connection to Slack">
+    <path class="accent-casing" d="M1176 394H1216V151"/>
+    <path class="accent" d="M1176 394H1216V132"/>
+  </g>
+  <g aria-label="Radio Hub uses the control socket and reaches the environment sshd on 2222">
+    <path class="link" d="M1176 429H1216V706"/>
+    <path class="active" d="M1216 517.5H1176"/>
+    <path class="active" d="M1216 706H1176"/>
+    <rect class="gate" x="1198" y="564" width="36" height="28" rx="9"/>
+  </g>
+  <g aria-label="Environment egress to OpenAI and the Internet">
+    <path class="accent-casing" d="M1176 769H1216V931"/>
+    <path class="accent" d="M1176 769H1216V950"/>
+  </g>
+  <g aria-label="OpenAI cloud and the Internet">
+    <text class="tiny" x="1202" y="942" text-anchor="end">ENVIRONMENT OPENS OUTBOUND</text>
+    <rect class="provider" x="1002" y="950" width="240" height="64" rx="20"/>
+    <text class="label" x="1122" y="977" text-anchor="middle">OpenAI cloud + Internet</text>
+    <text class="small" x="1122" y="1000" text-anchor="middle">model · Codex Remote relay · tools</text>
+  </g>
+  <g aria-label="What holds for the Docker deployment">
+    <rect class="pill" x="38" y="957" width="222" height="50" rx="25"/>
+    <text class="label" x="149" y="988" text-anchor="middle">No public listener</text>
+    <rect class="pill" x="278" y="957" width="232" height="50" rx="25"/>
+    <text class="label" x="394" y="988" text-anchor="middle">No Spacesuit cloud</text>
+    <rect class="pill" x="528" y="957" width="318" height="50" rx="25"/>
+    <text class="label" x="687" y="988" text-anchor="middle">Runs while this computer is on</text>
+  </g>
 </svg>

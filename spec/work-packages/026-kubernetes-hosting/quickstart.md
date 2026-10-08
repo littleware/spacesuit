@@ -16,9 +16,11 @@ it does not claim an implemented or qualified Kubernetes release.
 Start with the [architecture guide](architecture.md) and the two Kubernetes
 diagrams: the [overview](architecture.svg) of owner clients, namespaces and one
 project environment, and the [objects view](architecture-objects.svg) of what
-runs in each namespace and who can reach it. The earlier
-[Docker](architecture-docker.svg) and [reuse / adapters](architecture-reuse.svg)
-canvases remain as supporting detail, and the guide maps their sections.
+runs in each namespace and who can reach it. The
+[Docker diagram](architecture-docker.svg) shows the existing deployment in the
+same grid for comparison, and the
+[shared components diagram](architecture-reuse.svg) shows what each adapter
+supplies.
 
 Then read:
 
