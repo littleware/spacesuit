@@ -96,8 +96,8 @@ was used.
 | `spacesuit-architecture-vertical.svg` | `20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07` |
 | `spacesuit-hero.svg` | `c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf` |
 | `spacesuit-hero-vertical.svg` | `e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff` |
-| `spacesuit-radio.svg` | `702f1a6b0d6fcd907e634b87408fbd90301b9aef0a7e86204fa3a8cb577f9b8f` |
-| `spacesuit-radio-vertical.svg` | `d1c5299ec00a2a9e891e6e70affd1feef910f4241e8a980ff8e1d00e48eaedc4` |
+| `spacesuit-radio.svg` | `d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a` |
+| `spacesuit-radio-vertical.svg` | `d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc` |

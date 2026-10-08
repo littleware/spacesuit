@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:3ee8fa5355c00754f32a2cc5b6f5b7040567599a89e86b17cd5a4a4270a6cfeb"
+contentRevision: "sha256:f817910e65b764112dbb36c000c9b5c217d05226a2cd5d9542aca1e24c6e6233"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -2583,7 +2583,7 @@ assets:
     purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio-vertical.svg"
-    sourceDigest: "sha256:d1c5299ec00a2a9e891e6e70affd1feef910f4241e8a980ff8e1d00e48eaedc4"
+    sourceDigest: "sha256:d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2592,15 +2592,15 @@ assets:
       - path: "docs/assets/spacesuit-radio-vertical.svg"
         format: "svg"
         width: 640
-        height: 1918
-        digest: "sha256:d1c5299ec00a2a9e891e6e70affd1feef910f4241e8a980ff8e1d00e48eaedc4"
+        height: 1988
+        digest: "sha256:d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-WIDE"
     purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio.svg"
-    sourceDigest: "sha256:702f1a6b0d6fcd907e634b87408fbd90301b9aef0a7e86204fa3a8cb577f9b8f"
+    sourceDigest: "sha256:d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2610,6 +2610,6 @@ assets:
         format: "svg"
         width: 1200
         height: 724
-        digest: "sha256:702f1a6b0d6fcd907e634b87408fbd90301b9aef0a7e86204fa3a8cb577f9b8f"
+        digest: "sha256:d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
