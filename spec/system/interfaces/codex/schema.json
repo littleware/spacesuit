@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:codex:8.0.0",
+  "$id": "urn:spacesuit:interface:codex:7.0.0",
   "title": "Spacesuit official Codex app-server session and Radio Hub-client bundle",
   "oneOf": [
     { "$ref": "#/$defs/ImageCodexIdentity" },

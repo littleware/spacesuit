@@ -37,6 +37,8 @@ state migration on 2026-10-07. Implement under the existing WP-021 entry gates:
   Version the two IFCs and update their direct schemas and consumers together.
   The shared Codex bundle also requires a session-IFC version review; its own
   records and behavior do not change.
+  Preserve the shared Codex schema identifier so consumers of its unchanged
+  route/turn definitions remain valid without a second work-package amendment.
   Absence retains the existing question semantics and serializes identically;
   do not rewrite current saved envelopes, digests, routes or delivery identities.
   Test retained-state reads explicitly. Unsupported detail versions fail visibly

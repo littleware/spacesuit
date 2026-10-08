@@ -129,6 +129,9 @@ are not members of this normalized contract.
 ## Compatibility notes
 
 Version 8 adds optional `choiceDetails` to normalized interactive questions.
+The shared schema keeps its existing bundle identifier; its route, thread and
+turn definitions and normalized envelope version 5 remain unchanged. The IFC
+revision and the nested detail version identify this bounded additive change.
 Its closed version-1 record contains `version: 1`, boolean `allowOther`, and
 `optionDescriptions`, a position-aligned array of nullable bounded text. Its
 length equals the options length; `allowOther` is valid only for single choice.
