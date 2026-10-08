@@ -42,6 +42,8 @@
 /spec/system/interfaces/network-control/ @emyhrer
 /spec/modules/backend-docker/ @emyhrer
 /spec/system/interfaces/backend-docker/ @emyhrer
+/spec/modules/backend-kubernetes/ @emyhrer
+/spec/system/interfaces/backend-kubernetes/ @emyhrer
 /spec/modules/kubernetes-targets/ @emyhrer
 /spec/system/interfaces/kubernetes-targets/ @emyhrer
 /spec/modules/radio/ @emyhrer
