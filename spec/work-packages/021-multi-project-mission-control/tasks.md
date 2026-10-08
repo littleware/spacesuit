@@ -887,3 +887,12 @@ mobile and aggregate gates remain outside this result.
   - Real questions work through ordinary registration and same-task continuation;
     unsupported-only, modal-only or unobserved phone results cannot close issue 180.
   - Concise result records exact commands, outcomes and every unproven claim.
+
+**T019 status (2026-10-08):** Implementation, full Windows/Linux package checks,
+native Default-mode qualification, and live Slack thread/App Home questions,
+custom answers, notification policies and eligible approval pass. The owner
+confirmed the physical-phone answer and Slack push. The
+[issue-180 result](../../reports/work-packages/WP-021/result.md#native-default-mode-questions-issue-180-2026-10-08)
+records source/artifacts, commands, retained-state compatibility and distinct
+publication/mention/push observations. Final trusted review is recorded with
+the pull request. Aggregate G8R/G10 and unobserved desktop push remain unclaimed.
