@@ -193,8 +193,10 @@ stale endpoint observation or treat a Service object as proof that traffic works
 4. Run the bounded probes below in that same closed primary as the runtime user.
    Match their exact endpoint/boot bindings to step 3. Missing positive control,
    ambiguous refusal or unavailable required endpoint is not a pass.
-5. The shared admission decision consumes the matching plan, physical binding,
-   engine receipt and probes. One short protected exec opens that boot instance.
+5. Reinspect the unchanged program and physical binding after the probes so the
+   engine observation meets the two-second freshness bound at the decision.
+   The shared admission decision consumes that matching plan, binding, receipt
+   and probes. One short protected exec opens that boot instance.
    The supervisor then starts its managed children and shared setup proceeds.
    Actual SSH authentication and the app-server handshake are subsequent
    application-readiness checks; the pre-admission transport test is not SSH.
