@@ -106,9 +106,12 @@ lower a disposable quota instead of allocating dozens of workspaces.
 8. Implement Q6's shared baseline-isolation planning/admission and continuous
    effective-policy observation, with the exact rule/probe matrix closed first.
    Version the restricted hosting topology/listener/evidence seams now; preserve
-   Docker's strict path. A later strong realization needs an independent outer
-   guard and one workload-namespace policy Pod per environment. Baseline creates
-   neither that Pod nor a node component and keeps strong mode unsupported.
+   Docker's strict path. Deliver strong network mode in this package (Q10,
+   owner-directed scope): the trusted guard init container, one
+   workload-namespace policy Pod per strong environment, the outer
+   NetworkPolicy, lease-bound admission and the complete negative matrix. A
+   default-allow environment creates none of these, and no node component is
+   added. Q10's mechanism awaits ratification.
 
 Q1 does not authorize replacing Docker's strong-mode startup or privilege
 mechanism. Preserve its native authority, existing supervisor and lease,
@@ -131,7 +134,7 @@ inspection predicate or generic lifecycle conformance result.
 | IFC-CONFIGURATION-POLICY-PLAN-001 v9 | Internal backend union and observations; public project schema unchanged | Activate v10; Docker serialized meaning unchanged; typed consumers compile together |
 | IFC-PROJECTIONS-MATERIALIZATION-001 | Exact PVC UID/path/access in the new provider interface's ClusterInputBinding | Write and activate a scoped major revision for the closed provider-source variant before production |
 | IFC-HOST-CONTROL-RUNTIME-002 v6.1 draft | Q3's private mutual-TLS binding is now authored; existing closed operations, capabilities and receipts | Production activation remains gated; no new Hub authority or frame/schema version; local Unix transport remains |
-| IFC-NETWORK-CONTROL-ENFORCEMENT-001 | Q6-approved closed baseline/restricted cases, hosting topology/in-cluster placement, observed facts and listener/route/effect bindings | Author the scoped versioned definitions and owning design/test amendments before T001 completion; preserve strict strong validation and native Docker behavior; no strong-hosting activation |
+| IFC-NETWORK-CONTROL-ENFORCEMENT-001 | Q6-approved closed baseline/restricted cases, hosting topology/in-cluster placement, observed facts and listener/route/effect bindings | Author the scoped versioned definitions and owning design/test amendments before T001 completion; preserve strict strong validation and native Docker behavior; strong hosting activates only with Q10's ratified mechanism and its qualification |
 | IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 / wire 3 | Same restricted SSH byte stream | Unmodified Hub/session peers interoperate |
 | Codex / Slack / provider adapters | No protocol or policy change | Existing behavior tests run with both runtime providers |
 
@@ -202,7 +205,13 @@ copy with the same RuntimeId.
 - StatefulSet plus ReadWriteOncePod does not prove a partitioned node stopped
   executing. Replacement requires positive fencing; a timeout cannot force it.
 - Plain NetworkPolicy does not satisfy the existing full strong-network
-  contract, so that explicit request is rejected.
+  contract. Strong mode therefore adds a kernel guard in the Pod's network
+  namespace and a policy Pod (Q10). The guard's init container needs
+  `NET_ADMIN`, which Pod Security Baseline disallows, so the workload namespace
+  needs an explicit administrator exemption.
+- Strong environments stop when the Controller or their policy Pod is
+  unavailable. That is the fail-closed lease, and it limits unattended strong
+  work to the availability of those two.
 - Live input must reside in the cluster; a laptop file cannot preserve its live
   meaning after disconnection.
 - Exact CNI/CSI/architecture/client cells need live qualification.

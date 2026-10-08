@@ -208,7 +208,7 @@ mutation. Recheck before credential release/project execution; preserve any
 uncertain effect for exact reconciliation and prove no automatic adoption,
 blind retry or cleanup in the replacement namespace. Restore only fixture
 resources through explicit owner authority. These checks apply to the baseline,
-independently of any later strong-network qualification.
+independently of strong-network qualification.
 
 <a id="k03"></a>
 ## K03 - Repeat installation and disable Radio
@@ -402,11 +402,30 @@ are not reported as freshly verified. Freeze exact probe endpoints, deadlines,
 output observations and rule mappings before T001 completion; this expanded
 intent is not an executable replacement for that outstanding matrix.
 
-Strong hostname policy selection remains rejected. Future strong qualification
-must prove independent continuous default drop during deletion/broadening,
-policy-service/Controller loss, stale watches, lease expiry and restart across
-all attachments, both address families and all IP protocols. Plain policy
-installation, polling or a later stop cannot supply that proof.
+Strong network mode (Q10) is a required part of this case on every cell that
+advertises it. Launch a default-deny environment with one declared hostname
+route, one declared CIDR route and the Hub session, then perform the real edit
+and test. From the primary, the controlled UID-0 cell and every exec context,
+prove with bounded actual requests that:
+
+- the declared name and the declared CIDR are reachable on their exact ports,
+  and upstream TLS is not terminated;
+- an undeclared name, the same name on another port, a direct connection to
+  the declared name's resolved address, an alternate resolver, IPv6, ICMP and
+  another IP protocol, peer and system addresses, the Kubernetes API, node and
+  metadata addresses all fail;
+- no attempt to change the guard, its routes or the Pod's DNS succeeds.
+
+Keep bounded denied traffic running and, one at a time, delete or broaden the
+owned NetworkPolicy, delete the policy Pod, stop the Controller, restart the
+primary container and delete the Pod. Record any escaped packet as a failed
+boundary assertion. Denial must hold throughout, execution must stop within
+the lease when required health is lost, and work may resume only after fresh
+admission on current evidence. Verify the guard receipt and image identity,
+and that the init container held only `NET_ADMIN`, no token and no claim.
+A cell that does not advertise strong mode rejects default-deny before
+credential delivery. Plain policy installation, polling or a later stop cannot
+supply this proof.
 
 <a id="k16"></a>
 ## K16 - Honor copy live RO RW and auth inputs
@@ -446,7 +465,8 @@ Run schema examples with `acceptance.py check`, then replay corresponding bad
 documents at actual preparation/provider entry points. Also select container
 storage, raw/private Docker engine, privileged/host namespaces/devices, extra
 Compose containers, GPU, process-limit capability the cluster cannot enforce,
-IPv6/dual-stack baseline and default-deny hostname mode. Unknown fields,
+IPv6/dual-stack baseline and default-deny on a cell not qualified for strong
+mode. Unknown fields,
 arbitrary Pod YAML, API verbs/paths, plugin commands, target overrides and a
 generation plus creation key fail closed. A copied preparation artifact cannot
 authorize another runtime/project. Zero new project execution or credential
@@ -539,7 +559,7 @@ For control TLS, use synthetic material with operator-selected finite validity:
 5. Preserve healthy default-allow environment Pod/app-server identities through
    TLS maintenance and report control downtime truthfully. Invalid TLS material
    makes control unavailable without restarting the Controller or disabling its
-   local owner administration. Controller restarts in a future strong cell must
+   local owner administration. Controller restarts in a strong cell must
    meet its existing fail-closed lease; uninterrupted strong work is not assumed.
 
 With unique synthetic canaries, scan bounded logs/errors/diagnostic bundles/plan

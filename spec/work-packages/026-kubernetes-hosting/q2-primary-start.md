@@ -215,11 +215,11 @@ fit Kubernetes was too broad.
   healthy work survives Controller/stream disconnection. A later Controller
   connection queries the same in-memory boot identity before further effects.
   No perpetual heartbeat dependency is added to ordinary work.
-- **Future strong mode:** the same boot handshake plus the current short lease,
+- **Strong mode (Q10):** the same boot handshake plus the current short lease,
   `stdinOnce: true`; close, EOF, stale/invalid input or three-second expiry exits
-  the supervisor and primary. The external provider-outer data plane must deny
-  independently when health fails. This is a prepared execution mechanism, not
-  a claim that Kubernetes strong networking is implemented or qualified.
+  the supervisor and primary. The kernel guard must deny independently when
+  health fails. This is the execution mechanism, not a claim that Kubernetes
+  strong networking is implemented or qualified.
 
 Kubelet's automatic restart is allowed to restart **only this closed
 bootstrap**. Every new container instance gets a new nonce and repeats
@@ -311,15 +311,17 @@ Controller keep their separate non-root/dropped-capability configuration.
 No helper or supervisor replaces the external network guard. All primary
 processes, including trusted bootstrap and transient administration, remain in
 the same inventoried Pod origin. None receives network-enforcement authority,
-a host namespace, a second network attachment or a hosting credential. Future
+a host namespace, a second network attachment or a hosting credential.
 Kubernetes strong mode consumes the existing network-control plan, admission,
-gateway/resolver and provider-outer boundary. Qualified all-protocol IPv4/IPv6
+gateway/resolver and the guard that [Q10](q10-strong-network-mode.md) proposes.
+That guard is installed by a separate trusted init container, the only
+container that ever holds `NET_ADMIN`. Qualified all-protocol IPv4/IPv6
 default drop, anti-spoofing, DNS/SNI routing and health failure behavior remain
 mandatory. Ordinary NetworkPolicy creation cannot establish those guarantees.
 
-This Q2 choice requires no later replacement of the startup/exec contract to
-add strong mode. Q6 still owns the concrete provider-outer enforcement mapping
-and its full evidence; the baseline's explicit rejection remains truthful.
+This Q2 choice needs no replacement of the startup/exec contract for strong
+mode. Q10 owns the concrete enforcement mapping and its full evidence; a cell
+that is not qualified for it rejects default-deny explicitly.
 Docker's existing strong mode is retained now and remains a regression gate.
 
 K05/K13/K17/K31 and the direct contract/security testcases must cover: exact

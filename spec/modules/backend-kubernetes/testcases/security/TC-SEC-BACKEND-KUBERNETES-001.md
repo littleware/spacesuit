@@ -31,7 +31,8 @@ runbook's denied filesystem/API/peer probes from Hub and primary, including a
 controlled UID-0 primary with no extra capabilities. Verify token/mount absence
 and actual denial, not just Role YAML. Test namespace scope, system-Pod-create
 denial, unknown fields, stale key/generation, malicious path, RO write,
-metadata access, cloud credential absence and unsupported strong-network input.
+metadata access, cloud credential absence and a default-deny request on a cell
+that is not qualified for strong mode.
 Repeat after replacement and rotation. Match normal behavior through allowed
 paths and verify peers' UIDs/data remain unchanged.
 
@@ -46,10 +47,13 @@ removal, an additional allow and changed selectors/endpoints. Keep bounded denie
 traffic and a reachable allowed control active. Verify detection, shared
 quiescence/stop and fresh evidence before recovery, recording any escaped packet
 as a failed boundary assertion. An API-observation outage alone preserves healthy
-baseline work and prevents new admission. Later strong qualification additionally
-proves continuous independent default drop during policy/control failure, stale
-health and lease expiry across every attachment/address family/IP protocol.
-No strong Kubernetes result is claimed by the baseline test or by stop alone.
+baseline work and prevents new admission. Strong mode (Q10) additionally
+proves continuous independent default drop during policy/control failure, policy
+Pod loss, stale health and lease expiry across every attachment/address
+family/IP protocol, with the complete existing negative matrix from every
+governed origin. Attempt to change the guard from the primary, including the
+controlled UID-0 cell and every exec context; every attempt fails. A baseline
+test or a stop alone never yields a strong result.
 
 K16 must also prove two environments selecting the same authentication source
 bind the same exact writable file, observe upstream refresh writes and continue

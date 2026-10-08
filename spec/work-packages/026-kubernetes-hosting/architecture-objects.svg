@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1187" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1201" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit on Kubernetes: the objects in each namespace and how they connect</title>
-  <desc id="desc">The Kubernetes objects of one Spacesuit installation, arranged as a grid: one row per workload and one column each for compute, identity, storage and network. Owner clients enter only through the Kubernetes API with their kubeconfig, and the API's exec, attach and port-forward streams reach the Hub, Controller and primary containers. The cluster administrator provides two namespaces, a storage class and enforced network policy. The trusted system namespace accepts no ingress from workloads and holds two StatefulSets. The optional spacesuit-hub runs one Pod only when Radio is on, has no API token, holds a client TLS Secret, keeps routes and Slack credentials on the retained spacesuit-hub-state claim, and may only open connections to Slack, the Controller and environment SSH. spacesuit-controller runs one Pod that is always on, holds the only API token and a server TLS Secret, keeps its journal, registrations and prepared inputs on the retained spacesuit-controller-state claim, and is reached by the Hub alone through the spacesuit-runtime-controller ClusterIP Service on TCP 7443 with mutual TLS. A RoleBinding grants the Controller account a Role in the workload namespace only: StatefulSets, Pods, claims, Services, policies and exec, and no Secrets, role changes or nodes. In the workload namespace each session is one StatefulSet with zero or one replica, and stopping scales it to zero. Its primary container runs the project image pinned by digest, starts closed until the Controller admits it, then runs sshd on port 2222 and the Codex app-server, and workload processes have no capabilities by default. The environment has no API token, Role or kubeconfig. Its workspace and Codex home claims are retained when it is scaled to zero, and selected live files come from an owner-provided shared claim that Spacesuit never adopts or deletes. A headless Service and a NetworkPolicy let only the Hub reach sshd and allow no path between environments. Egress is default-allow today and real allowed and denied probes prove the policy before work starts. Strong network mode is planned and not built yet, so a default-deny request is rejected: a node default-deny that the workload cannot change, and a policy Pod per environment, outside the primary, whose resolver and gateway become the only way out and pass only declared names, ports and addresses. The Hub opens the outbound connection to Slack and the environment opens outbound connections to OpenAI and the Internet. Spacesuit adds no public listener, operator, custom resource definition, webhook, privileged Pod or host mount.</desc>
+  <desc id="desc">The Kubernetes objects of one Spacesuit installation, arranged as a grid: one row per workload and one column each for compute, identity, storage and network. Owner clients enter only through the Kubernetes API with their kubeconfig, and the API's exec, attach and port-forward streams reach the Hub, Controller and primary containers. The cluster administrator provides two namespaces, a storage class and enforced network policy. The trusted system namespace accepts no ingress from workloads and holds two StatefulSets. The optional spacesuit-hub runs one Pod only when Radio is on, has no API token, holds a client TLS Secret, keeps routes and Slack credentials on the retained spacesuit-hub-state claim, and may only open connections to Slack, the Controller and environment SSH. spacesuit-controller runs one Pod that is always on, holds the only API token and a server TLS Secret, keeps its journal, registrations and prepared inputs on the retained spacesuit-controller-state claim, and is reached by the Hub alone through the spacesuit-runtime-controller ClusterIP Service on TCP 7443 with mutual TLS. A RoleBinding grants the Controller account a Role in the workload namespace only: StatefulSets, Pods, claims, Services, policies and exec, and no Secrets, role changes or nodes. In the workload namespace each session is one StatefulSet with zero or one replica, and stopping scales it to zero. Its primary container runs the project image pinned by digest, starts closed until the Controller admits it, then runs sshd on port 2222 and the Codex app-server, and workload processes have no capabilities by default. The environment has no API token, Role or kubeconfig. Its workspace and Codex home claims are retained when it is scaled to zero, and selected live files come from an owner-provided shared claim that Spacesuit never adopts or deletes. A headless Service and a NetworkPolicy let only the Hub reach sshd and allow no path between environments. Egress is default-allow unless strong network mode is selected. In strong mode a kernel program in the Pod's network namespace, set by a trusted init container before any workload starts, denies all traffic in and out by default and cannot be changed by the workload. The only way out is then the policy Pod, a separate trusted Pod per environment in the workload namespace, whose resolver and gateway pass only declared names, ports and addresses to OpenAI and the Internet. Strong mode is off by default, and without it egress is direct. The Hub opens the outbound connection to Slack and the environment opens outbound connections to OpenAI and the Internet. Spacesuit adds no public listener, operator, custom resource definition, webhook, privileged Pod or host mount.</desc>
 
   <defs>
     <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -29,6 +29,7 @@
     .island-heading{font:700 19px system-ui,sans-serif;fill:#F5F6F6}
     .island-small{font:14px system-ui,sans-serif;fill:#98A3B3}
     .island-tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#98A3B3}
+    .island-warning{fill:#F26456}
     .island-name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#F5F6F6}
     .host-card{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
     .host-label{font:650 16px system-ui,sans-serif;fill:#F5F6F6}
@@ -40,7 +41,7 @@
     .step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow-connection)}
   </style>
 
-  <rect width="1280" height="1187" rx="28" fill="#F5F6F6"/>
+  <rect width="1280" height="1201" rx="28" fill="#F5F6F6"/>
     <text class="lane" x="38" y="43">OUTSIDE THE CLUSTER</text>
   <g aria-label="Owner clients, cluster administrator and Slack">
     <rect class="card" x="38" y="62" width="300" height="70" rx="20"/>
@@ -56,7 +57,7 @@
     <text class="tiny" x="232" y="161">OWNER KUBECONFIG</text>
     <text class="lane" x="420" y="161">KUBERNETES CLUSTER · OWNER-PROVIDED</text>
     <text class="tiny" x="1202" y="161" text-anchor="end">HUB OPENS 443</text>
-  <rect class="group" x="38" y="176" width="1204" height="879" rx="26" aria-label="Owner-provided Kubernetes cluster"/>
+  <rect class="group" x="38" y="176" width="1204" height="893" rx="26" aria-label="Owner-provided Kubernetes cluster"/>
   <g aria-label="Kubernetes API">
     <rect class="card" x="50" y="194" width="1140" height="56" rx="17"/>
     <text class="heading" x="74" y="229">Kubernetes API</text>
@@ -103,7 +104,7 @@
     <text class="island-name" x="929" y="514">spacesuit-runtime-controller</text>
     <text class="island-small" x="929" y="536">TCP 7443 · mutual TLS · Hub only</text>
   </g>
-  <rect x="82" y="588" width="1108" height="314" rx="31" fill="#EFF3FF" stroke="#586ABD" stroke-width="4"/>
+  <rect x="82" y="588" width="1108" height="463" rx="31" fill="#EFF3FF" stroke="#586ABD" stroke-width="4"/>
   <g aria-label="Workload namespace: one project environment per session">
     <text class="heading" x="108" y="624">Workload namespace</text>
     <text class="small" x="108" y="648">one environment per session</text>
@@ -137,27 +138,26 @@
     <text class="label" x="656" y="828">Shared inputs</text>
     <text class="small" x="656" y="850">live files · selected paths only</text>
     <text class="small" x="656" y="870">never adopted or deleted</text>
-    <rect class="card" x="911" y="666" width="265" height="125" rx="14"/>
+    <rect class="card" x="911" y="666" width="265" height="105" rx="14"/>
     <text class="tiny" x="929" y="690">SERVICE + NETWORKPOLICY</text>
     <text class="label" x="929" y="713">Only the Hub gets in</text>
     <text class="small" x="929" y="735">headless Service · sshd TCP 2222</text>
     <text class="small" x="929" y="755">no path between environments</text>
-    <text class="small warning" x="929" y="775">egress: default-allow today</text>
-    <rect class="card" x="911" y="801" width="265" height="85" rx="14"/>
-    <text class="tiny" x="929" y="825">ADMISSION CHECK</text>
-    <text class="label" x="929" y="848">Proven before work</text>
-    <text class="small" x="929" y="870">real allowed and denied probes</text>
-  </g>
-  <g aria-label="Planned strong network mode: a policy Pod and a node default-deny, outside the primary">
-    <rect class="planned" x="430" y="922" width="750" height="115" rx="26"/>
-    <text class="tiny planned-caption" x="456" y="950">PLANNED · THE ONLY WAY OUT</text>
-    <text class="heading" x="456" y="976">Strong network mode</text>
-    <text class="small" x="456" y="1000">node default-deny the workload cannot change</text>
-    <text class="small warning" x="456" y="1021">not built yet: default-deny is rejected</text>
-    <rect class="planned" x="812" y="938" width="350" height="85" rx="14"/>
-    <text class="tiny planned-caption" x="830" y="962">POLICY POD · WORKLOAD NAMESPACE</text>
-    <text class="label" x="830" y="985">Policy resolver + gateway</text>
-    <text class="small" x="830" y="1007">only declared names, ports and addresses</text>
+    <rect class="card" x="911" y="781" width="265" height="105" rx="14"/>
+    <text class="tiny" x="929" y="805">STRONG MODE · KERNEL</text>
+    <text class="label" x="929" y="828">Default-deny, in and out</text>
+    <text class="small" x="929" y="850">set by a trusted init container</text>
+    <text class="small" x="929" y="870">the workload cannot change it</text>
+    <rect class="island" x="430" y="920" width="746" height="115" rx="26"/>
+    <text class="island-heading" x="456" y="958">Policy Pod</text>
+    <text class="island-small" x="456" y="982">trusted · one per strong environment</text>
+    <text class="island-small island-warning" x="456" y="1004">off by default: egress is direct without it</text>
+    <rect class="host-card" x="812" y="936" width="350" height="85" rx="14"/>
+    <text class="island-tiny" x="830" y="960">STRONG MODE</text>
+    <text class="host-label" x="830" y="983">Policy resolver + gateway</text>
+    <text class="island-small" x="830" y="1005">only declared names, ports and addresses</text>
+    <text class="tiny" x="1162" y="910" text-anchor="end">THE ONLY WAY OUT</text>
+    <text class="tiny" x="294" y="961.5" text-anchor="middle">ALLOWED ROUTES</text>
   </g>
   <g aria-label="Owner clients enter through the Kubernetes API">
     <path class="active" d="M200 132V194"/>
@@ -184,22 +184,23 @@
     <rect class="gate" x="1198" y="459.25" width="36" height="28" rx="9"/>
     <rect class="gate" x="1198" y="564" width="36" height="28" rx="9"/>
   </g>
-  <g aria-label="Environment egress to OpenAI and the Internet">
-    <path class="accent-casing" d="M1176 769H1216V1066"/>
-    <path class="accent" d="M1176 769H1216V1085"/>
+  <g aria-label="In strong mode all environment egress passes the kernel guard and then the policy Pod">
+    <path class="active" d="M1176 821H1216V977.5H1162"/>
+    <rect class="gate" x="1198" y="843" width="36" height="28" rx="9"/>
   </g>
-  <g aria-label="OpenAI cloud and the Internet">
-    <text class="tiny" x="1202" y="1077" text-anchor="end">ENVIRONMENT OPENS OUTBOUND</text>
-    <rect class="provider" x="1002" y="1085" width="240" height="64" rx="20"/>
-    <text class="label" x="1122" y="1112" text-anchor="middle">OpenAI cloud + Internet</text>
-    <text class="small" x="1122" y="1135" text-anchor="middle">model · Codex Remote relay · tools</text>
+  <g aria-label="OpenAI cloud and the Internet, reached only on allowed routes in strong mode">
+    <path class="accent-casing" d="M430 977.5H158V1080"/>
+    <path class="accent" d="M430 977.5H158V1099"/>
+    <rect class="provider" x="38" y="1099" width="240" height="64" rx="20"/>
+    <text class="label" x="158" y="1126" text-anchor="middle">OpenAI cloud + Internet</text>
+    <text class="small" x="158" y="1149" text-anchor="middle">model · Codex Remote relay · tools</text>
   </g>
   <g aria-label="What Spacesuit does not add to the cluster">
-    <rect class="pill" x="38" y="1092" width="222" height="50" rx="25"/>
-    <text class="label" x="149" y="1123" text-anchor="middle">No public listener</text>
-    <rect class="pill" x="278" y="1092" width="300" height="50" rx="25"/>
-    <text class="label" x="428" y="1123" text-anchor="middle">No operator, CRD or webhook</text>
-    <rect class="pill" x="596" y="1092" width="326" height="50" rx="25"/>
-    <text class="label" x="759" y="1123" text-anchor="middle">No privileged Pod or host mount</text>
+    <rect class="pill" x="300" y="1106" width="222" height="50" rx="25"/>
+    <text class="label" x="411" y="1137" text-anchor="middle">No public listener</text>
+    <rect class="pill" x="540" y="1106" width="300" height="50" rx="25"/>
+    <text class="label" x="690" y="1137" text-anchor="middle">No operator, CRD or webhook</text>
+    <rect class="pill" x="858" y="1106" width="326" height="50" rx="25"/>
+    <text class="label" x="1021" y="1137" text-anchor="middle">No privileged Pod or host mount</text>
   </g>
 </svg>

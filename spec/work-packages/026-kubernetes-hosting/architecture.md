@@ -36,22 +36,23 @@ opened outward from inside. A dashed outline in the connection color marks a
 planned element, and a dashed gray outline marks something another party
 provides. Red text marks a present limitation.
 
-Strong network mode is drawn where it acts, outside the workload. In the
-Docker diagram it is solid and connected because it exists there today: all
-environment egress passes a kernel guard and then the gateway on the trusted
-host. In the Kubernetes diagrams it is a planned element beside the way out,
-outside the primary, with no connection, and egress is marked default-allow.
+Strong network mode is drawn where it acts, outside the workload, and as a
+working path in both deployments. All environment egress passes a kernel
+guard and then a resolver and gateway that pass only declared routes. On
+Docker the resolver and gateway run on the trusted host. On Kubernetes they
+run in a separate policy Pod, and the guard is set by a trusted init
+container. Both diagrams say that the mode is off by default.
 
-The Kubernetes diagrams show the design at `e42f33f4d7420ee7f1ec5dd53858967e4f3e9267`:
-Q1, Q3, Q4 and Q5 were approved, with Q2 and Q6 proposed at that revision.
-The owner subsequently accepted Q6's six constraints on 2026-10-07; its policy
-Pod remains planned and strong hosting remains unimplemented and unqualified.
-The following elements retain these design or qualification dependencies:
+The Kubernetes diagrams show the design at `3e42a97b615c08bebd5b2f3fcbff7d723e6e61cc`
+plus Q10: Q1 and Q3 to Q7 approved, Q2 proposed, and strong network mode
+placed in this package by the owner on 2026-10-07. Strong hosting is
+unimplemented and unqualified. The following elements retain these design or
+qualification dependencies:
 
 | Element | Open item |
 |---|---|
 | Admission supervisor that starts closed until the Controller admits it; node seccomp profile | Q2 |
-| Strong network mode with a node default-deny and a policy Pod for the resolver and gateway, drawn as planned | Q6 design constraints approved; exact contracts and later enforcement qualification pending |
+| Strong network mode: kernel guard set by an init container, and the policy Pod as the only way out | Q10: scope directed by the owner; mechanism awaiting ratification; exact contracts and enforcement qualification pending |
 | "Kubernetes API · tunnel" for the Codex CLI | The hosting design names the current authenticated loopback transport without fixing its Kubernetes stream |
 
 The shared components diagram shows the boundary the owner approved as Q1.
@@ -63,7 +64,7 @@ Its Kubernetes column also depends on the first two rows of the table above.
 | Names, identity and isolation domains | Objects, identity column | Authority column |
 | Authority and credentials | Objects, identity column | Authority column |
 | Network baseline and admission | Objects, network column | Network column |
-| Strong-network enforcement | Planned element beside the way out | Kernel guard, the only way out and the trusted host gateway; the network enforcement design has the full mechanism |
+| Strong-network enforcement | Kernel guard, the only way out and the policy Pod | Kernel guard, the only way out and the trusted host gateway; the network enforcement design has the full mechanism |
 | Durable state, lifecycle and recovery | Objects, storage column; recovery is in the hosting design | Storage column |
 
 Phone/upstream Remote does not go through the Hub's Slack adapter. Connection
@@ -155,13 +156,12 @@ all traffic in and out by default; it is set and proven from outside and the
 workload cannot change it. The only way out is the policy resolver and gateway
 in the native controller process on the trusted host, outside every container.
 The mode is off by default, and raw host-engine access voids it. Its full
-mechanism is in the network enforcement design. That local realization is not
-itself proposed for Kubernetes. The
-Kubernetes diagrams label egress as default-allow today and draw strong
-network mode as planned, outside the primary: a node default-deny that the
-workload cannot change, and a policy Pod whose resolver and gateway become the
-only way out. This follows Q6's approved design constraints, without
-implementation or runtime proof. Strong mode requires external,
+mechanism is in the network enforcement design. The
+Kubernetes diagrams draw the same path for Kubernetes, as
+[Q10](q10-strong-network-mode.md) proposes it: the same kernel program, set in
+the Pod's network namespace by a trusted init container, and a policy Pod
+whose resolver and gateway are the only way out. It is in this package's
+scope, without implementation or runtime proof. Strong mode requires external,
 current proof covering every governed origin, interface, address family,
 protocol and alternate authority path; the workload cannot administer its
 kernel guard. The short-lived helper must be removed before admission. There

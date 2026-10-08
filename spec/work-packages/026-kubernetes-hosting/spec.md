@@ -97,8 +97,12 @@ with one shared projection implementation. Host-to-PVC synchronization is manual
 reconnecting a laptop preserves the current cluster file. Q6 is approved: one
 network-control planning/admission implementation has distinct baseline and
 restricted cases, explicit hosting/listener seams, running-drift observation
-and a future workload-inaccessible guard plus per-environment policy Pod. The
-baseline adds no strong component and retains explicit strong-mode rejection.
+and a workload-inaccessible guard plus per-environment policy Pod. On
+2026-10-07 the owner also directed that strong network mode is delivered in
+this package (Q10): the guard, the policy Pod and their qualification are in
+scope, and default-deny is rejected only on a cell that is not qualified for
+them. Q10's mechanism is in hosting section 4 and
+[its proposal](q10-strong-network-mode.md), and awaits ratification.
 Q7 is approved: kube-rs/generated types and one continuing bounded Tokio runtime
 remain inside the Kubernetes adapter/native transport. Shared lifecycle/setup/
 CLI and Hub/session semantics keep synchronous neutral APIs. Dependency pinning,
@@ -142,7 +146,7 @@ trusted validation still block T001 completion.
 | Live Codex auth on a cluster file | Existing configuration controls sharing; environments selecting one source bind that exact RW file, with verified file semantics |
 | Host refresh of selected cluster inputs | Explicit bounded one-way transfer; in-place update of existing live files; no automatic sync on reconnect |
 | Default-allow workload networking | Supported with installation control/peer isolation and an accurate authority report |
-| Existing default-deny hostname/gateway/enforcement-health contract | Unsupported; reject before credential delivery or project execution |
+| Existing default-deny hostname/gateway/enforcement-health contract | Required as strong network mode (Q10): kernel guard in the Pod's network namespace, per-environment policy Pod and outer NetworkPolicy; rejected before credential delivery only on a cell not qualified for it |
 | Host engine `deny` | Supported; no node socket, raw runtime endpoint or hosting credential reaches a workload |
 | Host engine `raw` / `mediated`, private Docker engine | Unsupported; no implicit node-engine or nested Docker access |
 | External kubeconfig projection | Existing selected-input behavior with cluster-routable endpoints; Docker loopback rewriting is unsupported here and hosting credentials are never inferred |
@@ -180,10 +184,16 @@ Scenario: Replace compute while retaining the environment
   And any interrupted operation is reported without automatic turn replay
 
 Scenario: Decline an unavailable capability
-  Given a project requests a live laptop file or default-deny hostname enforcement
-  When it is registered or launched on the Kubernetes baseline
+  Given a project requests a live laptop file or a raw host engine
+  When it is registered or launched on Kubernetes
   Then the unsupported capability is identified before workload effects
   And no copied credential or broader network policy substitutes for that request
+
+Scenario: Hold the strong network boundary
+  Given a project selects default-deny with declared routes on a qualified cell
+  When its environment is admitted and performs useful work
+  Then only the declared names ports and addresses are reachable
+  And every other path stays denied when the Controller or policy Pod is lost
 ```
 
 UC-KUBERNETES-HOSTING-001 defines the cross-component sequence. K01-K32 in the
@@ -204,8 +214,9 @@ comparisons, cleanup and risks. Retain no transcripts, credentials, raw API
 dumps, bulk fixtures or test-data archive.
 
 G12 qualifies only the declared hosting cells. It does not claim multi-owner
-tenancy, live cross-cluster migration, zero downtime, safe forced Pod deletion,
-disaster recovery without backups or native strong networking on Kubernetes.
+tenancy, live cross-cluster migration, zero downtime, safe forced Pod deletion
+or disaster recovery without backups. It claims strong network mode only for
+a cell that passes that mode's complete negative matrix.
 
 ## ADDED
 

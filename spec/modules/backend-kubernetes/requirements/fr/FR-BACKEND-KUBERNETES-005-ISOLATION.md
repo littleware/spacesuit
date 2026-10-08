@@ -38,7 +38,7 @@ Runtime API failure never relaxes admission or cleanup checks.
 
 Q6 requires one shared network-control planning/admission implementation with
 distinct baseline-isolation and restricted cases. Baseline evidence proves only
-its declared boundaries; future strong mode retains every existing containment
+its declared boundaries; strong mode retains every existing containment
 invariant. Provider-specific topology, listeners, routing and observations must
 be explicit, without a second policy authority. Observe effective policy and
 identity drift while work runs, including additive allows and changed selectors.
@@ -46,11 +46,15 @@ Detected boundary loss uses shared quiescence/stop; unknown strong health closes
 its lease. A baseline observation outage alone preserves healthy admitted work
 and blocks new admission pending fresh proof.
 
-Future strong hosting requires a workload-inaccessible provider-outer guard and
-one per-environment policy Pod for the shared gateway/resolver, with plan-owned
-DNS and no new credential/store authority. The independent guard must retain
-default drop during policy loss and control failure. These approved seams do
-not activate strong hosting; the first delivery still rejects it explicitly.
+The system SHALL realize `network.mode: default-deny` as strong network mode.
+The owner placed it in this package on 2026-10-07 (Q10). It requires a
+workload-inaccessible kernel guard, one per-environment policy Pod for the
+shared gateway/resolver, an outer NetworkPolicy, plan-owned DNS and lease-bound
+admission, with no new credential/store authority. The independent guard must
+retain default drop during policy loss and control failure. A cell that is not
+qualified for strong mode rejects the request before credential-bearing work,
+and nothing weaker substitutes for it. Hosting section 4 defines the proposed
+mechanism, which awaits ratification.
 
 ## Acceptance criteria
 
@@ -59,7 +63,12 @@ Given two environments and unrelated namespace resources exist
 When one workload attempts peer file credential session and runtime API access
 Then every ungranted operation is denied without disclosure or cross-target effects
 And the other environment continues useful work
-And an unsupported strong-network request remains a visible preflight error
+And a default-deny request on an unqualified cell remains a visible preflight error
+
+Given a default-deny environment with declared routes on a qualified cell
+When it performs useful work and the Controller or its policy Pod is then lost
+Then only the declared names ports and addresses were reachable
+And every other path stays denied and execution stops until fresh admission
 ```
 
 Running-policy removal/broadening and stale-observation cases are required in

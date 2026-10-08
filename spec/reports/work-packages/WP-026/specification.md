@@ -300,3 +300,38 @@ validators, `acceptance.py check`, `git diff --check`, the relative link check,
 the design-system lint and the browser measurement were repeated on this
 change with the same PASS results, and all four were rendered and inspected.
 Full trusted validation was not repeated.
+
+## Strong network mode placed in scope — 2026-10-07
+
+The owner directed that strong network mode is delivered in WP-026 and that
+the diagrams show it in full for Kubernetes. Recorded as Q10:
+
+- Scope: the package spec, plan, tasks, hosting design, FR-005, ADR-027,
+  HLR-PLATFORM-011, the threat model, the contract and security test intent,
+  K15, K17 and the Q2 proposal no longer defer or reject strong mode on
+  Kubernetes. A cell that is not qualified for it still rejects default-deny.
+- Mechanism: proposed in hosting section 4 and the
+  [Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md),
+  awaiting the owner's ratification. It reuses the Docker mechanism: the same
+  kernel program, set in the Pod's network namespace by a trusted init
+  container, with the resolver and gateway in a policy Pod and an outer
+  NetworkPolicy as a second layer. It refines Q6 by not using a CNI-specific
+  or node-installed guard.
+- Diagrams: the Kubernetes overview, the Kubernetes objects view and the
+  shared components diagram draw that path as a working part of the design.
+  They now have 80, 90 and 73 text blocks.
+
+Two facts the proposal rests on were checked against the Kubernetes
+documentation on 2026-10-07: init containers run again whenever the Pod
+restarts, and Pod Security Baseline does not allow `NET_ADMIN`, for init
+containers either. No live Kubernetes networking test ran.
+
+Not done in this change: the review decision table does not list Q10; the
+network-control and provider interface additions are T001 work; the provider
+interface sentence that points to "rejection rules" is unchanged; and K15's
+new strong-mode procedure has no exact probe endpoints yet.
+
+The schema and trace validators, `acceptance.py check`, `git diff --check`,
+the relative link check over the changed documents, the design-system lint
+and the browser measurement of the three changed diagrams pass. Full trusted
+validation was not repeated.

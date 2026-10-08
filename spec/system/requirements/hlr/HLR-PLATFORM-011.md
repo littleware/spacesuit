@@ -24,8 +24,8 @@ Codex-owned history, ownership, authority, retention and uncertainty semantics.
 WP-026 adds a runtime realization with one Rust provider adapter and standard
 Kubernetes deployment resources. It adds no cloud dependency, new logical
 service, transcript store, operator, CRD or multi-owner product. Docker remains
-supported. Cluster provisioning, local-volume migration and Kubernetes strong
-hostname enforcement are outside its explicit baseline.
+supported. Cluster provisioning and local-volume migration are outside its
+scope. Strong network mode on Kubernetes is inside it.
 
 ## Success criteria
 

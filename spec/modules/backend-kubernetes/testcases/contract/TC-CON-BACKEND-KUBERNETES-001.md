@@ -69,7 +69,10 @@ network-control seam, retaining the current Docker validators and regression
 cases. Inject policy/selector/endpoint drift, stale watches and reinspection
 failure; only the shared health decision authorizes admission or quiescence.
 Baseline observation outage preserves healthy work while blocking new admission.
-Future strong health failure must expire its lease and require fresh proof.
+Strong health failure must expire its lease and require fresh proof. For Q10,
+verify that the shared plan compiles the same kernel program and policy routes
+for both backends, and that only the installation step, the policy-service
+placement and the listener bindings differ.
 
 For Q7, inspect the resolved features/licenses/MSRV and neutral facade boundary.
 Deterministic transport tests cover response loss, 429/5xx, expired watches (410),

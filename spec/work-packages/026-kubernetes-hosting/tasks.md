@@ -26,7 +26,9 @@ owner before implementation.
   1. Finish draft, schemas/examples, threat model, traces and executable procedures.
      Q1's shared boundary, Q3's mutual TLS, Q4's namespace UID checks and Q5's
      shared source bindings/manual host refresh are owner-approved, as are Q6's
-     shared network-control and provider-outer constraints. Q2's startup
+     shared network-control and provider-outer constraints. The owner has also
+     placed strong network mode in this package (Q10); its mechanism in hosting
+     section 4 awaits ratification. Q2's startup
      mechanism is defined. Q7's kube-rs/contained Tokio boundary is approved.
      Author Q6's closed network/listener/evidence contracts
      and exact baseline rule/probe matrix. Close the remaining decisions,
@@ -78,8 +80,10 @@ owner before implementation.
      rotation/restart. Prove explicit renewal and revocation through K22.
   2. Add provider selection and independent process health/readiness.
      Use Q6's shared baseline planning/admission case and effective-policy drift
-     observation. Keep restricted validation intact and baseline strong-mode
-     rejection explicit; no strong policy Pod/node component is added here.
+     observation. Keep restricted validation intact. Realize Q10's strong
+     network mode: the guard init container, the per-environment policy Pod and
+     its Service, the outer NetworkPolicy, plan-owned DNS and lease-bound
+     admission. Reject default-deny only on a cell that is not qualified.
   3. Test install/repeat install, token placement, confinement and failed preflight.
      Prove Q4's exact two-Namespace grant, background/startup UID checks and the
      replacement/observation-race cases in K02/K14 before claiming support.

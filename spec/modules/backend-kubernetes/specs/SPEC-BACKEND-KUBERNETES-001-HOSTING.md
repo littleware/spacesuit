@@ -105,7 +105,7 @@ budgets; do not create one executor per request/environment or a new service.
 
 Synchronous callers dispatch bounded work and wait on their own synchronous
 threads. Blocking shared lifecycle, file or crypto work must not occupy async
-I/O workers or cause nested `block_on`. Watches, streams and future strong leases
+I/O workers or cause nested `block_on`. Watches, streams and strong leases
 must progress while the facade is idle or busy. Raw typed watches invalidate
 observations; gaps, resourceVersion expiry and errors cause bounded relist and
 reinspection. No informer store or competing reconciliation authority is added.
@@ -336,7 +336,7 @@ Ordinary renewal and deliberate revocation are different owner operations:
 Manual maintenance can interrupt Hub delivery and remote lifecycle control;
 it never recreates healthy environment Pods merely to change TLS credentials.
 Default-allow work remains independent of this link. A Controller restart for
-future strong environments follows their existing fail-closed lease and recovery
+strong environments follows their existing fail-closed lease and recovery
 contract; no uninterrupted strong-work claim is made. Ordinary Hub stop/start
 does not by itself require Controller restart. No service, identity store or
 automatic certificate-management dependency is added.
@@ -402,9 +402,12 @@ authority; tests must prove no successful ungranted authenticated operation.
 
 Kubernetes NetworkPolicy is additive and CNI-dependent. It cannot by itself
 satisfy the existing hostname/SNI, DNS/gateway and health-bound strong contract.
-That request fails with `K8S_UNSUPPORTED_CAPABILITY`. A policy object being
-accepted by the API is not a denial test. [Upstream NetworkPolicy limits](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
-are the reason the baseline does not claim strong-network equivalence.
+A policy object being accepted by the API is not a denial test.
+[Upstream NetworkPolicy limits](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+are the reason default-allow hosting does not claim strong-network equivalence.
+A `network.mode: default-deny` request is realized by the strong network mode
+defined below and is never approximated by NetworkPolicy alone. On a cell not
+qualified for that mode the request fails with `K8S_UNSUPPORTED_CAPABILITY`.
 
 Before project-controlled execution:
 
@@ -452,7 +455,7 @@ those restrictions cannot be removed by renaming the provider. The existing
 Docker strong realization and mandatory verification remain unchanged.
 
 Both modes use Q2's trusted closed bootstrap and fresh Pod/container/boot
-binding. Baseline opens once after verified admission; future strong adds the
+binding. Default-allow opens once after verified admission; strong mode adds the
 existing three-second stdin lease through API attach. EOF, invalid/stale input
 or expiry closes execution. Automatic container restart returns to closed
 bootstrap. Keep trusted transient administrative capabilities separate from
@@ -462,40 +465,109 @@ explicit `dnsPolicy: None`/`dnsConfig` pointing only at its policy resolver.
 Other explicit privilege requests retain their eligibility/support meaning;
 they are never silently stripped or presumed verified.
 
-Future strong hosting reserves one policy Pod per environment in the workload
+Strong hosting uses one policy Pod per environment in the workload
 namespace, outside the primary, running the shared gateway/resolver with exact
 private endpoints. Controller owns it through the same resource set/journal.
 Only the selected environment reaches its ports; it carries no hosting API
 token, workspace, auth file or new persistent store. The primary remains the
 sole application/state writer. The system namespace still accepts no workload
-ingress. Baseline creates no policy Pod; future resources count against the
-admitted footprint and require their own qualification.
+ingress. A default-allow environment creates no policy Pod; strong-mode
+resources count against the admitted footprint and need their qualification.
 
-The provider-outer kernel/CNI guard stays outside workload authority and covers
-every attachment, both address families and all IP protocols for the future
-strong cell. Provider effects realize/inspect the program and exact identities,
+The kernel guard stays outside workload authority and covers every attachment,
+both address families and all IP protocols. Provider effects realize/inspect
+the program and exact identities,
 report health/drift, and revoke/isolate through shared decisions. Hostname grants
 traverse shared policy services; direct resolved-IP access is not an equivalent
 grant. Preserve explicit IP/CIDR routes, anti-spoofing and end-to-end upstream
-TLS. The qualified CNI/node profile must keep default drop independently of
+TLS. The guard must keep default drop independently of
 policy deletion and control-process loss. Q6 selects no node daemon and grants
-no node-admin authority; its exact mechanism, installation authority and full
-negative matrix are prerequisites to later strong activation. Ordinary
-NetworkPolicy, watch polling and a subsequent stop cannot prove zero leakage.
+no node-admin authority; Q10 below proposes the exact mechanism within those
+limits, and its full negative matrix is a prerequisite to any strong result.
+Ordinary NetworkPolicy, watch polling and a subsequent stop cannot prove zero
+leakage.
 
 Observe effective policies, selected identities/attachments, DNS, endpoints and
 enforcement health continuously through watches and bounded reinspection.
 Include additive allow policies and selector changes. Detected boundary loss
 blocks new work and uses shared quiescence/stop, with fresh proof before recovery.
 Baseline API-observation failure alone preserves healthy admitted work under
-Q4 while blocking new admission and a fresh-verification claim. Future strong
-treats stale/unknown required health as failure and expires the lease; its outer
+Q4 while blocking new admission and a fresh-verification claim. Strong mode
+treats stale/unknown required health as failure and expires the lease; its
 guard remains independent. An unproven stop or denial remains visibly unproven.
 
 The exact baseline rule/probe matrix from deployment facts, including DNS/NAT,
 declared exclusions, reachable controls and drift outcomes, is still required
-before T001 completion. The existing IPv4-only baseline remains; the future
-strong dual-family obligation does not silently extend baseline support.
+before T001 completion. The existing IPv4-only baseline remains; the strong
+dual-family obligation is met by the guard denying IPv6 entirely on such a
+cell and does not extend default-allow support.
+
+### Strong network mode (Q10)
+
+The owner directed on 2026-10-07 that strong network mode is delivered in
+WP-026: Kubernetes hosting is not complete without the guaranteed sandbox. The
+realization below is proposed as Q10 and awaits the owner's ratification; the
+[Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
+holds its reasoning and alternatives. It refines Q6 in one respect: the guard
+is the existing kernel program in the Pod's network namespace, not a
+CNI-specific or node-installed profile.
+
+A `network.mode: default-deny` environment keeps the complete existing
+contract of IFC-NETWORK-CONTROL-ENFORCEMENT-001 and uses the shared plan,
+kernel program, policy services, admission and health decisions. Three parts
+enforce it, and none is within workload authority:
+
+1. **Guard.** A trusted init container from the pinned release image installs
+   the compiled kernel program in the Pod's network namespace, verifies it
+   against the plan digest, records a bounded receipt and exits. It holds only
+   `NET_ADMIN` and has no API token, claim, credential or project code.
+   Kubernetes [runs it before every application container and again whenever
+   the Pod restarts](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/).
+   The program denies all traffic by default in both directions, for IPv4,
+   IPv6 and every IP protocol, with anti-spoofing. It permits only loopback,
+   the policy Pod's resolver and gateway endpoints, explicit IP/CIDR grants
+   and the declared private ingress. The primary and every exec context run
+   without `NET_ADMIN` and `NET_RAW`, so nothing that runs project code can
+   change it. Afterwards it depends on no API object or control process.
+2. **Policy Pod.** The per-environment policy Pod runs the shared resolver and
+   pass-through gateway. A ClusterIP Service gives it the stable address that
+   the guard permits and that the primary's `dnsConfig` names. Every hostname
+   grant traverses it, and upstream TLS is never terminated.
+3. **Outer policy.** An owned NetworkPolicy denies the environment all egress
+   and ingress except the policy Pod, explicit IP/CIDR grants and the Hub's
+   SSH session. The CNI enforces it on the node. It is a second, independent
+   layer and is never the proof by itself.
+
+Admission follows the numbered list above with these additions. Controller
+verifies the guard receipt and its image identity, the policy Pod and its
+endpoints, and the effective NetworkPolicy. It then runs the existing allowed
+and denied probe suite from the primary's network context through the trusted
+helper, and only then opens the gate with the three-second lease. Loss of the
+Controller, the policy Pod or required health expires the lease and stops
+execution, while the guard keeps denying. Recovery needs fresh admission on
+current evidence. Strong work therefore depends on the Controller and the
+policy Pod being available; uninterrupted strong work is not promised.
+
+Prerequisites and limits:
+
+- The workload namespace must admit the guard's `NET_ADMIN`.
+  [Pod Security Baseline](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+  disallows that capability, so the administrator sets the namespace to the
+  privileged level or exempts exactly the pinned guard image. Controller
+  authority does not change. No node daemon, CRD or CNI-specific policy type
+  is added.
+- The guard holds because no container in the Pod has `NET_ADMIN` after
+  initialization. A cluster administrator who injects a debug container or
+  edits the Pod can defeat it; that is trusted administration, as on Docker.
+- Running-state proof uses repeated probes and the Q6 object and health
+  observation. Reading the installed program back needs `NET_ADMIN`, so it is
+  re-verified at every admission and not while work runs. Q10 must confirm
+  that this meets the existing health requirement.
+- The provider interface gains the guard receipt, the policy Pod and its
+  Service as closed resource scopes during T001.
+- Each cell is qualified separately for CNI interaction with Pod-namespace
+  rules, both address families, restarts and the complete negative matrix. A
+  cell without that qualification reports the capability as unsupported.
 
 ## 5. Identity and provider effects
 
