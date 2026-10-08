@@ -13,12 +13,12 @@ This is the complete draft for running the existing Spacesuit components on
 an owner-provided Kubernetes cluster. It authorizes specification delivery;
 it does not claim an implemented or qualified Kubernetes release.
 
-Start with the [architecture guide](architecture.md) and the three full-detail
-SVG diagrams: [Kubernetes](architecture.svg), [Docker](architecture-docker.svg)
-and [reuse / adapters](architecture-reuse.svg). The original Kubernetes content
-is retained in full, covering component placement, namespaces, permissions,
-network guarantees and the unresolved design findings. The guide maps the
-corresponding sections in the additional Docker diagram.
+Start with the [architecture guide](architecture.md) and the two Kubernetes
+diagrams: the [overview](architecture.svg) of owner clients, namespaces and one
+project environment, and the [objects view](architecture-objects.svg) of what
+runs in each namespace and who can reach it. The earlier
+[Docker](architecture-docker.svg) and [reuse / adapters](architecture-reuse.svg)
+canvases remain as supporting detail, and the guide maps their sections.
 
 Then read:
 

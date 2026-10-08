@@ -202,3 +202,39 @@ retained as authored changes. Temporary authoring/render helpers and PNG
 previews remain untracked. No production behavior, interface or security
 claim changed. Existing R1–R6 findings, full trusted-validation prerequisites,
 unexecuted live qualification and G12 status remain as recorded above.
+
+## Kubernetes diagrams redrawn — 2026-10-07
+
+The owner asked for Kubernetes diagrams that communicate clearly, in the
+repository's diagram design system, with content taken from the code and the
+current design. Two diagrams result, each on one subject:
+
+- [Kubernetes overview](../../../work-packages/026-kubernetes-hosting/architecture.svg)
+  replaces the six-section Kubernetes canvas at the same path. That canvas
+  remains at the
+  [pinned historical link]([historical revision]).
+- [Kubernetes objects](../../../work-packages/026-kubernetes-hosting/architecture-objects.svg)
+  is new.
+
+The Docker and reuse canvases are unchanged. The guide, package spec and
+quickstart links describe the new pair. Both diagrams show the design at
+`e42f33f4d7420ee7f1ec5dd53858967e4f3e9267`; the guide lists the elements that
+depend on Q2 and Q6. They are deliberately selective: the six-section canvas
+had 197 text blocks, the overview has 78 and the objects view 83.
+
+Validation performed:
+
+| Check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 required scenarios; zero live cases |
+| `git diff --check` | PASS |
+| Relative Markdown links in the four changed documents | PASS: 66 links, none missing |
+| Design-system lint of both SVGs | PASS: well-formed XML; only the shared tokens and the Periwinkle theme; no gradient, filter, opacity, script, raster or external reference; middle dot is the only non-ASCII character |
+| Browser measurement of both SVGs at native width | PASS: no label overlaps another label, a card border or a line; text margins match the reference diagrams on `main` |
+| Rendering | PASS: both rendered at native width and at twice native width and visually inspected |
+
+Full trusted validation was not repeated for this diagram change. No
+production behavior, interface or security claim changed. Render helpers and
+PNG previews remain untracked.
