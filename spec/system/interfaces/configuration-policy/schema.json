@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:9.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:10.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -484,7 +484,9 @@
         "target": { "$ref": "#/$defs/DockerBackendTargetConfiguration" }
       }
     },
-    "BackendConfiguration": { "$ref": "#/$defs/DockerBackendConfiguration" },
+    "BackendConfiguration": {
+      "oneOf": [{"$ref": "#/$defs/DockerBackendConfiguration"}, {"$ref": "#/$defs/KubernetesBackendConfiguration"}]
+    },
     "WorkspaceRef": {
       "type": "object",
       "additionalProperties": false,
@@ -2174,57 +2176,28 @@
     "ResolvedHostEngineDecision": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "requestedAccess",
-        "effectiveAccess",
-        "sourceProvenance",
-        "suppressingAncestorDigest"
-      ],
+      "required": ["requestedAccess", "effectiveAccess", "sourceProvenance", "suppressingAncestorDigest"],
       "properties": {
-        "requestedAccess": {
-          "type": "string",
-          "enum": ["deny", "raw"]
-        },
-        "effectiveAccess": {
-          "type": "string",
-          "enum": ["deny", "raw"]
-        },
-        "requestedEndpoint": {
-          "$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"
-        },
-        "effectiveEndpoint": {
-          "$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"
-        },
-        "sourceProvenance": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/RedactedProvenance" },
-          "minItems": 1
-        },
-        "suppressingAncestorDigest": {
-          "oneOf": [
-            { "type": "null" },
-            { "$ref": "#/$defs/Digest" }
-          ]
-        }
+        "requestedAccess": {"type": "string", "enum": ["deny", "raw"]},
+        "effectiveAccess": {"type": "string", "enum": ["deny", "raw"]},
+        "requestedEndpoint": {"$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"},
+        "effectiveEndpoint": {"$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"},
+        "sourceProvenance": {"type": "array", "items": {"$ref": "#/$defs/RedactedProvenance"}, "minItems": 1},
+        "suppressingAncestorDigest": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/Digest"}]}
       },
       "allOf": [
         {
-          "if": { "properties": { "requestedAccess": { "const": "deny" } }, "required": ["requestedAccess"] },
+          "if": {"properties": {"requestedAccess": {"const": "deny"}}, "required": ["requestedAccess"]},
           "then": {
-            "properties": { "effectiveAccess": { "const": "deny" } },
-            "not": {
-              "anyOf": [
-                { "required": ["requestedEndpoint"] },
-                { "required": ["effectiveEndpoint"] }
-              ]
-            }
+            "properties": {"effectiveAccess": {"const": "deny"}},
+            "not": {"anyOf": [{"required": ["requestedEndpoint"]}, {"required": ["effectiveEndpoint"]}]}
           },
-          "else": { "required": ["requestedEndpoint"] }
+          "else": {"required": ["requestedEndpoint"]}
         },
         {
-          "if": { "properties": { "effectiveAccess": { "const": "deny" } }, "required": ["effectiveAccess"] },
-          "then": { "not": { "required": ["effectiveEndpoint"] } },
-          "else": { "required": ["effectiveEndpoint"] }
+          "if": {"properties": {"effectiveAccess": {"const": "deny"}}, "required": ["effectiveAccess"]},
+          "then": {"not": {"required": ["effectiveEndpoint"]}},
+          "else": {"required": ["effectiveEndpoint"]}
         }
       ],
       "x-spacesuit-semantic-validator": "host-engine-access-v1"
@@ -2680,98 +2653,100 @@
       "additionalProperties": false,
       "required": ["operation", "scope", "output"],
       "properties": {
-        "operation": { "$ref": "#/$defs/OperationKind" },
-        "scope": { "$ref": "#/$defs/SelectorScope" },
-        "workspace": { "$ref": "#/$defs/WorkspaceOperationSelection" },
-        "action": { "$ref": "#/$defs/NonEmpty" },
-        "output": {
-          "type": "string",
-          "enum": ["human", "json", "jsonl"]
-        },
-        "destructiveAuthorizationId": { "$ref": "#/$defs/NonEmpty" }
+        "operation": {"$ref": "#/$defs/OperationKind"},
+        "scope": {"$ref": "#/$defs/SelectorScope"},
+        "workspace": {"$ref": "#/$defs/WorkspaceOperationSelection"},
+        "action": {"$ref": "#/$defs/NonEmpty"},
+        "output": {"type": "string", "enum": ["human", "json", "jsonl"]},
+        "destructiveAuthorizationId": {"$ref": "#/$defs/NonEmpty"},
+        "ownerContext": {"$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/OwnerExecutionContext"}
       },
       "allOf": [
         {
-          "if": { "properties": { "operation": { "const": "init" } }, "required": ["operation"] },
-          "then": { "properties": { "scope": { "$ref": "#/$defs/ProjectSelectorScope" } } }
+          "if": {"properties": {"operation": {"const": "init"}}, "required": ["operation"]},
+          "then": {"properties": {"scope": {"$ref": "#/$defs/ProjectSelectorScope"}}}
         },
         {
-          "if": { "properties": { "operation": { "const": "list" } }, "required": ["operation"] },
+          "if": {"properties": {"operation": {"const": "list"}}, "required": ["operation"]},
           "then": {
             "properties": {
-              "scope": {
-                "oneOf": [
-                  { "$ref": "#/$defs/GlobalSelectorScope" },
-                  { "$ref": "#/$defs/ProjectSelectorScope" }
-                ]
-              }
+              "scope": {"oneOf": [{"$ref": "#/$defs/GlobalSelectorScope"}, {"$ref": "#/$defs/ProjectSelectorScope"}]}
             }
           }
         },
         {
-          "if": { "properties": { "operation": { "const": "policy" } }, "required": ["operation"] },
+          "if": {"properties": {"operation": {"const": "policy"}}, "required": ["operation"]},
           "then": {
             "properties": {
               "scope": {
-                "oneOf": [
-                  { "$ref": "#/$defs/ProjectSelectorScope" },
-                  { "$ref": "#/$defs/EnvironmentSelectorScope" }
-                ]
+                "oneOf": [{"$ref": "#/$defs/ProjectSelectorScope"}, {"$ref": "#/$defs/EnvironmentSelectorScope"}]
               }
             }
           }
-        },
-        {
-          "if": { "properties": { "operation": { "const": "auth" }, "action": { "const": "refresh" } }, "required": ["operation", "action"] },
-          "then": { "properties": { "scope": { "$ref": "#/$defs/EnvironmentSelectorScope" } } }
         },
         {
           "if": {
-            "properties": {
-              "operation": {
-                "not": { "enum": ["init", "list", "auth", "policy", "doctor", "gc"] }
-              }
-            },
-            "required": ["operation"]
+            "properties": {"operation": {"const": "auth"}, "action": {"const": "refresh"}},
+            "required": ["operation", "action"]
           },
-          "then": { "properties": { "scope": { "$ref": "#/$defs/EnvironmentSelectorScope" } } }
+          "then": {"properties": {"scope": {"$ref": "#/$defs/EnvironmentSelectorScope"}}}
         },
         {
-          "if": { "properties": { "operation": { "enum": ["init", "launch"] } }, "required": ["operation"] },
-          "else": {
-            "not": { "required": ["workspace"] }
+          "if": {
+            "properties": {"operation": {"not": {"enum": ["init", "list", "auth", "policy", "doctor", "gc"]}}},
+            "required": ["operation"]
+          },
+          "then": {"properties": {"scope": {"$ref": "#/$defs/EnvironmentSelectorScope"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"enum": ["init", "launch"]}}, "required": ["operation"]},
+          "else": {"not": {"required": ["workspace"]}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "auth"}}, "required": ["operation"]},
+          "then": {"required": ["action"], "properties": {"action": {"enum": ["status", "refresh"]}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "doctor"}}, "required": ["operation"]},
+          "then": {
+            "required": ["action"],
+            "properties": {"action": {"enum": ["inspect", "bundle-preview", "bundle-create"]}}
           }
         },
         {
-          "if": { "properties": { "operation": { "const": "auth" } }, "required": ["operation"] },
-          "then": { "required": ["action"], "properties": { "action": { "enum": ["status", "refresh"] } } }
+          "if": {"properties": {"operation": {"const": "gc"}}, "required": ["operation"]},
+          "then": {"required": ["action"], "properties": {"action": {"enum": ["preview", "apply"]}}}
         },
         {
-          "if": { "properties": { "operation": { "const": "doctor" } }, "required": ["operation"] },
-          "then": { "required": ["action"], "properties": { "action": { "enum": ["inspect", "bundle-preview", "bundle-create"] } } }
+          "if": {"properties": {"operation": {"const": "recover"}}, "required": ["operation"]},
+          "then": {"required": ["action"], "properties": {"action": {"enum": ["inspect", "apply"]}}}
         },
         {
-          "if": { "properties": { "operation": { "const": "gc" } }, "required": ["operation"] },
-          "then": { "required": ["action"], "properties": { "action": { "enum": ["preview", "apply"] } } }
-        },
-        {
-          "if": { "properties": { "operation": { "const": "recover" } }, "required": ["operation"] },
-          "then": { "required": ["action"], "properties": { "action": { "enum": ["inspect", "apply"] } } }
-        },
-        {
-          "if": { "properties": { "operation": { "enum": ["auth", "doctor", "gc", "recover"] } }, "required": ["operation"] },
-          "else": { "not": { "required": ["action"] } }
+          "if": {
+            "properties": {"operation": {"enum": ["auth", "doctor", "gc", "recover"]}},
+            "required": ["operation"]
+          },
+          "else": {"not": {"required": ["action"]}}
         },
         {
           "if": {
             "anyOf": [
-              { "properties": { "operation": { "enum": ["remove", "reset", "recreate"] } }, "required": ["operation"] },
-              { "properties": { "operation": { "const": "recover" }, "action": { "const": "apply" } }, "required": ["operation", "action"] },
-              { "properties": { "operation": { "const": "gc" }, "action": { "const": "apply" } }, "required": ["operation", "action"] }
+              {
+                "properties": {"operation": {"enum": ["remove", "reset", "recreate"]}},
+                "required": ["operation"]
+              },
+              {
+                "properties": {"operation": {"const": "recover"}, "action": {"const": "apply"}},
+                "required": ["operation", "action"]
+              },
+              {
+                "properties": {"operation": {"const": "gc"}, "action": {"const": "apply"}},
+                "required": ["operation", "action"]
+              }
             ]
           },
-          "then": { "required": ["destructiveAuthorizationId"] },
-          "else": { "not": { "required": ["destructiveAuthorizationId"] } }
+          "then": {"required": ["destructiveAuthorizationId"]},
+          "else": {"not": {"required": ["destructiveAuthorizationId"]}}
         }
       ]
     },
@@ -2981,36 +2956,7 @@
         }
       }
     },
-    "ResolvedPlan": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "contractVersion",
-        "planId",
-        "fingerprint",
-        "requested",
-        "engineAuthority",
-        "targetClaims",
-        "componentPlans",
-        "redacted"
-      ],
-      "properties": {
-        "contractVersion": { "const": "1.0.0" },
-        "planId": { "$ref": "#/$defs/NonEmpty" },
-        "fingerprint": { "$ref": "#/$defs/Digest" },
-        "requested": { "$ref": "#/$defs/RedactedRequestedAuthority" },
-        "engineAuthority": {
-          "$ref": "#/$defs/ResolvedEngineAuthority"
-        },
-        "targetClaims": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/RedactedTargetClaim" },
-          "uniqueItems": true
-        },
-        "componentPlans": { "$ref": "#/$defs/ComponentPlans" },
-        "redacted": { "const": true }
-      }
-    },
+    "ResolvedPlan": {"oneOf": [{"$ref": "#/$defs/DockerResolvedPlan"}, {"$ref": "#/$defs/KubernetesResolvedPlan"}]},
     "RedactedProvenanceDelta": {
       "type": "object",
       "additionalProperties": false,
@@ -3170,28 +3116,10 @@
       }
     },
     "BackendCapabilityInput": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "provider",
-        "providerContractVersion",
-        "observationSetDigest",
-        "observedAt",
-        "validUntil",
-        "observations"
-      ],
-      "properties": {
-        "provider": { "const": "docker" },
-        "providerContractVersion": { "$ref": "#/$defs/Semver" },
-        "observationSetDigest": { "$ref": "#/$defs/Digest" },
-        "observedAt": { "$ref": "#/$defs/Timestamp" },
-        "validUntil": { "$ref": "#/$defs/Timestamp" },
-        "observations": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/CapabilityObservation" },
-          "minItems": 1
-        }
-      }
+      "oneOf": [
+        {"$ref": "#/$defs/DockerBackendCapabilityInput"},
+        {"$ref": "#/$defs/KubernetesBackendCapabilityInput"}
+      ]
     },
     "ResidualAuthoritySource": {
       "oneOf": [
@@ -3369,6 +3297,174 @@
           "items": { "$ref": "#/$defs/ResidualAuthority" }
         },
         "redacted": { "const": true }
+      }
+    },
+    "KubernetesBackendConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "runtimeId", "systemNamespace", "workloadNamespace", "deploymentDigest"],
+      "properties": {
+        "kind": {"const": "kubernetes"},
+        "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
+        "systemNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0#/$defs/Namespace"},
+        "workloadNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0#/$defs/Namespace"},
+        "deploymentDigest": {"$ref": "#/$defs/Digest"}
+      }
+    },
+    "DockerBackendCapabilityInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "providerContractVersion",
+        "observationSetDigest",
+        "observedAt",
+        "validUntil",
+        "observations"
+      ],
+      "properties": {
+        "provider": {"const": "docker"},
+        "providerContractVersion": {"$ref": "#/$defs/Semver"},
+        "observationSetDigest": {"$ref": "#/$defs/Digest"},
+        "observedAt": {"$ref": "#/$defs/Timestamp"},
+        "validUntil": {"$ref": "#/$defs/Timestamp"},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/CapabilityObservation"}, "minItems": 1}
+      }
+    },
+    "KubernetesBackendCapabilityInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "providerContractVersion",
+        "observationSetDigest",
+        "observedAt",
+        "validUntil",
+        "observations",
+        "runtimeId",
+        "workloadNamespaceUid",
+        "qualificationDigest"
+      ],
+      "properties": {
+        "provider": {"const": "kubernetes"},
+        "providerContractVersion": {"$ref": "#/$defs/Semver"},
+        "observationSetDigest": {"$ref": "#/$defs/Digest"},
+        "observedAt": {"$ref": "#/$defs/Timestamp"},
+        "validUntil": {"$ref": "#/$defs/Timestamp"},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/CapabilityObservation"}, "minItems": 1},
+        "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
+        "workloadNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "qualificationDigest": {"$ref": "#/$defs/Digest"}
+      }
+    },
+    "ResolvedEffectiveHostEngineEndpointIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "targetDigest"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["selected-backend", "unix-socket", "windows-named-pipe", "environment-private-rootless"]
+        },
+        "targetDigest": {"$ref": "#/$defs/Digest"}
+      }
+    },
+    "DockerResolvedPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "planId",
+        "fingerprint",
+        "requested",
+        "engineAuthority",
+        "targetClaims",
+        "componentPlans",
+        "redacted"
+      ],
+      "properties": {
+        "contractVersion": {"const": "1.0.0"},
+        "planId": {"$ref": "#/$defs/NonEmpty"},
+        "fingerprint": {"$ref": "#/$defs/Digest"},
+        "requested": {"$ref": "#/$defs/RedactedRequestedAuthority"},
+        "engineAuthority": {"$ref": "#/$defs/ResolvedEngineAuthority"},
+        "targetClaims": {"type": "array", "items": {"$ref": "#/$defs/RedactedTargetClaim"}, "uniqueItems": true},
+        "componentPlans": {"$ref": "#/$defs/ComponentPlans"},
+        "redacted": {"const": true}
+      }
+    },
+    "KubernetesResolvedPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "planId",
+        "fingerprint",
+        "requested",
+        "engineAuthority",
+        "targetClaims",
+        "componentPlans",
+        "redacted",
+        "providerBinding"
+      ],
+      "properties": {
+        "contractVersion": {"const": "2.0.0"},
+        "planId": {"$ref": "#/$defs/NonEmpty"},
+        "fingerprint": {"$ref": "#/$defs/Digest"},
+        "requested": {"$ref": "#/$defs/RedactedRequestedAuthority"},
+        "engineAuthority": {"$ref": "#/$defs/KubernetesResolvedEngineAuthority"},
+        "targetClaims": {"type": "array", "items": {"$ref": "#/$defs/RedactedTargetClaim"}, "uniqueItems": true},
+        "componentPlans": {"$ref": "#/$defs/ComponentPlans"},
+        "redacted": {"const": true},
+        "providerBinding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["backend", "qualificationDigest", "engineRealization", "sourceBindingsDigest"],
+          "properties": {
+            "backend": {"$ref": "#/$defs/KubernetesBackendConfiguration"},
+            "qualificationDigest": {"$ref": "#/$defs/Digest"},
+            "engineRealization": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0#/$defs/EngineRealization"},
+            "sourceBindingsDigest": {"$ref": "#/$defs/Digest"}
+          }
+        }
+      }
+    },
+    "KubernetesResolvedHostEngineDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestedAccess", "effectiveAccess", "sourceProvenance", "suppressingAncestorDigest"],
+      "properties": {
+        "requestedAccess": {"type": "string", "enum": ["deny", "raw"]},
+        "effectiveAccess": {"type": "string", "enum": ["deny", "raw"]},
+        "requestedEndpoint": {"$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"},
+        "effectiveEndpoint": {"$ref": "#/$defs/ResolvedEffectiveHostEngineEndpointIdentity"},
+        "sourceProvenance": {"type": "array", "items": {"$ref": "#/$defs/RedactedProvenance"}, "minItems": 1},
+        "suppressingAncestorDigest": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/Digest"}]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"requestedAccess": {"const": "deny"}}, "required": ["requestedAccess"]},
+          "then": {
+            "properties": {"effectiveAccess": {"const": "deny"}},
+            "not": {"anyOf": [{"required": ["requestedEndpoint"]}, {"required": ["effectiveEndpoint"]}]}
+          },
+          "else": {"required": ["requestedEndpoint"]}
+        },
+        {
+          "if": {"properties": {"effectiveAccess": {"const": "deny"}}, "required": ["effectiveAccess"]},
+          "then": {"not": {"required": ["effectiveEndpoint"]}},
+          "else": {"required": ["effectiveEndpoint"]}
+        }
+      ],
+      "x-spacesuit-semantic-validator": "host-engine-access-v1"
+    },
+    "KubernetesResolvedEngineAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "private"],
+      "properties": {
+        "host": {"$ref": "#/$defs/KubernetesResolvedHostEngineDecision"},
+        "private": {"$ref": "#/$defs/ResolvedPrivateEngineDecision"}
       }
     }
   }

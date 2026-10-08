@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-07'
+updated: '2026-10-08'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -32,6 +32,12 @@ the backend-neutral admin API. Hub and environment-session behavior remain
 shared. Backends implement infrastructure effects and transport; they SHALL
 NOT duplicate these shared decisions or sequences. Shared contracts remain in
 core and concrete adapter selection occurs at the executable boundary.
+
+An unedited init project SHALL complete a real task, agent sudo package install,
+Docker build/run/Compose and localhost publication through the qualified private
+rootless endpoint. Default container storage has logical environment lifetime on
+the two claims; stop and physical Pod replacement preserve it. No absent-engine
+or privileged fallback satisfies this requirement.
 
 Register creates no environment. Launch creates or reuses; Fresh retains
 create-only session occupancy. Stop leaves replicas zero and preserves claims;

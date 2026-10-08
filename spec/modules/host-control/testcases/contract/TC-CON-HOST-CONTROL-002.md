@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-07'
+updated: '2026-10-08'
 verifies: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -81,15 +81,18 @@ Reuse relevant tests; do not enumerate internal write permutations or preserve
 historical protocol/implementation names as negative test requirements.
 
 
-## WP-026 provider-owned strong admission
+## WP-026 provider-owned admission
 
 Run the same registered Fresh/start/restart/recreate, replay, occupancy/quota,
-partial failure and lost-response assertions with a qualified Kubernetes
-strong provider and no native host registration or worker. The server reports
-`launchMode: runtime`; every successful execution has fresh current external
-guard proof and a lease. Missing/stale/wrong-provider proof fails before
-credential-bearing work. A Hub request cannot override mode or carry guard,
-network or deployment inputs. Controller restart reconciles the original
-operation and never resubmits an uncertain turn. Re-run the Docker
-`native-strong` refusal/worker/claim cases unchanged. Live K33/K36/K37 prove
-useful offline-client work beyond this deterministic contract harness.
+partial-failure and lost-response assertions with the qualified Kubernetes
+provider in both modes and no native worker. The server reports
+`launchMode: runtime`; each new execution binds current namespace-program,
+security and packet-probe evidence before credentials or project code. A Hub
+request cannot override mode or carry engine/network/deployment inputs.
+
+Controller restart reconciles the original operation and never resubmits an
+uncertain turn. Installed policy persists during unavailable observation;
+observed drift requires drop-all then stop/fencing. New compute always starts
+closed and cannot inherit a stale receipt. Re-run Docker's `native-strong`
+refusal/worker/lease/claim cases unchanged. K04 and K33-K35 prove actual useful
+work, restricted routing and component-loss behavior beyond the harness.

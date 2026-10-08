@@ -35,13 +35,13 @@
     },
     {
       "id": "K04",
-      "title": "Register a project without compute",
+      "title": "Complete the unedited init journey",
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k04",
       "commandCheck": true,
-      "realClientRequired": false,
-      "automation": "command"
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K05",
@@ -145,7 +145,7 @@
     },
     {
       "id": "K15",
-      "title": "Enforce network and peer isolation",
+      "title": "Enforce baseline network and peer isolation",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k15",
@@ -325,7 +325,7 @@
     },
     {
       "id": "K33",
-      "title": "Admit the exact strong topology before useful work",
+      "title": "Admit strong work with current proof",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k33",
@@ -335,7 +335,7 @@
     },
     {
       "id": "K34",
-      "title": "Prove the complete strong traffic boundary",
+      "title": "Prove the complete restricted traffic boundary",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k34",
@@ -345,43 +345,13 @@
     },
     {
       "id": "K35",
-      "title": "Test each guard independently and reject authority tampering",
+      "title": "Verify drift, loss, rebinding and exact cleanup",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k35",
       "commandCheck": false,
-      "realClientRequired": false,
-      "automation": "command"
-    },
-    {
-      "id": "K36",
-      "title": "Fail closed on health loss and uncertain control",
-      "required": true,
-      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
-      "procedure": "acceptance.md#k36",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
-    },
-    {
-      "id": "K37",
-      "title": "Rebind every restart and prevent stale admission",
-      "required": true,
-      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
-      "procedure": "acceptance.md#k37",
-      "commandCheck": false,
-      "realClientRequired": true,
-      "automation": "agent-client"
-    },
-    {
-      "id": "K38",
-      "title": "Bound and remove strong resources without collateral effects",
-      "required": true,
-      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
-      "procedure": "acceptance.md#k38",
-      "commandCheck": false,
-      "realClientRequired": false,
-      "automation": "command"
     }
   ],
   "execution": "automated",

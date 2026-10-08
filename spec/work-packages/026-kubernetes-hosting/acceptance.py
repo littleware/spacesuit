@@ -52,30 +52,41 @@ def semantic(document):
         require(all(p not in ("", ".", "..") for p in parts), "unsafe source")
         require("\\" not in document["relativePath"], "nonportable source")
     if "systemNamespace" in document:
-        a, b = document["systemNamespace"], document["workloadNamespace"]
-        require(a["name"] != b["name"] and a["uid"] != b["uid"], "namespaces overlap")
-        if "strongNetwork" in document:
-            guard = document["strongNetwork"]["guardNamespace"]
-            require(all(guard["name"] != n["name"] and guard["uid"] != n["uid"]
-                        for n in (a, b)), "guard namespace overlaps")
-            nodes = document["strongNetwork"]["nodes"]
-            require(len({n["name"] for n in nodes}) == len(nodes) ==
-                    len({n["uid"] for n in nodes}), "duplicate strong node identity")
+        namespaces = [document["systemNamespace"], document["workloadNamespace"]]
+        if "networkEngine" in document:
+            namespaces.append(document["networkEngine"]["namespace"])
+        require(len({n["name"] for n in namespaces}) == len(namespaces) ==
+                len({n["uid"] for n in namespaces}), "namespace authorities overlap")
     if "quotas" in document:
         q = document["quotas"]
         require(q["maxRunningEnvironments"] <= q["maxEnvironments"], "invalid quotas")
-        resources = list(document["resources"].values())
-        if "strongNetwork" in document:
-            resources += [document["strongNetwork"][key]
-                          for key in ("nodeGuardResources", "policyResources")]
+        resources = list(document["resources"].values()) + [
+            document["networkEngine"][key] for key in ("resources", "policyResources")]
         for item in resources:
             require(item["cpuRequestMilli"] <= item["cpuLimitMilli"], "CPU request exceeds limit")
             require(item["memoryRequestMiB"] <= item["memoryLimitMiB"], "memory request exceeds limit")
-        for value in document["network"]["clusterCidrs"]:
-            require(ipaddress.ip_network(value).version == 4, "unsupported IP family")
+        for key in ("podCidrs", "serviceCidrs", "nodeInfrastructureCidrs"):
+            for value in document["network"][key]:
+                require(ipaddress.ip_network(value["address"] + "/" + str(value["prefixLength"])).version == 4,
+                        "unsupported IP family or noncanonical network")
         for key in ("dnsServiceIps", "apiEndpointIps", "metadataIps"):
             for value in document["network"][key]:
-                require(ipaddress.ip_address(value).version == 4, "unsupported IP family")
+                require(ipaddress.ip_address(value["address"]).version == 4, "unsupported IP family")
+    if "physical" in document:
+        physical = document["physical"]
+        target = physical["network"]["binding"]["target"]
+        primary = physical["primary"]
+        require(target["runtimeId"] == document["runtimeId"] and
+                target["workloadNamespaceUid"] == document["namespace"]["uid"], "wrong physical runtime")
+        require(all(physical[k] == target[k] for k in
+                    ("podUid", "containerId", "nodeName", "restartCount")), "wrong physical execution")
+        require(all(primary[k] == target[k] for k in
+                    ("podUid", "containerId", "admissionNonceDigest", "supervisorIdentityDigest")),
+                "primary observation differs from network target")
+        require(all(p["runtimeArtifactDigest"] == physical["runtimeArtifactDigest"]
+                    for p in primary["appServerProcesses"]), "wrong active runtime artifact")
+        require(len({c["claimUid"] for c in physical["storage"]}) == 2 and
+                len({c["volumeUid"] for c in physical["storage"]}) == 2, "data scopes share storage")
 
 
 def validator(contract="backend-kubernetes"):
@@ -84,51 +95,51 @@ def validator(contract="backend-kubernetes"):
         from referencing import Registry, Resource
     except ImportError as error:
         raise Blocked("Use the repository specification tooling Python environment with jsonschema") from error
-    schema = load(CONTRACT / "schema.json")
-    network = load(CONTRACT.parent / "network-control/schema.json")
-    Draft202012Validator.check_schema(schema)
-    Draft202012Validator.check_schema(network)
-    registry = Registry().with_resources((s["$id"], Resource.from_contents(s))
-                                         for s in (schema, network))
-    selected = schema if contract == "backend-kubernetes" else network
-    return Draft202012Validator(selected, registry=registry, format_checker=FormatChecker())
+    schemas = {}
+    for name in ("backend-kubernetes", "backend-docker", "network-control", "host-control", "configuration-policy", "projections"):
+        schema = load(CONTRACT.parent / name / "schema.json")
+        Draft202012Validator.check_schema(schema)
+        schemas[name] = schema
+    registry = Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in schemas.values())
+    runtime = load(CONTRACT.parent / "host-control/runtime-controller.schema.json")
+    Draft202012Validator.check_schema(runtime)
+    registry = registry.with_resource(runtime["$id"], Resource.from_contents(runtime))
+    return Draft202012Validator(schemas[contract], registry=registry, format_checker=FormatChecker())
 
 
-def strong_checks(v):
+def network_checks(v):
     bundle = load(CONTRACT / "strong-example.json")
     nv = validator("network-control")
+    def selected(name):
+        return v if name.startswith(("NetworkEngine", "PolicyService", "PrimaryProcess")) else nv
     for name, document in bundle.items():
         if name == "description":
             continue
-        selected = v if name.startswith(("NodeGuard", "PolicyService", "PrimaryProcess")) else nv
-        require(selected.evolve(schema={"$ref": selected.schema["$id"] +
-                                       "#/$defs/" + name}).is_valid(document),
-                "strong contract example rejected: " + name)
-    require(nv.schema["$defs"]["KubernetesGuardTarget"]["properties"]["runtimeId"] ==
-            v.schema["$defs"]["Id"], "guard runtime identity contract drift")
-    # These mutations exercise accepted authority/containment boundaries.
+        check = selected(name)
+        errors = list(check.evolve(schema={"$ref": check.schema["$id"] + "#/$defs/" + name}).iter_errors(document))
+        require(not errors, "network example rejected: " + name +
+                (" at " + "/".join(map(str, errors[0].absolute_path)) if errors else ""))
+    require(nv.schema["$defs"]["KubernetesNetworkTarget"]["properties"]["runtimeId"] ==
+            v.schema["$defs"]["Id"], "network runtime identity contract drift")
+    # Exercise current input and authority boundaries, including read-back proof.
     negatives = [
         ("NetworkPolicyPlan", ("input", "defaultEgress"), "allow"),
         ("NetworkPolicyPlan", ("admissionGate", "initialState"), "open"),
-        ("NetworkPolicyPlan", ("topology", "persistentControlPlaneSidecarCount"), 1),
-        ("NetworkPolicyPlan", ("topology", "nodeGuardControl"), "public-http"),
+        ("NetworkPolicyPlan", ("topology", "networkEngineControl"), "public-http"),
         ("GatewayPlan", ("genericForwardProxy",), True),
         ("GatewayPlan", ("injectsTrustAnchor",), True),
         ("GatewayPlan", ("listenerBinding", "resolverTargetPort"), 53),
-        ("NetworkReceipt", ("kubernetesStrong", "nodeState"), "unverifiable"),
-        ("NetworkReceipt", ("kubernetesStrong", "podState"), "mismatched"),
-        ("NetworkReceipt", ("kubernetesStrong", "nodeFloorActive"), False),
-        ("NetworkReceipt", ("kubernetesStrong", "podGuardInitTerminated"), False),
-        ("NetworkReceipt", ("kubernetesStrong", "policyServiceHealthy"), False),
-        ("NetworkReceipt", ("kubernetesStrong", "freshForMilliseconds"), 1001),
-        ("NetworkReceipt", ("kubernetesStrong", "nodeProgramDigest"), None),
-        ("NetworkReceipt", ("kubernetesStrong", "listenerBindingDigest"), None),
+        ("NetworkReceipt", ("kubernetes", "programState"), "unverifiable"),
+        ("NetworkReceipt", ("kubernetes", "programDisposition"), "absent"),
+        ("NetworkReceipt", ("kubernetes", "policyServices"), "unavailable"),
+        ("NetworkReceipt", ("kubernetes", "freshForMilliseconds"), 2001),
+        ("NetworkReceipt", ("kubernetes", "programDigest"), None),
+        ("NetworkReceipt", ("kubernetes", "listenerBindingDigest"), None),
         ("BaselineIsolationPlan", ("containmentClaim",), "verified"),
-        ("NodeGuardRequest", ("operation",), "shell"),
-        ("NodeGuardRequest", ("command",), ["arbitrary"]),
-        ("NodeGuardResponse", ("target", "hostInterfaceIndex"), 0),
-        ("NodeGuardResponse", ("nodeProgramDigest",), None),
-        ("NodeGuardResponse", ("podProgramDigest",), None),
+        ("NetworkEngineRequest", ("operation",), "shell"),
+        ("NetworkEngineRequest", ("command",), ["arbitrary"]),
+        ("NetworkEngineRequest", ("engine", "namespaceUid"), "unbound"),
+        ("NetworkEngineResponse", ("results", 0, "observation", "programDigest"), None),
         ("PrimaryProcessObservation", ("appServerProcesses", 0, "pid"), 0),
     ]
     for name, path, value in negatives:
@@ -137,37 +148,32 @@ def strong_checks(v):
         for key in path[:-1]:
             leaf = leaf[key]
         leaf[path[-1]] = value
-        selected = v if name.startswith(("NodeGuard", "PolicyService", "PrimaryProcess")) else nv
-        require(not selected.evolve(schema={"$ref": selected.schema["$id"] +
-                                           "#/$defs/" + name}).is_valid(doc),
-                "strong boundary mutation accepted")
-    for name, field in (("NetworkReceipt", "kubernetesStrong"),
-                        ("GatewayPlan", "listenerBinding")):
-        doc = copy.deepcopy(bundle[name])
-        del doc[field]
-        require(not nv.is_valid(doc), "required strong evidence missing")
-    request = copy.deepcopy(bundle["NodeGuardRequest"])
-    request["operation"] = "prepare"
-    require(not v.is_valid(request), "prepare accepted without policy")
-    request.update(policy=bundle["NetworkPolicyPlan"],
-                   listeners=bundle["GatewayPlan"]["listenerBinding"])
-    require(v.is_valid(request), "typed prepare rejected")
-    request["operation"] = "inspect"
-    require(not v.is_valid(request), "inspect accepted mutation authority")
-    unavailable = copy.deepcopy(bundle["NodeGuardResponse"])
-    unavailable.update(state="unverifiable", nodeProgramDigest=None,
-                       podProgramDigest=None, nodeFloorDigest=None, nodeFloorActive=False)
-    require(v.is_valid(unavailable), "unknown observations require invented evidence")
-    removed = copy.deepcopy(bundle["NodeGuardResponse"])
-    removed.update(state="removed", nodeProgramDigest=None, podProgramDigest=None)
-    require(v.is_valid(removed), "confirmed removal cannot represent absent target programs")
-    strong_semantic(bundle)
+        check = selected(name)
+        require(not check.evolve(schema={"$ref": check.schema["$id"] + "#/$defs/" + name}).is_valid(doc),
+                "network boundary mutation accepted: " + name + " " + str(path))
+    request = copy.deepcopy(bundle["NetworkEngineRequest"])
+    target = request.pop("desired")[0]["target"]
+    request.update(operation="inspect", targets=[target])
+    require(v.is_valid(request), "bound read-only inspection rejected")
+    request["desired"] = bundle["NetworkEngineRequest"]["desired"]
+    require(not v.is_valid(request), "inspection accepted mutation authority")
+    request.pop("desired")
+    request.pop("targets")
+    request.update(operation="remove", quiesced=[{"target": target, "termination": "confirmed",
+                   "terminationEvidenceDigest": "sha256:" + "1" * 64}])
+    require(v.is_valid(request), "quiesced removal rejected")
+    request["quiesced"][0]["termination"] = "unknown"
+    require(not v.is_valid(request), "uncertain termination permitted protection removal")
+    unavailable = copy.deepcopy(bundle["NetworkEngineResponse"])
+    unavailable["results"] = [{"target": target, "state": "unverifiable"}]
+    require(v.is_valid(unavailable), "uncertainty requires invented evidence")
+    network_semantic(bundle)
     for name, path, value in (
-        ("GatewayPlan", ("listenerBinding", "policyPodUid"),
-         "00000099-0099-4099-8099-000000000099"),
+        ("GatewayPlan", ("listenerBinding", "policyPodUid"), "00000099-0099-4099-8099-000000000099"),
         ("GatewayPlan", ("listenerBinding", "routes", 0, "routePort"), 8443),
         ("GatewayPlan", ("listenerBinding", "routes", 0, "routeId"), "undeclared"),
         ("PolicyServiceConfiguration", ("input", "routes"), []),
+        ("NetworkEngineResponse", ("engine", "incarnationDigest"), "sha256:" + "9" * 64),
     ):
         candidate = copy.deepcopy(bundle)
         leaf = candidate[name]
@@ -175,46 +181,31 @@ def strong_checks(v):
             leaf = leaf[key]
         leaf[path[-1]] = value
         try:
-            strong_semantic(candidate)
+            network_semantic(candidate)
         except AssertionError:
             continue
         raise AssertionError("cross-binding authority mismatch accepted")
-    deployment = next(x for x in load(CONTRACT / "examples.json")["valid"]
-                      if "strongNetwork" in x)
-    deployment["strongNetwork"]["guardNamespace"] = deployment["workloadNamespace"]
-    try:
-        semantic(deployment)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("overlapping guard authority accepted")
-    return len(negatives) + 9
+    return len(negatives) + 7
 
 
-def strong_semantic(bundle):
+def network_semantic(bundle):
     plan = bundle["NetworkPolicyPlan"]
     listeners = bundle["GatewayPlan"]["listenerBinding"]
     service = bundle["PolicyServiceConfiguration"]
-    binding = bundle["NetworkReceipt"]["kubernetesStrong"]["binding"]
-    response = bundle["NodeGuardResponse"]
-    programs = [response[key] for key in
-                ("nodeProgramDigest", "podProgramDigest", "nodeFloorDigest")]
-    program_digest = "sha256:" + hashlib.sha256(
-        json.dumps(programs, separators=(",", ":")).encode("utf-8")).hexdigest()
-    require(bundle["NodeGuardRequest"]["expectedProgramDigest"] ==
-            bundle["NetworkReceipt"]["observedRuleDigest"] == program_digest,
-            "compiled program pair differs")
-    require(plan["policyId"] == listeners["policyId"] == service["policyId"],
-            "policy identities differ")
+    observation = bundle["NetworkReceipt"]["kubernetes"]
+    request, response = bundle["NetworkEngineRequest"], bundle["NetworkEngineResponse"]
+    desired, result = request["desired"][0], response["results"][0]
+    require(desired["expectedProgramDigest"] == bundle["NetworkReceipt"]["observedRuleDigest"] ==
+            observation["programDigest"] == result["observation"]["programDigest"], "program digest differs")
+    require(request["engine"] == response["engine"] == bundle["NetworkEngineHello"]["engine"] ==
+            observation["binding"]["engine"], "engine incarnation differs")
+    require(desired["target"] == result["target"] == observation["binding"]["target"], "target differs")
+    require(desired["plan"]["policy"] == plan and desired["plan"]["gateway"]["listenerBinding"] == listeners ==
+            observation["binding"]["policy"], "bound plan or listener differs")
+    require(plan["policyId"] == listeners["policyId"] == service["policyId"], "policy identities differ")
     require(plan["input"] == service["input"], "policy service changed route intent")
     require(listeners["routes"] == service["routes"], "policy listener maps differ")
-    for listener_key, receipt_key in (
-        ("policyPodUid", "policyPodUid"), ("policyContainerId", "policyContainerId"),
-        ("policyBootNonceDigest", "policyBootNonceDigest"),
-        ("serviceUid", "policyServiceUid"), ("endpointSliceUid", "policyEndpointSliceUid"),
-        ("endpointInventoryDigest", "policyEndpointInventoryDigest"),
-    ):
-        require(listeners[listener_key] == binding[receipt_key], "listener identity differs")
+    require(service["allowedPeerAddresses"] == desired["target"]["podAddresses"], "source binding differs")
     expected = {(r["routeId"], protocol, port) for r in plan["input"]["routes"]
                 if r["routingMode"] == "host-policy-gateway"
                 for protocol in r["protocols"] for port in r["ports"]}
@@ -227,6 +218,123 @@ def label_value(identity):
     if len(identity) <= 63 and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", identity):
         return identity
     return "h-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+
+
+def readiness_checks(v, examples):
+    ready = next(d for d in examples["valid"] if d.get("applicationReady"))
+    mutations = [
+        (("engine",), {"grant": "host-selected-backend", "endpointKind": "environment-private-rootless",
+                        "state": "ready", "workspaceShared": True, "cacheDurability": "replaceable"}),
+        (("security", "uid"), 0),
+        (("security", "boundingCapabilities"), ["NET_ADMIN"]),
+        (("security", "noNewPrivileges"), False),
+        (("security", "runtimeArtifactsReadOnly"), False),
+        (("network", "policyServices"), "unavailable"),
+        (("storage", 1, "scope"), "workspace"),
+        (("primary", "complete"), False),
+        (("primary", "appServerProcesses"), []),
+        (("storage", 0, "writerState"), "unknown"),
+    ]
+    for path, value in mutations:
+        doc = copy.deepcopy(ready)
+        leaf = doc["physical"]
+        for key in path[:-1]:
+            leaf = leaf[key]
+        leaf[path[-1]] = value
+        require(not v.is_valid(doc), "unsafe readiness accepted: " + str(path))
+    for path, value in (
+        (("primary", "podUid"), "00000099-0000-4000-8000-000000000000"),
+        (("storage", 1, "claimUid"), ready["physical"]["storage"][0]["claimUid"]),
+    ):
+        doc = copy.deepcopy(ready)
+        leaf = doc["physical"]
+        for key in path[:-1]:
+            leaf = leaf[key]
+        leaf[path[-1]] = value
+        require(v.is_valid(doc), "cross-binding vector must be structurally valid")
+        try:
+            semantic(doc)
+        except AssertionError:
+            continue
+        raise AssertionError("mismatched physical evidence accepted")
+    owner = validator("host-control")
+    context = owner.evolve(schema={"$ref": owner.schema["$id"] + "#/$defs/OwnerExecutionContext"})
+    require(context.is_valid({}), "default Docker context rejected")
+    selected = {"runtimeProfileFile": "/private/qa-profile.json",
+                "projectSource": {"kind": "registered", "projectId": "qa-project"}}
+    require(context.is_valid(selected), "explicit registered selection rejected")
+    for invalid in (
+        {**selected, "runtimeProfileFile": "relative-profile.json"},
+        {**selected, "projectSource": {**selected["projectSource"], "projectFile": "injected"}},
+        {**selected, "apiVerb": "arbitrary"},
+    ):
+        require(not context.is_valid(invalid), "owner context broadened authority")
+    degraded = {"state": "degraded", "provider": "kubernetes-hosting",
+                "planFingerprint": "sha256:" + "8" * 64, "observedAt": "2026-10-08T00:00:00Z",
+                "gates": {k: "closed" for k in ("starts", "attachments", "credentials")},
+                "cause": "engine-unavailable", "continuationBasis": "previously-admitted-kernel-policy",
+                "lastVerifiedObservation": ready["physical"]["network"],
+                "origins": [{"originId": "qa-primary", "state": "unverified"}]}
+    check = owner.evolve(schema={"$ref": owner.schema["$id"] + "#/$defs/KubernetesDegradedEnforcementState"})
+    require(check.is_valid(degraded), "truthful observation-loss state rejected")
+    for invalid in (
+        {**degraded, "gates": {**degraded["gates"], "starts": "open"}},
+        {**degraded, "cause": "observed-program-drift"},
+        {**degraded, "currentVerifiedObservation": ready["physical"]["network"]},
+    ):
+        require(not check.is_valid(invalid), "degraded state permitted unsafe admission or fresh proof")
+    inventory = {"schema": "spacesuit.list/v3", "provider": "kubernetes", "runtimeId": "kube-acceptance",
+                 "scope": "global", "projects": [{"projectId": "qa-project", "environments": [{
+                     "planFingerprint": "sha256:" + "8" * 64, "authenticationSourceVersion": None,
+                     "environmentInstance": "qa-wp026", "providerObservation": ready["physical"],
+                     "environment": {"runtimeId": "kube-acceptance", "projectId": "qa-project",
+                                     "environmentId": "qa-environment", "profileId": "qa-profile",
+                                     "profileGeneration": 1, "environmentGeneration": 1,
+                                     "appServerProcessGeneration": 1, "running": True,
+                                     "restartSupported": True}}]}]}
+    check = owner.evolve(schema={"$ref": owner.schema["$id"] + "#/$defs/KubernetesListReport"})
+    require(check.is_valid(inventory), "typed Kubernetes inventory rejected")
+    require(not check.is_valid({**inventory, "schema": "spacesuit.list/v2"}), "new fields mislabeled as list/v2")
+    require(not check.is_valid({**inventory, "apiToken": "synthetic"}), "inventory accepted credential authority")
+    return len(mutations) + 10
+
+
+def provider_conformance_checks(examples):
+    host, docker = validator("host-control"), validator("backend-docker")
+    names = ("Id", "Digest", "Timestamp", "Semver", "OwnershipProof", "ResourceReceipt",
+             "ProviderComponentPlanBinding", "ProviderError", "ProviderRequestEnvelope",
+             "ProviderResponseEnvelope")
+    common = {name: host.schema["$defs"][name] for name in names}
+    require(common == {name: docker.schema["$defs"][name] for name in names},
+            "shared Docker provider definitions differ")
+    # This schema projection has ASCII keys and no floating-point numbers.
+    fingerprint = "sha256:" + hashlib.sha256(json.dumps(
+        common, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    for bundle in (host, docker):
+        require(bundle.schema["$defs"]["ProviderEnvelopeConformanceFingerprint"]["const"] == fingerprint,
+                "declared provider fingerprint differs from definitions")
+    components = common["ProviderComponentPlanBinding"]["properties"]["component"]["enum"]
+    planned = validator("configuration-policy").schema["$defs"]["ComponentPlan"]["properties"]["component"]["enum"]
+    require(components == planned and "radio" in components, "provider omits a shared plan component")
+    request = copy.deepcopy(next(item["envelope"] for item in examples["valid"]
+                                 if item.get("envelope", {}).get("kind") == "create"))
+    request["componentPlans"].append({"component": "radio", "interfaceId": "IFC-RADIO-PROVIDER-001",
+                                      "contractVersion": "1.0.0", "planDigest": "sha256:" + "9" * 64})
+    for bundle, definition, provider in ((host, "KubernetesProviderRequestEnvelope", "kubernetes"),
+                                          (host, "ProviderRequestEnvelope", "docker"),
+                                          (docker, "ProviderRequestEnvelope", "docker")):
+        selected = copy.deepcopy(request)
+        if provider == "docker":
+            selected.update(schema="spacesuit.provider-request/v1", contractVersion="1.0.0",
+                            provider="docker", providerContractVersion="5.0.0",
+                            conformanceFingerprint=fingerprint)
+        check = bundle.evolve(schema={"$ref": "#/$defs/" + definition})
+        require(check.is_valid(selected), "Radio-bearing provider request rejected")
+        require(not check.is_valid({**selected, "conformanceFingerprint": "sha256:" + "f" * 64}),
+                "mismatched provider fingerprint accepted")
+        selected["componentPlans"][-1]["component"] = "unknown-component"
+        require(not check.is_valid(selected), "unknown plan component accepted")
+    return {"shared_definitions": len(names), "radio_request_readers": 3, "rejections": 6}
 
 
 def check():
@@ -252,12 +360,14 @@ def check():
         except (AssertionError, ValueError):
             continue
         raise AssertionError("an invalid semantic example was accepted")
-    strong_rejections = strong_checks(v)
+    network_rejections = network_checks(v)
+    readiness_rejections = readiness_checks(v, examples)
+    conformance = provider_conformance_checks(examples)
     catalog = load(HERE / "scenarios.json")
     require(catalog["execution"] == "automated" and catalog["cluster"] == "local-k3d"
             and catalog["manualAcceptance"] is False, "wrong acceptance execution policy")
     scenarios = catalog["scenarios"]
-    require([s["id"] for s in scenarios] == [f"K{i:02d}" for i in range(1, 39)], "catalog incomplete")
+    require([s["id"] for s in scenarios] == [f"K{i:02d}" for i in range(1, 36)], "catalog incomplete")
     runbook = (HERE / "acceptance.md").read_text(encoding="utf-8")
     for item in scenarios:
         require(item["required"] is True, "required scenario was weakened")
@@ -271,7 +381,9 @@ def check():
                       "valid_examples": len(examples["valid"]),
                       "rejected_examples": len(examples["invalid"]) + len(examples.get("invalidSemantic", [])),
                       "identity_cases": len(examples["identityCases"]),
-                      "strong_boundary_rejections": strong_rejections,
+                      "network_boundary_rejections": network_rejections,
+                      "readiness_authority_rejections": readiness_rejections,
+                      "provider_conformance": conformance,
                       "required_scenarios": len(scenarios), "live_cases_run": 0}))
 
 
@@ -385,6 +497,7 @@ class Cluster:
     def __init__(self, args):
         self.args = args
         self.profile = load(args.profile)
+        self.deployment = load(args.deployment)
         v = validator()
         require(v.is_valid(self.profile), "invalid runtime profile")
         semantic(self.profile)
@@ -392,6 +505,12 @@ class Cluster:
         require(p.get("schemaVersion") == "spacesuit.runtime-profile/v1" and
                 p.get("kind") == "kubernetes", "expected an owner-local runtime profile")
         require(p["runtimeId"] == args.allow_disposable_runtime, "disposable runtime not confirmed")
+        require(v.is_valid(self.deployment) and
+                self.deployment.get("schemaVersion") == "spacesuit.kubernetes-deployment/v3",
+                "invalid deployment fixture")
+        semantic(self.deployment)
+        require(all(self.deployment[k] == p[k] for k in
+                    ("runtimeId", "systemNamespace", "workloadNamespace")), "profile/deployment mismatch")
         require(all(p[k]["name"].startswith("spacesuit-qa-") for k in
                     ("systemNamespace", "workloadNamespace")), "only dedicated QA namespaces are allowed")
         require(v.evolve(schema={"$ref": "#/$defs/Session"}).is_valid(args.session), "invalid fixture session")
@@ -402,17 +521,18 @@ class Cluster:
         self.selector = ",".join(("spacesuit.runtime=" + label_value(p["runtimeId"]),
                                   "spacesuit.project=" + label_value(args.project_id),
                                   "spacesuit.session=" + label_value(args.session)))
-        for key in ("systemNamespace", "workloadNamespace"):
-            expected = p[key]
+        namespaces = [p["systemNamespace"], p["workloadNamespace"], self.deployment["networkEngine"]["namespace"]]
+        require(all(n["name"].startswith("spacesuit-qa-") for n in namespaces), "outside QA namespaces")
+        for expected in namespaces:
             current = json.loads(command(self.kbase + ["get", "namespace", expected["name"], "-o", "json"]))
             require(current["metadata"]["uid"] == expected["uid"], "namespace UID mismatch")
         help_text = command([args.spacesuit, "--help"])
-        if "--runtime" not in help_text:
+        if "--runtime-profile" not in help_text:
             raise Blocked("WP-026 runtime-profile command is not implemented by this executable")
 
     def s(self, verb, *tail):
         selector = "--project" if verb in ("status", "stop", "remove") else "--registered-project"
-        return command([self.args.spacesuit, "--runtime", str(Path(self.args.profile).resolve()), verb,
+        return command([self.args.spacesuit, "--runtime-profile", str(Path(self.args.profile).resolve()), verb,
                         selector, self.args.project_id, "--session", self.args.session,
                         *tail], timeout=300)
 
@@ -472,7 +592,7 @@ def live(args):
                           "elapsed_seconds": round(time.monotonic() - started, 3),
                           "full_scenario_verdict": "UNVERIFIED"}), flush=True)
 
-    command([args.spacesuit, "--runtime", str(Path(args.profile).resolve()), "project", "register",
+    command([args.spacesuit, "--runtime-profile", str(Path(args.profile).resolve()), "project", "register",
              "--project", str(Path(args.fixture_project).resolve()), "--format", "json"], timeout=300)
     require(not any(c.objects(r) for r in ("pods", "statefulsets", "pvc")), "registration created compute")
     result("K04")
@@ -523,6 +643,7 @@ def main():
     sub.add_parser("list", help="list all required cases")
     run = sub.add_parser("run", help="mutate only an explicitly confirmed disposable QA runtime")
     run.add_argument("--profile", required=True)
+    run.add_argument("--deployment", required=True, help="matching private deployment fixture for engine identity")
     run.add_argument("--fixture-project", required=True)
     run.add_argument("--project-id", required=True)
     run.add_argument("--session", default="qa-wp026")

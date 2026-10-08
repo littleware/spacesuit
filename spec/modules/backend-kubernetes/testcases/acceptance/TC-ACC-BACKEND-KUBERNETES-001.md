@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-08'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, HLR-PLATFORM-011, UC-KUBERNETES-HOSTING-001]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -26,14 +26,17 @@ Obtain operator/owner credentials privately; never store them in fixtures.
 
 ## Steps and expected results
 
-Execute UC-KUBERNETES-HOSTING-001 with two projects and named independent
+First complete K04 on the unedited init project: real code/test, sudo package
+install, Docker build/run/Compose and localhost publication, preserved file
+digests and denied protected paths from all default origins. Then execute
+UC-KUBERNETES-HOSTING-001 with two projects and named independent
 environments. Use real model actions that edit a tiny function and deterministic
 test, then independently execute that test inside the selected workspace.
 Disconnect all client-A processes/network and continue from real Slack, phone
 Remote, native CLI and Desktop on client B. Verify exact upstream thread,
 environment/app-server identity and file changes. VS Code Remote SSH must edit,
 test and reconnect at /workspace without creating another environment.
-Record Windows/macOS and real client outcomes separately. No mocked provider,
+Record Windows and each additional advertised native/client cell separately. No mocked provider,
 headless exec marker or handshake substitutes for these required journeys.
 
 Required cases: K04, K05, K06, K07, K08, K09, K10, K11, K12, K28, K29. Each numbered runbook case has concrete

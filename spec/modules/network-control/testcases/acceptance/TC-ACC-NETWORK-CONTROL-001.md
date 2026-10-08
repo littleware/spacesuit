@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-10-08'
 level: acceptance
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -101,12 +101,17 @@ a large bespoke harness.
 
 ## WP-026 hosting realization
 
-Validate network v5's distinct baseline/restricted cases, hosting topology,
-listener translation, both guard receipts and current node/container/boot
-bindings. Reject a baseline strong claim, missing/stale/mismatched guard,
-expanded workload authority, generic proxy, TLS interception and unknown
-physical variants. Run the same shared route/eligibility/probe/health logic
-with both adapters; Docker's strict local rules remain unchanged. K33-K38 in
-WP-026 automatically exercise actual local k3d traffic, independent guards,
-health loss, incarnation races and exact cleanup. The specification checker
-validates synthetic contracts only; it cannot qualify a containment cell.
+Validate network v5's separate baseline/restricted cases, external namespace
+installer, typed listener/peer bindings and current Pod/container/restart/boot,
+namespace and engine-process observations. Reject stale/mismatched proof,
+baseline strong claims, unsupported workload authority, generic proxies, TLS
+interception and unknown physical variants. Use the same compiler/inspector,
+route, eligibility and probe logic with both adapters; Docker's local installer,
+helper removal and lease rules remain unchanged.
+
+K15 and K33-K35 run actual local k3d traffic with CNI policy enforcement disabled.
+Prove supported-origin denial, observed drift/drop-all, preserved kernel rules
+during Controller/API/engine loss, blocked new admission on unknown state,
+policy-service loss without a direct fallback, fresh physical identity and exact
+cleanup. K04 also proves default sudo and nested-engine origins. The specification
+checker validates synthetic boundaries; it cannot qualify runtime containment.

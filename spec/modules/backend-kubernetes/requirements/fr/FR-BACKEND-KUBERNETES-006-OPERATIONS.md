@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-08'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -25,7 +25,10 @@ claim identity, current admission, SSH and the exact app-server/session.
 
 Graceful Pod replacement preserves data and advances the correct generation.
 A partitioned node is not assumed dead; no replacement writer starts without
-positive old-execution and storage fencing. Unknown state is visible and blocks
+positive old-execution and storage fencing. Drain/eviction interrupts the current
+turn visibly and never replays it automatically; a disruption budget is not a
+live migration guarantee. The out-of-service taint is an administrator attestation,
+not positive fencing proof. Unknown state is visible and blocks
 unsafe progress without a timeout bypass.
 
 Existing Codex package update policy remains independent of the unavailable

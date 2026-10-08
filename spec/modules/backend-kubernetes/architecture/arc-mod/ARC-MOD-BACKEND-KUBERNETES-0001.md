@@ -10,62 +10,58 @@ conforms_to: [ARC-SYS-0001]
 
 # Responsibilities and integration
 
-The provider consumes the existing resolved plan and Controller-authorized
-operation and returns observed facts/receipts. It owns no policy or operation
-scheduler. Existing modules keep their records of truth.
+The adapter consumes immutable shared plans and Controller-authorized operations,
+then returns exact physical facts and receipts. It owns Kubernetes effects and
+transport, not lifecycle decisions, policy or another store.
 
-## Internal components
+## Shared implementation and physical effects
 
-One in-process Rust adapter uses a Kubernetes API client for bounded resource
-effects and byte transports. Native client-side transport is ephemeral. Shared
-provider envelopes retain operation ID, idempotency key and intent digest.
-No generic YAML, shell command or arbitrary Pod spec crosses the provider seam.
+Core's RuntimeBackend remains the generic Controller port. One shared runtime
+crate owns the extracted Controller service/executable, private admin/preparation
+types, registration, launch/Fresh completion, setup/recreation and Codex updates.
+The common CLI uses that neutral API. Rename the Docker-prefixed neutral types
+listed in the provider interface; adapters depend on core and are selected at
+the executable boundary. Hub/session behavior and data ownership remain shared.
 
-The owner-approved Q1 boundary requires one shared runtime implementation of
-the Controller service/executable, admin protocol, registration, prepared
-launch/Fresh completion, setup sequencing and update orchestration. The generic
-Controller continues to consume core's existing `RuntimeBackend` port; the
-shared runtime composes Docker or Kubernetes effects behind it. This module
-owns Kubernetes resource/API effects and transport, not a second implementation
-of those sequences. Shared contracts stay in core and adapter selection stays
-at the executable boundary. Q2 defines the trusted primary startup/helper effects.
+The provider interface maps each lifecycle method and the shared preparation/
+transport paths to the existing operation envelope kinds. Its closed effect inputs
+and outputs forbid arbitrary API commands, Pod YAML or opaque plan JSON. K31 runs
+the same conformance cases against both providers and checks single code ownership.
 
-Q7 is owner-approved: kube-rs and generated Kubernetes types remain inside this
-adapter and native Kubernetes transport, behind synchronous neutral effect APIs.
-One continuing Tokio runtime per selected process serves all API clients,
-watches and byte streams. It is not a second lifecycle owner. Use bounded
-queues, backpressure, cancellation and explicit stream ownership; keep blocking
-shared work off its I/O workers. Docker selection and Hub start no such runtime.
-The dependency/feature selection, thread budget and recovery constraints are
-defined in hosting section 1 and tested by the contract/integration cases.
+Kube-rs/generated types and one bounded continuing Tokio executor stay inside the
+adapter/native transport. Shared APIs stay synchronous; shared blocking work runs
+outside I/O workers. Bound queues, watch reconnect/relist, streams and cancellation.
+The shared journal owns mutation retry/reconciliation. No resident kubectl,
+informer store, custom SDK or runtime started by Docker/Hub selection.
 
-## Strong network effects
+## Compute storage and network realization
 
-The owner-directed Q10 scope adds one trusted node guard per dedicated node,
-a transient Pod guard init and one policy-service Pod per strong environment.
-The shared network module still owns route planning, DNS/SNI, admission and
-health decisions. This adapter supplies the private API-exec guard channel,
-namespace/interface observations, kernel placement and exact resource effects.
-SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK defines authority, current-instance
-bindings and the bounded state machine. No new lifecycle or policy store is
-created. IFC-HOST-CONTROL-RUNTIME-002 v7 keeps hosted strong work on the
-Controller's runtime-managed path without a native worker.
+Hub and Controller have separate system Pods/stores and private mutual TLS control.
+Each environment has one primary, two RWOP claims, a private SSH Service and
+verified runtime artifacts. The non-root supervisor starts closed, then manages
+sshd and one official app-server. Default user-namespace Pods may include the
+qualified private rootless engine; strong Pods retain the zero-capability floor.
 
-## Data stores
+Both modes use the same namespace engine in a dedicated third namespace. It has
+no hosting credential/data and installs one program into the API/inventory-bound
+primary namespace. Restricted policy uses one separate non-root resolver/gateway
+Pod and ordinary Service. No node program, Pod guard or execution lease is added.
+Installed rules persist through control loss; drift triggers drop-all and stop.
 
-No new store. Exact namespace/resource UIDs, intent digests and provider facts
-are recorded in the existing Controller-owned receipt/journal. Kubernetes
-objects hold realized resources. Existing Hub/Controller stores and two
-environment durable scopes move to separate persistent claims.
+Existing Controller receipts/journal own intended and observed object identities.
+Kubernetes objects hold realized resources. Namespace engine state is bounded
+in-memory desired state/open descriptors, not a new durable authority. Workspace,
+complete Codex home and system stores use qualified independent claims. Source
+claims are external and never adopted or cleaned up as owned data.
 
-## Failure modes and operational concerns
+## Failure modes and contracts
 
-API timeout is uncertainty, not absence. UID/resourceVersion conflicts cause
-reinspection. New compute waits for admission and at-most-one writer proof.
-A partitioned node cannot be made safe by force deletion or an expired lease.
-Foreign resources, unknown capabilities or a namespace UID change fail closed.
+API timeout/Forbidden is uncertainty. UID/resourceVersion conflicts require
+reinspection. New compute waits for admission and positive at-most-one-writer
+proof; elapsed time, force deletion and a taint are not fencing evidence.
+Fresh namespaces/boots cannot reuse prior network or session receipts.
 
-## Owned contracts
-
-- IFC-BACKEND-KUBERNETES-PROVIDER-001.
-- Draft deployment choice: ADR-027.
+The owned interface is IFC-BACKEND-KUBERNETES-PROVIDER-001. ADR-027 and both
+hosting/network designs govern realization; shared interfaces retain policy,
+projection, runtime and Radio semantics. Feasibility, trusted validation and
+owner ratification govern production entry.

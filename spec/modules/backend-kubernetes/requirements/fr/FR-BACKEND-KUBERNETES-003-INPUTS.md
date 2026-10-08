@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-07'
+updated: '2026-10-08'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -20,8 +20,8 @@ applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 
 The system SHALL reuse the existing project image/build selection, managed
 Git workspace, projection capture and authentication policies. Registration
-resolves an existing published image to its verified architecture-specific
-digest and saves only selected bounded private inputs. Native computers need
+resolves an existing published image to its verified image-index
+digest with explicit owner registry credentials and existing signature trust and saves only selected bounded private inputs. Native computers need
 not remain online. Remote launch cannot choose new images, mounts, credentials,
 commands, build recipes or repository replacement.
 
@@ -42,7 +42,7 @@ cluster file read/write, including upstream refresh writes. Their remaining
 Codex-home state stays independent; source realization does not redesign login
 or token refresh.
 
-Q5 is owner-approved on 2026-10-07. Private registration maps existing enabled
+Private registration maps existing enabled
 live declarations to exact cluster sources; target and access remain derived
 from the accepted project plan. One shared projection/authentication pipeline
 serves both providers through physical source and file/mount effects. Host
@@ -65,7 +65,9 @@ And a live laptop source is rejected without copying its credential
 
 Validate K04, K14-K17, K23 and K28. Test missing/foreign claim, unsafe subpath,
 in-place file visibility, directory child replacement, explicit file rebinding,
-access-mode conflict, unavailable image/auth and unsupported storage modes.
+access-mode conflict, unavailable image/auth and unqualified storage. Default
+user-namespace bindings require idmapped-capable filesystems; NFS is rejected
+without a copy or root fallback.
 Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
 Individual I/O is bounded; retry does not authorize another target, broaden
 policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the

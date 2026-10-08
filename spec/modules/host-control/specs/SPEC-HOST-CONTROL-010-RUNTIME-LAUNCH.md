@@ -7,7 +7,7 @@ status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-01'
+updated: '2026-10-08'
 implements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 depends_on: [ADR-025, IFC-HOST-CONTROL-RUNTIME-002, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 related_adrs: [ADR-025]
@@ -113,8 +113,8 @@ exact resource listing. A failed inspection or listing is never absence.
   effects. Registration replacement does not reconfigure running environments.
 - Strong mode: Docker requires existing native enforcement/admission and
   reports host dependence. Qualified Kubernetes hosting uses Controller-owned
-  external guard admission under IFC-HOST-CONTROL-RUNTIME-002 v7, including
-  runtime-only Fresh/start/restart. Missing current guard proof is unavailable;
+  namespace-engine admission under IFC-HOST-CONTROL-RUNTIME-002, including
+  runtime-only Fresh/start/restart. Missing current admission proof is unavailable;
   no worker fallback or weaker policy can make the request pass.
 
 ## Test hooks

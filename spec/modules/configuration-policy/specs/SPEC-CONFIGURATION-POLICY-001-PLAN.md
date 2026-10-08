@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-08'
 implements:
 - FR-CONFIGURATION-POLICY-001-CONFIG
 - FR-CONFIGURATION-POLICY-002-PLAN
@@ -48,6 +48,24 @@ state are not project settings.
 - Consumes: typed operational constraints, network/provider feasibility and
   capability observations only; consumer or provider defaults cannot become
   configuration values or grants.
+
+## Kubernetes physical realization
+
+An explicit private runtime profile selects the provider without changing
+`spacesuit init` or the public project schema. All generated defaults must work:
+logical container storage uses retained environment-lifetime claims, selected
+raw Docker access uses an environment-private rootless endpoint, and passwordless
+agent sudo stays inside a qualified Pod user namespace. Report requested and
+effective engine authority separately, preserving independent host/private grant
+decisions. No missing-authority fallback is permitted.
+
+Strong requests retain no-root/zero-capability/no-new-privileges and reject engine
+or elevation grants before effects. Reject every other unsupported realization
+explicitly. A cluster-source mapping resolves an already enabled live input; it
+cannot enable it, change mode/target/access or infer a grant from credentials.
+Physical qualification and input binding are frozen in the v2 plan, never
+caller-authored Kubernetes YAML. RuntimeDefault is the starting profile; an
+unproven extra runtime/device mechanism remains blocked in WP-026.
 
 ## Detailed behavior
 
@@ -127,9 +145,12 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    architectures; typed build channels, runtime graphs, projections, routes,
    publications, engine/registry grants, devices and typed GPU grants,
    optional kubeconfig projection, privilege capability families, and
-   lifecycle scopes. Reject Kubernetes as an environment backend and reject
-   cluster, RBAC, policy, workload, PVC, storage, and scheduling fields before
-   provider I/O. Parse mutually
+   lifecycle scopes. Public project configuration cannot select an environment
+   backend or author cluster, RBAC, workload, PVC or scheduling fields. Private
+   owner execution context selects the backend separately. Keep the Docker v1
+   plan and its existing behavior; the closed Kubernetes v2 plan binds explicit
+   runtime qualification, namespace-engine realization and selected source
+   bindings through IFC-CONFIGURATION-POLICY-PLAN-001. Parse mutually
    exclusive family-discriminated IPv4, IPv6, and CIDR structures with the
    mandatory semantic parser before I/O. Reject malformed addresses, invalid
    prefixes, family mismatches, and CIDR host bits. Project configuration may

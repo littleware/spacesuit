@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-07'
+updated: '2026-10-08'
 version: 5.0.0
 provided_by:
   module: network-control
@@ -32,9 +32,9 @@ deprecation_date: null
 
 Version 5 additionally publishes `NetworkPlan`, `BaselineIsolationPlan`,
 `BaselineIsolationObservation`, `KubernetesHostedTopology`,
-`KubernetesGuardTarget`, `KubernetesStrongBinding`,
+`KubernetesNetworkTarget`, `KubernetesEngineBinding`, `KubernetesNetworkBinding`,
 `KubernetesPolicyListenerBinding`, `PolicyRouteListener` and
-`KubernetesStrongObservation`. The hosting provider uses the explicit
+`KubernetesNetworkObservation`. The hosting provider uses the explicit
 `kubernetes-hosting` discriminator, distinct from external target access.
 
 The schema publishes `IPAddress`, `CIDRNetwork`, `Destination`,
@@ -130,7 +130,7 @@ payloads.
   component-set binding, complete origin and interface inventory digests,
   exact realization receipt, topology, network-namespace identity, fresh
   single-use admission nonce, admission-supervisor identity, installer
-  receipt and absence, gateway and resolver identities, restricted workload
+  receipt and the provider's exact installer disposition, gateway and resolver identities, restricted workload
   authority, app-server non-publication, health evidence and probe-suite
   binding, an unexpired validity bound, workload-inaccessible enforcement placement, all-protocol bidirectional
   default drop, provider-observed anti-spoof identity, deny-or-no-connectivity
@@ -204,7 +204,8 @@ payloads.
   from the provider-observed allocation. A non-loopback request is invalid
   unless `publicAcknowledged` is explicitly true; loopback never needs that
   acknowledgement.
-- INV-6: An unhealthy or unverifiable enforcement component immediately blocks
+- INV-6: For Docker and external-target enforcement, an unhealthy or
+  unverifiable enforcement component immediately blocks
   new starts, attachments, and credentials, disconnects Codex, and requests
   verified pause or stop of every governed workload origin. Each origin proof
   identifies the origin class, requested action, observed state, proof
@@ -214,7 +215,8 @@ payloads.
   observation. A quiesced aggregate contains only independently proven paused
   or stopped origins, a stopped aggregate proves every origin stopped, and any
   unverified origin forces the aggregate to `critical-uncontained`.
-- INV-19: Any stop/start, provider restart, container or network-namespace
+- INV-19: For the local Docker/external-target mechanism, any stop/start,
+  provider restart, container or network-namespace
   recreation, checkpoint restore, network detach/attach, route replacement,
   interface addition, changed gateway/resolver identity, stale nonce, helper
   reappearance, or product-control publication invalidates the prior receipt,
@@ -222,7 +224,8 @@ payloads.
   before workload restart. A fresh nonce, installation, helper removal,
   external inspection, and complete verification are mandatory before work
   resumes.
-- INV-7: Recovery keeps starts, attachments, and credentials closed and all
+- INV-7: Recovery from observed loss of protection keeps starts, attachments,
+  and credentials closed and all
   origins independently proven paused or stopped. The host-control enforcement
   state carries one typed aggregate bound to the unchanged plan fingerprint;
   stabilized health, realized-state inspection, and the full required negative
@@ -232,46 +235,63 @@ payloads.
 
 ### Kubernetes hosting and baseline discrimination
 
-`NetworkPlan.baseline-isolation` contains only installation/control/peer
-isolation intent and observations. Its ordinary Internet egress is not a
-strong grant; `containmentClaim` is always `none`. A matched baseline result
-cannot be converted to `PolicyContainmentVerification.verified`. The shared
-planner/admission code owns both cases with separate predicates; restricted
-validation is never weakened to accommodate default-allow input.
+One shared planner, compiler, normalized inspector and admission decision serves
+both modes. `NetworkPlan.baseline-isolation` permits ordinary IPv4 egress except
+the protected installation, peer, node/infrastructure, hosting API/runtime and
+metadata destinations; it carries exact DNS/private-control exceptions and
+`containmentClaim: none`. Denials precede ordinary egress. The deployment supplies
+typed Pod/Service/node-infrastructure CIDRs and exact API/metadata addresses.
+The restricted variant contains the existing policy/gateway/publication plans.
+A matched baseline never becomes verified containment.
 
-The restricted `kubernetes-hosting` variant has an in-cluster Controller,
-node-plus-Pod enforcement, a terminated trusted init, a separate policy Pod,
-explicit listener/Service/endpoint translation and closed-bootstrap restarts.
-Its per-container nonce changes even when a Pod network namespace survives.
-The native Docker topology, installer removal and controller-gated restart
-remain exact conditional requirements for Docker.
+Both use one workload-inaccessible program in the primary Pod network namespace,
+installed externally by the non-root namespace engine. Neither depends on CNI
+NetworkPolicy enforcement. No Pod guard, node program or execution lease exists.
+The primary starts in its protected non-root supervisor; every container boot
+gets a fresh nonce and stays closed until current read-back and probes pass.
+Docker retains its exact short-lived installer/removal and stdin lease predicates.
 
-Successful hosting receipts and verified containment require both actual
-programs matched, the node floor active, init terminated and policy service
-healthy. Bind their normalized digests, target/runtime/namespace/node/boot,
-Pod/container, supervisor nonce, interface inventory, guard and policy-service
-incarnations. Shared health must carry the corresponding `kubernetesStrong`
-observation for this topology. Freshness is at most 1000 ms and enforced by
-monotonic elapsed time; a timestamp or cached Ready Pod does not establish it.
-The host-control aggregate checks these fields against the same current
-receipt/plan; missing, mismatched or stale data is unverifiable.
+`KubernetesNetworkBinding` binds the runtime, namespaces, node name, Pod/container/
+restart/boot identities, interface inventory, exact engine process incarnation
+and optional policy listener binding. A workload-reported namespace inode alone
+is insufficient. The engine independently binds and holds the namespace across
+the effect. Successful admission requires the actual normalized program matched
+and installed, fresh for at most 2000 ms by monotonic elapsed time. Restricted
+admission additionally requires healthy policy listeners. A cached Ready Pod or
+timestamp is not evidence. Shared host-control checks the same receipt and plan.
 
-`KubernetesPolicyListenerBinding` supplies physical addresses and ports to the
-shared resolver/gateway/compiler. Each listener maps one declared route;
-route IDs and protocol/Service-port pairs are unique, synthetic addresses
-match the qualified family, and active Codex routes require exact SNI/TLS.
-Service, Pod, endpoint and translation identities must agree with the receipt.
-No listener creates a destination grant. Validate addresses/CIDRs with the
-existing parsers, compare all referenced IDs/digests and reject cross-runtime,
-cross-environment or incarnation mismatches before effects/admission. A
-syntactically valid observation alone is never authority.
+`KubernetesPolicyListenerBinding` maps each declared route to exact Service and
+unprivileged listener addresses/ports. Route IDs and protocol/port pairs are
+unique, typed addresses match the family, and active Codex routes require exact
+SNI/TLS. Configuration/Service/Pod/endpoint-inventory identities agree with the
+receipt. The ordinary Service owns its EndpointSlices; Spacesuit observes them.
+The shared resolver/gateway has explicit bind/peer-address inputs. A source
+address is filtering context, not authentication or a new destination grant.
 
-The concrete node authority, API-exec channel, packet hooks, bounds, endpoint
-replacement, lease and cleanup are owned by
-[SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK](../../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md).
-Unknown provider/topology/installer variants fail closed. A qualified baseline
-is not evidence for the strong variant; K33-K38 and the existing complete
-external negative corpus are required.
+The engine inspects at one-second intervals. Observed drift requires atomic
+drop-all followed by normal Controller stop/fencing; uncertain protection or
+termination remains critical/uncontained. No zero-leak claim covers a trusted
+administrator removing rules before the next inspection.
+
+Lost Controller/API/engine observation preserves the installed kernel state and
+already-admitted execution. `NetworkHealth.degraded` blocks new admission and
+fresh health claims; it does not expire execution. Recovery inspects current
+identities/programs before reopening. Policy-service loss disables hostname
+routes; existing explicit IP routes and denials remain. A changed program or
+policy requires quiescence and fresh admission. A replaced Pod/node namespace
+starts closed and cannot reuse a receipt. These persistence semantics do not
+change Docker's loss/quiescence behavior.
+
+Default-allow attachment to an already admitted, freshly inspected boot retains
+the host-control availability contract. It is not a new boot admission or a
+fresh enforcement claim. A changed/unknown boot or missing API/process facts
+blocks it; strong attachment remains subject to the shared enforcement gates.
+
+Initial hosting denies non-loopback IPv6. Qualification proves a real IPv6 path
+before and after enforcement, then the entire origin/alternate-path matrix with
+CNI enforcement disabled. Concrete authority, protocol, bounds, drift and cleanup
+are defined by SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. Baseline proof does not
+qualify the restricted variant.
 
 ### Error model
 

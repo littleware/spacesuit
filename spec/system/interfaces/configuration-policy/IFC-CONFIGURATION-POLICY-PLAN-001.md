@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-03'
-version: 9.0.0
+updated: '2026-10-08'
+version: 10.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '7.x'
+breaking_change_from: '9.x'
 deprecation_date: null
 ---
 
@@ -48,12 +48,46 @@ stale-grant-removal, and independent
   inventories, hooks, services, lifecycle,
   concurrency, provider state, and evidence remain internal. It has no provider-fragment map,
 free-form `children` field, recursive managed-environment node, or generated
-resource identity. Kubernetes is not an environment backend in v1, and
-cluster, workload, PVC, storage, RBAC, policy, and scheduling fields are
-invalid. Kubeconfig projection is not a capability grant or component plan. A resolved plan is
+resource identity. Kubernetes selection is private owner/runtime context;
+cluster, workload, PVC, RBAC, policy and scheduling fields remain invalid in
+the public project document. Kubeconfig projection is not a capability grant or component plan. A resolved plan is
 immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
+
+## Internal Kubernetes binding
+
+`BackendConfiguration` is a closed Docker/Kubernetes union. The Kubernetes
+variant binds RuntimeId, exact namespace identities and deployment digest;
+it contains no kubeconfig, credential, Pod fragment or grant. `OperationalSelector`
+may carry the host-control `OwnerExecutionContext`. A registered project selects
+saved inputs; a checkout selects native preparation. Backend capability input
+has an explicit provider variant and current runtime/namespace/qualification
+binding. Stale or mismatched observations never grant capability.
+
+`ResolvedPlan` preserves Docker's v1 form and adds `KubernetesResolvedPlan` v2,
+with required `providerBinding`: backend identity, qualification digest, physical
+engine realization and selected-source-binding digest. This binding is distinct
+from the unchanged public project fingerprint. Plans remain immutable and
+redacted; all selected physical inputs participate in their applicable plan and
+provider request digests.
+
+In default Kubernetes mode, `host: raw` with endpoint `selected-backend` selects
+one environment-private rootless Docker endpoint. Requested access remains raw;
+effective access remains raw, with effective endpoint kind
+`environment-private-rootless` and the exact environment target digest. This
+does not grant node administration or enable the independent private capability.
+Host deny plus private allow selects that one engine through the private grant,
+with its accepted replaceable/ephemeral cache lifetime. Both grants allowed at
+once would require distinct endpoints and are unsupported in this first cell;
+durable private-engine cache is also unqualified. Never suppress one requested
+grant and report success. Strong mode rejects raw/private engine requests.
+
+Kubernetes public `container` workspace/Codex-home storage maps to retained claims
+with logical environment lifetime. Stop, Pod replacement and package activation
+retain them; explicit environment deletion applies that lifetime. Public `volume`
+retains the independent explicit storage-selection semantics. No physical Pod
+replacement silently changes the selected storage meaning.
 
 ## Optional collaboration configuration
 
@@ -318,19 +352,23 @@ on an absent native host. Running environments keep their applied inputs.
 - INV-22: Durability pairs are canonical: workspace and Codex session are
   durable; credentials are refreshable/ephemeral; caches, copied input, and
   runtime overlay are replaceable/ephemeral; service state is
-  durable/replaceable/ephemeral. Kubernetes environment-backend,
-  internal-cluster, workload, and PVC fields are invalid in v1.
+  durable/replaceable/ephemeral. Hosting namespace, workload and PVC fields
+  remain private provider bindings, never public project configuration.
 - INV-23: A non-denied resolved host-engine decision carries requested and
-  effective endpoint kind plus exact target digest. A denial carries neither.
-  `raw` never uses a managed-proxy endpoint and is always a
-  host-administrative assurance expansion. `mediated` uses only a
-  managed-proxy endpoint and carries a closed mediation record that proves raw
-  transports and Docker-compatible APIs unreachable, binds digest-only
-  provider identity, policy, and verification evidence, and requires
-  validate-enroll-then-start child admission. A generic AuthZ
-  plugin or transparent socket proxy cannot satisfy that record. Requested and
-  effective identities are identical whenever access remains non-denied; a
-  dropped or mismatched identity is invalid.
+  effective endpoint kind plus exact target digest; denial carries neither.
+  Docker raw access retains its host-administrative assurance expansion and
+  unchanged endpoint identity. Raw access never uses a managed-proxy endpoint.
+  Mediated access uses only a managed-proxy endpoint and its closed mediation
+  record must prove raw transports and Docker-compatible APIs unreachable,
+  bind digest-only provider identity, policy and verification evidence, and
+  require validate-enroll-then-start child admission. A generic AuthZ plugin or
+  transparent socket proxy cannot satisfy that record. Requested and effective
+  identities remain identical whenever Docker access is non-denied.
+  Kubernetes selected-backend raw access has the
+  explicit environment-private realization above; its endpoint-kind change is
+  reported and is not a mediation or host-denial claim. Any other unexplained
+  identity change is invalid. A managed proxy or generic AuthZ plugin cannot
+  establish a stronger containment claim.
 - INV-24: Controller-journal durability remains host-owned and cannot enter a
   provider resource or provider destructive-authorization scope.
 - INV-25: `capabilities.privilege.runtime` is the sole authored low-level
@@ -339,6 +377,13 @@ on an absent native host. Running environments keep their applied inputs.
   none, runtime-default seccomp, runtime-default user namespace, no host
   namespace, and SYS_PTRACE disabled. Provider defaults are acceptable only
   when fresh observation proves semantic equality to the resolved value.
+  Kubernetes default-mode agent elevation has the explicit user-namespace
+  realization: non-root startup, `hostUsers: false`, the bounded file/identity
+  capabilities and privilege escalation for sudo. Report these effective facts;
+  never claim no-new-privileges for that mode. Its network namespace has no
+  NET_ADMIN/NET_RAW. Strong mode is non-root with every capability set empty and
+  no-new-privileges. A qualified runtime/seccomp prerequisite is not a project
+  grant; unqualified or explicitly incompatible requests fail before effects.
 - INV-26: Runtime-security fields remain independent and closed: privileged,
   no-new-privileges, Linux capability add/drop, seccomp, user namespace, host
   namespaces, and `debugging.sysPtrace`. Capability add/drop sets are
@@ -380,6 +425,13 @@ on an absent native host. Running environments keep their applied inputs.
 
 ## Compatibility notes
 
+Version 10 adds the closed internal hosting variants and explicit selected-backend
+endpoint/storage interpretation. Update the shared compiler, runtime, native
+selection, projection/provider consumers and reports together. Public project
+serialization and Docker's v1 resolved-plan meaning stay unchanged. Old internal
+readers reject the Kubernetes v2 plan; no compatibility decoder or state migration
+is introduced for this new provider.
+
 Adding an optional typed observation or report field is additive. Adding a
 grant kind is additive only when old consumers reject it before mutation. Any
 reinterpretation of an engine decision, runtime-security/GPU intent, restrictive
@@ -390,6 +442,8 @@ target normalization, or fingerprint input is a breaking change. Unknown
 fields remain errors.
 
 ## Known consumers
+
+- SPEC-BACKEND-KUBERNETES-001-HOSTING
 
 - `SPEC-CODEX-002-CONTROL`
 - `SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH`

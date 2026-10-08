@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-08'
 category: security
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -27,7 +27,7 @@ No credential-bearing project execution is admitted after a failed prerequisite.
 
 Applies to all WP-026 supported cells and every governed origin. The trusted
 base includes the owner/cluster administrator, nodes/kernel, API server,
-CNI/CSI, registry verification and Controller. Workload-namespace Pod-write
+CNI/CSI, registry verification, Controller and namespace engine. Workload-namespace Pod-write
 authority is deliberately trusted runtime authority. This is not a hostile
 cluster-admin or multi-owner isolation guarantee.
 
@@ -37,9 +37,12 @@ required; omission of direct Secret-read permission is insufficient by itself.
 
 ## Verification approach
 
-Run K02, K14-K17, K20-K22 and K30 with synthetic canary credentials, same-project
+Run K02, K14-K17, K20-K22, K30 and K33-K35 with synthetic canary credentials, same-project
 and cross-project peers, wrong API identity, stale resources and unsupported
-capabilities. Inspect each container's mounts and token paths, execute denied
+capabilities. Disable CNI NetworkPolicy enforcement; inspect actual non-root
+process/capability sets and the shared kernel program. Default sudo/nested-engine
+origins retain their declared authority and strong probes keep zero capabilities.
+Inspect each container's mounts and token paths, execute denied
 reads/requests, observe peer hashes/UIDs, and scan bounded outputs for the
 synthetic canary. No real secret is copied into reports.
 

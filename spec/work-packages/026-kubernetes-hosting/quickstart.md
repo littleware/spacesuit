@@ -4,7 +4,7 @@ feature_id: '026'
 title: Kubernetes hosting specification and verification
 status: draft
 created: '2026-10-06'
-updated: '2026-10-07'
+updated: '2026-10-08'
 ---
 
 # WP-026 specification and verification entry point
@@ -35,11 +35,14 @@ Then read:
 4. [Delivery plan](plan.md), [ordered tasks](tasks.md) and proposed
    [ADR-027](../../system/architecture/adr/ADR-027.md).
 5. [Executable acceptance procedures](acceptance.md), indexed by the
-   [38-case catalog](scenarios.json) and [automatic local k3d contract](automation.md).
+   [35-case catalog](scenarios.json) and [automatic local k3d contract](automation.md).
 
-Strong mode is fully specified in the
-[guard realization](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md):
-node and Pod guards, private control, policy services, admission and recovery.
+Both modes use the
+[namespace engine](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md):
+one externally installed namespace program, bounded private control, optional
+hostname policy services and current admission proof. The complete unedited-init
+journey is mandatory; private-engine feasibility and qualified storage remain
+visible entry blockers in the report.
 
 The architecture retains the existing Controller, Radio Hub, primary images,
 app-server, session protocol and stores. One Kubernetes provider realizes
@@ -64,7 +67,7 @@ records the actual results and their limits.
 
 ## Run implementation acceptance later
 
-After T001 ratification and T002-T006 implementation, freeze the candidate
+After T001 ratification and T002-T007 implementation, freeze the candidate
 matrix, create only the disposable QA namespaces, and follow acceptance.md.
 The shipped checker can perform bounded live registration, launch, retention,
 Pod-replacement and optional cleanup subchecks:
@@ -72,6 +75,7 @@ Pod-replacement and optional cleanup subchecks:
 ```powershell
 python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py run `
   --profile $env:SPACESUIT_QA_PROFILE `
+  --deployment $env:SPACESUIT_QA_DEPLOYMENT `
   --fixture-project $env:SPACESUIT_QA_PROJECT `
   --project-id wp026-fixture --session qa-wp026 `
   --allow-disposable-runtime kube-acceptance --cleanup
@@ -81,7 +85,7 @@ The runtime ID must match the deliberately created QA profile. This command
 does mutate that selected fixture. It checks namespace UIDs and refuses an
 existing environment. It is not safe to point it at ordinary work.
 
-Every result from `run` is labelled a command subcheck. All 38 complete cases,
+Every result from `run` is labelled a command subcheck. All 35 complete cases,
 real clients, negative boundaries, fault recovery and automatic administration
 remain mandatory. A command exit, connected socket or Ready Pod cannot satisfy
 the useful-work criteria. An absent implementation, cluster, credential,

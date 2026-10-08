@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-09-28'
+updated: '2026-10-08'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-008]
 depends_on: [FR-HOST-CONTROL-002-LIFECYCLE, FR-HOST-CONTROL-003-OWNERSHIP, FR-HOST-CONTROL-004-DURABILITY]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -40,10 +40,10 @@ definition, unrelated environments and host live sources SHALL survive.
 
 Docker default-deny SHALL retain native enforcement and fresh admission. Its
 remote retained restart remains deferred to WP-023. Qualified Kubernetes
-strong mode SHALL use Controller-owned external guard admission as specified
+strong mode SHALL use Controller-owned namespace-program admission as specified
 in WP-026, including runtime-only Fresh and retained start/restart, without a
-native worker. All current capability, identity, lease and no-replay boundaries
-remain mandatory. Existing bounded
+native worker. All shared capability, identity and no-replay boundaries and each
+provider's explicit protection-loss behavior remain mandatory. Existing bounded
 service recovery SHALL restore only missing registered app-server/SSH services
 in owned running default-allow compute, never start/replace stopped or absent
 compute, change configuration/authentication, or replay agent work.

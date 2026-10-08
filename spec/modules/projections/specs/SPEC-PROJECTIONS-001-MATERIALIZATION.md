@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-08'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -54,6 +54,29 @@ secrets are owner-consented host operations, never project execution.
 - Consumes: resolved projection plans, global target claims, host ownership,
   workspace identity, Codex/environment destination contracts, network
   credential-gate verdicts, and provider materialization primitives.
+
+## Qualified cluster source and file realization
+
+The v4 materialization interface adds exact cluster-PVC and live-auth source
+variants selected only through private owner bindings. Shared code still decides
+disabled/copy/live mode, targets, access, credential gates and refresh outcomes.
+The provider resolves source claim UID/subpath/idmapped access and performs only
+the bounded mount/file effects. A live laptop path cannot become a copied input
+or broad parent mount. Default user-namespace inputs require qualified idmapped
+storage; NFS is unsupported there, and Codex-home SQLite/WAL has its own checks.
+
+Manual refresh stages a complete bounded value, then updates the selected live
+file in place. Atomic pathname replacement would leave existing bind mounts on
+the old object and is not claimed. Interrupted/uncertain writes report their
+actual outcome without replaying stale bytes over later changes. Non-root helper
+Pods have only the exact selected source mount and no API credential.
+
+Kubernetes Radio inbox/outbox use `fileTrust: runtime-user-untrusted`: stage,
+inspect, digest and transfer a bounded snapshot, but never treat those bytes as
+publisher authority or immutable against the agent. Docker keeps its protected
+publisher roots. Fixed runtime/configuration artifacts are verified into mounts
+that consumers cannot write, including default-mode sudo root. The environment
+session wire stays v3; file trust is a backend observation, not a new wire grant.
 
 ## Detailed behavior
 
@@ -183,7 +206,9 @@ secrets are owner-consented host operations, never project execution.
 12. Materialize a Radio attachment only from a complete controller-owned
     staging handle whose exact job, binding, attachment, content digest, byte
     length, expiry, plan fingerprint, and controlled environment target all
-    validate. Publish it read-only beneath the owned job attachment root. A
+    validate. Publish it beneath the owned job attachment root using the declared
+    file trust: protected read-only for Docker, runtime-user-untrusted snapshot
+    semantics for Kubernetes. A
     provider URL/token, raw original filename/path, arbitrary target,
     executable permission, expired or cross-job descriptor,
     link/reparse/device, or
@@ -198,7 +223,7 @@ secrets are owner-consented host operations, never project execution.
     count/per-file/aggregate/expiry limits, and emits a receipt for each
     accepted file. No provider event, model text, or configuration value can
     name the root or another export path.
-13. Refresh atomically from a stable source snapshot, preserve read-only and
+13. Refresh copies atomically from a stable source snapshot, preserve read-only and
    lifetime constraints, append a secret-free receipt, and never reverse-sync.
    Publish only one exact decision tuple: available plus source version as
    `synchronized`; unavailable plus a real prior version as `retain-prior`; or

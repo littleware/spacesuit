@@ -7,12 +7,12 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-07'
-version: 3.0.1
+updated: '2026-10-08'
+version: 4.0.0
 provided_by:
   module: projections
   spec: SPEC-PROJECTIONS-001-MATERIALIZATION
-breaking_change_from: '2.x'
+breaking_change_from: '3.x'
 deprecation_date: null
 ---
 
@@ -29,10 +29,13 @@ deprecation_date: null
 
 ## Contract definition
 
-Version 3.0.1 clarifies existing file-object binding and source-replacement
-semantics. It changes no schema, wire value, source authority or consumer
-operation. The proposed Kubernetes provider-source variant remains a separate
-WP-026 interface amendment; this clarification does not activate it.
+Version 4 adds a closed `ClusterProjectionSource` to the existing local source
+variants. It binds RuntimeId and an exact `ClusterInputBinding` from the provider
+interface. `cluster-pvc` maps only to declared live RO/RW file targets;
+`cluster-authentication-live` maps only to the dedicated RW Codex auth file.
+The same materializer and target-claim checks serve both backends. Private
+registration maps existing enabled declaration IDs; it cannot change mechanism,
+target, access or authority. Missing, duplicate or foreign bindings fail.
 
 The schema publishes `ProjectionPlan`, `ProjectionSource`, `ProjectionTarget`,
 `FileProjectionTarget`, `EnvironmentProjectionTarget`,
@@ -199,13 +202,17 @@ source binding, never a generic ordinary-file target.
   adapter plus opaque entry and never degrades to a command.
 - INV-15: A Radio attachment plan names an exact job, binding, attachment,
   complete controller-owned staging handle, digest, bounded byte length,
-  controlled absolute environment target, `readOnly: true`, expiry, and plan
+  controlled absolute environment target, explicit file trust, expiry, and plan
   fingerprint. Provider URLs/tokens, raw original filenames or paths,
   arbitrary targets,
   executable permission, cross-job reuse, and generic host-path substitution
   are invalid; bytes publish only beneath the exact owned job root. An optional
   sanitized display label is inert metadata, explicitly untrusted, and never a
-  path component.
+  path component. `fileTrust` omission or `protected-publisher` preserves
+  Docker's immutable publisher and `readOnly: true` behavior. Kubernetes uses
+  `runtime-user-untrusted` and `readOnly: false`: permissions may discourage
+  writes, but a same-user agent can alter the file. Bytes remain untrusted
+  content and cannot authenticate a route, operation or result.
 - INV-16: A Radio result-drop plan names the exact job, binding, fixed
   controller-derived environment target, opaque owned root handle, frozen
   limits, expiry, and plan fingerprint. It is writable only inside the exact
@@ -213,11 +220,17 @@ source binding, never a generic ordinary-file target.
   issued only after the controller enumerates a direct child through the owned
   root handle, opens it without following links, proves it is a stable regular
   file within count/per-file/aggregate bounds, and hashes the accepted bytes.
-- INV-7: Refresh is atomic per target, auditable by version metadata, and cannot
+  Runtime-user publication is a bounded snapshot, not proof of an immutable
+  publisher. Detectable concurrent change rejects the whole collection; no
+  claim is made that a hostile writer cannot change bytes after the snapshot.
+- INV-7: Copy/snapshot publication is atomic per target, auditable by version metadata, and cannot
   weaken read-only or lifetime constraints. Low-entropy secret content is never
   represented by a retained digest. Integrity, ownership, target-publication,
   or secret-exposure failure blocks the operation; source unavailability uses
-  only the explicit prior-or-none warning outcomes.
+  only the explicit prior-or-none warning outcomes. Live-file refresh writes
+  through the bound file object; it is not an atomic rename or transactional
+  multi-writer update. Partial/uncertain writes are visible, and reconnect/start
+  never overwrites later cluster content with an older native source.
 
 ### Error model
 
@@ -236,6 +249,12 @@ source binding, never a generic ordinary-file target.
 
 ## Compatibility notes
 
+Version 4 adds physical source and file-trust variants. Update shared materialization,
+native registration, Kubernetes realization and Radio session consumers together.
+Local source serialization and protected Docker file publication keep their meaning.
+Older consumers must reject the new source/trust variant; they cannot treat it as
+a host path or immutable publisher. Radio framing remains wire v3.
+
 Adding an optional receipt field is additive. Projection source/target
 discriminators, exact source-to-mechanism mapping, environment source modes,
 Git host/safe-directory scope, SSH opt-in/read-only/host-key rules, GitHub CLI
@@ -247,6 +266,8 @@ rules, context-injection ordering/naming/ownership behavior, or approved
 opaque-channel changes are breaking.
 
 ## Known consumers
+
+- SPEC-BACKEND-KUBERNETES-001-HOSTING
 
 - `SPEC-HOST-CONTROL-001-OPERATIONS`
 - `SPEC-WORKSPACE-001-MANAGED`

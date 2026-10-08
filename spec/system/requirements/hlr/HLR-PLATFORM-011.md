@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-08'
 priority: must
 ---
 
@@ -31,12 +31,16 @@ scope. Strong network mode on Kubernetes is inside it.
 
 - Two projects and two named environments in one project perform useful work
   with independent workspace/Codex claims.
-- Windows/macOS CLI, Desktop SSH, Slack, phone Remote and VS Code SSH reach the
+- First-cell Windows CLI, Desktop SSH, Slack, phone Remote and VS Code SSH reach the
   same intended environment; applicable Codex clients continue the exact thread.
 - Stop, safe Pod/node replacement, Hub/Controller restart, upgrade and qualified
   rollback preserve declared durable state and never replay an uncertain turn.
 - Unsupported capabilities fail before credential-bearing execution.
-- Every K01-K32 case and frozen release cell passes before G12 acceptance.
+- An unedited init project delivers a real task, sudo package install and complete
+  private Docker build/run/Compose/localhost behavior with the network floor intact.
+- Every K01-K35 case and frozen release cell passes before G12 acceptance.
+  Additional native platforms, architectures and Kubernetes minors require their
+  own complete qualification.
 
 ## Stakeholders
 

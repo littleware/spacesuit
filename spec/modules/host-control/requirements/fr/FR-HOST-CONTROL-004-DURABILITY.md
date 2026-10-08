@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-08'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-001]
@@ -71,9 +71,9 @@ And retains installation authentication configuration durable service volumes im
 
 ## Data requirements
 
-### AC-6: Explicit storage scope and external container deletion
+### AC-6: Docker storage scope and external container deletion
 ```gherkin
-Given storage.workspace and storage.codex_home each select container or volume with container as the default
+Given the Docker backend and storage.workspace and storage.codex_home each select container or volume with container as the default
 When the developer deletes that environment's container or project group through its runtime manager
 Then every container-local selected scope disappears with the container and every volume-backed selected scope remains for reuse
 And a subsequent launch reacquires a removed workspace from the then-current configured source without reviving old orphan volumes
@@ -82,6 +82,20 @@ And native activation SSH reconnect and the existing enabled host worker retire 
 And stopped renamed replaced unreachable and different-target containers never authorize that cleanup
 And reused or legacy declarations with unknown ownership and all retained runtime data remain unchanged
 ```
+
+### AC-7: Kubernetes logical environment lifetime
+```gherkin
+Given a qualified Kubernetes environment with container or volume storage selection
+When its Pod is stopped restarted drained or replaced through supported lifecycle recovery
+Then independent workspace and complete Codex-home claims retain their exact identities and acknowledged state
+And no Pod or StatefulSet garbage collection owns those claims
+And explicit logical environment or data-scope removal applies the selected disposal only after positive stop or fencing proof
+And deleting compute alone never authorizes deleting either retained data scope
+```
+
+ADR-024 defines this Kubernetes physical mapping. It preserves logical container
+lifetime on claims because a Pod is replaceable compute, not the environment.
+The Docker writable-layer deletion/coupling rule remains unchanged.
 
 On 2026-09-25 the owner deferred automatic cleanup of saved Desktop connections
 and projects until a suitable programmatic operation is available. This known
@@ -93,7 +107,7 @@ automatic saved-entry cleanup has passed.
 environment `~/.codex` tree. Worktrees follow their actual containing tree;
 other paths such as `/tmp` are not retained by these settings. These are
 physical storage choices, separate from logical durability dispositions and
-explicit Spacesuit removal scopes. Container-local scope deletion is coupled
+explicit Spacesuit removal scopes. For Docker, container-local scope deletion is coupled
 to compute deletion; a granular destructive operation that would lose an
 omitted scope is rejected. Full explicit environment removal still removes
 all named project scopes, including configured volumes.

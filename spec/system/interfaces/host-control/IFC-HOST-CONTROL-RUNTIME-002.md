@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-07'
+updated: '2026-10-08'
 version: 7.0.0
 provided_by:
   module: host-control
@@ -190,14 +190,16 @@ Strong cleanup invokes required native enforcement cleanup. Its host dependence
 is explicit and cannot suppress default-allow project/lifecycle availability.
 
 For the WP-026 Kubernetes hosting provider, the same shared Controller owns
-strong admission through the external node/Pod guards and policy services in
+strong admission through the external namespace engine and policy services in
 SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. Its privately registered project
 advertises existing `launchMode: runtime` only when that strong cell and all
 selected inputs are available. No native host registration/worker/claim is
 required. Existing Fresh/start/restart/recreate operations may request that
 registered identity; they cannot submit a network plan, guard program, image,
 credential or new capability. Every fresh execution still requires current
-external verification and the short lease. Missing health/capability is
+external verification. Installed kernel protection persists through loss of
+Controller/API/engine observation; new admission remains closed until recovery
+inspection. Observed drift installs drop-all then stops/fences work. Missing health/capability is
 unavailable/forbidden, never a native-worker or default-allow fallback.
 
 The shared journal, quotas, conflicts, replay and at-most-one-writer behavior
@@ -221,13 +223,14 @@ Existing service recovery may restore missing app-server/SSH services only in
 freshly inspected, owned, running default-allow compute. It never starts stopped
 compute, creates absent compute, changes configuration/auth or replays tasks.
 Healthy default-allow attachment does not depend on Controller availability.
-Strong compute remains subject to its live enforcement lease.
+Docker strong compute retains its live enforcement lease. Kubernetes uses
+its qualified persistent namespace program and provider-specific degraded state.
 
 ## Behavioral contract
 
 ### Optional Kubernetes control transport
 
-Version 6.1 records the owner-approved WP-026 Q3 transport binding. It preserves
+The Kubernetes transport binding preserves
 the closed request/response schema, 1-MiB control-frame limit, operation authority,
 receipts and durable state. Production Kubernetes support remains gated by
 WP-026; this draft does not activate an implementation. Native Docker retains
@@ -262,7 +265,7 @@ fixed identities and maintenance procedure are in hosting design section 3.
 - INV-4: Unknown, unsupported, stale or foreign requests fail before mutation;
   possible partial effects remain visible and are inspected under the same owner.
 - INV-5: Fresh external strong admission remains mandatory: Docker retains
-  native authority; Kubernetes hosting uses the qualified Controller/node-guard
+  native authority; Kubernetes hosting uses the qualified Controller/namespace-engine
   authority. Neither provider can inherit the other's admission proof.
 - INV-6: Receipts/diagnostics contain non-secret facts only. Workloads receive no
   new Controller socket/state access; no new service, store or scheduler is added.
@@ -301,7 +304,7 @@ strong mode; `native-strong` remains the Docker native-worker path. A remote
 caller cannot choose or change this server-advertised mode. Upgrade the shared
 Controller, native CLI, Hub capability consumer and provider together using
 the pinned release set. Old Kubernetes support is not inferred from a v6
-capability; no deployed Kubernetes strong state exists to migrate. The v6.1
+capability; no deployed Kubernetes strong state exists to migrate. The
 mutual-TLS transport binding and Docker behavior are preserved.
 
 

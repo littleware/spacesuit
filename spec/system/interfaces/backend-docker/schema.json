@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:backend-docker-provider:4.0.0",
+  "$id": "urn:spacesuit:interface:backend-docker-provider:5.0.0",
   "title": "Spacesuit Docker backend provider bundle",
   "oneOf": [
     { "$ref": "#/$defs/DockerTarget" },
@@ -72,7 +72,7 @@
       }
     },
     "ProviderEnvelopeConformanceFingerprint": {
-      "const": "sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0"
+      "const": "sha256:35faa7d01665df025eb8a92de42b1210d9df17e22dc5417b1cb17f22a5b8f844"
     },
     "ProviderComponentPlanBinding": {
       "type": "object",
@@ -92,7 +92,8 @@
             "codex",
             "environment",
             "network",
-            "backend"
+            "backend",
+            "radio"
           ]
         },
         "interfaceId": { "$ref": "#/$defs/Id" },

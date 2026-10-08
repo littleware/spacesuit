@@ -7,12 +7,12 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-03'
-version: 4.0.0
+updated: '2026-10-08'
+version: 5.0.0
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: 3.x
+breaking_change_from: 4.x
 deprecation_date: null
 ---
 
@@ -68,18 +68,25 @@ The transport authentication and forced command select one
   of `/run/spacesuit/radio/outbox/`. Caller-supplied arbitrary paths are not
   representable.
 - INV-6: Attachment writes are staged, direct, non-link, length/digest checked,
-  and atomically published read-only. A fresh request for the same derived
+  and atomically published. Docker retains protected read-only publication.
+  Kubernetes uses runtime-user files: these are alterable untrusted content,
+  never an immutable publisher or routing/authentication authority. A fresh request for the same derived
   attachment path may reuse an existing file only after verifying its exact
   length and digest, direct regular-file ownership, and stable file identity
   throughout the read. This also applies after reconnect or Hub recovery.
   Changed content, links, special files, foreign ownership, or an unstable
   read fail with `SES_FILE`; reuse never overwrites or removes the destination.
   Only a fully verified owned file may have its permissions tightened to
-  read-only. Removal affects only the exact owned path.
+  read-only; same-user permissions do not establish immutability. Removal affects
+  only the exact owned path. Use a stable opened descriptor and recheck identity
+  before/after reading or publishing; an observed change fails the transfer.
 - INV-7: Result collection returns at most 10 stable direct regular files, at
   most 100 MiB each and 250 MiB aggregate, with digest, length, media class,
   and untrusted display name. Links, escapes, changes, and collisions fail the
-  whole collection.
+  whole collection. A runtime-user result is the bounded snapshot actually
+  read and hashed. It is not proof of an immutable publisher, task completion
+  or the file's content after the read. No extra trusted publisher service is
+  introduced to make that claim.
 - INV-8: Requests are sequential within one connection, starting at `request-1`.
   The suffix is a positive unsigned 64-bit decimal integer without leading
   zeroes. Only the next sequence or an exact repeat of the latest request is
@@ -122,6 +129,13 @@ The transport authentication and forced command select one
 | `SES_LIMIT` | A frozen frame/file/count/aggregate bound was exceeded. | No |
 
 ## Compatibility notes
+
+Revision 5 makes file trust provider-specific while preserving wire `3.0.0`.
+Kubernetes's protected supervisor/session process stays non-root and treats
+runtime-user inbox/outbox bytes as untrusted snapshots. Docker's protected roots
+retain their current checks. Qualify the unchanged Hub against the Kubernetes
+endpoint for upload/reuse/removal/results and hostile concurrent file changes.
+No wire negotiation field or user-selectable trust mode is added.
 
 Contract revision 4 makes the preceding data-policy exception explicit. The
 existing v3 endpoint already treats verified attachment bodies as opaque bytes;
@@ -179,6 +193,8 @@ for that correction. The absent-attachment removal clarification in revision
 3.0.1 uses this rule and keeps wire version `3.0.0`.
 
 ## Known consumers
+
+- SPEC-BACKEND-KUBERNETES-001-HOSTING
 
 - `SPEC-CODEX-001-SESSION`
 - `SPEC-CODEX-002-CONTROL`

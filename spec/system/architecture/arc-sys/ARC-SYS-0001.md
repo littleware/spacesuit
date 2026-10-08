@@ -29,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-07'
+updated: '2026-10-08'
 ---
 
 # Module boundaries and integration patterns
@@ -72,7 +72,7 @@ This is a draft deployment extension, activated only by WP-026 T001 and
 qualified independently at proposed G12. It does not alter the current local
 deployment or external Kubernetes target capability.
 
-The owner-approved WP-026 Q1 boundary requires a single shared runtime
+The WP-026 boundary requires a single shared runtime
 implementation for the Controller service/executable, admin protocol,
 registration, prepared launch/Fresh completion, setup sequencing and Codex
 update orchestration. The generic Controller's existing `RuntimeBackend` port

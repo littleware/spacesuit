@@ -1,150 +1,126 @@
 # WP-026 automatic local qualification
 
-The owner's 2026-10-07 correction selects **local k3d only and automatic
-execution for every test**. This replaces the Q8 proposal for separate local
-and VM environments and an automated/human split. The numbered procedures in
-[acceptance.md](acceptance.md) are assertions for automation, including their
-real-client and administration actions. There is no manual acceptance tier.
-This is the test contract for the future implementation, not a record of live
-tests having run.
+Every acceptance assertion runs automatically on local k3d, including real-client
+and administrator actions. A missing automatic path is BLOCKED. The runbook is
+the required behavior of the future implementation, not evidence that it ran.
 
 ## Local clusters and bounded fixtures
 
-Use one disposable k3d cluster at a time, with one K3s server and two agent
-containers on the local Docker-compatible engine. Use k3d 5.9.0 and pin the
-K3s patch/image digest separately for each required Kubernetes minor. Recreate
-the same fixture sequentially for 1.35/1.36 and the existing architecture
-matrix; do not allocate VMs or a second full hosting reference cluster. Missing local
-architecture or client automation is BLOCKED for that cell.
+Use one disposable k3d cluster with one K3s server and two agents on the local
+Docker-compatible engine. The first cell uses Kubernetes 1.36, Linux amd64 workers
+and Windows native clients. Pin the actual k3d/K3s/runtime/kernel/image versions
+before a run. Additional advertised minors, architectures and native platforms
+need separately qualified complete cells. No VM reference environment is required.
 
-K28 alone additionally needs a separate external API target. For that case,
-create one temporary single-server k3d cluster on the same local engine, with
-no Spacesuit installation, storage add-ons or worker nodes. Grant only its
-synthetic ConfigMap namespace and remove this exact target after K28. Include
-this one-container increment in the preflight resource budget; a second
-namespace on the hosting cluster cannot prove external-cluster separation.
+K28 additionally uses one temporary single-server k3d target with no Spacesuit or
+storage add-on, on the same local engine. Grant only its synthetic ConfigMap
+namespace and remove that exact target afterward. Include this one-container
+increment in the preflight budget; another hosting namespace cannot prove an
+external-cluster boundary.
 
-Use K3s's bundled Flannel VXLAN, kube-proxy and kube-router NetworkPolicy
-controller first. Pin their actual versions with the K3s release. Qualify
-their real packet paths against both guards, including bridged traffic and
-Service translation. Neither a plugin name nor an accepted policy object is
-proof. Do not add a different CNI as an unreviewed fallback. The upstream
-[network options](https://docs.k3s.io/installation/network-options/) and
-[network services](https://docs.k3s.io/networking/networking-services) describe
-this baseline; they do not establish Spacesuit containment.
+Use K3s's bundled Flannel/kube-proxy and disable its NetworkPolicy controller.
+Pin actual versions and prove routed, bridged and Service-translated packet paths
+against the namespace program. An accepted NetworkPolicy or plugin name is not
+evidence. Do not add another CNI as an unreviewed fallback.
 
-Place Hub, Controller, policy Pods and test storage on the server node. Label
-and taint both agent nodes for strong environments; run the node guard on
-both. Default-allow fixtures can use the server. The node guard's dedicated
-namespace is the only extra product namespace for strong mode. Upstream CSI
-and the tiny test storage server use a separate QA infrastructure namespace,
-outside Controller authority. Two projects, at most three environments and
-small synthetic files are sufficient. Do not add a registry, telemetry stack,
-test service or evidence store.
+Place system/policy components on the server and use both agents for the fenced
+move. Install the namespace-engine DaemonSet on every eligible workload node;
+there is no strong-only node pool. System, workloads and engine use three private
+product namespaces. Storage infrastructure is outside Controller authority.
+Two projects, at most three environments and small synthetic files are enough.
+Do not add a registry, telemetry stack or evidence store.
 
-Use the upstream NFS CSI driver and its
-[test-server procedure](https://github.com/kubernetes-csi/csi-driver-nfs/tree/master/deploy/example/nfs-provisioner)
-for shared storage, with the export retained in a task-owned local engine
-volume on the server node. Pin actual driver/sidecar/server image digests,
-including architecture availability, before running. Qualify RWOP for private
-claims, RWX for explicitly shared input claims, read-only mounts, fsync,
-rename, locking and the selected real authentication write-back behavior.
-The driver/example is a local fixture, not a production-storage endorsement.
-An unavailable server image, kernel feature, access mode or file semantic is
-BLOCKED; local-path storage cannot silently substitute for cross-node tests.
+Storage qualification must identify an actual CSI fixture providing RWOP,
+idmapped ext4/xfs mounts, SQLite WAL/fsync/rename/locking and positively fenced
+reattachment between workers. Shared live input claims additionally need exact
+ROX/RWX and upstream authentication file-write semantics. NFS cannot serve
+default user-namespace or Codex-home claims. The single-node local-path mechanism
+probe does not establish RWOP or cross-node recovery. A suitable bounded local
+CSI fixture remains an explicit T001 blocker until selected and proven; no
+driver, server or large storage stack is implied by this document.
 
-Before fixture creation, record available local CPU/RAM/disk and the sum of
-the bounded manifest requests/limits. Refuse a footprint that exceeds the
-selected local engine allocation. K25 measures product costs independently
-of K3s/CSI overhead. Inventory exact engine container/volume and Kubernetes
-UIDs, retain only that small inventory privately, and clean up only those
-owned identities after the test. No test data archive is retained.
+Before creating infrastructure, compare available local CPU/RAM/disk with the
+sum of the reviewed manifest limits. Stop for owner direction if the footprint
+is disproportionate. K25 measures product cost separately from K3s/CSI overhead.
+Keep a small private inventory of exact created container/volume/object UIDs and
+clean up only those identities. Retain no data archive or raw evidence corpus.
 
 ## Automatic execution and proof
 
 | Surface | Automatic action | Required observable |
 |---|---|---|
-| Provider, lifecycle, storage, security and operations | Existing CLI/API commands, shared conformance harness and bounded fault injection | Exact typed outcome, authoritative identities, external file/test result and exact cleanup |
-| Official Codex CLI | Run `spacesuit codex` with a deterministic edit request, then its supported resume path | Actual changed file, independent `python3 -m unittest -q`, upstream thread identity and retained state |
-| Managed app-server/session | Reuse the existing real session driver and its `thread/read` / `thread/resume` path | Original managed thread, useful second edit and no duplicate app-server or turn |
-| Desktop, VS Code, Slack and phone | Agent-controlled actions through the real installed/authenticated client or its supported UI automation | The same visible task/file, an actual follow-up edit/test and client-specific reconnect/interrupt behavior |
-| Administration | Script the published install, renewal, quiescence, backup, restore and removal procedures with explicit QA identities | Correct retained claims/credentials, failed old authority after revocation and unchanged foreign canaries |
+| Unedited init | Initialize/register/launch without changing generated files | Real Codex edit/test, sudo package install, Docker build/run/Compose/localhost, protected-target denial |
+| Lifecycle, storage and operations | Existing CLI/API, common conformance and bounded faults | Typed outcomes, authoritative identities, actual file/test result and exact cleanup |
+| Official Codex CLI | `spacesuit codex` and its supported resume path | Real changed file, independent test and actual upstream thread ID |
+| Managed app-server | Existing real session driver and thread/read/resume | Same managed thread, second useful edit and no duplicate process/turn |
+| Desktop, VS Code, Slack and phone | Real installed/authenticated client via supported UI automation | Same visible task/file, actual edit/test and each client's reconnect/interrupt behavior |
+| Administration | Published install, TLS maintenance, quiescence, backup/restore and removal | Retained claims/identity, rejected old authority and unchanged foreign canaries |
 
-Headless `spacesuit codex` currently uses `codex exec`; it does not prove the
-managed app-server or official GUI paths. Pin the upstream resume/event format
-to the selected Codex release. A wrapper run ID is not a Codex thread ID.
-Automating a real client does not permit replacing it with a mock, a bot echo
-or a direct protocol call for an assertion about that client's behavior.
-When a required authenticated client cannot be operated automatically, record
-BLOCKED and its missing capability; do not invent a manual fallback or PASS.
+Headless `spacesuit codex` uses `codex exec`; it cannot prove the managed
+app-server or a GUI journey. Pin the upstream event/resume format. A wrapper ID
+is not a Codex thread ID. A mock, bot echo or direct protocol call cannot replace
+an assertion about the real client's behavior. Inaccessible client automation
+is BLOCKED, with no manual fallback or substituted PASS.
 
-The fixture starts with `total.py` returning zero and the three deterministic
-tests in K05. Every useful-work assertion requires an actual code change and
-an independently executed test, followed by a second distinguishable change
-after recovery where specified. For an uncertain turn, use a single fsynced
-increment canary: exactly one effect, no automatic resubmission, and the
-existing uncertainty outcome. Match both headless and managed-thread paths to
-their respective assertions.
+Start with K05's deliberately failing tiny application. Each useful-work assertion
+needs an actual code change and independent test; recovery needs a distinguishable
+second change. Use a single fsynced increment canary for uncertain turns: one
+effect, no automatic resubmission and the existing uncertainty outcome.
 
-Read generations through the existing `spacesuit list --project <id>
---format json` report (`spacesuit.list/v2`), under
+Read generations through `spacesuit list --project <id> --format json`, with the
+explicit WP-026 `--runtime-profile FILE` selection. Kubernetes uses the closed
+`spacesuit.list/v3`; Docker retains v2. The logical fields remain
 `projects[].environments[].environment.environmentGeneration` and
-`appServerProcessGeneration`; the Kubernetes runtime selector is added by
-WP-026. Obtain Pod UID, container ID and PVC UID from authenticated exact API
-reads after namespace UID checks. Exactly one app-server additionally requires
-Q2's trusted process inspection bound to that same container/boot, plus a real
-session handshake. A generation, Pod readiness or process-name search alone
-cannot prove it.
+`appServerProcessGeneration`. Read physical Pod/container/PVC identities through
+authenticated exact API reads after all three namespace UID checks. Verify one
+app-server with the protected non-root `PrimaryProcessObservation` and real
+session handshake bound to the same container/boot. A name search, Ready flag,
+generation or incomplete process inventory is insufficient.
 
-Use the protected helper's `inspect-primary` result and
-`PrimaryProcessObservation` contract: complete enumeration, one exact
-PID/start-time/runtime-artifact tuple, and matching Pod/container/admission
-nonce. An incomplete or overflowed observation is BLOCKED for that assertion.
-
-All command capture has a 4 MiB combined byte bound applied while reading,
-explicit deadlines, cancellation and stream cleanup. Retain metadata-only
-assertion results. Faults use a reachable positive control and restore the
-changed object/path before the next case. Every case has one verdict over all
-its required assertions and cells: FAIL on contradiction; BLOCKED on missing
-proof/prerequisite; NOT_RUN until attempted; PASS only when all pass.
-`acceptance.py run` currently supplies five partial command subchecks. It
-cannot emit a whole-case or G12 pass. T002-T006 must supply the remaining
-automatic actions before qualification.
+All command capture has a 4 MiB combined bound applied during reading, deadlines,
+cancellation and stream cleanup. Retain only redacted assertion metadata. Each
+fault uses a known-positive control and is restored before the next. PASS means
+every required assertion/cell passed; missing proof is BLOCKED, contradiction is
+FAIL and untouched cases are NOT_RUN. `acceptance.py run` supplies five partial
+command subchecks and cannot emit whole-case or G12 PASS. T002-T007 supply the
+remaining automatic actions before T008 qualification.
 
 ## Node faults on k3d
 
-K21 first partitions an agent's control path while retaining its old writer
-and an independent execution witness. Assert `K8S_FENCING_REQUIRED` and zero
-replacement writer. Then stop that exact outer k3d node container using
-`k3d node stop <owned-node-name>` and independently verify, through the local
-engine, that its entire nested process/cgroup tree has stopped. Container
-status, Node NotReady, Pod deletion, an out-of-service taint or a timeout alone
-is insufficient. Keep the old container stopped while the original claims
-are mounted on the other agent, and prove exactly one writer and useful
-same-thread continuation. Restart the old node only with its stale primary
-closed and fresh admission required.
+K21 first isolates the selected agent's control path while retaining the old
+writer and an independent execution witness. Expect `K8S_FENCING_REQUIRED` and
+zero replacement writer. Then `k3d node stop <owned-node-name>` stops that exact
+outer container. Independently inspect its complete nested process/cgroup tree
+through the local engine; container status, Node NotReady, deletion, a taint or
+a timeout alone cannot prove stopped execution. Complete the selected CSI's
+fencing procedure and preserve the old node stopped during reattachment.
 
-This tests the product's refusal and fenced replacement on containerized
-nodes. It does not qualify physical power fencing, a storage-array failure,
-host loss or production high availability. These limits do not remove the
-at-most-one-writer requirement. If the engine cannot prove nested execution
-stopped, the recovery assertion is BLOCKED.
+After those checks, the administrator runs
+`k taint nodes <exact-node-name> node.kubernetes.io/out-of-service=spacesuit:NoExecute`
+using acceptance.md's helper pinned to the private fixture context. Kubernetes completes old-Pod deletion and
+storage detach; the Controller observes the ordinary replacement and admits its
+fresh boot. There is no Spacesuit fencing-attestation command or new credential.
+The automation must reject a different node/container identity before applying
+the taint. A taint alone does not establish physical fencing; the administrator
+is trusted to perform the positive checks first. Prove one writer and useful
+same-thread continuation. Rejoin the old node only with stale execution closed,
+then remove its exact out-of-service taint and require fresh admission.
+
+This qualifies containerized-node refusal/fenced recovery. It does not prove
+physical power fencing, array failure, host loss or production high availability.
+Unavailable nested-process or storage-fencing proof remains BLOCKED.
 
 ## Coverage and completion
 
-Run every catalog case K01-K38 automatically. K33-K38 expand strong-mode
-qualification; K15 remains the baseline isolation and common routing case.
-The required assertions include offline Slack Fresh and real authentication
-(K06), independent Hub stop/start (K03/K12), retained Git/SSH/pairing (K07),
-all official clients (K08-K10), failed private clone cleanup (K18), actual
-provider outage and no replay (K13/K19), and upgrades with real same-thread
-continuation (K23/K24). No assertion is satisfied by adding its catalog row.
+Run K01-K35 automatically. K04 is the complete unedited-init case; K15 baseline
+isolation; K33-K34 restricted admission/traffic; K35 drift, component loss, restart
+and cleanup in both modes. K06 includes real offline-native Slack Fresh and
+authentication; K08-K10 all official clients; K18 failed private clone cleanup;
+K13/K19 actual outages and no replay; K23/K24 updates with same-thread continuation.
 
-K31 runs the existing workspace commands `cargo fmt --all -- --check`,
-`cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo test --workspace`, plus the owning packages' installed journeys and
-common backend conformance runner. Freeze the new runner's exact implemented
-command in T002; never present an invented executable as having run. Use the
-same candidate revision for all results. G12 remains the owner's release
-decision after the complete automatic evidence; no further per-design Q8/Q9
-approval round is required to finish this specification amendment.
+K31 runs `cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`,
+the owning packages' installed journeys and the common backend conformance runner.
+T002 freezes that runner's implemented command; do not invent an executed command.
+All results use one candidate revision. G12 is the owner's release decision after
+the complete evidence, with every missing prerequisite and defect still visible.

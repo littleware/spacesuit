@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-22'
+updated: '2026-10-08'
 implements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
 interfaces:
   provides: [IFC-NETWORK-CONTROL-ENFORCEMENT-001]
@@ -42,22 +42,28 @@ policy gateway and resolver processes.
 
 ## Provider-specific realization under one shared contract
 
-IFC-NETWORK-CONTROL-ENFORCEMENT-001 v5 adds an explicit baseline-isolation case
-for hosting. It proves only its declared boundaries and never enters the
-restricted containment predicate. The restricted behavior below remains exact
-for Docker. For `kubernetes-hosting`, substitute only the provider realization
-specified by SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK: in-cluster Controller,
-node and Pod programs, terminated init, separate policy Pod and explicit
-listener translation, per-container bootstrap binding and lease. Reuse route,
-DNS/SNI/TLS, active endpoint, probe, eligibility, health and quiescence logic.
+IFC-NETWORK-CONTROL-ENFORCEMENT-001 v5 adds a separate baseline-isolation case
+that proves only its declared boundaries. It never enters the restricted
+containment predicate. The detailed Docker realization below keeps its current
+startup, helper removal, native policy services and lease invariants.
 
-Physical placement is typed input to the shared compiler/service binding,
-not a copied Kubernetes policy engine. Compare both program digests and all
-current node/Pod/guard/policy identities before admission and while running.
-The node's catch-all floor, bridge/routed paths, API-exec protocol and failure
-bounds belong to that provider design. Existing Docker native loopback binding,
-helper removal and disabled autonomous restart remain conditional invariants.
-No ordinary NetworkPolicy or baseline observation can satisfy strong proof.
+For `kubernetes-hosting`, use SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK:
+one shared-compiler program in the Pod network namespace, installed and inspected
+by the external non-root namespace engine for both modes. Restricted hostname
+routes use the shared resolver/gateway with explicit bind-address/peer/listener
+inputs in one policy Pod behind an ordinary Service. Different physical addresses
+change bytes/digests, not policy semantics. No second program or CNI enforcement
+is required. Neither NetworkPolicy nor baseline proof establishes strong mode.
+
+The shared decision compares plan, actual program digest, complete namespace and
+compute identity, engine incarnation, policy-service binding and positive/negative
+packet probes before admitting the current boot. New execution always starts
+closed. On observed drift the engine installs drop-all and the Controller stops
+or fences the affected execution. Missing observation is a distinct degraded
+state: installed kernel policy and admitted work persist, while new admission
+and fresh proof claims are blocked. No Kubernetes execution lease is inferred
+from Docker's physical mechanism. Shared route, DNS/SNI/TLS, active-endpoint,
+origin inventory and eligibility checks remain exact for each declared mode.
 
 ## Detailed behavior
 

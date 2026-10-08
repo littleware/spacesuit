@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-08'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-OPS-005, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -36,7 +36,7 @@ documentation commands, image SBOMs/licenses and affected Docker regression.
 Report actual budget failures and unavailable matrix cells without weakening
 thresholds or claiming production availability from a local smoke cluster.
 
-Required cases: K01, K02, K03, K18, K20, K22, K23, K24, K25, K26, K27, K30, K31, K32, K38. Each numbered runbook case has concrete
+Required cases: K01, K02, K03, K18, K20, K22, K23, K24, K25, K26, K27, K30, K31, K32, K35. Each numbered runbook case has concrete
 setup/actions, observable assertions, deadline and cleanup. PASS requires every
 listed mandatory assertion; a missing implementation/credential/platform or
 unverified observation is BLOCKED, not a skipped success.

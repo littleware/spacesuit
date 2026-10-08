@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-08'
 category: operability
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -27,8 +27,9 @@ start p95 at most 90 seconds; API-outage diagnostic within 30 seconds.
 Use 20 samples for each p95 claim. Model/provider latency, first image pull and
 repository acquisition are measured separately, never subtracted invisibly.
 
-Default-allow SHALL use no extra resident first-party service. Strong mode
-SHALL add only its specified node guard and per-environment policy service,
+Both modes SHALL use only the specified namespace engine per eligible node.
+Default mode adds only its requested private rootless engine; strong mode adds
+only its per-environment policy service,
 within the declared limits of SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. With
 two idle environments, combined Hub/Controller RSS SHALL remain at most 1 GiB with idle
 CPU p95 at most 0.25 core over 10 minutes. Default requests/limits are explicit.
@@ -40,11 +41,11 @@ is permitted. Existing Hub/journal retention bounds apply.
 New hosting cells only. All cases execute automatically; local containerized
 node fencing does not claim physical power fencing or production availability. Existing local latency obligations remain unchanged.
 Quotas are explicit admission limits, not an availability claim. Required client,
-CNI/CSI and boundary-version cells are frozen before qualification.
+runtime/CNI/CSI and first-reference cell are frozen before qualification.
 
 ## Verification approach
 
-K01, K18-K21, K24-K32 and K38 exercise documented installation, classified failure,
+K01, K18-K21, K24-K32 and K35 exercise documented installation, classified failure,
 package update, rolling back the installation, quiesced backup/restore, cleanup
 and distribution. K25 measures 20 identical read/attach/start trials after one
 unmeasured warm-up and a ten-minute idle resource window. Use a lowered fixture

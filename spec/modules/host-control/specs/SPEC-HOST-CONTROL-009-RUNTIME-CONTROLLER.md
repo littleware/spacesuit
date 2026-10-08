@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-07'
+updated: '2026-10-08'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -119,13 +119,24 @@ TC-CON-HOST-CONTROL-002 covers this boundary; TC-ACC-HOST-CONTROL-002 covers the
 six complete user journeys after the ownership transfer is finished.
 
 
-## Kubernetes strong admission (WP-026)
+## Kubernetes admission (WP-026)
 
-For the qualified hosting provider, existing `launchMode: runtime` covers
-both network modes. The shared Controller owns launch/Fresh/recovery through
-the same journal and quota/occupancy rules; the provider supplies external
-node/Pod guard effects and current proof. Apply IFC-HOST-CONTROL-RUNTIME-002 v7
-and SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. No native worker is involved and
-no Hub request can carry guard configuration or broader grants. Fresh
-admission and a current lease precede all strong execution, including after
-Controller/compute recovery. Docker's native strong boundary remains intact.
+The same shared Controller/service owns registration, launch/Fresh/recovery,
+journal, quota, occupancy, prepared inputs, setup and Codex update policy for
+both providers. Move Docker administration and prepared-project types to the
+neutral boundary before adding Kubernetes effects; do not create a second
+lifecycle service. IFC-BACKEND-KUBERNETES-PROVIDER-001 maps every existing
+RuntimeBackend operation to the shared provider envelope and typed effects.
+
+Qualified Kubernetes hosting uses `launchMode: runtime` in both network modes.
+Its non-root supervisor starts closed; the namespace engine installs/inspects
+the shared program and the shared admission decision verifies current physical
+identity, actual security, storage, read-back and packet probes before a short
+open command. A Hub request cannot supply engine configuration or wider grants.
+
+Controller/API/engine observation loss preserves previously installed kernel
+protection and admitted work while blocking new admission and fresh proof claims.
+Observed drift causes drop-all then normal stop/fencing. A changed workload boot
+requires fresh admission; old receipts cannot open it. Use
+IFC-HOST-CONTROL-RUNTIME-002 and SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.
+Docker retains its existing native installer and execution lease.

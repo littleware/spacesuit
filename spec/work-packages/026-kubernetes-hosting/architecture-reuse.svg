@@ -1,179 +1,77 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 943" role="img" aria-labelledby="title desc">
-  <title id="title">Spacesuit shared components with their Docker and Kubernetes adapters</title>
-  <desc id="desc">One implementation of each Spacesuit component serves both backends, and each backend adapter supplies only the physical realization. The middle column lists the shared components, the left column what the Docker adapter supplies on a local engine on the owner's computer, and the right column what the Kubernetes adapter supplies as objects in an owner-provided cluster. Lifecycle: the Runtime Controller with its journal, quotas, admission and one backend port drives containers through the engine socket on Docker and StatefulSets with zero or one replica in one namespace through the Kubernetes API with a scoped token. Setup: one setup sequence for workspace, inputs, hooks, sshd and the app-server uses engine exec as the runtime user with detached exec on Docker, and API exec and attach with a helper that drops privilege and an admission supervisor that starts closed on Kubernetes. Hub to Controller: the same bounded control frames travel over a Unix socket on a shared volume on Docker and over mutual TLS on TCP port 7443 on Kubernetes. Radio: the agent session over SSH, where the Hub's key can run only one bridge, reaches sshd on port 2222 because the Hub joins the project network on Docker, and through a headless Service and a NetworkPolicy that admits only the Hub on Kubernetes. Native clients: the same commands and clients use a published loopback port and an exec tunnel on the owner's computer on Docker, and a port-forward and tunnel through the Kubernetes API from any machine with the runtime profile. State and inputs: the workspace and Codex home, with one set of rules for copied and live inputs, use the container layer or volumes and host bind mounts on Docker, and retained claims and shared claim paths on Kubernetes. Network control: the plan, admission, gateway and resolver in core provide strong network mode today on Docker with a host gateway and kernel default-deny; on Kubernetes the shared policy compiles to node hooks installed by a node guard and Pod hooks installed by an init container, and the gateway runs in a policy Pod. The Kubernetes adapter adds no second Controller or journal, no Docker daemon inside Kubernetes, and no operator or custom resource definition.</desc>
-
-  <defs>
-    <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M1 1l10 5-10 5z" fill="#586ABD"/>
-    </marker>
-    <marker id="arrow-accent" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A" stroke-width="1" stroke-linejoin="round"/>
-    </marker>
-  </defs>
-
-  <style>
-    .lane{font:700 14px system-ui,sans-serif;letter-spacing:2.3px;fill:#475261}
-    .heading{font:700 19px system-ui,sans-serif;fill:#0C111A}
-    .label{font:650 16px system-ui,sans-serif;fill:#0C111A}
-    .name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#0C111A}
-    .small{font:14px system-ui,sans-serif;fill:#475261}
-    .tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#475261}
-    .warning{fill:#C64034}
-    .card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}
-    .group{fill:none;stroke:#7C8796;stroke-width:2}
-    .planned{fill:none;stroke:#586ABD;stroke-width:2.5;stroke-dasharray:7 6}
-    .planned-caption{fill:#586ABD}
-    .provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}
-    .pill{fill:#FFFFFF;stroke:#7C8796;stroke-width:2}
-    .island{fill:#1A2331;stroke:#98A3B3;stroke-width:3}
-    .island-heading{font:700 19px system-ui,sans-serif;fill:#F5F6F6}
-    .island-small{font:14px system-ui,sans-serif;fill:#98A3B3}
-    .island-tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#98A3B3}
-    .island-warning{fill:#F26456}
-    .island-name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#F5F6F6}
-    .host-card{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
-    .host-label{font:650 16px system-ui,sans-serif;fill:#F5F6F6}
-    .gate{fill:#FFC72C;stroke:#0C111A;stroke-width:2.5}
-    .link{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
-    .active{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-connection)}
-    .accent-casing{fill:none;stroke:#0C111A;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
-    .accent{fill:none;stroke:#FFC72C;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-accent)}
-    .step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow-connection)}
-  </style>
-
-  <rect width="1280" height="943" rx="28" fill="#F5F6F6"/>
-    <text class="lane" x="38" y="43">SAME PROJECT CONFIG · SAME COMPONENTS · TWO ADAPTERS</text>
-  <rect class="group" x="38" y="62" width="366" height="763" rx="26" aria-label="Docker adapter"/>
-  <rect x="428" y="62" width="424" height="763" rx="31" fill="#EFF3FF" stroke="#586ABD" stroke-width="4" aria-label="Shared components"/>
-  <rect class="group" x="876" y="62" width="366" height="763" rx="26" aria-label="Kubernetes adapter"/>
-  <g aria-label="Column headings">
-    <text class="heading" x="64" y="98">Docker adapter</text>
-    <text class="small" x="64" y="122">a local engine on the owner's computer</text>
-    <text class="heading" x="454" y="98">Shared components</text>
-    <text class="small" x="454" y="122">one implementation for both backends</text>
-    <text class="heading" x="902" y="98">Kubernetes adapter</text>
-    <text class="small" x="902" y="122">objects in an owner-provided cluster</text>
-  </g>
-  <g aria-label="Lifecycle: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="140" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="164">ENGINE SOCKET</text>
-    <text class="label" x="74" y="187">Containers</text>
-    <text class="small" x="74" y="209">create · start · stop · remove</text>
-    <rect class="card" x="448" y="140" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="164">LIFECYCLE</text>
-    <text class="label" x="466" y="187">Runtime Controller</text>
-    <text class="small" x="466" y="209">journal · quotas · admission · one backend port</text>
-    <rect class="card" x="894" y="140" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="164">KUBERNETES API · SCOPED TOKEN</text>
-    <text class="label" x="912" y="187">StatefulSets</text>
-    <text class="small" x="912" y="209">replicas 0 or 1 · one namespace only</text>
-  </g>
-  <g aria-label="Setup: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="237" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="261">ENGINE EXEC</text>
-    <text class="label" x="74" y="284">Exec as the runtime user</text>
-    <text class="small" x="74" y="306">detached exec for long processes</text>
-    <rect class="card" x="448" y="237" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="261">SETUP</text>
-    <text class="label" x="466" y="284">One setup sequence</text>
-    <text class="small" x="466" y="306">workspace · inputs · hooks · sshd · app-server</text>
-    <rect class="card" x="894" y="237" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="261">API EXEC + ATTACH</text>
-    <text class="label" x="912" y="284">Helper drops privilege</text>
-    <text class="small" x="912" y="306">admission supervisor starts closed</text>
-  </g>
-  <g aria-label="Hub To Controller: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="334" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="358">UNIX SOCKET</text>
-    <text class="label" x="74" y="381">Shared volume</text>
-    <text class="small" x="74" y="403">trusted by the mount</text>
-    <rect class="card" x="448" y="334" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="358">HUB TO CONTROLLER</text>
-    <text class="label" x="466" y="381">Same control frames</text>
-    <text class="small" x="466" y="403">bounded requests · same operations</text>
-    <rect class="card" x="894" y="334" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="358">SERVICE · TCP 7443</text>
-    <text class="label" x="912" y="381">Mutual TLS 1.3</text>
-    <text class="small" x="912" y="403">fixed peer identities</text>
-  </g>
-  <g aria-label="Radio: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="431" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="455">PROJECT NETWORK</text>
-    <text class="label" x="74" y="478">Hub joins the network</text>
-    <text class="small" x="74" y="500">sshd on TCP 2222</text>
-    <rect class="card" x="448" y="431" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="455">RADIO</text>
-    <text class="label" x="466" y="478">Agent session over SSH</text>
-    <text class="small" x="466" y="500">the Hub's key runs one bridge only</text>
-    <rect class="card" x="894" y="431" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="455">SERVICE + NETWORKPOLICY</text>
-    <text class="label" x="912" y="478">Only the Hub gets in</text>
-    <text class="small" x="912" y="500">sshd on TCP 2222</text>
-  </g>
-  <g aria-label="Native Clients: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="528" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="552">HOST LOOPBACK</text>
-    <text class="label" x="74" y="575">Published port + exec tunnel</text>
-    <text class="small" x="74" y="597">on the owner's computer only</text>
-    <rect class="card" x="448" y="528" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="552">NATIVE CLIENTS</text>
-    <text class="label" x="466" y="575">Same commands and clients</text>
-    <text class="small" x="466" y="597">CLI · Codex Desktop · VS Code</text>
-    <rect class="card" x="894" y="528" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="552">KUBERNETES API</text>
-    <text class="label" x="912" y="575">Port-forward + tunnel</text>
-    <text class="small" x="912" y="597">from any machine with the profile</text>
-  </g>
-  <g aria-label="State + Inputs: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="625" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="649">CONTAINER LAYER OR VOLUMES</text>
-    <text class="label" x="74" y="672">Engine storage</text>
-    <text class="small" x="74" y="694">live inputs: host bind mounts</text>
-    <rect class="card" x="448" y="625" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="649">STATE + INPUTS</text>
-    <text class="label" x="466" y="672">Workspace + Codex home</text>
-    <text class="small" x="466" y="694">copy and live inputs follow one set of rules</text>
-    <rect class="card" x="894" y="625" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="649">CLAIMS · RWOP · RETAINED</text>
-    <text class="label" x="912" y="672">Cluster storage</text>
-    <text class="small" x="912" y="694">live inputs: shared claim paths</text>
-  </g>
-  <g aria-label="Network Control: shared component with its Docker and Kubernetes realization">
-    <rect class="card" x="56" y="722" width="330" height="85" rx="14"/>
-    <text class="tiny" x="74" y="746">HOST PROCESS + SETUP INSTANCE</text>
-    <text class="label" x="74" y="769">Strong network mode</text>
-    <text class="small" x="74" y="791">host gateway · kernel default-deny</text>
-    <rect class="card" x="448" y="722" width="384" height="85" rx="14"/>
-    <text class="tiny" x="466" y="746">NETWORK CONTROL</text>
-    <text class="label" x="466" y="769">Network control in core</text>
-    <text class="small" x="466" y="791">plan · admission · gateway + resolver</text>
-    <rect class="card" x="894" y="722" width="330" height="85" rx="14"/>
-    <text class="tiny" x="912" y="746">TWO GUARDS + POLICY POD</text>
-    <text class="label" x="912" y="769">Strong network mode</text>
-    <text class="small" x="912" y="791">node and Pod default-deny · gateway</text>
-  </g>
-  <g aria-label="Each shared component is realized once by each adapter">
-    <path class="link" d="M386 182.5H448"/>
-    <path class="link" d="M832 182.5H894"/>
-    <path class="link" d="M386 279.5H448"/>
-    <path class="link" d="M832 279.5H894"/>
-    <path class="link" d="M386 376.5H448"/>
-    <path class="link" d="M832 376.5H894"/>
-    <path class="link" d="M386 473.5H448"/>
-    <path class="link" d="M832 473.5H894"/>
-    <path class="link" d="M386 570.5H448"/>
-    <path class="link" d="M832 570.5H894"/>
-    <path class="link" d="M386 667.5H448"/>
-    <path class="link" d="M832 667.5H894"/>
-    <path class="link" d="M386 764.5H448"/>
-    <path class="link" d="M832 764.5H894"/>
-  </g>
-  <g aria-label="What the Kubernetes adapter does not add">
-    <rect class="pill" x="38" y="855" width="318" height="50" rx="25"/>
-    <text class="label" x="197" y="886" text-anchor="middle">No second Controller or journal</text>
-    <rect class="pill" x="374" y="855" width="356" height="50" rx="25"/>
-    <text class="label" x="552" y="886" text-anchor="middle">No Docker daemon inside Kubernetes</text>
-    <rect class="pill" x="748" y="855" width="226" height="50" rx="25"/>
-    <text class="label" x="861" y="886" text-anchor="middle">No operator or CRD</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1025" role="img" aria-labelledby="title desc">
+<title id="title">Shared Spacesuit components and backend effects</title>
+<desc id="desc">One implementation owns each product behavior: Controller lifecycle, registration and updates, configuration, workspace and projection semantics, Radio/session semantics and network compilation. Docker and Kubernetes provide only their declared effects. Docker keeps its existing execution, storage and lease behavior. Kubernetes uses closed non-root supervision, retained claims, private API transport and a namespace engine. Default-mode sandbox root and its private rootless Docker endpoint are explicitly different physical realizations. This is a required shared boundary, not a measured reuse percentage or claim of unchanged binaries.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#586ABD"/></marker><marker id="out" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A"/></marker></defs>
+<style>.title{font:700 24px system-ui,sans-serif;fill:#0C111A}.label{font:650 17px system-ui,sans-serif;fill:#0C111A}.small{font:14px system-ui,sans-serif;fill:#475261}.lane{font:700 14px system-ui,sans-serif;letter-spacing:2.2px;fill:#475261}.warning{font:14px system-ui,sans-serif;fill:#C64034}.card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}.focus{fill:#EFF3FF;stroke:#586ABD;stroke-width:2.5}.provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}.group{fill:none;stroke:#7C8796;stroke-width:2}.flow{fill:none;stroke:#586ABD;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arrow)}.step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow)}.outbase{fill:none;stroke:#0C111A;stroke-width:7;stroke-linejoin:round}.out{fill:none;stroke:#FFC72C;stroke-width:4;stroke-linejoin:round;marker-end:url(#out)}.rule{stroke:#DBE0E6;stroke-width:1.5}</style>
+<rect width="1280" height="1025" rx="28" fill="#F5F6F6"/>
+<text class="title" x="40" y="49">One shared implementation, two physical realizations</text>
+<text class="small" x="40" y="78">Shared code decides. Each provider supplies typed observations, transport and effects.</text>
+<text class="lane" x="60" y="137">SHARED BEHAVIOR</text>
+<text class="lane" x="465" y="137">DOCKER EFFECT</text>
+<text class="lane" x="870" y="137">KUBERNETES EFFECT</text>
+<rect class="focus" x="40" y="165" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="197">Controller lifecycle</text>
+<text class="small" x="60" y="223">One journal, quota and operation owner</text>
+<rect class="card" x="445" y="165" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="197">Existing runtime and engine effects</text>
+<text class="small" x="465" y="223">Native admin and Unix control</text>
+<rect class="card" x="850" y="165" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="197">One Kubernetes provider</text>
+<text class="small" x="870" y="223">API admin and private mTLS control</text>
+<rect class="focus" x="40" y="275" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="307">Preparation and configuration</text>
+<text class="small" x="60" y="333">Same public schema and grants</text>
+<rect class="card" x="445" y="275" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="307">Existing backend facts and plans</text>
+<text class="small" x="465" y="333">Same default selection</text>
+<rect class="card" x="850" y="275" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="307">Versioned internal binding</text>
+<text class="small" x="870" y="333">Private profile and source bindings</text>
+<rect class="focus" x="40" y="385" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="417">Primary and trusted artifacts</text>
+<text class="small" x="60" y="443">One app-server and session protocol</text>
+<rect class="card" x="445" y="385" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="417">Existing detached exec and root writes</text>
+<text class="small" x="465" y="443">Existing image/supervisor mode</text>
+<rect class="card" x="850" y="385" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="417">Non-root supervisor starts children</text>
+<text class="small" x="870" y="443">Read-only verified runtime mounts</text>
+<rect class="focus" x="40" y="495" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="527">Workspace and projections</text>
+<text class="small" x="60" y="553">Same copy/live selection and intent</text>
+<rect class="card" x="445" y="495" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="527">Container or named-volume effects</text>
+<text class="small" x="465" y="553">Selected host sources</text>
+<rect class="card" x="850" y="495" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="527">Retained claims for logical lifetime</text>
+<text class="small" x="870" y="553">Exact cluster PVC/file bindings</text>
+<rect class="focus" x="40" y="605" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="637">Codex update policy</text>
+<text class="small" x="60" y="663">Verify, stage, wait for observed idle</text>
+<rect class="card" x="445" y="605" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="637">Existing in-place activation</text>
+<text class="small" x="465" y="663">Independent image-refresh builder</text>
+<rect class="card" x="850" y="605" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="637">Verify into read-only runtime volume</text>
+<text class="small" x="870" y="663">Orderly Pod replacement and admission</text>
+<rect class="focus" x="40" y="715" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="747">Network compiler and inspector</text>
+<text class="small" x="60" y="773">Same baseline / restricted semantics</text>
+<rect class="card" x="445" y="715" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="747">Joined setup instance installs rules</text>
+<text class="small" x="465" y="773">Host resolver/gateway; stdin lease</text>
+<rect class="card" x="850" y="715" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="747">Namespace engine installs rules</text>
+<text class="small" x="870" y="773">Policy Pod; kernel state survives loss</text>
+<rect class="focus" x="40" y="825" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="857">Default development tools</text>
+<text class="small" x="60" y="883">Agent sudo and a Docker endpoint</text>
+<rect class="card" x="445" y="825" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="857">Container sudo and selected engine</text>
+<text class="small" x="465" y="883">Existing host/private grant meaning</text>
+<rect class="card" x="850" y="825" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="857">Sudo inside Pod user namespace</text>
+<text class="small" x="870" y="883">One private rootless engine in the Pod</text>
+<text class="small" x="40" y="969">Shared extraction is a separately mergeable step, proven by Docker regression and common conformance.</text>
+<text class="warning" x="40" y="997">Required architecture, not completed extraction or a reuse percentage. Full init remains a qualification blocker.</text>
 </svg>

@@ -1,210 +1,99 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1179" role="img" aria-labelledby="title desc">
-  <title id="title">Spacesuit on Kubernetes: the objects in each namespace and how they connect</title>
-  <desc id="desc">The Kubernetes objects of one Spacesuit installation, arranged as a grid: one row per workload and one column each for compute, identity, storage and network. Owner clients enter only through the Kubernetes API with their kubeconfig, and the API's exec, attach and port-forward streams reach the Hub, Controller and primary containers. The cluster administrator provides system and workload namespaces plus a dedicated guard namespace, a storage class, enforced network policy and a node pool dedicated to strong mode. The trusted system namespace accepts no ingress from workloads and holds two StatefulSets. The optional spacesuit-hub runs one Pod only when Radio is on, has no API token, holds a client TLS Secret, keeps routes and Slack credentials on the retained spacesuit-hub-state claim, and may only open connections to Slack, the Controller and environment SSH. spacesuit-controller runs one Pod that is always on, holds the only API token and a server TLS Secret, keeps its journal, registrations and prepared inputs on the retained spacesuit-controller-state claim, and is reached by the Hub alone through the spacesuit-runtime-controller ClusterIP Service on TCP 7443 with mutual TLS. A RoleBinding grants the Controller account a Role in the workload namespace only: StatefulSets, Pods, claims, Services, policies and exec, and no Secrets or role changes. Additional exact-name Namespace and Node reads and private guard-namespace Pod exec bind strong control without Node mutation. In the workload namespace each session is one StatefulSet with zero or one replica, and stopping scales it to zero. Its primary container runs the project image pinned by digest, starts closed until the Controller admits it, then runs sshd on port 2222 and the Codex app-server, and workload processes have no capabilities by default. The environment has no API token, Role or kubeconfig. Its workspace and Codex home claims are retained when it is scaled to zero, and selected live files come from an owner-provided shared claim that Spacesuit never adopts or deletes. A headless Service and a NetworkPolicy let only the Hub reach sshd and allow no path between environments. Egress is default-allow unless strong network mode is selected. In strong mode the shared policy compiles to kernel programs that deny all traffic in and out by default at two points that the workload cannot change: a Pod guard set in the Pod's network namespace by a trusted init container, and a node guard on the node, outside workload network namespaces, which runs only on nodes dedicated to strong mode and re-reads both guards. Hostname routes use the policy Pod, a separate trusted Pod per environment in the workload namespace, whose resolver and gateway pass only declared names, ports and addresses to OpenAI and the Internet. Explicit IP/CIDR grants keep their direct address path. Strong mode is off by default, and without it egress is direct. The Hub opens the outbound connection to Slack and the environment opens outbound connections to OpenAI and the Internet. Spacesuit adds no public listener, operator, custom resource definition, webhook, and no cluster token in workloads.</desc>
-
-  <defs>
-    <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M1 1l10 5-10 5z" fill="#586ABD"/>
-    </marker>
-    <marker id="arrow-accent" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A" stroke-width="1" stroke-linejoin="round"/>
-    </marker>
-  </defs>
-
-  <style>
-    .lane{font:700 14px system-ui,sans-serif;letter-spacing:2.3px;fill:#475261}
-    .heading{font:700 19px system-ui,sans-serif;fill:#0C111A}
-    .label{font:650 16px system-ui,sans-serif;fill:#0C111A}
-    .name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#0C111A}
-    .small{font:14px system-ui,sans-serif;fill:#475261}
-    .tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#475261}
-    .warning{fill:#C64034}
-    .card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}
-    .group{fill:none;stroke:#7C8796;stroke-width:2}
-    .planned{fill:none;stroke:#586ABD;stroke-width:2.5;stroke-dasharray:7 6}
-    .planned-caption{fill:#586ABD}
-    .provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}
-    .pill{fill:#FFFFFF;stroke:#7C8796;stroke-width:2}
-    .island{fill:#1A2331;stroke:#98A3B3;stroke-width:3}
-    .island-heading{font:700 19px system-ui,sans-serif;fill:#F5F6F6}
-    .island-small{font:14px system-ui,sans-serif;fill:#98A3B3}
-    .island-tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#98A3B3}
-    .island-warning{fill:#F26456}
-    .island-name{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#F5F6F6}
-    .host-card{fill:#0C111A;stroke:#A1B8FF;stroke-width:2.5}
-    .host-label{font:650 16px system-ui,sans-serif;fill:#F5F6F6}
-    .gate{fill:#FFC72C;stroke:#0C111A;stroke-width:2.5}
-    .link{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
-    .active{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-connection)}
-    .accent-casing{fill:none;stroke:#0C111A;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
-    .accent{fill:none;stroke:#FFC72C;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow-accent)}
-    .step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow-connection)}
-  </style>
-
-  <rect width="1280" height="1179" rx="28" fill="#F5F6F6"/>
-    <text class="lane" x="38" y="43">OUTSIDE THE CLUSTER</text>
-  <g aria-label="Owner clients, cluster administrator and Slack">
-    <rect class="card" x="38" y="62" width="300" height="70" rx="20"/>
-    <text class="label" x="62" y="92">Owner clients</text>
-    <text class="small" x="62" y="116">CLI · Codex Desktop · VS Code</text>
-    <rect class="provider" x="362" y="62" width="380" height="70" rx="20"/>
-    <text class="label" x="386" y="92">Cluster administrator</text>
-    <text class="small" x="386" y="116">namespaces · storage · policy · strong node pool</text>
-    <rect class="provider" x="1042" y="62" width="200" height="70" rx="20"/>
-    <text class="label" x="1142" y="92" text-anchor="middle">Slack cloud</text>
-    <text class="small" x="1142" y="116" text-anchor="middle">Socket Mode + Web API</text>
-  </g>
-    <text class="tiny" x="232" y="161">OWNER KUBECONFIG</text>
-    <text class="lane" x="420" y="161">KUBERNETES CLUSTER · OWNER-PROVIDED</text>
-    <text class="tiny" x="1202" y="161" text-anchor="end">HUB OPENS 443</text>
-  <rect class="group" x="38" y="176" width="1204" height="871" rx="26" aria-label="Owner-provided Kubernetes cluster"/>
-  <g aria-label="Kubernetes API">
-    <rect class="card" x="50" y="194" width="1140" height="56" rx="17"/>
-    <text class="heading" x="74" y="229">Kubernetes API</text>
-    <text class="small" x="236" y="228">the only administrative door · exec, attach and port-forward streams · RBAC on every request</text>
-  </g>
-    <text class="tiny" x="96" y="276">COMPUTE</text>
-    <text class="tiny" x="386" y="276">IDENTITY</text>
-    <text class="tiny" x="638" y="276">STORAGE</text>
-    <text class="tiny" x="911" y="276">NETWORK</text>
-  <rect class="island" x="82" y="290" width="1108" height="278" rx="26"/>
-  <g aria-label="System namespace: Radio Hub and Runtime Controller">
-    <text class="island-heading" x="108" y="326">System namespace</text>
-    <text class="island-small" x="108" y="350">trusted · no ingress from workloads</text>
-    <rect class="host-card" x="96" y="368" width="282" height="85" rx="14"/>
-    <text class="island-tiny" x="114" y="392">STATEFULSET · OPTIONAL</text>
-    <text class="island-name" x="114" y="415">spacesuit-hub</text>
-    <text class="island-small" x="114" y="437">one Pod · only when Radio is on</text>
-    <rect class="host-card" x="386" y="368" width="244" height="85" rx="14"/>
-    <text class="island-tiny" x="404" y="392">SERVICEACCOUNT</text>
-    <text class="host-label" x="404" y="415">No API token</text>
-    <text class="island-small" x="404" y="437">holds its client TLS Secret</text>
-    <rect class="host-card" x="638" y="368" width="265" height="85" rx="14"/>
-    <text class="island-tiny" x="656" y="392">CLAIM · RWOP · RETAINED</text>
-    <text class="island-name" x="656" y="415">spacesuit-hub-state</text>
-    <text class="island-small" x="656" y="437">routes · Slack credentials</text>
-    <rect class="host-card" x="911" y="368" width="265" height="85" rx="14"/>
-    <text class="island-tiny" x="929" y="392">NETWORKPOLICY</text>
-    <text class="host-label" x="929" y="415">No ingress</text>
-    <text class="island-small" x="929" y="437">out: Slack · Controller · SSH</text>
-    <rect class="host-card" x="96" y="467" width="282" height="85" rx="14"/>
-    <text class="island-tiny" x="114" y="491">STATEFULSET</text>
-    <text class="island-name" x="114" y="514">spacesuit-controller</text>
-    <text class="island-small" x="114" y="536">one Pod · always on</text>
-    <rect class="host-card" x="386" y="467" width="244" height="85" rx="14"/>
-    <text class="island-tiny" x="404" y="491">SERVICEACCOUNT · TOKEN</text>
-    <text class="host-label" x="404" y="514">The only API token</text>
-    <text class="island-small" x="404" y="536">rotates · server TLS Secret</text>
-    <rect class="host-card" x="638" y="467" width="265" height="85" rx="14"/>
-    <text class="island-tiny" x="656" y="491">CLAIM · RWOP · RETAINED</text>
-    <text class="island-name" x="656" y="514">spacesuit-controller-state</text>
-    <text class="island-small" x="656" y="536">journal · registrations · inputs</text>
-    <rect class="host-card" x="911" y="467" width="265" height="85" rx="14"/>
-    <text class="island-tiny" x="929" y="491">SERVICE · CLUSTERIP</text>
-    <text class="island-name" x="929" y="514">spacesuit-runtime-controller</text>
-    <text class="island-small" x="929" y="536">TCP 7443 · mutual TLS · Hub only</text>
-  </g>
-  <rect x="82" y="588" width="1108" height="314" rx="31" fill="#EFF3FF" stroke="#586ABD" stroke-width="4"/>
-  <g aria-label="Workload namespace: one project environment per session">
-    <text class="heading" x="108" y="624">Workload namespace</text>
-    <text class="small" x="108" y="648">one environment per session</text>
-    <rect class="card" x="96" y="666" width="282" height="220" rx="14"/>
-    <text class="tiny" x="114" y="690">STATEFULSET · ONE PER SESSION</text>
-    <text class="name" x="114" y="713">ss-&lt;32 hex&gt;</text>
-    <text class="small" x="114" y="735">replicas 0 or 1 · stop scales to 0</text>
-    <path d="M114 749h246" stroke="#DBE0E6" stroke-width="2"/>
-    <text class="tiny" x="114" y="771">CONTAINER primary</text>
-    <text class="small" x="114" y="791">project image, pinned by digest</text>
-    <text class="small" x="114" y="811">starts closed · Controller admits</text>
-    <text class="small" x="114" y="831">sshd :2222 · Codex app-server</text>
-    <text class="small" x="114" y="851">no capabilities by default</text>
-    <rect class="card" x="386" y="666" width="244" height="125" rx="14"/>
-    <text class="tiny" x="404" y="690">ROLE</text>
-    <text class="label" x="404" y="713">Controller's authority</text>
-    <text class="small" x="404" y="735">StatefulSets · Pods · claims</text>
-    <text class="small" x="404" y="755">Services · policies · exec</text>
-    <text class="small" x="404" y="775">no Secrets · no RBAC writes</text>
-    <rect class="card" x="386" y="801" width="244" height="85" rx="14"/>
-    <text class="tiny" x="404" y="825">SERVICEACCOUNT</text>
-    <text class="label" x="404" y="848">No API token</text>
-    <text class="small" x="404" y="870">no Role · no kubeconfig</text>
-    <rect class="card" x="638" y="666" width="265" height="105" rx="14"/>
-    <text class="tiny" x="656" y="690">CLAIMS · RWOP · RETAINED</text>
-    <text class="label" x="656" y="713">Workspace + Codex home</text>
-    <text class="small" x="656" y="735">Git tree · history · auth</text>
-    <text class="small" x="656" y="755">kept when scaled to 0</text>
-    <rect class="provider" x="638" y="781" width="265" height="105" rx="14"/>
-    <text class="tiny" x="656" y="805">CLAIM · OWNER-PROVIDED</text>
-    <text class="label" x="656" y="828">Shared inputs</text>
-    <text class="small" x="656" y="850">live files · selected paths only</text>
-    <text class="small" x="656" y="870">never adopted or deleted</text>
-    <rect class="card" x="911" y="666" width="265" height="105" rx="14"/>
-    <text class="tiny" x="929" y="690">SERVICE + NETWORKPOLICY</text>
-    <text class="label" x="929" y="713">Only the Hub gets in</text>
-    <text class="small" x="929" y="735">headless Service · sshd TCP 2222</text>
-    <text class="small" x="929" y="755">no path between environments</text>
-    <rect class="card" x="911" y="781" width="265" height="105" rx="14"/>
-    <text class="tiny" x="929" y="805">STRONG MODE · POD GUARD</text>
-    <text class="label" x="929" y="828">Default-deny, in and out</text>
-    <text class="small" x="929" y="850">set by a trusted init container</text>
-    <text class="small" x="929" y="870">the workload cannot change it</text>
-  </g>
-  <g aria-label="Strong network mode outside the environment: node guard on the node, then the policy Pod">
-    <text class="tiny warning" x="396" y="934">OFF BY DEFAULT: EGRESS IS DIRECT</text>
-    <text class="tiny" x="1176" y="934" text-anchor="end">NODE NETWORK · HOSTNAME ROUTES</text>
-    <rect class="island" x="800" y="946" width="376" height="83" rx="20"/>
-    <text class="island-tiny" x="822" y="972">NODE GUARD · STRONG NODES ONLY</text>
-    <text class="host-label" x="822" y="995">Same policy, node hooks</text>
-    <text class="island-small" x="822" y="1017">denies, and re-reads both guards</text>
-    <rect class="island" x="396" y="946" width="374" height="83" rx="20"/>
-    <text class="island-tiny" x="418" y="972">POLICY POD · WORKLOAD NAMESPACE</text>
-    <text class="host-label" x="418" y="995">Policy resolver + gateway</text>
-    <text class="island-small" x="418" y="1017">only declared names, ports and addresses</text>
-    <text class="tiny" x="277" y="971.5" text-anchor="middle">ALLOWED ROUTES</text>
-  </g>
-  <g aria-label="Owner clients enter through the Kubernetes API">
-    <path class="active" d="M200 132V194"/>
-    <rect class="gate" x="182" y="162" width="36" height="28" rx="9"/>
-  </g>
-  <g aria-label="Kubernetes API streams into the Hub, Controller and primary containers">
-    <path class="link" d="M60 250V803"/>
-    <path class="active" d="M60 410.5H96"/>
-    <path class="active" d="M60 509.5H96"/>
-    <path class="active" d="M60 803H96"/>
-  </g>
-  <g aria-label="RoleBinding grants the Controller account its Role in the workload namespace only">
-    <path class="step" d="M508 552V666"/>
-    <text class="tiny" x="524" y="628">WORKLOAD ROLEBINDING</text>
-  </g>
-  <g aria-label="Radio Hub opens the outbound connection to Slack">
-    <path class="accent-casing" d="M1176 394H1216V151"/>
-    <path class="accent" d="M1176 394H1216V132"/>
-  </g>
-  <g aria-label="Radio Hub reaches the Controller Service on 7443 and the environment sshd on 2222">
-    <path class="link" d="M1176 429H1216V706"/>
-    <path class="active" d="M1216 517.5H1176"/>
-    <path class="active" d="M1216 706H1176"/>
-    <rect class="gate" x="1198" y="459.25" width="36" height="28" rx="9"/>
-    <rect class="gate" x="1198" y="564" width="36" height="28" rx="9"/>
-  </g>
-  <g aria-label="In strong mode all environment egress passes the Pod guard, the node guard and then the policy Pod">
-    <path class="active" d="M1176 821H1216V987.5H1176"/>
-    <rect class="gate" x="1198" y="843" width="36" height="28" rx="9"/>
-    <path class="active" d="M800 987.5H770"/>
-  </g>
-  <g aria-label="OpenAI cloud and the Internet, reached only on allowed routes in strong mode">
-    <path class="accent-casing" d="M396 987.5H158V1058"/>
-    <path class="accent" d="M396 987.5H158V1077"/>
-    <rect class="provider" x="38" y="1077" width="240" height="64" rx="20"/>
-    <text class="label" x="158" y="1104" text-anchor="middle">OpenAI cloud + Internet</text>
-    <text class="small" x="158" y="1127" text-anchor="middle">model · Codex Remote relay · tools</text>
-  </g>
-  <g aria-label="What Spacesuit does not add to the cluster">
-    <rect class="pill" x="300" y="1084" width="222" height="50" rx="25"/>
-    <text class="label" x="411" y="1115" text-anchor="middle">No public listener</text>
-    <rect class="pill" x="540" y="1084" width="300" height="50" rx="25"/>
-    <text class="label" x="690" y="1115" text-anchor="middle">No operator, CRD or webhook</text>
-    <rect class="pill" x="858" y="1084" width="322" height="50" rx="25"/>
-    <text class="label" x="1019" y="1115" text-anchor="middle">No cluster token in workloads</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1054" role="img" aria-labelledby="title desc">
+<title id="title">Kubernetes objects: compute, authority, storage and network</title>
+<desc id="desc">An object grid for the three Spacesuit namespaces. The system namespace enforces Restricted and hosts one Controller plus an optional Radio Hub with independent retained state. Workloads contain environment StatefulSets, optional default-mode private engines and restricted policy Pods. The Controller alone has a projected hosting API credential, exact-name reads for three Namespaces and bounded engine exec rights. The separate non-root namespace engine has only NET_ADMIN and SYS_ADMIN and a read-only namespace-directory mount. Default and strong security differ explicitly, with one kernel program in either mode. RWOP idmapped storage and full default-engine qualification remain prerequisites.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#586ABD"/></marker><marker id="out" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A"/></marker></defs>
+<style>.title{font:700 24px system-ui,sans-serif;fill:#0C111A}.label{font:650 17px system-ui,sans-serif;fill:#0C111A}.small{font:14px system-ui,sans-serif;fill:#475261}.lane{font:700 14px system-ui,sans-serif;letter-spacing:2.2px;fill:#475261}.warning{font:14px system-ui,sans-serif;fill:#C64034}.card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}.focus{fill:#EFF3FF;stroke:#586ABD;stroke-width:2.5}.provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}.group{fill:none;stroke:#7C8796;stroke-width:2}.flow{fill:none;stroke:#586ABD;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arrow)}.step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow)}.outbase{fill:none;stroke:#0C111A;stroke-width:7;stroke-linejoin:round}.out{fill:none;stroke:#FFC72C;stroke-width:4;stroke-linejoin:round;marker-end:url(#out)}.rule{stroke:#DBE0E6;stroke-width:1.5}</style>
+<rect width="1280" height="1054" rx="28" fill="#F5F6F6"/>
+<text class="title" x="40" y="49">Kubernetes objects and authority</text>
+<text class="small" x="40" y="78">Owner installs the system and engine; the shared Controller owns exact workload resources.</text>
+<text class="lane" x="60" y="137">COMPUTE</text>
+<text class="lane" x="360" y="137">IDENTITY / AUTHORITY</text>
+<text class="lane" x="662" y="137">STORAGE</text>
+<text class="lane" x="960" y="137">NETWORK</text>
+<text class="lane" x="40" y="165">SYSTEM NAMESPACE · RESTRICTED</text>
+<rect class="card" x="40" y="181" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="209">Controller StatefulSet</text>
+<text class="small" x="60" y="232">1 replica · OnDelete</text>
+<text class="small" x="360" y="209">Only projected API token</text>
+<text class="small" x="360" y="232">Workload effects + engine exec</text>
+<text class="small" x="360" y="255">GET exactly 3 Namespace UIDs</text>
+<text class="small" x="662" y="209">Retained Controller RWOP</text>
+<text class="small" x="662" y="232">Journal, registrations, inputs</text>
+<text class="small" x="960" y="209">Private owner admin via API</text>
+<text class="small" x="960" y="232">Optional Hub mTLS listener</text>
+<path class="rule" d="M338 196 V272"/>
+<path class="rule" d="M640 196 V272"/>
+<path class="rule" d="M938 196 V272"/>
+<rect class="card" x="40" y="299" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="327">Optional Hub StatefulSet</text>
+<text class="small" x="60" y="350">1 replica · OnDelete</text>
+<text class="small" x="360" y="327">No Kubernetes API token</text>
+<text class="small" x="360" y="350">Separate client TLS credential</text>
+<text class="small" x="662" y="327">Independent retained Hub RWOP</text>
+<text class="small" x="662" y="350">Provider routes and credentials</text>
+<text class="small" x="960" y="327">Outbound Slack</text>
+<text class="small" x="960" y="350">mTLS control + restricted SSH</text>
+<path class="rule" d="M338 314 V390"/>
+<path class="rule" d="M640 314 V390"/>
+<path class="rule" d="M938 314 V390"/>
+<text class="lane" x="40" y="442">WORKLOAD NAMESPACE · LIVE SECURITY VERIFIED PER MODE</text>
+<rect class="card" x="40" y="458" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="486">Environment StatefulSet</text>
+<text class="small" x="60" y="509">0 or 1 Pod per environment</text>
+<text class="small" x="360" y="486">Default: hostUsers false</text>
+<text class="small" x="360" y="509">Runtime user; sandbox sudo</text>
+<text class="small" x="360" y="532">Strong: no root, caps or engine</text>
+<text class="small" x="662" y="486">Workspace + Codex-home RWOP</text>
+<text class="small" x="662" y="509">Idmapped filesystem; retained</text>
+<text class="small" x="662" y="532">Read-only trusted runtime</text>
+<text class="small" x="960" y="486">One namespace program</text>
+<text class="small" x="960" y="509">Exact private SSH ingress</text>
+<text class="small" x="960" y="532">Baseline or restricted egress</text>
+<path class="rule" d="M338 473 V549"/>
+<path class="rule" d="M640 473 V549"/>
+<path class="rule" d="M938 473 V549"/>
+<rect class="card" x="40" y="576" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="604">Private engine companion</text>
+<text class="small" x="60" y="627">Default mode only</text>
+<text class="small" x="360" y="604">Rootless in same user namespace</text>
+<text class="small" x="360" y="627">No parent NET_ADMIN / NET_RAW</text>
+<text class="small" x="360" y="650">Starts only after admission</text>
+<text class="small" x="662" y="604">Shared /workspace and socket</text>
+<text class="small" x="662" y="627">Bounded disposable engine cache</text>
+<text class="small" x="960" y="604">User-mode nested networking</text>
+<text class="small" x="960" y="627">Localhost published ports</text>
+<text class="small" x="960" y="650">Traffic stays under Pod rules</text>
+<path class="rule" d="M338 591 V667"/>
+<path class="rule" d="M640 591 V667"/>
+<path class="rule" d="M938 591 V667"/>
+<rect class="card" x="40" y="694" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="722">Policy Pod + ordinary Service</text>
+<text class="small" x="60" y="745">Restricted hostname routes</text>
+<text class="small" x="360" y="722">Non-root; zero capabilities</text>
+<text class="small" x="360" y="745">No credential or project code</text>
+<text class="small" x="662" y="722">Immutable configuration</text>
+<text class="small" x="662" y="745">Bounded memory scratch</text>
+<text class="small" x="960" y="722">Shared resolver + gateway</text>
+<text class="small" x="960" y="745">Exact environment peer binding</text>
+<text class="small" x="960" y="768">No EndpointSlice write</text>
+<path class="rule" d="M338 709 V785"/>
+<path class="rule" d="M640 709 V785"/>
+<path class="rule" d="M938 709 V785"/>
+<text class="lane" x="40" y="837">ENGINE NAMESPACE · ADMINISTRATOR INSTALLED</text>
+<rect class="card" x="40" y="853" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="881">Namespace engine DaemonSet</text>
+<text class="small" x="60" y="904">Every eligible workload node</text>
+<text class="small" x="360" y="881">Non-root fixed entrypoint</text>
+<text class="small" x="360" y="904">NET_ADMIN + SYS_ADMIN only</text>
+<text class="small" x="360" y="927">No host PID / network / API token</text>
+<text class="small" x="662" y="881">Read-only namespace directory</text>
+<text class="small" x="662" y="904">Bounded scratch; no data claims</text>
+<text class="small" x="960" y="881">Installs / inspects one program</text>
+<text class="small" x="960" y="904">Private local socket + API exec</text>
+<text class="small" x="960" y="927">Kernel state survives process loss</text>
+<path class="rule" d="M338 868 V944"/>
+<path class="rule" d="M640 868 V944"/>
+<path class="rule" d="M938 868 V944"/>
+<text class="small" x="40" y="985">Preflight: exact namespace identities · qualified user namespace/runtime · RWOP/idmapped CSI · node facts.</text>
+<text class="warning" x="40" y="1015">CNI NetworkPolicy enforcement is disabled during qualification. Storage and complete init remain unqualified.</text>
 </svg>

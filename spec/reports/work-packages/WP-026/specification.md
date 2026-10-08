@@ -1,507 +1,104 @@
-# WP-026 specification delivery
+# WP-026 current specification state
 
-Date: 2026-10-06. Base checkout:
-`bd319daa553f6fbd47fc657f3cdf11dbc23304c7`, with the local authored WP-026 amendment.
-The original working directory's unrelated changes were preserved in place.
+Candidate: `e62719aa4b1bd8af9a3663a39edfb71b021b98ea` plus the current review
+amendment. This is a specification and bounded feasibility change. No production
+Rust, image implementation, dependency or hosted CI change is included. T001 is
+incomplete and G12 is unaccepted.
 
-## Delivered scope
+## Current contract
 
-The [package entry point](../../../work-packages/026-kubernetes-hosting/quickstart.md)
-links the full requirements, design, interfaces, threat model, plan, ordered
-tasks and executable acceptance procedures. Changes are confined to that
-package and its direct canonical requirements, module/architecture/interface
-artifacts, five TESTCASEs and shared registry/scope/proposed-gate references.
-No product code, active interface revision, trust policy or deployed resource
-is changed.
+The [package](../../../work-packages/026-kubernetes-hosting/spec.md) requires the
+complete unedited-init workflow and both network modes. One non-root external
+namespace engine installs the shared program for every environment, independently
+of CNI enforcement. Default mode uses sandbox sudo and a private rootless Docker
+endpoint; strong mode stays non-root with no capability, escalation or engine.
+Shared lifecycle, configuration, projection, network and session interfaces now
+state their physical effects and observations explicitly. Delivery begins with
+an independently mergeable shared-runtime extraction and Docker regression.
 
-The same Controller, Hub, environment, app-server and session responsibilities
-remain. The candidate introduces only the Kubernetes provider/deployment and
-bounded private/native transports needed to host them. Explicit compatibility
-limits, admission, authority, retention, recovery, node fencing, update,
-backup/restore, cleanup, performance and distribution criteria are specified.
+The acceptance catalog contains 35 automatic local cases. K04 requires real code
+and tests, sudo package installation, Docker build/run/Compose/localhost and
+network isolation together. K35 covers both modes' drift, component loss,
+rebinding and exact cleanup. Required real clients and useful-work proof remain.
+The first cell is Kubernetes 1.36 / Linux amd64 / Windows native; additional
+advertised cells require complete qualification.
 
-## Executed specification checks
+## Checks actually run
 
-The following commands ran locally in the repository validation Python
-environment. No hosted CI was used. Structural checks do not prove runtime behavior.
-
-| Command/check | Actual result |
+| Command/check | Current result |
 |---|---|
-| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid examples, 13 schema/semantic rejection examples, 32 required scenario/TESTCASE/runbook links; zero live cases |
-| Same checker `list` and `run --help` | PASS: complete case list and explicit disposable-runtime input contract |
-| Checker guard execution with synthetic wrong RuntimeId, non-QA namespace and deployment document in place of a profile | PASS: all three rejected before executable lookup or API access |
-| Public project JSON Schema against the runbook YAML | PASS |
-| PowerShell parser against all 7 fenced command blocks; new package/TESTCASE local-link resolution | PASS; syntax/link checks only |
-| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
-| Same validator targets `traces`, `arbitrations`, `modules`, `clarifications`, `semantics`, `coverage`, `code-linkage`, `interfaces` | PASS |
-| `python -B spec-tools/specs/tools/check_tasks.py --repo-root . --work-package 026-kubernetes-hosting --profile agent` | PASS for this exact package |
-| Same package selector with `check_work_package_readiness.py` | PASS |
-| Pinned `work-package-front-door` and `workflow-policy` checks | PASS using the base/head and enforcement root below, including the visible local amendment |
-| `python -I -B bin/spec-tools traces generate` | PASS; disposable derived output remains ignored |
-| `git diff --check` | PASS |
-| `python -I -B bin/spec-tools validate codeowners --profile agent` | FAIL: the two new provider ownership mappings in plan.md are not yet in the protected CODEOWNERS file |
-| `python -I -B bin/spec-tools validate drift --profile agent` | Warning: existing UTF-8 content in NFR-PLATFORM-OPS-004 could not be decoded by a Windows cp1252 Git-output reader; do not treat the affected comparison as verified |
-| Full exact-base extracted trust bootstrap | FAILED: the accepted enforcement root was verified, then the validator exited 1; full validation is not claimed |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 8 valid examples, 11 rejected examples, 15 identity cases, 25 network and 20 readiness/authority rejection cases, 35 required scenarios; zero live cases |
+| `python -I -B bin/spec-tools validate <target>` for schema, traces, modules, semantics, coverage, tasks, work-packages and work-package-readiness | PASS on the current amendment |
+| `python -I -B bin/spec-tools traces generate` | PASS; derived outputs remain untracked |
+| Changed-file relative links and `git diff --check` | PASS |
+| PowerShell runbook parsing | PASS: all six command blocks |
+| Shared provider conformance in `acceptance.py check` | PASS: 10 equal definitions, independently recomputed fingerprints, Radio accepted by three readers, six unknown-component/fingerprint rejections |
+| Browser render of the three revised SVGs | PASS: no text outside canvas; native-size visual inspection, with corrected Remote origin and readable object/shared-component grids |
+| Exact-base trusted bootstrap | FAIL: accepted root verified, validator exit 1 after 323899 ms; this receipt is not full validation PASS |
+| Focused interface validation before the remaining consumer edits | FAIL: the current v4 provider's predecessor is read as v2 while the changed v3 is still HEAD; rerun after the revision commit, without changing the declared v3 predecessor |
+| CODEOWNERS integrity preparation | PASS: accepted root reproduced; 212 protected files; only the proposed two-line ownership addition changes the new root; approval pending |
 
-Pinned checks used base and head
-`bd319daa553f6fbd47fc657f3cdf11dbc23304c7` plus this local amendment, and root
+The post-commit interface check and complete required validation remain pending.
+A previous revision's PASS is not a result for this candidate.
+No complete live acceptance case has run. The [feasibility report](feasibility.md)
+contains the measured non-root, network, real Codex and retained-storage probes
+and the limits of those results.
+
+The trusted invocation used `GITHUB_BASE_REF=main` and:
+
+```text
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit e62719aa4b1bd8af9a3663a39edfb71b021b98ea
+```
+
+Private machine paths are omitted. The bootstrap was byte-matched to that
+externally trusted base; no validator or accepted trust anchor was changed.
+
+## Reviewable ownership integrity refresh
+
+The missing rules are exactly:
+
+```text
+/spec/modules/backend-kubernetes/ @emyhrer
+/spec/system/interfaces/backend-kubernetes/ @emyhrer
+```
+
+They follow the existing backend-docker ownership pair. No owner, permission,
+validator, skill, bootstrap or ignored tool byte changes. The old accepted root
+reproduces before the addition:
 `sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
-The full invocation was:
-
-```text
-python -I -B <base-extracted-bootstrap> --repo-root <task-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7
-```
-
-Private machine paths are intentionally represented by role placeholders.
-The bootstrap came from that exact base, the selected Git executable was the
-installed single-link `bin/git.exe`, and GITHUB_BASE_REF was `main`. The pinned
-front-door/workflow checks used the same base/head through `--base-ref`,
-`--head-ref`, `--expected-base-commit`, and the root above through
-`--expected-enforcement-root-digest`.
-
-The copied ignored tool directory initially differed in two files; it was
-restored byte-for-byte from the last recorded tool tree and the accepted root
-then verified. A separate diagnostic tool-test run reported 336 tests with one
-ownership failure and 53 cache-residue errors. Its task-generated bytecode
-directories were moved recoverably outside the tool root; the pinned front-door
-and workflow-policy checks subsequently passed. No passing full tool-test suite
-is asserted. No validator, skill, trust anchor or enforcement policy was edited.
-
-The remaining governance step is concrete: add the two same-owner provider
-CODEOWNERS entries shown in plan.md and separately review the resulting
-integrity refresh under `.github/spec-tools/README.md`, then rerun full trusted
-validation with a functioning UTF-8 Git-output environment. This draft records
-that limitation rather than modifying the accepted anchor to obtain a pass.
-
-## Implementation and manual qualification
-
-Production implementation is not part of this delivery. All live K01-K32
-outcomes are NOT_RUN and G12 is unaccepted. `acceptance.py` checks schema
-examples/catalogs now and contains bounded future command subchecks; it cannot
-produce full-scenario or gate acceptance from those subchecks.
-
-Before implementation, T001 records the owner's proposed-decision/compatibility
-approval and activates the exact existing interface revisions named in plan.md.
-Before a support claim, complete the ordered implementation tasks, freeze the
-candidate matrix and execute all required native-client, Slack, phone,
-CNI/CSI, recovery/fencing, security and operator cases. Real useful work,
-resource budgets, supported platform behavior and recovery remain unproven.
-
-## Architecture diagram amendment — 2026-10-07
-
-Added [an editable Excalidraw canvas]([historical revision])
-and [reading/source guide](../../../work-packages/026-kubernetes-hosting/architecture.md),
-linked from the package spec and quickstart. The six frames cover deployment,
-names and identities, permissions and credentials, Kubernetes network rules,
-the existing local strong-network contract, and storage/recovery with all six
-open review findings. The file contains 320 editable elements, including six
-named frames. It is an explanatory artifact; no runtime contract was changed.
-
-Local checks:
-
-```text
-python -I -B bin/spec-tools validate schema --profile agent
-python -I -B bin/spec-tools validate traces --profile agent
-python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check
-git diff --check
-```
-
-All passed. The acceptance checker still reports 5 valid examples, 13 rejected
-examples, 32 required scenarios and zero live cases. Diagram checks covered
-unique IDs, all frame memberships and bounds, text dimensions and source/link
-targets. The official `@excalidraw/utils` 0.1.5 renderer successfully exported
-both the entire native scene and each of its six views. Each rendered view was
-visually inspected. The disposable renderer, preview server and generated
-SVG/PNG views are not part of the tracked product or specification sources.
-
-The prior full trusted-validation failure was not rerun for this illustration
-amendment: its protected ownership and tooling blockers remain unresolved.
-The [detailed review](review.md) findings also remain open. The diagram makes
-the Kubernetes strong-network capability rejection explicit; it does not add
-a Kubernetes realization of the native gateway/resolver design or claim any
-new security evidence. All required runtime/manual qualification remains as
-described above.
-
-## Expanded comparison atlases — 2026-10-07
-
-Replaced the initial dense six-view canvas with eight spacious Kubernetes views,
-added eight corresponding Docker views, and added a four-view shared-core and
-adapter comparison. The [reading guide](../../../work-packages/026-kubernetes-hosting/architecture.md)
-links all three editable canvases. Package spec and quickstart links now start
-with the comparison before the matching deployment views.
-
-Each frame is 5,000 × 3,100 units with 600-unit gutters. The deployment canvases
-each span approximately 10,600 × 14,800 units including their title. Components,
-connection lanes, authority tables, network guarantees, storage and lifecycle
-now have separate views. Native shapes and text remain editable; no raster
-image is embedded in a source canvas.
-
-The comparison distinguishes unchanged protocol/behavior targets from required
-implementation work. Current source still has a Docker-only ProviderKind,
-Docker-bound Controller service/administration types and a Unix-socket Hub
-connector. No source-reuse percentage or identical-binary claim is made. No
-production contract or code was changed. R1–R6 remain open, and Kubernetes
-strong default-deny remains explicitly unsupported.
-
-Local validation:
-
-| Check | Result |
-|---|---|
-| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
-| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
-| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 32 required scenarios, zero live cases |
-| `git diff --check` | PASS |
-| Native artifact checks | PASS: 3 scenes, 20 frames, 1,054 editable elements; unique IDs, text dimensions, frame bounds, orthogonal routing with no component-card crossings |
-| Source / link checks | PASS: 130 local/source links, source-file existence, native-only scene structure and private-path/credential-marker scan |
-| Official `@excalidraw/utils` 0.1.5 export | PASS: all 3 complete scenes and all 20 individual views; every view visually inspected |
-
-The authoring helpers, temporary local renderer and SVG/PNG previews are
-disposable and remain untracked. Only the three canvases, guide, package links
-and this concise report are authored changes. The earlier full trusted
-validation was not rerun: the recorded protected ownership/integrity and
-Windows tooling blockers remain unresolved. Runtime/client qualification,
-implementation approval and G12 acceptance remain pending.
-
-## Complete SVG diagrams and content preservation — 2026-10-07
-
-The owner requested preservation of the original diagram's complete content,
-two additional diagrams, and the existing repository diagram style, then
-selected SVG instead of Excalidraw. The deliverables are three separate
-16,800 × 10,200-unit SVGs:
-
-- [Kubernetes](../../../work-packages/026-kubernetes-hosting/architecture.svg)
-  retains all six original sections and all 194 original text blocks from
-  `2db2cbe1e04f393367d8ad13aef56b3e1581f385` verbatim.
-- [Docker](../../../work-packages/026-kubernetes-hosting/architecture-docker.svg)
-  retains all 272 text blocks from the complete Docker diagram.
-- [Shared core and adapters](../../../work-packages/026-kubernetes-hosting/architecture-reuse.svg)
-  retains all 120 text blocks from the complete comparison.
-
-The two additional diagrams retain their content from `915673e`, with wrapping
-adjusted where needed. The drawings use the cream background, charcoal rounded
-outlines, yellow markers and red boundary accents of the existing repository
-architecture and Radio SVGs. Small semantic markers preserve the original
-legends. The guide maps corresponding sections. The three task-owned Excalidraw
-files are replaced by these SVGs; the original artifact remains available at
-the pinned historical link above.
-
-Validation performed:
-
-| Check | Result |
-|---|---|
-| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
-| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
-| `git diff --check` | PASS |
-| Original-content comparison | PASS: all 586 source text blocks remain visible in SVG text nodes; zero missing blocks; Kubernetes strings are verbatim |
-| Connections and geometry | PASS: all original lines/arrows retained; component text bounds, unique IDs and canvas bounds checked; routes adjusted around labels |
-| Rendering | PASS: all three complete SVGs and all 18 detail panels rendered; every detail panel visually inspected |
-| Links and artifact inspection | PASS: local/source links resolve; no raster dependency, script, foreignObject, credential marker or machine-private path |
-
-Only the three SVGs, their guide, package entry links and this report are
-retained as authored changes. Temporary authoring/render helpers and PNG
-previews remain untracked. No production behavior, interface or security
-claim changed. Existing R1–R6 findings, full trusted-validation prerequisites,
-unexecuted live qualification and G12 status remain as recorded above.
-
-## Kubernetes diagrams redrawn — 2026-10-07
-
-The owner asked for Kubernetes diagrams that communicate clearly, in the
-repository's diagram design system, with content taken from the code and the
-current design. Two diagrams result, each on one subject:
-
-- [Kubernetes overview](../../../work-packages/026-kubernetes-hosting/architecture.svg)
-  replaces the six-section Kubernetes canvas at the same path. That canvas
-  remains at the
-  [pinned historical link]([historical revision]).
-- [Kubernetes objects](../../../work-packages/026-kubernetes-hosting/architecture-objects.svg)
-  is new.
-
-The Docker and reuse canvases are unchanged. The guide, package spec and
-quickstart links describe the new pair. Both diagrams show the design at
-`e42f33f4d7420ee7f1ec5dd53858967e4f3e9267`; the guide lists the elements that
-depend on Q2 and Q6. They are deliberately selective: the six-section canvas
-had 197 text blocks, the overview has 78 and the objects view 83.
-
-Validation performed:
-
-| Check | Result |
-|---|---|
-| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
-| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
-| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 required scenarios; zero live cases |
-| `git diff --check` | PASS |
-| Relative Markdown links in the four changed documents | PASS: 66 links, none missing |
-| Design-system lint of both SVGs | PASS: well-formed XML; only the shared tokens and the Periwinkle theme; no gradient, filter, opacity, script, raster or external reference; middle dot is the only non-ASCII character |
-| Browser measurement of both SVGs at native width | PASS: no label overlaps another label, a card border or a line; text margins match the reference diagrams on `main` |
-| Rendering | PASS: both rendered at native width and at twice native width and visually inspected |
-
-Full trusted validation was not repeated for this diagram change. No
-production behavior, interface or security claim changed. Render helpers and
-PNG previews remain untracked.
-
-## Docker and shared components diagrams redrawn — 2026-10-07
-
-The owner asked for the Docker and reuse canvases to be updated in the same
-way. Both are replaced at their existing paths:
-
-- [Docker deployment](../../../work-packages/026-kubernetes-hosting/architecture-docker.svg)
-  uses the same grid as the Kubernetes objects view. Its facts come from the
-  current Docker provider, the system Compose file and the images.
-- [Shared components and adapters](../../../work-packages/026-kubernetes-hosting/architecture-reuse.svg)
-  lists each shared component beside what each adapter supplies. It shows the
-  boundary approved as Q1, not extracted code or measured reuse.
-
-The earlier canvases remain at the pinned historical links for
-[Docker]([historical revision])
-and [reuse]([historical revision]).
-They had 272 and 120 text blocks; the replacements have 81 and 73. The guide,
-package spec and quickstart links describe all four diagrams.
-
-Two statements from an early draft of the Docker diagram were removed because
-the current provider contradicts them: a project can request a privileged
-container, and a project can give its environment the host engine socket.
-
-Validation performed:
-
-| Check | Result |
-|---|---|
-| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
-| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
-| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 required scenarios; zero live cases |
-| `git diff --check` | PASS |
-| Relative Markdown links in the four changed documents | PASS: 68 links, none missing |
-| Design-system lint of both SVGs | PASS: well-formed XML; only the shared tokens and the Periwinkle theme; no gradient, filter, opacity, script, raster or external reference; middle dot is the only non-ASCII character |
-| Browser measurement of both SVGs at native width | PASS: no label overlaps another label, a card border or a line |
-| Rendering | PASS: both rendered at native width and at twice native width and visually inspected |
-
-Full trusted validation was not repeated for this diagram change. No
-production behavior, interface or security claim changed.
-
-## Strong network mode drawn where it acts — 2026-10-07
-
-The owner pointed out that strong network mode appeared as a label inside the
-environment with egress passing around it, although its purpose is a complete
-guarantee enforced outside the workload. All four diagrams are corrected:
-
-- Docker: the environment's egress leaves through a kernel guard, "the only
-  way out", into the policy resolver and gateway drawn in a trusted host
-  island outside the engine, and only then reaches the Internet. The diagram
-  states that the mode is off by default and that raw engine access voids it.
-  Source: the network-control guide and the current provider.
-- Kubernetes objects and overview: the planned element moves out of the
-  environment to beside the way out. It names the node default-deny the
-  workload cannot change and the policy Pod for the resolver and gateway, per
-  Q6's approved constraints, and states that it is not built yet. The
-  environment's network cell gains the admission check instead.
-- Shared components: the Kubernetes strong-mode row names the same two parts.
-
-The diagrams now have 79, 90, 88 and 73 text blocks. The schema and trace
-validators, `acceptance.py check`, `git diff --check`, the relative link check,
-the design-system lint and the browser measurement were repeated on this
-change with the same PASS results, and all four were rendered and inspected.
-Full trusted validation was not repeated.
-
-## Strong network mode placed in scope — 2026-10-07
-
-The owner directed that strong network mode is delivered in WP-026 and that
-the diagrams show it in full for Kubernetes. Recorded as Q10:
-
-- Scope: the package spec, plan, tasks, hosting design, FR-005, ADR-027,
-  HLR-PLATFORM-011, the threat model, the contract and security test intent,
-  K15, K17 and the Q2 proposal no longer defer or reject strong mode on
-  Kubernetes. A cell that is not qualified for it still rejects default-deny.
-- Mechanism: proposed in hosting section 4 and the
-  [Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md),
-  awaiting the owner's ratification. It reuses the Docker mechanism: the same
-  kernel program, set in the Pod's network namespace by a trusted init
-  container, with the resolver and gateway in a policy Pod and an outer
-  NetworkPolicy as a second layer. It refines Q6 by not using a CNI-specific
-  or node-installed guard.
-- Diagrams: the Kubernetes overview, the Kubernetes objects view and the
-  shared components diagram draw that path as a working part of the design.
-  They now have 80, 90 and 73 text blocks.
-
-Two facts the proposal rests on were checked against the Kubernetes
-documentation on 2026-10-07: init containers run again whenever the Pod
-restarts, and Pod Security Baseline does not allow `NET_ADMIN`, for init
-containers either. No live Kubernetes networking test ran.
-
-Not done in this change: the review decision table does not list Q10; the
-network-control and provider interface additions are T001 work; the provider
-interface sentence that points to "rejection rules" is unchanged; and K15's
-new strong-mode procedure has no exact probe endpoints yet.
-
-The schema and trace validators, `acceptance.py check`, `git diff --check`,
-the relative link check over the changed documents, the design-system lint
-and the browser measurement of the three changed diagrams pass. Full trusted
-validation was not repeated.
-
-## Strongest network control chosen for Q10 — 2026-10-07
-
-The owner answered Q10's open choice: the product needs the strongest network
-control it can have. The proposal is revised accordingly and still awaits
-ratification, because it adds a privileged node component:
-
-- A node guard on nodes dedicated to strong mode installs the kernel program
-  on the node, outside every Pod, denies a strong Pod until its program is
-  set, and re-reads both guards from outside while work runs.
-- The Pod guard, the policy Pod and the outer NetworkPolicy remain as further
-  independent layers. The lease also depends on the node guard's health.
-- This replaces "no node component". The hosting design, FR-005, ADR-027, the
-  threat model, the security test intent, the package spec, plan and tasks,
-  K15, the Q2 proposal, the guide and the
-  [Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
-  say so. K15 gains the proof that the node guard holds by itself.
-- The Kubernetes overview, the Kubernetes objects view and the shared
-  components diagram draw the path through both guards and the policy Pod.
-  They now have 80, 91 and 73 text blocks.
-
-Open in the proposal: the Controller-to-node-guard channel, the node guard's
-exact authority, and whether the policy Pod may run outside the strong node
-pool. Not done here: the review decision table does not list Q10; the
-interface additions are T001 work; K15 has no exact probe endpoints yet.
-
-The schema, trace, work-package, task, readiness, coverage, semantics, module
-and interface validators, `acceptance.py check`, `git diff --check`, the
-relative link check, the design-system lint and the browser measurement of
-the three changed diagrams pass. Full trusted validation was not repeated, and
-no live Kubernetes networking test ran.
-
-## Strong mode and automatic local acceptance — 2026-10-08
-
-The owner directed autonomous completion of the strong Kubernetes design and
-all tests on local k3d. This amendment incorporates the incoming `abd5a39` and
-`5a817a9` scope/node-guard designs and closes their remaining channel,
-authority and policy-placement choices. Earlier Q8 VM/human tiers are withdrawn;
-earlier Q10 statements that these choices remain open are historical.
-
-The new SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK defines the dedicated node
-pool/guard namespace, exact administrative authority, private API-exec protocol,
-node and Pod packet paths, role seccomp profiles, policy configuration and
-listener translation, current physical identity, external inspection,
-three-second lease, failures/recovery, resource bounds and exact removal.
-Node and Pod rules share policy meaning with distinct placement-specific
-program digests. Unknown observations carry no fabricated digest. A terminated
-init is not evidence that a restarted application container is admitted.
-
-Network v5, provider v3 and runtime v7 publish the required closed types.
-Qualified Kubernetes strong work uses the existing runtime launch/Fresh/start/
-restart path while native clients are offline. Docker retains its native
-strong boundary and deferred WP-023 scope. No new operation journal, lifecycle
-owner or public project setting is introduced. Requirements, threat model,
-shared consumers, use case, test intent and explanatory captions are reconciled.
-
-K01-K38 are automatic, including real clients and administration. K33-K38
-cover exact strong admission/useful work, the complete attack corpus, each
-guard independently, health/control loss, stale identities/restart races,
-bounds and cleanup. One local server/two-agent k3d hosting fixture is recreated
-sequentially for required cells; K28 alone adds a temporary one-server local
-external target. Upstream test storage, real process-tree fencing and exact
-resource budgets are explicit. Missing automation or proof is BLOCKED.
-
-### Verification performed
-
-Commands below ran locally in the repository validation environment, with
-`GITHUB_BASE_REF=main` for interface comparisons. The trusted run used HEAD
-`5a817a966f95e656d54fb243cc6048f8e55dee2a` plus this authored amendment. Final
-Docker-specific wording and the runtime-version reference were then clarified;
-schema, traces and interfaces passed again after those edits. This report is
-the final evidence-only addition. No full-validation PASS is claimed.
-
-| Command/check | Result |
-|---|---|
-| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 6 ordinary valid examples, 13 rejected examples, 15 identity cases, 10 typed strong examples, 31 strong rejection cases, 38 required scenarios; zero live cases |
-| Same checker `list` | PASS: K01-K38, each bound to a testcase and runbook procedure |
-| Checker bounded-command self-checks | PASS: normal output, 4-MiB overflow and deadline cases |
-| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
-| Same validator targets `traces`, `interfaces`, `semantics`, `modules`, `coverage`, `tasks`, `work-packages`, `work-package-readiness` | PASS |
-| Same validator target `codeowners` | FAIL: the two exact provider mappings below are missing |
-| Trusted exact-base bootstrap | FAILED: accepted enforcement root verified; validator exit 1 after 313,538 ms. Its receipt does not enumerate individual validator failures |
-| SVG XML/geometry and changed-label measurement | PASS: all four diagrams preserve geometry; seven changed visible labels fit within previously validated widths; four descriptions reconciled |
-| Relative Markdown links and `git diff --check` | PASS; all 139 relative file links in the final changed Markdown set resolve |
-| Product/tooling scope check | No changes to crates, images, Cargo files, protected tooling, CODEOWNERS or trust policy |
-
-The full trusted command was:
-
-```text
-python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit 5a817a966f95e656d54fb243cc6048f8e55dee2a
-```
-
-It verified enforcement root
-`sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
-Private machine paths are intentionally omitted. Focused ownership validation
-confirmed missing `/spec/modules/backend-kubernetes/ @emyhrer` and
-`/spec/system/interfaces/backend-kubernetes/ @emyhrer`. Apply these through the
-separate reviewed integrity procedure in the bootstrap guide. No anchor was
-silently refreshed, and the full receipt does not establish these are the only
-remaining failures.
-
-### Remaining work and unproven claims
-
-No product runtime, dependency, cluster, VM, live client action or hosted CI was
-created/run for this amendment. All live Kubernetes/client/strong-containment
-results are NOT_RUN. The checker still exposes only five partial live command
-subchecks; the rest of the automatic actions belong to T002-T006. No catalog
-row, synthetic digest, handshake or successful schema check qualifies a cell.
-
-Before production entry, T001 still requires the separate non-network closed
-plan/source/effect mapping, protected ownership review, passing full trusted
-validation and owner activation. No manual acceptance tier remains; human
-work is limited to the existing ownership/release decisions and any private
-credential provisioning prerequisite. G12 remains unaccepted. K3d results will
-not claim physical power fencing, host-loss durability or production HA.
-
-### Files in this amendment
-
-The following exact paths changed relative to `5a817a9`; generated previews and
-temporary checking/publication files are excluded.
-
-- `spec/README.md`
-- `spec/modules/backend-kubernetes/architecture/arc-mod/ARC-MOD-BACKEND-KUBERNETES-0001.md`
-- `spec/modules/backend-kubernetes/requirements/fr/FR-BACKEND-KUBERNETES-005-ISOLATION.md`
-- `spec/modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md`
-- `spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md`
-- `spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md`
-- `spec/modules/backend-kubernetes/testcases/acceptance/TC-ACC-BACKEND-KUBERNETES-001.md`
-- `spec/modules/backend-kubernetes/testcases/acceptance/TC-ACC-BACKEND-KUBERNETES-002.md`
-- `spec/modules/backend-kubernetes/testcases/contract/TC-CON-BACKEND-KUBERNETES-001.md`
-- `spec/modules/backend-kubernetes/testcases/integration/TC-INT-BACKEND-KUBERNETES-001.md`
-- `spec/modules/backend-kubernetes/testcases/security/TC-SEC-BACKEND-KUBERNETES-001.md`
-- `spec/modules/host-control/requirements/fr/FR-HOST-CONTROL-009-RUNTIME-CONTROLLER.md`
-- `spec/modules/host-control/requirements/fr/FR-HOST-CONTROL-010-RUNTIME-LAUNCH.md`
-- `spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md`
-- `spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md`
-- `spec/modules/host-control/testcases/contract/TC-CON-HOST-CONTROL-002.md`
-- `spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md`
-- `spec/modules/network-control/testcases/acceptance/TC-ACC-NETWORK-CONTROL-001.md`
-- `spec/modules/network-control/testcases/contract/TC-CON-NETWORK-CONTROL-001.md`
-- `spec/reports/work-packages/WP-026/review-response.md`
-- `spec/reports/work-packages/WP-026/specification.md`
-- `spec/system/architecture/adr/ADR-027.md`
-- `spec/system/gates.yaml`
-- `spec/system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md`
-- `spec/system/interfaces/backend-kubernetes/examples.json`
-- `spec/system/interfaces/backend-kubernetes/schema.json`
-- `spec/system/interfaces/backend-kubernetes/strong-example.json`
-- `spec/system/interfaces/host-control/IFC-HOST-CONTROL-RUNTIME-002.md`
-- `spec/system/interfaces/host-control/runtime-controller.schema.json`
-- `spec/system/interfaces/network-control/IFC-NETWORK-CONTROL-ENFORCEMENT-001.md`
-- `spec/system/interfaces/network-control/schema.json`
-- `spec/system/requirements/nfr/operability/NFR-PLATFORM-OPS-005.md`
-- `spec/system/use-cases/UC-KUBERNETES-HOSTING-001.md`
-- `spec/work-packages/026-kubernetes-hosting/acceptance.md`
-- `spec/work-packages/026-kubernetes-hosting/acceptance.py`
-- `spec/work-packages/026-kubernetes-hosting/architecture-docker.svg`
-- `spec/work-packages/026-kubernetes-hosting/architecture-objects.svg`
-- `spec/work-packages/026-kubernetes-hosting/architecture-reuse.svg`
-- `spec/work-packages/026-kubernetes-hosting/architecture.md`
-- `spec/work-packages/026-kubernetes-hosting/architecture.svg`
-- `spec/work-packages/026-kubernetes-hosting/automation.md`
-- `spec/work-packages/026-kubernetes-hosting/plan.md`
-- `spec/work-packages/026-kubernetes-hosting/q10-strong-network-mode.md`
-- `spec/work-packages/026-kubernetes-hosting/q2-primary-start.md`
-- `spec/work-packages/026-kubernetes-hosting/quickstart.md`
-- `spec/work-packages/026-kubernetes-hosting/scenarios.json`
-- `spec/work-packages/026-kubernetes-hosting/spec.md`
-- `spec/work-packages/026-kubernetes-hosting/tasks.md`
-- `spec/work-packages/README.md`
+The proposed root is:
+`sha256:12055e285050c011628d4d72c95554ac0a64b61ebf12cd7f905dbcaa3f46ec5d`.
+Proposed CODEOWNERS SHA-256:
+`6d3462c2c1672761d289595690ee076466565d02f75dc9e2da4e92922e5a1255`.
+This is an audited proposal, not an accepted replacement anchor. The
+[bootstrap policy](../../../../.github/spec-tools/README.md) requires a separately
+reviewed integrity refresh before the accepted anchor can change.
+
+## Remaining entry blockers and unproven claims
+
+- The default rootless engine still fails at its TAP device. The bounded
+  RuntimeClass/device/seccomp trial in feasibility.md awaits owner direction.
+  No privileged or absent-engine fallback is allowed; full init is not proven.
+- RuntimeDefault refuses the Codex workspace sandbox and the existing supervisor
+  does not run under the new non-root contract. The required profile and supervisor
+  changes need qualification before production implementation.
+- A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
+  live-auth storage semantics remain unqualified. Single-node RWO probes do not
+  establish these claims. Required automatic real-client paths remain unproven.
+- The exact CODEOWNERS/trust refresh above requires separate review, followed by
+  complete trusted validation and the package's owner ratification. No complete
+  runtime, strong containment, release or G12 claim is made.
+
+## Shared Radio contract correction
+
+The owner explicitly requires Radio to keep working on Docker and Kubernetes.
+The accepted-base Docker schema omitted Radio while host-control and the current
+Rust configuration plan included it. The ten-definition comparison reproduced
+that single difference; their identical published fingerprint was therefore false.
+Docker provider v5 now includes the existing Radio component, and both copies
+publish the recomputed fingerprint
+`sha256:35faa7d01665df025eb8a92de42b1210d9df17e22dc5417b1cb17f22a5b8f844`.
+The v1 envelope shape stays intact; a mismatched fingerprint is rejected.
+No Docker runtime, Radio feature or stored state changes. The checker verifies
+definition/fingerprint parity and Radio-bearing requests for both providers.
+K31 additionally requires real Radio journeys on both after shared extraction.

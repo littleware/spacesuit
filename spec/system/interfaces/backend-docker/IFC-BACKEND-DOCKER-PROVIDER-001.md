@@ -7,12 +7,12 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
-version: 4.1.0
+updated: '2026-10-08'
+version: 5.0.0
 provided_by:
   module: backend-docker
   spec: SPEC-BACKEND-DOCKER-001-PROVIDER
-breaking_change_from: '3.x'
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -143,8 +143,10 @@ sources. Native input/image preparation does not require a resident launcher.
   The same provider/environment/idempotency key cannot identify different
   request bytes.
 - INV-13: The copied common definitions rehash to
-  `sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0`.
-  CI compares the common definition projection with host-control; any drift is
+  `sha256:35faa7d01665df025eb8a92de42b1210d9df17e22dc5417b1cb17f22a5b8f844`.
+  The shared component vocabulary includes `radio`, matching the existing
+  configuration plan. Contract checks compare all ten common definitions and
+  recompute their fingerprint against host-control; any drift is
   a contract failure. The kubeconfig projection interface does not implement
   this provider envelope.
 - INV-14: Read-only discovery reports the selected daemon as `rootless` or
@@ -203,6 +205,13 @@ sources. Native input/image preparation does not require a resident launcher.
 
 ## Compatibility notes
 
+Version 5 aligns the stale Docker component-plan copy with the existing shared
+Radio component and corrects both published fingerprints. The v1 envelope shape
+stays intact, but an old fingerprint is rejected explicitly. Update the shared
+host-control and Docker schema consumers together before using these envelopes.
+The current Rust provider port uses typed generic requests, not this JSON wire
+envelope; the correction changes no running Docker behavior or stored state.
+
 Version 4 makes Controller ownership and live/copy realization explicit. Current
 physical storage, resource ownership and strong-enforcement guarantees remain.
 No old-state decoder, orphan adoption or storage migration is required.
@@ -222,9 +231,12 @@ No old-state decoder, orphan adoption or storage migration is required.
 
 ## Migration guidance
 
-Not applicable: update current host-control, configuration and projection
-consumers together. WP-024 is an unreleased replacement and touches no existing
-owner environment.
+Adopt the corrected common-definition fingerprint in host-control and Docker
+envelope consumers together; do not accept a mismatched fingerprint or silently
+drop Radio from a plan. Existing Rust configuration already includes all seven
+components, and current provider execution needs no code or data migration.
+The WP-026 contract checker verifies definition parity, both fingerprints and
+acceptance of a Radio-bearing binding before shared-runtime extraction.
 
 ## Versioning policy
 

@@ -5,7 +5,7 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-07'
+updated: '2026-10-08'
 modules_touched: [platform, host-control, configuration-policy, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
@@ -14,239 +14,165 @@ requires_arb_review: true
 security_sensitive: true
 ---
 
-# Kubernetes-hosted Spacesuit with remote control
+# Kubernetes hosting
 
-## Outcome and authority
+## Outcome and scope
 
-Run the existing Spacesuit system in an owner-provided Kubernetes cluster and
-operate it from remote computers and existing messaging/official clients.
-The owner requested a complete specification and executable verification on
-2026-10-06, with the main architecture and existing components preserved.
-That request authorizes this specification and its executable test scenarios.
-It does not assert implementation, cluster deployment, gate acceptance, or
-approval of the detailed deployment proposal.
+Run the existing Spacesuit components in an owner-provided cluster and control
+the same work through existing native, official and messaging clients. The Hub
+owns provider routing/delivery; the shared Runtime Controller owns registration,
+inventory, journal, quotas and lifecycle; each environment owns one workspace,
+complete Codex home and official app-server. Codex owns conversation history.
 
-This is one coherent additional runtime realization. The Radio Hub still owns
-provider connections, routing and delivery; the Runtime Controller still owns
-registration, inventory, operation intent and lifecycle; each environment still
-owns one workspace, complete Codex home and one official app-server. Codex owns
-conversation history. Native clients remain transient. Kubernetes supplies
-compute, persistent storage, scheduling and network primitives.
+This package specifies both default and strong networking. It preserves Docker
+behavior and adds no second lifecycle service, transcript store, operator, CRD,
+mesh, registry, cluster provisioner or general build service. The namespace engine
+and environment-private rootless Docker engine are bounded physical mechanisms,
+not owners of product policy or lifecycle.
 
-The portable baseline below is the proposed first supported scope. Existing
-Docker/OrbStack behavior and its release obligations remain in force.
-Kubernetes hosting is separate from WP-012 external kubeconfig projection,
-SCOPE-021 cluster provisioning and WP-023 native strong-network remote restart.
-G12 is a proposed independent acceptance gate; it does not reopen or satisfy G9.
+Specification drafting and disposable feasibility probes do not authorize
+production implementation. T001 requires reconciled contracts, resolved feasibility,
+trusted validation and owner ratification. G10 and the usable WP-024/WP-025 baseline
+remain entry dependencies; G11 is required when collaboration is advertised.
+G12 is proposed and separate from G9. Current evidence is in
+[the specification report](../../reports/work-packages/WP-026/specification.md)
+and [feasibility report](../../reports/work-packages/WP-026/feasibility.md).
 
-## Reading and execution
+## Read and execute
 
-- [Architecture guide](architecture.md): the Kubernetes [overview](architecture.svg) and [objects](architecture-objects.svg) diagrams
-  explain deployment, identities, storage and network paths; the [Docker](architecture-docker.svg) diagram shows the
-  existing deployment in the same grid, and the [shared components](architecture-reuse.svg) diagram shows what each adapter supplies.
-- [Implementation design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md)
-  is the normative resource, security, persistence and failure contract.
-- [Provider and deployment inputs](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
-  define the closed adapter seam and machine-readable schemas.
-- [Plan](plan.md) identifies reuse, changes, compatibility and qualification.
-- [Tasks](tasks.md) orders delivery and states the implementation front door.
-- [Executable acceptance runbook](acceptance.md) gives commands, assertions,
-  fault cases, deadlines and cleanup; [quickstart](quickstart.md) gives the
-  shortest complete verification sequence.
-- [Acceptance scenario catalog](scenarios.json) is the finite required case
-  list. The portable checker in `acceptance.py` runs the identified command
-  subchecks. All 38 full cases, including real-client and administration
-  actions, run automatically on local k3d under [automation.md](automation.md).
+- [Architecture](architecture.md) explains placement and shared ownership, with
+  overview, Kubernetes objects, Docker comparison and shared-component diagrams.
+- [Hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md)
+  defines resources, startup, authority, persistence and operations.
+- [Network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md)
+  defines the common namespace-engine mechanism and mode-specific proof.
+- [Provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
+  defines typed effects, schemas and bindings.
+- [Plan](plan.md) and [tasks](tasks.md) define delivery order and entry conditions.
+- [Acceptance](acceptance.md), [catalog](scenarios.json), [automation](automation.md)
+  and [quickstart](quickstart.md) define every required executable procedure.
 
-Statements in these new draft artifacts describe the required finished
-implementation. Commands marked **WP-026 target command** do not exist in the
-current release merely because they appear here. A missing command or missing
-test environment is BLOCKED, never PASS.
-
-## Component preservation
-
-| Existing component | Kubernetes placement | Required reuse |
-|---|---|---|
-| Radio Hub | Existing image/process in its own system-namespace Pod | Slack Socket Mode, ACLs, Mission Control, attachments, delivery, optional WP-022 worker and existing Hub store |
-| Runtime Controller | One shared service/executable, with the selected backend | Inventory, registration, journal, quotas, replay, prepared launch/Fresh completion, lifecycle/setup sequencing and Codex update orchestration |
-| Agent environment | One primary container in a single-replica StatefulSet per environment | Existing project image, trusted bootstrap, SSH, session binary, Codex app-server, tools and hooks |
-| Workspace / Codex home | Separate persistent claims per environment | Existing paths, Git behavior, complete upstream state, identity and retention |
-| Native Spacesuit / official clients | Owner's remote workstation or phone | Existing command intentions, CLI Remote, Desktop SSH/proxy, phone Remote and VS Code SSH |
-| Optional project capabilities | Only when the capability table supports them | Existing configuration meaning and explicit unsupported errors |
-
-No second agent driver, transcript store, lifecycle scheduler, always-on native
-client, cloud service, model proxy, operator, CRD, service mesh or general build
-service is introduced. The only new product adapter realizes the existing
-provider responsibilities against the Kubernetes API. First-party runtime
-changes remain Rust.
-
-Owner decision Q1 (2026-10-07) requires one shared runtime implementation and
-common CLI command semantics/admin API. Core retains the existing
-`RuntimeBackend` lifecycle port and neutral contracts; adapters supply physical
-effects and transport, selected at the executable boundary. The design's
-shared implementation section defines extraction from the Docker crate. K31
-must prove conformance with both backends and single ownership of the shared
-sequences. Q2's mechanism is recorded in its researched design. The owner
-approved Q3 on 2026-10-07: Docker retains its Unix control socket; Kubernetes
-uses mutual TLS with static owner-provisioned material and no automatic 90-day
-rotation or service restart. Q4 is also approved: retain namespace UID binding
-and the two exact Namespace reads at Controller startup/operation admission.
-This is baseline installation identity protection, independent of strong-network
-support. Q5 is approved: existing configuration controls shared live/copy
-inputs; private registration maps selected live declarations to PVC paths,
-with one shared projection implementation. Host-to-PVC synchronization is manual;
-reconnecting a laptop preserves the current cluster file. Q6 is approved: one
-network-control planning/admission implementation has distinct baseline and
-restricted cases, explicit hosting/listener seams, running-drift observation
-and a workload-inaccessible guard plus per-environment policy Pod. On
-2026-10-07 the owner also directed that strong network mode is delivered in
-this package as the strongest network control the product can provide (Q10):
-a node guard, a Pod guard, the policy Pod and their qualification are in
-scope, and default-deny is rejected only on a cell that is not qualified for
-them. Q10's mechanism is in hosting section 4 and
-[the completed strong design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md).
-Q8 is owner-directed: automatic local k3d qualification, with no VM/human tier.
-Q9 retains explicit backend-neutral settings and unsupported-capability errors.
-Q7 is approved: kube-rs/generated types and one continuing bounded Tokio runtime
-remain inside the Kubernetes adapter/native transport. Shared lifecycle/setup/
-CLI and Hub/session semantics keep synchronous neutral APIs. Dependency pinning,
-cost measurement and real streaming/recovery qualification remain required.
-The strong contracts and baseline network matrix are authored; remaining
-non-network shared-contract activation and full
-trusted validation still block T001 completion.
+Commands labelled WP-026 target commands require the finished implementation.
+A missing command, unavailable fixture or inaccessible real-client automation
+is BLOCKED, never PASS. The portable checker validates specification subchecks;
+it does not execute the complete runtime qualification.
 
 ## Required baseline
 
-1. An owner-provided Kubernetes cluster with Linux workers, DNS, a tested CNI,
-   namespace-scoped RBAC, and CSI persistent storage supporting
-   `ReadWriteOncePod`, durable writes and safe cross-node reattachment.
-2. Two administrator-provisioned namespaces: system and workloads, plus an
-   exact-name read-only namespace identity grant. The
-   Controller can administer only the workload namespace; it cannot create
-   Pods in the system namespace or read Hub storage/credentials.
-3. One owner and one logical installation Hub/Controller pair. At least two
-   independent projects and two environments of the same project work
-   concurrently without sharing writable workspace or Codex storage.
-4. Linux amd64 and arm64 qualification, with Windows native and macOS remote
-   clients. Advertise only exact combinations tested. Freeze two supported
-   Kubernetes minor versions and exact patch/CNI/CSI/image/client versions
-   before live qualification.
-5. Existing signed immutable Hub, Controller and project images are available
-   in an owner-selected registry. Spacesuit provisions no Docker daemon,
-   registry, CNI, CSI, cluster, node or cloud account.
-6. Registered Fresh creation, retained start/stop, task execution, Slack
-   control and Codex updates continue with all native clients offline.
+1. First reference cell: Kubernetes 1.36, Linux amd64 workers, Windows native
+   clients, routing/DNS and independently qualified storage/runtime facts.
+   Pin exact patch, runtime, kernel, CNI, CSI, image and client versions. Additional
+   Kubernetes minors, architectures and native platforms need their own full cells.
+2. Three administrator-provisioned namespaces: system, workloads and namespace
+   engine. Exact-name Namespace reads pin all three UIDs. The Controller writes
+   only workload resources and uses the bounded engine exec channel.
+3. The network engine is mandatory in both modes. Qualification disables CNI
+   NetworkPolicy enforcement. One externally installed namespace program protects
+   all workload origins; an optional outer NetworkPolicy adds no proof claim.
+4. Default Pods use a user namespace and non-root startup. Agents may sudo to
+   root inside it, with only file/identity capabilities and no Pod NET_ADMIN/RAW.
+   Strong Pods stay non-root, zero-capability and no-new-privileges.
+5. RWOP CSI claims with idmapped filesystem support, SQLite WAL/fsync/locks and
+   positive fencing/reattachment proof. NFS is not Codex-home or default user-namespace
+   storage. Shared live inputs need separately qualified ROX/RWX file semantics.
+6. One logical owner, independent Controller/optional Hub state, at least two
+   projects and two environments in one project. Work continues while every
+   native client is offline. No writable workspace/Codex claim is shared.
 
-## Capability and portability boundary
+## Complete init journey
 
-| Request | First Kubernetes hosting contract |
+`spacesuit init` remains a filesystem operation producing the existing unedited
+project files. With an explicit Kubernetes runtime profile, registration resolves
+the prebuilt image, launch admits the environment, and a real Codex task must:
+
+- create and test a file;
+- install an ordinary OS package through sudo in the Pod user namespace;
+- build, run and use Compose through the environment-private rootless engine;
+- reach a container's published port at localhost;
+- retain workspace and the same upstream task after safe compute replacement;
+- fail attempts to alter the governing network program or reach protected peers,
+  node/API/runtime and metadata paths, including from nested containers.
+
+Every item is required together. Pod Ready, an engine parent process, handshake,
+or a launch that omits Docker access does not satisfy init. The bounded extra
+runtime/device mechanism remains a feasibility blocker until approved and proven;
+there is no privileged or absent-engine fallback.
+
+## Capability boundary
+
+| Request | Kubernetes realization |
 |---|---|
-| Remote-clone or empty managed Git workspace | Supported; acquisition runs in the environment |
-| Workspace and Codex-home `volume` storage | Required and independently retained |
-| `container` storage with existing stop/replacement durability | Rejected before creation; Pod deletion cannot fulfill that contract |
-| Selected copied files, context, secrets and copy authentication | Supported through bounded private registration |
-| Live RO/RW input from an explicitly registered cluster PVC | Supported with exact claim UID, relative path, access and compatible topology |
-| Live laptop file or node hostPath | Rejected; never silently copied or broadened to a parent |
-| Environment-local Codex login and upstream token renewal | Supported in retained Codex home |
-| Live Codex auth on a cluster file | Existing configuration controls sharing; environments selecting one source bind that exact RW file, with verified file semantics |
-| Host refresh of selected cluster inputs | Explicit bounded one-way transfer; in-place update of existing live files; no automatic sync on reconnect |
-| Default-allow workload networking | Supported with installation control/peer isolation and an accurate authority report |
-| Existing default-deny hostname/gateway/enforcement-health contract | Required as strong network mode (Q10): kernel guard on the node, second guard in the Pod's network namespace, per-environment policy Pod and outer NetworkPolicy; rejected before credential delivery only on a cell not qualified for it |
-| Host engine `deny` | Supported; no node socket, raw runtime endpoint or hosting credential reaches a workload |
-| Host engine `raw` / `mediated`, private Docker engine | Unsupported; no implicit node-engine or nested Docker access |
-| External kubeconfig projection | Existing selected-input behavior with cluster-routable endpoints; Docker loopback rewriting is unsupported here and hosting credentials are never inferred |
-| Tools/service processes inside the primary | Existing image/process contract |
-| Extra Compose containers, GPUs, host devices/namespaces, privileged Pods | Rejected unless separately qualified by a later direct amendment |
-| Project image construction | Existing owner-side build/publish workflow; launch consumes an immutable registry image |
-| Periodic/manual Codex package preparation and activation | Existing WP-025 behavior |
+| Remote clone or empty managed workspace | Existing shared workspace acquisition in the environment |
+| Default `container` workspace/Codex storage | Two claims retained for the logical environment lifetime, including stop/replacement; explicit environment deletion applies disposal |
+| Explicit `volume` storage | Same independent claims with explicit volume retention/removal selection |
+| Copied files/context/secrets/authentication | Existing bounded private capture and shared materialization |
+| Declared live RO/RW cluster file/directory | Exact source/claim UID/path binding on qualified storage; same-file writes and explicit rebinding semantics |
+| Live laptop file or node hostPath | Unsupported before effects; no copy or parent-mount substitution |
+| Local Codex login and shared selected live auth | Existing upstream renewal; private Codex home; exact live auth file only |
+| Host refresh | Explicit one-way in-place update; reconnect/start never uploads an old source |
+| Default networking | Protected-target denials plus ordinary IPv4 egress; baseline claim only |
+| Strong networking | Full shared hostname/IP/protocol contract, external namespace engine and one policy Pod; complete negative proof |
+| Default host/raw selected-backend endpoint | One environment-private rootless engine in the same Pod/user namespace; no node engine access |
+| Host deny + explicit private allow | Same physical engine selected by that independent grant, with qualified replaceable/ephemeral cache |
+| Both engine grants, durable private cache, explicit native endpoint | Unsupported before effects until separately qualified; never silently couple grants |
+| Strong raw/private engine or elevation | Unsupported before effects; strong primary remains zero-capability/non-root |
+| Docker CLI, build, run, Compose and localhost publication | Required on the private rootless endpoint and shared workspace in default mode |
+| Extra top-level Compose services, GPUs, arbitrary devices, host namespaces or privileged Pods | Unsupported before effects |
+| External kubeconfig projection | Existing explicit credential/endpoint behavior; hosting credentials are never inferred |
+| Project-image build | Explicit owner-side build/publish; ordinary prebuilt init/launch does not build |
+| Codex updates | Shared verified package preparation/observed-idle decision; non-root runtime-volume preparation and orderly Pod activation |
 | Optional Docker image refresh builder | Unavailable independently of runtime package updates |
-| Official CLI, Desktop SSH, Slack, phone Remote | Required on the same environment/app-server/thread |
-| VS Code | Remote SSH into the existing environment at `/workspace`; local Docker Dev Containers stays unchanged |
+| CLI, Desktop SSH, Slack, phone Remote, VS Code SSH | Required real-client journeys to the same environment; applicable clients continue the same task |
 
-Unsupported means a typed preflight error naming the exact capability path and
-zero credential-bearing workload effects. It is not a skipped test or an
-approximation. A custom cluster becomes a supported cell only by passing the
-same frozen suite; distro name alone is not proof.
-
-## User journeys
+## Required journeys and completion
 
 ```gherkin
-Scenario: Work continues with the originating computer offline
-  Given the existing Spacesuit components are installed in a qualified cluster
-  And a project has a published image and cluster-resident registered inputs
-  When a remote owner launches it and a real Codex task changes and tests a file
-  And the originating computer disconnects completely
-  Then Slack continues that exact task and reports the test result
-  And a second computer inspects the same workspace and continues the same thread
-  And no native workstation process is required by the installation
+Scenario: Continue work with the originating computer offline
+  Given a registered project in a qualified installation
+  When a real Codex task changes and tests a file and client A disconnects
+  Then Slack continues that exact task
+  And client B verifies the file and resumes the same thread
 
-Scenario: Replace compute while retaining the environment
-  Given an environment has a saved Git change and a known Codex thread
-  When its primary Pod is gracefully replaced
-  Then its Pod UID changes while runtime project and environment identities remain
-  And both original claims and complete Codex home are reused
-  And the owner resumes the same thread and verifies the saved change
-  And any interrupted operation is reported without automatic turn replay
+Scenario: Replace compute safely
+  Given a saved change and completed upstream task
+  When the old primary is terminated or positively fenced and compute is replaced
+  Then the Pod UID changes but both claim UIDs and logical identities remain
+  And the same task resumes with the saved file
+  And an interrupted turn is reported without automatic replay
 
-Scenario: Decline an unavailable capability
-  Given a project requests a live laptop file or a raw host engine
-  When it is registered or launched on Kubernetes
-  Then the unsupported capability is identified before workload effects
-  And no copied credential or broader network policy substitutes for that request
-
-Scenario: Hold the strong network boundary
-  Given a project selects default-deny with declared routes on a qualified cell
-  When its environment is admitted and performs useful work
-  Then only the declared names ports and addresses are reachable
-  And every other path stays denied when the Controller or policy Pod is lost
+Scenario: Preserve network protection during control loss
+  Given an admitted environment in either mode
+  When Controller API or engine observation becomes unavailable
+  Then installed kernel rules remain and admitted work continues under them
+  And new admission waits for current proof
+  And observed program drift installs drop-all then stops or fences the workload
 ```
 
-UC-KUBERNETES-HOSTING-001 defines the cross-component sequence. K01-K38 in the
-acceptance catalog cover the positive, negative, failure, recovery, performance
-and cleanup cases.
+All K01–K35 cases run automatically on local k3d, including real-client and
+administration actions. K35 contains drift, restart, control-loss and cleanup
+coverage for both modes. No VM or human acceptance tier is substituted.
+Missing credentials/hardware/automation or unproven fencing leaves G12 unaccepted.
 
-## Completion and evidence
-
-Specification delivery requires closed schemas/examples, complete traces,
-executable command checks, real-client procedures and full trusted specification tooling
-validation. Structural validation is not runtime acceptance.
-
-Implementation acceptance requires all K01-K38 cases and every required matrix
-cell PASS at one frozen candidate revision, with no skipped required case.
-Missing credentials/hardware or unverified fencing leave G12 unaccepted.
-Record exact versions/commands, concise outcomes, timings, sanitized identity
-comparisons, cleanup and risks. Retain no transcripts, credentials, raw API
-dumps, bulk fixtures or test-data archive.
-
-G12 qualifies only the declared hosting cells. It does not claim multi-owner
-tenancy, live cross-cluster migration, zero downtime, safe forced Pod deletion
-or disaster recovery without backups. It claims strong network mode only for
-a cell that passes that mode's complete negative matrix.
+Completion requires closed validated contracts, complete direct traces, exact
+commands and concise results, then all runtime cases at one frozen candidate.
+Keep credentials, user content, transcripts and bulk evidence out of reports.
+G12 covers only the tested cell; it claims no adversarial multi-owner tenancy,
+zero downtime, safe forced deletion or live cross-cluster history migration.
 
 ## ADDED
 
-- HLR-PLATFORM-011 and UC-KUBERNETES-HOSTING-001.
-- FR-BACKEND-KUBERNETES-001-INSTALL,
-  FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS,
-  FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION
-  and FR-BACKEND-KUBERNETES-006-OPERATIONS.
-- NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004 and NFR-PLATFORM-OPS-005.
-- Proposed ADR-027, ARC-MOD-BACKEND-KUBERNETES-0001,
-  SPEC-BACKEND-KUBERNETES-001-HOSTING,
-  IFC-BACKEND-KUBERNETES-PROVIDER-001 with deployment/profile schemas,
-  and TM-BACKEND-KUBERNETES-001.
-- TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001,
-  TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001 and
-  TC-ACC-BACKEND-KUBERNETES-002, executable acceptance material, ordered
-  tasks and proposed G12.
+The backend-kubernetes module, HLR-PLATFORM-011, UC-KUBERNETES-HOSTING-001,
+six module FRs, three hosting NFRs, ADR-027, module architecture/threat model,
+two detailed designs, provider schema and five directly traced testcases.
 
 ## MODIFIED
 
-- Registry, specification entry page and SCOPE-022 point to the draft without
-  claiming support or implementation authorization.
-- ARC-SYS-0001 and the module registry identify the proposed provider seam, preserving
-  existing data ownership and component responsibilities.
+Shared operation/configuration/projection/runtime/network/Radio interfaces and
+their direct consumers express the additional physical realization. Registry,
+scope and proposed G12 identify this draft without asserting runtime support.
+ADR-024 gains the Kubernetes interpretation of logical container lifetime.
 
 ## REMOVED
 
-None. Existing components, local backends, evidence and release obligations remain.
+No existing component or release obligation. Superseded draft mechanisms and
+review discussion are not part of the current contract.
