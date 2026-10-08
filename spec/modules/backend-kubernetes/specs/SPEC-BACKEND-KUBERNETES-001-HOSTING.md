@@ -470,6 +470,17 @@ report incompatibility before claiming live authentication support.
 Secret/ConfigMap file projection is
 read-only and cannot silently stand in for writable live Codex authentication.
 
+Q5 preserves the existing configuration's authentication selection and live/copy
+behavior. Environments selecting the same live source mount the same exact
+cluster file read/write, so upstream Codex refresh writes reach that source
+and are visible through the shared binding. Keep the remaining complete Codex
+home private to each environment. Preserve the existing authentication interface,
+file permissions and live/copy semantics; the Kubernetes storage adaptation
+does not introduce an auth broker or take over upstream token refresh.
+The shared projection implementation owns these semantics. The backend seam
+only resolves and realizes the physical selected source and its bounded file
+operations; it does not re-evaluate whether authentication should be shared.
+
 Project credentials are held in the current Controller private-input store and
 selected environment destinations. Provider secrets/session private keys stay
 in Hub state. Registry pull credentials are scoped user-provided Secrets in the

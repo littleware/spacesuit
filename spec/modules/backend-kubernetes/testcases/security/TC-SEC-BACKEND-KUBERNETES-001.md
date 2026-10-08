@@ -41,6 +41,13 @@ and system-namespace contents. Labels/annotations/status of the two selected
 Namespace objects are within the explicit read grant, not evidence of a leak.
 These baseline checks apply independently of strong-network support.
 
+K16 must also prove two environments selecting the same authentication source
+bind the same exact writable file, observe upstream refresh writes and continue
+real work with native clients offline. Verify that only this selected file is
+shared: the remaining Codex homes, histories and workspaces stay separate.
+Preserve current live/copy behavior and report any qualification failure against
+the shared-auth requirement.
+
 For the real Hub-to-Controller connection, K22 must reject missing/untrusted,
 wrong-name, wrong-usage, expired and not-yet-valid certificates before dispatch.
 Test a wrong-name certificate under the otherwise trusted CA and attempts to

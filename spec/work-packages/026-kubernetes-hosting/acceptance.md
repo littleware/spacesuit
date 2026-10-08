@@ -407,6 +407,7 @@ binding, launch, perform the action, then verify both source and destination:
 | copy auth | Refresh selected private bytes then restart/reconnect | Upstream authentication works; source not written back |
 | environment-local auth | Log in only inside the environment, without a host/PVC live binding | Clients offline do not break valid upstream renewal; home persists |
 | qualified live auth | Exercise the pinned upstream version's real refresh/write-back, then reconnect and perform the deterministic edit/test | Exact-file in-place semantics preserved; unsupported upstream file-replacement behavior visibly blocks qualification |
+| shared live auth | Run two environments against the same selected cluster auth file; exercise actual upstream refresh/write-back, including concurrent use, then continue each real edit/test with the native client offline | Both bind the same exact RW file and see refreshed state; existing authentication behavior is preserved, while all other Codex-home/workspace/history state stays separate |
 
 Test wrong claim UID, wrong namespace, missing entry, traversal, symlink escape,
 unsafe target, incompatible access mode and laptop live path. All fail before

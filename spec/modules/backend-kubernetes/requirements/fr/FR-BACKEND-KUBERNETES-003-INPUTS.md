@@ -36,6 +36,11 @@ cluster file and verification of the upstream version's in-place write-back
 against IFC-PROJECTIONS-MATERIALIZATION-001 INV-2/INV-4. Source-path replacement
 requires explicit rebinding; it is not a promised live-file refresh mechanism.
 Neither hosting credentials nor whole home directories are projected.
+Existing configuration determines authentication selection and live/copy mode.
+Environments selecting the same live authentication source bind the same exact
+cluster file read/write, including upstream refresh writes. Their remaining
+Codex-home state stays independent; source realization does not redesign login
+or token refresh.
 
 ## Acceptance criteria
 
