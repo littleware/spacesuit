@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 550" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 724" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Radio through Slack without an inbound endpoint</title>
-  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. The host native Rust controller opens outbound Socket Mode and Web API connections over TCP port 443, then controls the one official Codex app-server and thread inside the project environment through standard input and output with no listener. Spacesuit requires no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client. Slack is Radio's current provider, and Discord, Matrix, Telegram, and Teams are planned.</desc>
+  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. The host native Rust controller opens outbound Socket Mode and Web API connections over TCP port 443, then controls the one official Codex app-server and thread inside the project environment through standard input and output with no listener. Spacesuit requires no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client for Slack. Discord, Matrix, Telegram, and Teams are planned as separate providers, each with its own app, credentials, and connection, and none of them uses Slack: a Discord bot uses the Gateway WebSocket and HTTP API, and Discord text is not end-to-end encrypted; a Matrix bot uses the Client-Server API with a chosen homeserver, and Matrix supports end-to-end encrypted rooms where the server sees only metadata; a Telegram bot uses the Bot API with long polling or a webhook, and bot chats are not end-to-end encrypted; a Teams bot uses the Bot Framework, which requires a public HTTPS endpoint, and Teams chat is not end-to-end encrypted.</desc>
 
   <defs>
     <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -23,8 +23,8 @@
     .duplex{fill:none;stroke:#586ABD;stroke-width:4;stroke-linecap:round;marker-start:url(#arrow-connection);marker-end:url(#arrow-connection)}
   </style>
 
-  <rect width="1200" height="550" rx="28" fill="#F5F6F6"/>
-  <text class="lane" x="38" y="45">RADIO · OPTIONAL</text>
+  <rect width="1200" height="724" rx="28" fill="#F5F6F6"/>
+  <text class="lane" x="38" y="45">RADIO · OPTIONAL · SLACK TODAY</text>
 
   <g aria-label="Mission Control through Slack clients">
     <rect class="card" x="48" y="82" width="214" height="242" rx="24"/>
@@ -45,13 +45,6 @@
     <text class="tiny" x="350" y="212">PROVIDER DISCLOSURE</text>
     <text x="350" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#C64034">Slack sees content</text>
     <text class="small" x="350" y="273">not E2E encrypted</text>
-  </g>
-
-  <g aria-label="Planned Radio providers">
-    <rect class="planned" x="322" y="344" width="220" height="86" rx="20"/>
-    <text class="tiny planned-caption" x="350" y="368">PLANNED</text>
-    <text class="label" x="350" y="394">Discord · Matrix</text>
-    <text class="small" x="350" y="416">Telegram · Teams</text>
   </g>
 
   <path class="duplex" d="M262 203h60"/>
@@ -97,11 +90,59 @@
   <rect x="882" y="185" width="28" height="36" rx="9" fill="#FFC72C" stroke="#0C111A" stroke-width="2.5"/>
 
   <g aria-label="No network setup owned by Spacesuit">
-    <rect x="112" y="460" width="232" height="50" rx="25" fill="#FFFFFF" stroke="#7C8796" stroke-width="2"/>
-    <text class="label" x="228" y="491" text-anchor="middle">No inbound listener</text>
-    <rect x="418" y="460" width="160" height="50" rx="25" fill="#FFFFFF" stroke="#7C8796" stroke-width="2"/>
-    <text class="label" x="498" y="491" text-anchor="middle">No VPN</text>
-    <rect x="652" y="460" width="322" height="50" rx="25" fill="#FFFFFF" stroke="#7C8796" stroke-width="2"/>
-    <text class="label" x="813" y="491" text-anchor="middle">No Spacesuit cloud or client</text>
+    <rect x="112" y="370" width="232" height="50" rx="25" fill="#FFFFFF" stroke="#7C8796" stroke-width="2"/>
+    <text class="label" x="228" y="401" text-anchor="middle">No inbound listener</text>
+    <rect x="418" y="370" width="160" height="50" rx="25" fill="#FFFFFF" stroke="#7C8796" stroke-width="2"/>
+    <text class="label" x="498" y="401" text-anchor="middle">No VPN</text>
+    <rect x="652" y="370" width="322" height="50" rx="25" fill="#FFFFFF" stroke="#7C8796" stroke-width="2"/>
+    <text class="label" x="813" y="401" text-anchor="middle">No Spacesuit cloud or client</text>
+  </g>
+
+  <path d="M38 452h1124" stroke="#DBE0E6" stroke-width="2"/>
+  <text class="lane" x="38" y="490">PLANNED PROVIDERS</text>
+  <text class="small" x="38" y="514">Each is its own service with its own app, credentials, connection, and privacy. None of them uses Slack.</text>
+
+  <g aria-label="Planned Discord provider">
+    <rect class="planned" x="48" y="534" width="261" height="150" rx="20"/>
+    <text class="label" x="70" y="564">Discord</text>
+    <text class="tiny planned-caption" x="289" y="563" text-anchor="end">PLANNED</text>
+    <text class="small" x="70" y="588">Gateway WSS + HTTP API</text>
+    <text class="small" x="70" y="609">own bot app and token</text>
+    <path d="M70 624h217" stroke="#DBE0E6" stroke-width="2"/>
+    <text x="70" y="647" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#C64034">Discord sees content</text>
+    <text class="small" x="70" y="668">text is not E2EE</text>
+  </g>
+
+  <g aria-label="Planned Matrix provider">
+    <rect class="planned" x="329" y="534" width="261" height="150" rx="20"/>
+    <text class="label" x="351" y="564">Matrix</text>
+    <text class="tiny planned-caption" x="570" y="563" text-anchor="end">PLANNED</text>
+    <text class="small" x="351" y="588">Client-Server API</text>
+    <text class="small" x="351" y="609">chosen homeserver</text>
+    <path d="M351 624h217" stroke="#DBE0E6" stroke-width="2"/>
+    <text x="351" y="647" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#0C111A">E2EE rooms supported</text>
+    <text class="small" x="351" y="668">server sees metadata</text>
+  </g>
+
+  <g aria-label="Planned Telegram provider">
+    <rect class="planned" x="610" y="534" width="261" height="150" rx="20"/>
+    <text class="label" x="632" y="564">Telegram</text>
+    <text class="tiny planned-caption" x="851" y="563" text-anchor="end">PLANNED</text>
+    <text class="small" x="632" y="588">Bot API over HTTPS</text>
+    <text class="small" x="632" y="609">long polling or a webhook</text>
+    <path d="M632 624h217" stroke="#DBE0E6" stroke-width="2"/>
+    <text x="632" y="647" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#C64034">Telegram sees content</text>
+    <text class="small" x="632" y="668">bot chats are not E2EE</text>
+  </g>
+
+  <g aria-label="Planned Teams provider">
+    <rect class="planned" x="891" y="534" width="261" height="150" rx="20"/>
+    <text class="label" x="913" y="564">Teams</text>
+    <text class="tiny planned-caption" x="1132" y="563" text-anchor="end">PLANNED</text>
+    <text class="small" x="913" y="588">Bot Framework</text>
+    <text class="small" x="913" y="609">public HTTPS endpoint</text>
+    <path d="M913 624h217" stroke="#DBE0E6" stroke-width="2"/>
+    <text x="913" y="647" font-family="system-ui,sans-serif" font-size="14" font-weight="650" fill="#C64034">Microsoft sees content</text>
+    <text class="small" x="913" y="668">chat is not E2EE</text>
   </g>
 </svg>

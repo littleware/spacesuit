@@ -334,23 +334,23 @@ connection geometry, and boundary shapes carry the identity instead.
 
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
   the Codex direct clients and their CLI, Desktop, and Codex Remote paths,
-  Slack-first Radio as the one client for any harness, planned Radio
-  providers, planned Claude and Pi direct clients, and the equipped Spacesuit
-  environment with its agent harness group.
+  Slack-first Radio as the one client for any harness, planned Claude and Pi
+  direct clients, and the equipped Spacesuit environment with its agent
+  harness group.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
   diagram for native interfaces grouped by harness (a phone on Codex Remote,
   Codex Desktop, and the Codex CLI for Codex; planned Claude Code, Claude
-  Desktop, and Pi clients; Slack for any harness, with planned Radio
-  providers; and VS Code), the OpenAI relay and Slack cloud provider
-  boundaries, the agent harness group,
+  Desktop, and Pi clients; Slack for any harness; and VS Code), the OpenAI
+  relay and Slack cloud provider boundaries, the agent harness group,
   environment-side work, policy compilation, runtime enforcement,
   external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
   native Rust controller drives the official app-server inside the selected
-  environment. A planned card names the other Radio providers. The Radio-only
-  path uses backend exec/attach and standard input and output with no
-  listener; the optional Codex CLI path (`codex --remote`)
+  environment. A Planned providers lane below the Slack path shows Discord,
+  Matrix, Telegram, and Teams. The Radio-only path uses backend exec/attach and
+  standard input and output with no listener; the optional Codex CLI path
+  (`codex --remote`)
   uses an authenticated controller-owned backend raw tunnel to expose the
   WebSocket only on host loopback, with no container port publication or
   general forwarding path, and continues the same app-server thread.
@@ -387,12 +387,16 @@ would have to follow every harness release. Group the client side by harness,
 with each planned harness card naming its direct clients, and label the Slack
 client and its landing point as any harness.
 
-Radio reaches the owner through a chat provider, as Codex Remote does through
-OpenAI's relay. Slack is the current provider. Discord, Matrix, Telegram, and
-Teams are planned and stay outside the first version. Draw them as one planned
-element: beside the Slack provider boundary on wide diagrams, or beside Radio
-where no boundary is drawn, and as a planned row in the owner panel on narrow
-ones.
+Radio reaches the owner through a chat provider. Slack is the current provider
+and the only one the Mission Control and architecture diagrams show. Discord,
+Matrix, Telegram, and Teams are planned and appear only in the Radio diagrams,
+in their own Planned providers lane below the Slack path: one planned card per
+provider, never inside or attached to the Slack provider boundary, because each
+has its own app, credentials, connection, and privacy. Each card names the
+provider's own connection and its disclosure: Discord, Telegram, and Teams can
+read bot conversations, and Matrix supports end-to-end encrypted rooms. Keep
+Slack-only claims, such as no inbound listener, in the Slack lane, since a
+Teams bot needs a public HTTPS endpoint.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.

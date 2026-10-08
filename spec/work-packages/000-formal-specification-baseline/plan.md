@@ -205,14 +205,24 @@ every logo file with its digest.
   existed. The visual brief adds the harness group and the client grouping
   rule, and the page alt text, manifest records, provenance index, and
   `contentRevision` are updated.
-- Owner decision, 2026-10-08: Radio reaches the owner through a chat provider,
-  as Codex Remote does through OpenAI's relay. Slack is the current provider,
-  and Discord, Matrix, Telegram, Teams, and similar providers are planned. They
-  stay outside the first version, as the "other Radio transports" line in
-  `docs/project/product-scope.md` records. All six diagrams, including the
-  two Radio diagrams, show them as one planned element beside Slack. The
-  visual brief adds the provider rule, and the page alt text, manifest
-  records, provenance index, and `contentRevision` are updated.
+- Owner decision, 2026-10-08: Radio reaches the owner through a chat provider.
+  Slack is the current provider, and Discord, Matrix, Telegram, Teams, and
+  similar providers are planned. Each is its own service with its own app,
+  credentials, connection, and privacy, and none of them uses Slack. They stay
+  outside the first version, as the "other Radio transports" line in
+  `docs/project/product-scope.md` records. Only the two Radio diagrams show
+  them, as separate planned cards in a Planned providers lane below the Slack
+  path; the Mission Control and architecture diagrams keep Slack as Radio's
+  only provider. Each card names the provider's connection and encryption
+  facts from its own documentation: a Discord bot uses the Gateway WebSocket
+  and HTTP API, and Discord text is not end-to-end encrypted; a Matrix bot
+  uses the Client-Server API with a chosen homeserver, and Matrix supports
+  end-to-end encrypted rooms; a Telegram bot uses the Bot API with long polling
+  or a webhook, and bot chats are not end-to-end encrypted; a Teams bot uses
+  the Bot Framework, which requires a publicly accessible HTTPS endpoint, and
+  Teams chat is not end-to-end encrypted. The visual brief adds the provider
+  rule, and the Radio page alt text, manifest records, provenance index, and
+  `contentRevision` are updated.
 
 
 ## Summary of approach

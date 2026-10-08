@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 938" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Mission Control, trusted host, environment, and policy architecture</title>
-  <desc id="desc">Mission Control groups owner clients by the agent harness they work with. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, and the Codex CLI uses an authenticated host-loopback opaque tunnel. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each environment runs one harness. Slack Radio is the only client that works with any harness, and it uses standard input and output with no listener. Slack is Radio's current provider, and Discord, Matrix, Telegram, and Teams are planned. VS Code attaches to the workspace. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
+  <desc id="desc">Mission Control groups owner clients by the agent harness they work with. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, and the Codex CLI uses an authenticated host-loopback opaque tunnel. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each environment runs one harness. Slack Radio is the only client that works with any harness, and it uses standard input and output with no listener. VS Code attaches to the workspace. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
@@ -96,17 +96,12 @@
     <path class="active" d="M332 260h70v-40"/>
   </g>
 
-  <g aria-label="Slack cloud provider and planned Radio providers">
+  <g aria-label="Slack cloud provider">
     <text class="tiny" x="454" y="427" text-anchor="middle">HOST OPENS 443</text>
     <rect class="provider" x="380" y="437" width="148" height="82" rx="20"/>
     <text class="label" x="454" y="469" text-anchor="middle">Slack cloud</text>
-    <text class="small" x="454" y="494" text-anchor="middle">Radio provider</text>
+    <text class="small" x="454" y="494" text-anchor="middle">provider boundary</text>
     <path class="duplex" d="M332 478h48"/>
-
-    <rect class="planned" x="380" y="536" width="148" height="88" rx="20"/>
-    <text class="tiny planned-caption" x="454" y="558" text-anchor="middle">PLANNED</text>
-    <text class="label" x="454" y="583" text-anchor="middle">Discord · Matrix</text>
-    <text class="small" x="454" y="606" text-anchor="middle">Telegram · Teams</text>
   </g>
 
   <g aria-label="Trusted host controller and connectors">
