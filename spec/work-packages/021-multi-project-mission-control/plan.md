@@ -5,15 +5,70 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-24'
+updated: '2026-10-07'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
-requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [FR-CONFIGURATION-POLICY-001-CONFIG, HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
 risk_level: high
 rollout_strategy: replacement-before-release
 ---
 
 # Implementation plan: Radio control plane and multi-project Mission Control
+
+## Issue 180 structured-question amendment (2026-10-07)
+
+The owner requested full implementation and testing of issue 180. Qualification
+must prove a real native question, owner notification, explicit answer and useful
+continuation in the same task under ordinary Default collaboration mode. Keep
+YOLO as the default and preserve explicitly configured approval settings.
+
+The installed Codex 0.160.0 exposes the opt-in
+`features.default_mode_request_user_input` flag. Its native question includes
+option labels/descriptions and `isOther`; the existing normalized question
+records discard descriptions and cannot represent an alternative text answer.
+The owner approved the bounded contract update, versioned schemas and retained-
+state migration on 2026-10-07. Implement under the existing WP-021 entry gates:
+
+- Add optional bounded option descriptions and an explicit alternative-text
+  allowance to the existing driver/provider question records. Retain option
+  labels as the exact upstream answer values. Do not encode semantics in labels.
+- Add optional versioned `choiceDetails` to the existing question records:
+  version 1, `allowOther`, and position-aligned nullable `optionDescriptions`.
+  Version the two IFCs and update their direct schemas and consumers together.
+  Absence retains the existing question semantics and serializes identically;
+  do not rewrite current saved envelopes, digests, routes or delivery identities.
+  Test retained-state reads explicitly. Unsupported detail versions fail visibly
+  without replay or discarded state; no historical format converter is added.
+- Render native choice controls and a separate optional alternative-answer
+  input. Require exactly one explicit answer per question; opening/dismissing
+  a form never answers. Keep option descriptions out of signed answer metadata.
+- Default the upstream feature on through existing managed Codex configuration,
+  preserving explicit configuration. Qualify start and retained-task reload.
+  Native 0.160.0 ignores config overrides when resuming an already-loaded thread;
+  do not pretend that a per-resume override enables it or force client eviction.
+  Existing environments need the updated projection and ordinary relaunch when
+  their loaded configuration lacks the feature. Verify actual availability,
+  request/response schema and continued execution. Do not force Plan mode or
+  override a saved permission selection.
+- Retain all existing route, owner, generation, plan, expiry and replay checks;
+  malformed, secret or unqualified questions fail visibly without inventing
+  an empty answer. Test actual eligible approvals separately from questions.
+
+Expected footprint: existing Radio driver, question contracts, controller and
+Slack renderer/parser, existing project Codex-default expansion, and colocated
+tests; the two directly affected IFCs and schemas; the owning package and direct
+configuration/question/notification requirements, testcases and concise result.
+No new interface boundary, service, process, store, dependency or production
+runtime artifact. Temporary
+qualification uses synthetic content and existing upstream/product surfaces;
+retain no raw transcript or separate evidence corpus.
+
+Before runtime edits, pass full trusted canonical validation of this amendment.
+Then run focused driver/provider/security tests, the
+package's complete local acceptance commands, and the real Slack Web journey.
+Record physical-phone interaction, visible mention, provider publication and
+observed browser/device push separately. An unobserved phone or push result
+remains incomplete; unsupported-only termination cannot close issue 180.
 
 ## Checkpoint E current Codex socket compatibility
 

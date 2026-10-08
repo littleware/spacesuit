@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-02'
+updated: '2026-10-07'
 implements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 interfaces:
   provides: [IFC-RADIO-PROVIDER-001]
@@ -190,9 +190,14 @@ provider adapters require separate rate/capability qualification.
    infer or synthesize a typed question action from prose.
    For a normalized inner approval, render Hub-authored approve/deny
    Block Kit actions carrying only the signed opaque correlation. For
-   `requestUserInput`, render a Hub-authored modal only when the exact
-   pinned app-server capability and G8R fixtures are qualified; otherwise post
-   a visible unsupported failure. Only the route owner may answer. The Hub,
+   `requestUserInput`, render a Hub-authored modal for the qualified native
+   Default-mode request. Show its actual text, labels and option descriptions
+   in bounded plain-text blocks. When permitted, offer a separate optional
+   alternative-answer input; require exactly one explicit selection or custom
+   answer per question, without a preselected answer. Preserve the exact option
+   label as the upstream answer value. Keep descriptions out of signed metadata.
+   Unqualified or malformed requests fail visibly without an invented answer;
+   this does not satisfy acceptance. Only the route owner may answer. The Hub,
    not Slack or model content, decides whether an inner approval
    stays within the frozen outer plan before any response reaches app-server.
    During one active turn, attach fixed Hub-authored `Steer` and

@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-10-07'
 level: contract
 verifies: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY, FR-CONFIGURATION-POLICY-004-TARGETS, FR-CONFIGURATION-POLICY-005-CHANGE, FR-CONFIGURATION-POLICY-006-AUTHORITY, IFC-CONFIGURATION-POLICY-PLAN-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN]
@@ -45,6 +45,10 @@ automated_by: []
 
 1. Validate the provider-root schema against Draft 2020-12 and resolve every internal reference.
 2. Round-trip canonical positive and boundary fixtures through every provider and consumer implementation.
+   Verify missing Codex approval/sandbox/question-feature settings default to
+   `never`, `danger-full-access` and true, independently. Preserve explicit
+   approval/sandbox selections, feature false and unrelated feature keys; reject
+   malformed upstream structures without silently replacing them.
 3. Feed malformed, unsupported-version, unknown-field, contradictory, and
    stable-error fixtures to each reader and compare outcomes.
 4. Verify the closed configuration cases directly: omitted private engine succeeds

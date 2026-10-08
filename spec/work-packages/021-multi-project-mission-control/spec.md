@@ -5,10 +5,11 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-24'
+updated: '2026-10-07'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
+- FR-CONFIGURATION-POLICY-001-CONFIG
 - FR-CONFIGURATION-POLICY-007-RADIO
 - FR-RADIO-001-BINDING
 - FR-ENVIRONMENT-005-RADIO-SESSION
@@ -33,6 +34,22 @@ security_sensitive: true
 ---
 
 # Feature specification: Radio control plane and multi-project Mission Control
+
+## Issue 180 structured questions (2026-10-07)
+
+The owner authorized full implementation and testing, including the bounded
+question-contract extension on 2026-10-07, under this package's accepted entry
+gates. Given ordinary Default-mode Radio work, when Codex requests structured
+input, then the exact owner sees its actual text, choices, descriptions and
+permitted alternative answer in Slack task/Home controls, answers explicitly,
+and the agent consumes that answer in useful continuation of the same task.
+Default YOLO and explicit configured/saved permissions remain intact. Both
+attention-enabled policies mention the owner; Off preserves actionability.
+Unqualified/malformed requests still fail safely, but an unsupported-only result
+cannot satisfy this increment. Retained current-format state remains readable
+without identity or digest changes. T019 owns implementation, automated guards,
+real Slack Web and physical-phone observations, and concise separate publication,
+mention and push evidence. Unobserved required behavior remains incomplete.
 
 The owner approved checkpoint G's Stop/Delete simplification on 2026-09-24:
 teardown cancels unfinished work through runtime shutdown, without waiting for

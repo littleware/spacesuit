@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:codex:7.0.0",
+  "$id": "urn:spacesuit:interface:codex:8.0.0",
   "title": "Spacesuit official Codex app-server session and Radio Hub-client bundle",
   "oneOf": [
     { "$ref": "#/$defs/ImageCodexIdentity" },
@@ -21,6 +21,19 @@
     { "$ref": "#/$defs/DriverPreflightRejection" }
   ],
   "$defs": {
+    "QuestionChoiceDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "allowOther", "optionDescriptions"],
+      "properties": {
+        "version": { "const": 1 },
+        "allowOther": { "type": "boolean" },
+        "optionDescriptions": {
+          "type": "array", "minItems": 1, "maxItems": 20,
+          "items": { "anyOf": [{ "$ref": "#/$defs/BoundedText" }, { "type": "null" }] }
+        }
+      }
+    },
     "Id": { "type": "string", "minLength": 1, "maxLength": 256 },
     "Digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "Timestamp": { "type": "string", "format": "date-time" },
@@ -1081,6 +1094,7 @@
                 "required": ["questionId", "text", "responseMode"],
                 "properties": {
                   "questionId": { "$ref": "#/$defs/Id" },
+                  "choiceDetails": { "$ref": "#/$defs/QuestionChoiceDetails" },
                   "text": { "$ref": "#/$defs/BoundedText" },
                   "responseMode": { "enum": ["single-choice", "multiple-choice", "free-text"] },
                   "options": {
@@ -1094,7 +1108,7 @@
                   {
                     "if": { "properties": { "responseMode": { "enum": ["single-choice", "multiple-choice"] } }, "required": ["responseMode"] },
                     "then": { "required": ["options"] },
-                    "else": { "not": { "required": ["options"] } }
+                    "else": { "not": { "anyOf": [{ "required": ["options"] }, { "required": ["choiceDetails"] }] } }
                   }
                 ]
               }
