@@ -270,6 +270,8 @@ Sizes are given for wide diagrams, then narrow ones.
 | Ready light | Tether Yellow circle, radius 7, or 8 to 9; on light fields it adds a 2 px Deep space outline |
 | Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
 | Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
+| Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in the theme's deep shade on light fields and its bright shade on dark fields. It has a `PLANNED` caption in the same color, a primary-color title, secondary-color detail, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
+| Harness group | A panel with no fill and a 2 to 3 px solid outline, Deep slate outline on light fields and Slate on dark fields, with an `AGENT HARNESS` caption. It holds the current harness card and the planned harness cards; a line from a client that works with any harness lands on the group, not on one card |
 | Warning label | Warning coral text on dark fields, Deep coral text on light fields |
 | Container icon | An outlined square with a short lid line above it, in the connection color |
 
@@ -318,8 +320,8 @@ Contrast is WCAG 2. The targets are 3:1 for lines, outlines, and gates and
    font stacks, and embed no external resource, raster image, font, or script.
    Use plain punctuation with no em dashes.
 5. Show meaning with shape, line style, and labels as well as color: arrowheads
-   for direction, gates for openings, dashes for policy steps and provider
-   boundaries.
+   for direction, gates for openings, dashes for policy steps, provider
+   boundaries, and planned elements.
 6. Render at native width and check that no label touches a line or card edge.
 7. Record the SHA-256 of each changed file in `PROVENANCE.md` and in the public
    content manifest, then recompute `contentRevision` with the algorithm in
@@ -330,20 +332,28 @@ connection geometry, and boundary shapes carry the identity instead.
 
 ### Diagram files
 
-- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control,
-  the local official Codex path, Slack-first Radio, and the equipped Spacesuit
-  environment.
+- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
+  the Codex direct clients and their CLI, Desktop, and Codex Remote paths,
+  Slack-first Radio as the one client for any harness, planned Claude and Pi
+  direct clients, and the equipped Spacesuit environment with its agent
+  harness group.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
-  diagram for native interfaces, environment-side work, policy compilation,
-  runtime enforcement, external-target adapters, and explicit access.
+  diagram for native interfaces grouped by harness (a phone on Codex Remote,
+  Codex Desktop, and the Codex CLI for Codex; planned Claude Code, Claude
+  Desktop, and Pi clients; Slack for any harness; and VS Code), the OpenAI
+  relay and Slack cloud provider boundaries, the agent harness group,
+  environment-side work, policy compilation, runtime enforcement,
+  external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
   native Rust controller drives the official app-server inside the selected
-  environment. The Radio-only path uses backend exec/attach and standard input
-  and output with no listener; an optional official Codex Remote path uses an
-  authenticated controller-owned backend raw tunnel to expose the WebSocket
-  only on host loopback, with no container port publication or general
-  forwarding path, and continues the same app-server thread.
+  environment. A Planned providers lane below the Slack path shows Discord,
+  Matrix, Telegram, and Teams. The Radio-only path uses backend exec/attach and
+  standard input and output with no listener; the optional Codex CLI path
+  (`codex --remote`)
+  uses an authenticated controller-owned backend raw tunnel to expose the
+  WebSocket only on host loopback, with no container port publication or
+  general forwarding path, and continues the same app-server thread.
 - `spacesuit-hero.svg`, `spacesuit-architecture.svg`, and
   `spacesuit-radio.svg`: wide companions for focused documentation and site
   layouts that can support their horizontal detail.
@@ -353,9 +363,40 @@ departed setup-instance marker shows that namespace-scoped kernel
 policy was installed and proved before workload admission. Policy DNS and the
 pass-through gateway belong to the native host controller, with hostname routes
 through the gateway and direct arrows only for explicit IP or CIDR grants.
-Slack is a provider projection, not canonical storage. Slack and optional
-official Codex Remote attach without a required prior disconnect and continue
-the same canonical thread; simultaneous presence is not guaranteed.
+Slack is a provider projection, not canonical storage. Codex Desktop uses
+key-authenticated SSH that terminates in the primary environment and the
+official app-server proxy, or Codex Remote. Codex Remote is the app-server's
+remote control through OpenAI's relay: a paired phone and Desktop in remote
+mode connect to the relay, and the environment dials out to it through the
+host egress allowlist, so nothing listens for them on the host. Draw the relay
+as a provider boundary and the environment's outbound line in Tether Yellow.
+The Codex CLI uses the authenticated host-loopback tunnel. Every client,
+including Slack, attaches
+without a required prior disconnect and continues the same canonical thread;
+simultaneous presence is not guaranteed.
+
+Each environment runs one agent harness, and each harness has its own set of
+direct clients: today the official Codex app-server, with the phone, Codex
+Desktop, and the Codex CLI. Planned harness cards mark a Claude harness built
+on the Claude Agent SDK, whose direct clients are Claude Code and Claude
+Desktop, and a Pi harness with its own Pi clients; both stay outside the first
+version. Claude Code and Claude Desktop are clients, not harnesses, so they
+appear only on the client side. Slack Radio is the only client that works with
+any harness, because Spacesuit does not maintain harness-specific clients that
+would have to follow every harness release. Group the client side by harness,
+with each planned harness card naming its direct clients, and label the Slack
+client and its landing point as any harness.
+
+Radio reaches the owner through a chat provider. Slack is the current provider
+and the only one the Mission Control and architecture diagrams show. Discord,
+Matrix, Telegram, and Teams are planned and appear only in the Radio diagrams,
+in their own Planned providers lane below the Slack path: one planned card per
+provider, never inside or attached to the Slack provider boundary, because each
+has its own app, credentials, connection, and privacy. Each card names the
+provider's own connection and its disclosure: Discord, Telegram, and Teams can
+read bot conversations, and Matrix supports end-to-end encrypted rooms. Keep
+Slack-only claims, such as no inbound listener, in the Slack lane, since a
+Teams bot needs a public HTTPS endpoint.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.

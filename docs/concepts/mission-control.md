@@ -8,7 +8,7 @@ runtime component or agent client.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-hero-vertical.svg">
-    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives the owner Codex Remote or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates">
+    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned">
   </picture>
 </div>
 
