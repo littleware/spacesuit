@@ -27,7 +27,8 @@ owner before implementation.
      Q1's shared boundary, Q3's mutual TLS, Q4's namespace UID checks and Q5's
      shared source bindings/manual host refresh are owner-approved, as are Q6's
      shared network-control and provider-outer constraints. Q2's startup
-     mechanism is defined. Author Q6's closed network/listener/evidence contracts
+     mechanism is defined. Q7's kube-rs/contained Tokio boundary is approved.
+     Author Q6's closed network/listener/evidence contracts
      and exact baseline rule/probe matrix. Close the remaining decisions,
      exact effect signatures and operation-envelope mapping before ratification.
   2. Run bounded specification checks; add the two explicit ownership mappings
@@ -53,6 +54,10 @@ owner before implementation.
      switch common CLI commands to the neutral admin API; verify Docker first.
   2. Implement runtime/namespace UID binding, authentication, preflight and
      handles, then compose Kubernetes effects with the same shared orchestration.
+     First pin/review Q7's actual dependency graph, features, licenses and MSRV.
+     Keep synchronous neutral APIs around one bounded continuing executor and
+     measure its cost. Test retry ownership, watch recovery, queue pressure,
+     cancellation, explicit credentials/TLS and same-stream compute binding.
   3. Run the same conformance cases with both backends for foreign targets,
      replay, Fresh conflicts, retention, update failures, timeouts and lost
      replies. Review dependency direction and single ownership of shared code.
@@ -104,6 +109,8 @@ owner before implementation.
   - Tests: [TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Add profile/registered-project selectors and ephemeral SSH/API transport.
+     Qualify Q7's binary I/O, EOF/status, TTY resize, idle sessions, projected
+     credential rotation and cleanup on both minors and native platforms.
   2. Enroll existing Hub routes and restricted sessions without Kubernetes authority.
   3. Run real-task CLI, Desktop, Slack, phone and VS Code journeys with client A offline.
 - Definition of done:

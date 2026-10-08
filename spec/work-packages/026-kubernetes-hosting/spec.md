@@ -99,6 +99,10 @@ network-control planning/admission implementation has distinct baseline and
 restricted cases, explicit hosting/listener seams, running-drift observation
 and a future workload-inaccessible guard plus per-environment policy Pod. The
 baseline adds no strong component and retains explicit strong-mode rejection.
+Q7 is approved: kube-rs/generated types and one continuing bounded Tokio runtime
+remain inside the Kubernetes adapter/native transport. Shared lifecycle/setup/
+CLI and Hub/session semantics keep synchronous neutral APIs. Dependency pinning,
+cost measurement and real streaming/recovery qualification remain required.
 Remaining decisions, exact shared contracts/baseline network matrix and full
 trusted validation still block T001 completion.
 

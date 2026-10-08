@@ -81,6 +81,62 @@ paths. Structural review must show one implementation of these responsibilities
 and a backend-neutral admin dependency from common CLI commands. Passing Docker
 regressions alone does not prove this requirement.
 
+### Approved Q7 Kubernetes client and runtime boundary
+
+Use kube-rs for typed objects, explicit configuration, watch and upstream
+exec/attach/port-forward transports. The source-checked dependency candidates
+are `kube 4.2.0` with defaults disabled and `client`, `rustls-tls`, `ring`, `ws`;
+`k8s-openapi 0.28.0` with `std` and exactly `v1_35` selected at the application
+build boundary; and Tokio 1.x with explicit needed features. Keep the existing
+rustls/ring family. Pin the actual lockfile, review transitive features/licenses
+and retain Rust 1.94 on the supported native/Linux targets before production use.
+Do not enable kube `runtime`, `derive`, `admission`, optional OAuth/proxy or
+unstable features without an accepted need. No custom Kubernetes streaming SDK,
+resident kubectl, generated first-party API corpus or operator framework is added.
+
+Core, shared lifecycle/setup/CLI semantics and Hub/session code retain synchronous
+neutral APIs without Kubernetes/Tokio types. The selected Controller/native
+executable links the adapter dependencies, but only Kubernetes selection starts
+its runtime. Share one continuing multi-thread executor per process, initially
+two I/O workers and at most four blocking-pool workers, bounded queues and
+existing operation quotas. Native clients retain it until their last session
+ends. Measure startup, binary size, thread and memory impact against existing
+budgets; do not create one executor per request/environment or a new service.
+
+Synchronous callers dispatch bounded work and wait on their own synchronous
+threads. Blocking shared lifecycle, file or crypto work must not occupy async
+I/O workers or cause nested `block_on`. Watches, streams and future strong leases
+must progress while the facade is idle or busy. Raw typed watches invalidate
+observations; gaps, resourceVersion expiry and errors cause bounded relist and
+reinspection. No informer store or competing reconciliation authority is added.
+
+Each transport owns its `AttachedProcess`/`Portforwarder`, pump tasks and lifetime
+guard. Drain stdout/stderr and status concurrently; bound buffering and preserve
+backpressure. Cancellation explicitly aborts/joins pumps and transport within the
+shutdown budget. A socket/WebSocket close is not command success or proof that a
+remote process stopped. Keep the 30-second API/handshake deadline distinct from
+legitimate long-lived SSH/stream sessions. Qualify WebSocket v5/v4 binary I/O,
+stdin EOF, exit/status errors, TTY resize and forwarding on the exact API path;
+unsupported streaming fails explicitly without an unapproved fallback.
+
+Load only the owner's selected kubeconfig file/context through an explicit
+custom configuration, or the Controller's projected service-account credential
+and selected API/CA. Do not use ambient/default-context inference or debug URL
+overrides. The Controller never runs native/project credential plugins. Verify
+TLS and exercise projected token/CA rotation independently of Q3's static control
+certificates. Disable kube's automatic request retry (`default_retry = false`);
+the shared operation identity/journal owns mutation recovery. Bounded read/watch
+reconnect cannot renew stale authority, and uncertain exec or file uploads are
+never replayed automatically.
+
+Exec/attach/forward target Pod names, not immutable compute. Before releasing
+a helper operation, require Q2's boot/Pod/container identity handshake on that
+same stream; verify existing SSH/session identity before useful forwarded work.
+A preceding GET cannot eliminate a replacement race. Return bounded typed
+diagnostics, not raw objects, auth-plugin output or stream contents. The
+[Q7 source review](../../../reports/work-packages/WP-026/review-response.md#q7--approved-kubernetes-client-and-contained-async-runtime)
+records upstream references and dependency costs; it is not runtime evidence.
+
 ### Preserve the Docker strong-network realization
 
 Q1's shared behavior does not require identical container entrypoints or

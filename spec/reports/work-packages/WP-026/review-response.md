@@ -10,13 +10,14 @@ progress. Production implementation and G12 remain unapproved.
 
 ## Decisions and remaining proposals
 
-Q1, Q3, Q4, Q5 and Q6 were approved by the owner on 2026-10-07 in this review
+Q1, Q3, Q4, Q5, Q6 and Q7 were approved by the owner on 2026-10-07 in this review
 conversation. Q2 has a concrete researched draft. Q5 preserves existing
 configuration, shares the projection/authentication implementation, maps live
 declarations to exact cluster sources and makes host-to-PVC sync manual.
 Reconnection preserves cluster bytes; upstream Codex renewal remains unchanged.
 Q6 fixes the shared network-control and future provider-outer constraints below.
-Q7–Q9 remain for individual discussion. There is no batch approval or
+Q7 accepts kube-rs with a bounded continuing Tokio runtime confined to Kubernetes
+effects/transport. Q8–Q9 remain for individual discussion. There is no batch approval or
 production authorization; versioned contract reconciliation is still required.
 
 The comment's D1–D7 preserve the intended outcome: independently running cluster
@@ -25,7 +26,7 @@ inputs, and a credible path to the full strong sandbox. D5 permits deferral of
 strong mode only with the necessary seams fixed now. These directions do not
 by themselves prove a bootstrap, CNI, CSI or concurrent authentication mechanism.
 
-The following records the decisions and remaining Q7–Q9 recommendations. Approval of Q1
+The following records the decisions and remaining Q8–Q9 recommendations. Approval of Q1
 authorizes its draft boundary, requirement and test-intent corrections. It does
 not activate interfaces, decide primary startup or authorize implementation.
 
@@ -37,8 +38,8 @@ not activate interfaces, decide primary startup or authorize implementation.
 | Q4 — namespace identity | Approved: keep UID pinning and exact-name GET of both namespaces at Controller startup/admission, including background work with clients offline. | This baseline identity check applies to every Kubernetes installation. An administrator-provisioned ClusterRole/ClusterRoleBinding permits only the two Namespace reads; it reveals their metadata/status, adds no authority over their contents and requires no marker store. Runtime proof remains pending. |
 | Q5 — source realization | Approved: existing configuration determines whether/how `auth.json` is shared. The [concrete source seam](#concrete-q5-design-resolve-the-source-share-the-projection-code) retains one projection/authentication implementation; only physical source binding and file/mount effects vary. | Map enabled live declarations to exact PVC/path bindings during private registration. Configured live sharing binds the same writable file across environments; other Codex-home state stays separate. Q2's file helper provides bounded inspection/seeding/manual refresh in one transient Pod. Reconnection never automatically uploads host bytes. Exact closed schema definitions and qualification remain T001/later work. |
 | Q6 — strong-mode path | Approved: one network-control planning/admission implementation with an explicit baseline-isolation case and the unchanged strict strong-containment case. Pin provider-outer enforcement, the in-cluster Controller, Q2's closed bootstrap/strong lease, plan-owned DNS, constrained workload authority and continuous drift observation. | The [Q6 decision](#q6--approved-shared-network-control-and-provider-outer-enforcement) identifies current Docker-only compiler/listener restrictions and exact contract amendments. Reserve one later gateway/resolver Pod per strong environment, outside its primary; baseline adds none and still rejects default-deny. Full strong proof requires qualified enforcement beyond ordinary NetworkPolicy. |
-| Q7 — client dependency | Proposed: use kube-rs, generated Kubernetes types and its exec/attach/forward support, with one continuing Tokio runtime inside each Kubernetes adapter/transport process. Preserve synchronous shared lifecycle APIs. | The [source-checked Q7 proposal](#q7--proposed-kubernetes-client-and-contained-async-runtime) identifies compatible versions, features, dependency costs, stream ownership and retry/authentication constraints. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. No dependency has been added. |
-| Q8 — verification tiers | Reuse the project's k3d experience for a reproducible local development cell, with explicitly installed enforcing CNI, RWOP-capable CSI and node seccomp profile. Separate automated contract/cluster/headless tests from human Desktop/Slack/phone/operator journeys. | Stock k3d/local-path storage is not evidence of RWOP or cross-node recovery. The multi-worker fencing cell remains separate. Map every observable to a closed command/output field and every catalog subcase to its runner or exact human procedure. No fake provider or handshake substitutes for real work. |
+| Q7 — client dependency | Approved: use kube-rs, generated Kubernetes types and its exec/attach/forward support, with one continuing Tokio runtime inside each Kubernetes adapter/transport process. Preserve synchronous shared lifecycle APIs. | The [source-checked Q7 decision](#q7--approved-kubernetes-client-and-contained-async-runtime) identifies compatible candidates, features, dependency costs, stream ownership and retry/authentication constraints. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. No dependency has been added. |
+| Q8 — verification tiers | Proposed: two execution tiers, automated and human, with k3d for local component checks and a real multi-worker reference cell for full hosting qualification. Candidate full stack: K3s, Cilium and Longhorn V1 on three Linux VMs. | The [Q8 proposal](#q8--proposed-reference-environments-and-verification-tiers) maps all 32 cases and distinguishes headless work from app-server/client proof. Local demo CSI never satisfies production admission; no cluster, VM, dependency or test runner is created by this decision draft. |
 | Q9 — default project settings | Keep the explicit Kubernetes rejections and document the owner changes: `container.engine.host: deny`, `storage.workspace: volume`, `storage.codex_home: volume`, published image and cluster-resident/copy inputs. | `raw` is an explicit engine-authority request and cannot silently become `deny`; mapping container-local storage to a retained PVC would change ADR-024 semantics. Public configuration remains backend-neutral, while supported values differ. Agents cannot build/run containers in this baseline. |
 
 ### Existing authentication contract and source refresh
@@ -1062,14 +1063,14 @@ prerequisite remain unresolved. No SVG changed, and no cluster resource, secret,
 source file, packet probe or runtime was created or exercised. Current runtime
 acceptance remains NOT_RUN; no completed T001 or security guarantee is claimed.
 
-## Q7 — proposed Kubernetes client and contained async runtime
+## Q7 — approved Kubernetes client and contained async runtime
 
-**Recommendation for the individual Q7 decision:** accept kube-rs and Tokio
+**Owner accepted Q7 on 2026-10-07:** use kube-rs and Tokio
 inside the Kubernetes provider and native Kubernetes transport. Keep core,
 shared lifecycle/setup/CLI semantics and Hub/session code synchronous and free
 of Kubernetes/Tokio types. The selected Controller executable and native CLI
 will acquire transitive async dependencies, but only a Kubernetes operation
-starts the adapter runtime. This is a proposal; Cargo files remain unchanged.
+starts the adapter runtime. Design/test intent is reconciled; Cargo files remain unchanged.
 
 ### Source-checked fit and cost
 
@@ -1086,7 +1087,7 @@ This is a compatible candidate at the manifest/API level, not a compiled or
 qualified Spacesuit lockfile. Final exact resolution and transitive review
 must retain Rust 1.94 and pass on the supported native/Linux targets.
 
-| Proposed dependency selection | Purpose and boundary |
+| Accepted dependency direction (resolution still pending) | Purpose and boundary |
 |---|---|
 | `kube = 4.2.0`, defaults off; `client`, `rustls-tls`, `ring`, `ws` | Typed resource API/configuration and upstream exec/attach/port-forward implementation, using the existing TLS/crypto family |
 | `k8s-openapi = 0.28.0`, `std` and exactly `v1_35` selected at the application build boundary | Common stable API types for the existing 1.35/1.36 matrix; no generated first-party API corpus, implicit `latest` feature or multiple version features |
@@ -1164,10 +1165,10 @@ operation journal determine the resulting observation/recovery.
   credentials, paths or stream content in evidence. Transport-library success
   never supplies lifecycle, application-readiness or isolation proof.
 
-### Required implementation evidence and proposed amendment
+### Required implementation evidence and accepted amendment
 
-After Q7 approval, reconcile ADR-027, module/hosting design, plan/tasks and
-contract/integration intent with this dependency/runtime choice. Before adding
+ADR-027, module/hosting design, package spec/plan/tasks and contract/integration
+intent now record this approved dependency/runtime choice. Before adding
 production dependencies, record the exact direct/transitive versions, feature
 graph, licenses and MSRV; run the ordinary build/security/license checks and
 measure binary/startup/thread/memory impact without retaining a bulk corpus.
@@ -1225,3 +1226,173 @@ unresolved. No SVG, production dependency, process, store or cluster resource
 was added. Q6's exact network contracts and baseline matrix still need authoring;
 Q7 has source/API research, without dependency resolution or runtime proof.
 T001 completion, implementation authorization and G12 remain unclaimed.
+
+## Q8 — proposed reference environments and verification tiers
+
+**Recommendation for the individual Q8 decision:** adopt an automated tier and
+a human tier, with explicit subcase coverage. Use k3d for local component checks
+and a real multi-worker reference environment for full hosting acceptance.
+Both tiers contribute to the same K01–K32 verdicts; every required subcase must
+pass. The runner and infrastructure are separate dimensions: a cluster fault
+can be automated, while a client journey can require a human on that cluster.
+This proposal changes no runner, catalog, production code or deployed resource.
+
+### Concrete reference environments
+
+| Environment | Proposed configuration | Evidence it can supply |
+|---|---|---|
+| Local component environment | k3d 5.9.0, pinned K3s image, one server and two agents; Cilium with kube-proxy retained; approved seccomp profile installed in the node filesystem. Install upstream CSI host-path only for isolated synthetic storage/API tests on its selected node. | API/exec/forward, resource construction, policy packet checks, bootstrap and negative admission/component tests. Host-path/local-path cannot qualify durable cross-node hosting or pass production storage admission. No admission bypass or credential-bearing full workload test is added for this environment. |
+| Full reference environment | K3s on three independently controllable Linux VMs: one server and two workers, with separately backed node disks; Cilium; Longhorn V1 engine with three storage replicas across those nodes, RWOP system/environment claims and an RWX selected-input claim. Install Q2's exact seccomp profile and required node packages. | Automated real-work/lifecycle/storage/security/client tests, cross-worker drain/reattachment, backup/restore, and both fenced and unfenced K21 branches. An out-of-band VM power operation must positively fence the selected worker; deleting a node container or applying a taint alone is insufficient. |
+
+Cilium 1.20.2 and Longhorn 1.13.0 are source-checked candidates, not a qualified
+combination. Cilium lists Kubernetes 1.35/1.36 compatibility; Longhorn documents
+RWOP/RWX and K3s installation, with NFSv4 client and V1 iSCSI prerequisites.
+Disable K3s flannel and its separate network-policy controller when selecting
+Cilium, retain kube-proxy, and freeze exact images/charts/configuration. Use
+RWX with read-only mounts for shared RO input tests; Longhorn does not advertise
+ROX. This CNI choice makes no Q6 strong-mode claim.
+
+The upstream host-path CSI driver is a single-node, non-production sample;
+installing it does not make k3d a supported hosting cell. WP-012 proves k3d
+creation and selected kubeconfig CRUD, not hosting/storage/network qualification.
+Do not promote those results or loosen the accepted storage preflight.
+
+Before a full run, freeze exact K3s/Kubernetes patches for 1.35/1.36, kernel,
+containerd, CNI/CSI/chart/sidecar digests, seccomp digest, release/client versions,
+StorageClasses, placement, node resources and out-of-band fencing commands.
+Keep the existing amd64/minor and arm64/primary-minor obligations. The first
+controlled qualification of an explicit candidate is not an advertised support
+claim; all prerequisite proofs and normal admission checks still apply.
+
+Footprint: reuse one existing local container engine for k3d; full qualification
+needs three VMs plus upstream CNI/CSI agents/controllers and their node storage.
+Those infrastructure components have privileged node access and CRDs; they are
+owner-managed cluster prerequisites, not new Spacesuit services or authority.
+An already available conforming lab cluster may supply the full environment.
+Do not install a separate registry, observability stack, distributed test service
+or evidence store. Keep two projects, at most three environments and small
+synthetic files. Record the resource/disk budget and ownership before provisioning;
+this discussion does not allocate VMs or authorize modifying a shared cluster.
+
+### Automation and real-client coverage
+
+Extend the existing `acceptance.py` and finite catalog; keep Rust contract/fault
+tests beside the owning code. Add explicit automated subcases and human procedure
+references, required environment and NOT_RUN/PASS/FAIL/BLOCKED results. Existing
+`realClientRequired` is not an automation classification: K06 already requires
+real Slack despite setting it false. A partial command check never passes its
+whole case. Proposed coverage, including the review's missing subcases:
+
+| Cases | Automated assertions | Required human contribution |
+|---|---|---|
+| K01–K04 | Installation/RBAC/resources, invalid prerequisites, repeat installation, independent Hub start/stop with Controller running, registration with zero compute; authenticated remote-clone fixture at first launch | Private prerequisite/credential setup and reviewed installation selection |
+| K05 | Real headless edit, independently executed fixture tests, healthy reuse, exact Pod/PVC/generation comparisons, separate managed app-server readiness/process proof | Official CLI attachment and real managed-thread behavior |
+| K06 | Shared Fresh/replay/conflict/concurrency tests and resource counts | Real Slack Fresh with every native client offline, working Codex authentication and an independently verified edit/test result; occupied/conflicting request |
+| K07 | Retained stop/start, stopped Controller restart, file/Git/identity/host-key persistence; exact headless-thread resume as a separate subcase | Managed app-server same-thread/enrollment continuation |
+| K08–K10 | Fixture diff/test and exact identity comparisons around each action | Disconnect A; real Slack progress/steer/interrupt; B's Desktop, phone Remote and VS Code SSH edit/test journeys |
+| K11–K13 | Pod/service/process faults, generations, journal recovery and lost replies; an increment-once canary detects turn replay | Actual managed-thread recovery and uncertainty handling through existing clients; reconnect without reissuing an uncertain prompt |
+| K14–K18 | API/credential/peer denial, allowed network controls and continuous policy drift; copy/live/auth modes, shared RW file/manual host refresh; unsupported requests; partial failures including private image/clone credentials | Owner seeds live credentials privately; real upstream authentication renewal must be exercised, not simulated |
+| K19–K20 | API/provider outage boundaries, quotas/resources and full disk, with explicit expected reason codes and no false absence | Provider interaction where needed to prove real delivery recovery |
+| K21 | Controlled graceful drain/eviction and unfenced-partition refusal; no successor writer; post-fence durable reattachment and identity assertions | Out-of-band fencing and verification of the selected worker's power/storage state; exact approved operator commands |
+| K22 | TLS peer/expiry/renewal/revocation, projected credential rotation and disclosure rejection | Private issuance/trust-change action and independent old-key rejection witness |
+| K23–K24 | Offline-native Codex update/idle activation, busy deferral, quiesced deployment upgrade/rollback and identity/durability checks | Existing managed-client continuation after update/rollback |
+| K25–K27 | Timings/resources, coordinated backup/restore into retained claims, retained uninstall/reinstall and exact cleanup | Reviewed backup/restore selection and same managed-thread continuation |
+| K28–K29 | External-target credential separation plus shared collaboration authorization/state assertions | Actual external-cluster task and real Slack collaboration/client actions |
+| K30–K32 | Exact owned cleanup beside foreign canaries, common Docker/Kubernetes conformance, workspace checks, signed artifacts and matrix aggregation | Structural single-implementation review, affected installed Docker client journeys and owner G12 verdict |
+
+T1 is valid, but its suggested shortcut is insufficient: current
+`spacesuit codex` calls `spawn_headless_codex` with an invocation beginning
+`codex exec`; it does not use the managed app-server. It can automate a real
+file change and explicit CLI-thread resume, after qualifying the pinned upstream
+resume/event format. It cannot alone establish the same managed app-server,
+process generation or cross-client thread. Keep those assertions separate.
+Reuse the existing Radio/session driver for bounded integration tests where it
+already supplies the real path; do not create a second product agent driver.
+
+For the headless fixture, start with the existing failing `total.py` and three
+unit cases. Require a changed implementation file and external
+`python3 -m unittest -q` exit 0, then require another persisted change after
+explicit same-thread resume. A model's statement that tests passed is not proof.
+Use one fsynced increment canary for uncertain-turn tests; its value must never
+increase through automatic replay. These are objective checks for T6's useful
+work requirement; exact bounded error codes/deadlines come from owning contracts.
+
+### Observables and remaining T1–T6 work
+
+T2 is valid for the unbound assertions, but some source fields already exist:
+
+| Observable | Source and precise boundary |
+|---|---|
+| Environment/app-server generation | Current `spacesuit list --project ID --format json`, schema `spacesuit.list/v2`: select the exact project/environment, then `projects[].environments[].environment.environmentGeneration` and `.appServerProcessGeneration`. Preserve these fields through Q1 extraction and add WP-026 runtime selection through the pending command contract. Do not substitute Pod restart count. |
+| Pod, container and retained claims | Exact-name `kubectl --context ... -n ... get ... -o json`; compare `metadata.uid`, the selected `status.containerStatuses[].containerID`, and both PVC `metadata.uid` values against the admitted provider observation. Pin the namespace UIDs too; label selection alone is insufficient. |
+| Upstream thread | Existing managed driver validates `thread/read`/`thread/resume` response identity against its selected thread reference. Bind the test to that real session/route plus the official client identifier. For headless JSONL, the existing wrapper's `runId` is an invocation ID, not a thread ID; pin and validate the upstream event's field before adding automated resume assertions. |
+| Exactly one ready app-server | Requires a trusted compute-bound process observation plus the real session handshake. Neither one Ready Pod nor a generation integer proves a process count. Publish the exact existing diagnostic/helper command and closed output field in C1/T001 before the test may run; this observable remains unbound today. |
+| Real effects and no replay | Independent fixture diff, deterministic test exit code, fsynced canary digest/value and exact receipt outcome/error code; no raw transcript or model self-report. |
+
+T3's PowerShell/selector corrections remain in the prior record. Extending the
+runner also requires fixing its current post-capture 4-MiB check: bounded output
+must be enforced while reading, not after `subprocess.run(capture_output=True)`
+has already buffered it. Keep deadlines/cancellation and private failure
+inspection; do not retain raw stdout/stderr as evidence.
+
+T4's seven missing assertions are assigned above: offline Slack Fresh/auth (K06),
+credentialed clone (K04/K05), both-provider sharing (K31), independent Hub control
+(K03), shared RW/manual refresh (K16), drain/eviction (K21) and running policy
+drift (K15). Their commands and output bindings still need authoring/execution;
+listing them does not close the findings. T5 requires the exact current Docker
+journey commands and new shared conformance runner to be frozen in K31, alongside
+`cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets --all-features -- -D warnings` and
+`cargo test --workspace --all-targets --all-features`. Do not invent an executable
+test name or mark it automated before the implementation exists. T6 requires
+each quantitative pass rule, expected typed error and deadline to be attached
+to its subcase before T001 closes.
+
+If Q8 is accepted, amend the existing acceptance runbook/catalog/checker,
+quickstart, hosting qualification section, plan/tasks and owning test intent.
+Keep catalog assertions/runner availability honest throughout drafting. No new
+module, runtime interface, service, agent driver or evidence corpus is proposed.
+The selected cluster receipt/diagnostic output bindings are part of the already
+pending C1 contract completion; Q8 does not silently activate them. Full trusted
+validation, all required live cells and owner G12 acceptance remain mandatory.
+
+Primary sources: [k3d 5.9.0](https://github.com/k3d-io/k3d/releases/tag/v5.9.0),
+[Cilium on K3s](https://docs.cilium.io/en/stable/installation/k3s/),
+[Cilium compatibility](https://docs.cilium.io/en/stable/network/kubernetes/compatibility/),
+[sample CSI scope](https://github.com/kubernetes-csi/csi-driver-host-path),
+[Longhorn access modes](https://longhorn.io/docs/1.13.0/nodes-and-volumes/volumes/create-volumes/),
+[Longhorn prerequisites](https://longhorn.io/docs/1.13.0/deploy/install/) and
+[Kubernetes RWOP semantics](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes).
+These establish candidate fit/limitations, not Spacesuit runtime qualification.
+
+## Q7 reconciliation / Q8 proposal checks — 2026-10-07
+
+Nine authored files changed: ADR-027, ARC-MOD-BACKEND-KUBERNETES-0001,
+SPEC-BACKEND-KUBERNETES-001-HOSTING, TC-CON-BACKEND-KUBERNETES-001,
+TC-INT-BACKEND-KUBERNETES-001, WP-026 `spec.md`, `plan.md`, `tasks.md`, and this
+report. Q7 is accepted and reconciled at the design/test-intent level; Q8 is
+the next individual decision and Q9 remains pending.
+
+These checks first ran at `a3f44155ff0cfe135d8bea01c93e8e36f6595cc2` plus these
+amendments, using the existing repository Python environment. Concurrent diagram
+commit `c3741f4` was then preserved, and the focused checks repeated on the
+combined draft. The diagram work in `e73374e`, `a3f4415` and `c3741f4` is preserved
+in full; this amendment changes none of the four SVGs.
+
+| Exact command/check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate interfaces --profile agent`, `GITHUB_BASE_REF=main` | PASS; no closed interface/schema changed |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 scenarios; zero live cases |
+| `git diff --check` | PASS |
+| Relative Markdown links across the nine changed files | PASS: 21 links, none missing |
+| Q8 coverage-table IDs against K01–K32 | PASS: all 32 mapped; this does not execute any subcase |
+| Product/image/Cargo/four-SVG diff | Empty |
+
+Full trusted validation was not repeated during this bounded authoring step;
+the earlier failed run and protected ownership/trust prerequisite remain
+unresolved. No cluster, VM, image pull, dependency resolution, production code,
+test-runner implementation or live client action was performed. Q8's proposed
+environment is source-checked only. Exact pending contracts, T001 completion,
+implementation entry and G12 remain unaccepted.

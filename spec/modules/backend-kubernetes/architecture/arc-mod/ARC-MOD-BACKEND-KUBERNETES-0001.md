@@ -30,6 +30,15 @@ owns Kubernetes resource/API effects and transport, not a second implementation
 of those sequences. Shared contracts stay in core and adapter selection stays
 at the executable boundary. The exact primary startup effects remain pending Q2.
 
+Q7 is owner-approved: kube-rs and generated Kubernetes types remain inside this
+adapter and native Kubernetes transport, behind synchronous neutral effect APIs.
+One continuing Tokio runtime per selected process serves all API clients,
+watches and byte streams. It is not a second lifecycle owner. Use bounded
+queues, backpressure, cancellation and explicit stream ownership; keep blocking
+shared work off its I/O workers. Docker selection and Hub start no such runtime.
+The dependency/feature selection, thread budget and recovery constraints are
+defined in hosting section 1 and tested by the contract/integration cases.
+
 ## Data stores
 
 No new store. Exact namespace/resource UIDs, intent digests and provider facts

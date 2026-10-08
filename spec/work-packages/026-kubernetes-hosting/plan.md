@@ -38,7 +38,7 @@ This package adds no dependency to existing G9.
 |---|---|---|
 | Resident services | Zero new logical services; separate existing Hub/Controller Pods, existing primary per environment | Preserve independent lifecycle, failure and credential boundaries |
 | Runtime/provider code | One shared runtime crate extracting common orchestration, plus one Rust Kubernetes adapter | Q1 requires one implementation of key behavior; backends supply infrastructure effects and transport |
-| Runtime dependencies | Pinned Rust Kubernetes client/generated API types and existing Rust TLS support for API, exec, forwarding and private control | No resident kubectl subprocess or bespoke SDK/cryptography |
+| Runtime dependencies | Q7-approved kube-rs/generated API types, existing rustls/ring and one bounded continuing Tokio runtime inside each Kubernetes adapter/native process | Synchronous neutral shared APIs; no resident kubectl, operator framework or bespoke streaming SDK |
 | Application stores | Existing Controller and Hub stores on separate claims | No duplicate lifecycle journal, database, broker or CRD state |
 | Environment storage | Two logical durable scopes become two claims; selected input PVCs remain external | Independent retention and at-most-one writer |
 | Deployment | Namespaced manifests/Kustomize plus an administrator-provisioned exact-name Namespace-get ClusterRole/Binding | No operator, CRD, webhook, mesh, wildcard or cluster-admin role |
@@ -54,6 +54,14 @@ ports remain in core; adapters depend on those contracts, and the executable
 selects adapters. The common CLI uses the shared admin API. Names, logical
 services, stores, semantics and process count remain. Concrete startup effects
 await Q2; this is a bounded extraction of existing responsibilities.
+
+Q7 accepts the source-checked kube-rs 4.2.0/k8s-openapi 0.28.0 candidates and
+contained Tokio runtime in hosting section 1. Before adding dependencies, pin
+and review the actual transitive version/feature/license/MSRV graph, including
+any duplicate WebSocket crate versions. Preserve Rust 1.94 and measure binary,
+startup, thread and memory impact. Start with two I/O and at most four blocking
+workers per Kubernetes process; shared semantics/Hub remain synchronous. Actual
+streaming, cancellation, credential rotation and recovery tests precede support.
 
 Authored specification files are one package plus directly needed requirements,
 architecture/interface/security and test intent. Generated views and ignored

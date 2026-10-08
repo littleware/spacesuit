@@ -71,6 +71,16 @@ failure; only the shared health decision authorizes admission or quiescence.
 Baseline observation outage preserves healthy work while blocking new admission.
 Future strong health failure must expire its lease and require fresh proof.
 
+For Q7, inspect the resolved features/licenses/MSRV and neutral facade boundary.
+Deterministic transport tests cover response loss, 429/5xx, expired watches (410),
+bounded relist, queue saturation, cancellation and container replacement during
+connect. Shared operation recovery must prevent duplicate mutations or replayed
+exec/uploads. Progress tests keep watches, streams and lease timers running while
+synchronous callers are idle/busy. Verify explicit selected configuration, TLS
+rejection and projected credential refresh without ambient fallback. No executor
+is started for Docker selection or Hub; inspect thread/stream cleanup and ensure
+finite handshake deadlines do not terminate legitimate idle sessions.
+
 Review the dependency graph and responsibility-to-source mapping: common CLI
 commands use neutral admin types; service, registration, preparation, setup
 sequencing and updates each have one implementation; adapters contain only
