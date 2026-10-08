@@ -35,6 +35,13 @@ effects, successful exact 404 vs uncertain 403/timeout, UID-preconditioned delet
 safe current-form partial creation cleanup, and schema/plan union compatibility.
 Inspect a real cluster for K01-K04 and K18; mocks cannot prove API admission.
 
+For Q4, verify both Namespace UIDs at Controller startup and background admission
+with native clients offline. Inject same-name namespace replacement, denied
+reads and API uncertainty, including replacement between a successful identity
+read and a mutation. No automatic adoption, credential release or project
+execution may follow a mismatch; reconcile uncertain effects by exact identity.
+An identity-read outage alone must preserve already-running default-allow work.
+
 Run one parameterized lifecycle conformance suite through the generic Controller
 and shared service with Docker and Kubernetes. Cover registration without
 creation, prepared launch, Fresh claim/conflict/completion, lost replies,

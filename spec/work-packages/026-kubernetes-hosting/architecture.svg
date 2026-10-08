@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16800 10200" role="img" aria-labelledby="title desc">
 <title id="title">Spacesuit / Kubernetes / full architecture</title>
-<desc id="desc">Full architecture diagram. All original text blocks, component boundaries, connection paths, source references and qualification caveats are retained; Q3 updates the two TLS text blocks. Uses the cream, charcoal, yellow authority markers and red boundary accents of the existing Spacesuit repository diagrams. Small semantic markers preserve the original legend.</desc>
+<desc id="desc">Full architecture diagram. All original text blocks, component boundaries, connection paths, source references and qualification caveats are retained; Q3 updates two TLS text blocks and Q4 updates two namespace-review blocks. Uses the cream, charcoal, yellow authority markers and red boundary accents of the existing Spacesuit repository diagrams. Small semantic markers preserve the original legend.</desc>
 <defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="26" orient="auto-start-reverse"><path d="M1 1l10 5-10 5z" fill="#1F2022"/></marker></defs>
 <style>text{font-family:Arial,system-ui,sans-serif;fill:#1F2022}.heading{font-weight:700}.body{font-weight:400}.lane{font-weight:700;letter-spacing:2px}a{text-decoration:none}</style>
 <rect x="0" y="0" width="16800" height="10200" rx="100" fill="#F4F1EA"/>
@@ -473,7 +473,7 @@
 </text>
 <a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
 <text id="k8s-text-0141" class="heading" x="5932.17" y="4730.25" font-size="51.75" text-anchor="start" style="fill:#1F2022">
-  <tspan x="5932.17" y="4730.25">OPEN: R3 logical-ID narrowing · R4 system namespace UID verification · R6 checker label encoding</tspan>
+  <tspan x="5932.17" y="4730.25">REVIEW: R3 IDs · R4 Q4 approved; runtime proof pending · R6 checker labels</tspan>
 </text>
 </a>
 <text id="k8s-text-0144" class="heading" x="11474.8" y="932.688" font-size="81" text-anchor="start" style="fill:#1F2022">
@@ -957,8 +957,8 @@
 </text>
 </a>
 <text id="k8s-text-0366" class="body" x="11532.2" y="9113.14" font-size="45" text-anchor="start" style="fill:#1F2022">
-  <tspan x="11532.2" y="9113.14">Background operation promises two-namespace</tspan>
-  <tspan x="11532.2" y="9169.39">verification; grant covers workloads only.</tspan>
+  <tspan x="11532.2" y="9113.14">Q4: read both exact Namespace objects.</tspan>
+  <tspan x="11532.2" y="9169.39">Startup/admission proof remains unrun.</tspan>
 </text>
 <a href="https://github.com/littleware/spacesuit/blob/codex/kubernetes-hosting-spec/spec/reports/work-packages/WP-026/review.md">
 <text id="k8s-text-0369" class="heading" x="13242.4" y="8992.51" font-size="51.75" text-anchor="start" style="fill:#1F2022">

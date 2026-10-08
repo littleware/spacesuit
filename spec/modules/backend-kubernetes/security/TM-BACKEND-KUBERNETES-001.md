@@ -32,7 +32,7 @@ Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 
 | Threat | Attack/failure | Required mitigation | Verification |
 |---|---|---|---|
-| Spoofing | Ambient context or recreated namespace targets another installation | Explicit profile, RuntimeId and independently verified namespace UID before effects | K02, TC-CON-BACKEND-KUBERNETES-001 |
+| Spoofing | Ambient context or recreated namespace targets another installation | Explicit profile and RuntimeId; exact GET of both pinned Namespace UIDs at Controller startup/admission, including background work; no automatic adoption | K02, K14, TC-CON-BACKEND-KUBERNETES-001 |
 | Tampering | Same-name/label foreign object is adopted or deleted | Journaled intent, actual UID/spec checks, resourceVersion and delete UID preconditions | K06, K13, K30 |
 | Elevation | Hub gains cluster authority through mounts or control transport | Token only in Controller; no shared state/admin mounts; mutual TLS plus existing closed control frames | K14, TC-SEC-BACKEND-KUBERNETES-001 |
 | Elevation | Controller creates a Pod mounting Hub secrets | No Pod-write/system-state authority in system namespace | K14 |

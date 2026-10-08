@@ -25,6 +25,8 @@ repository's visual style.
 The Kubernetes diagram retains all 194 text blocks and connections from
 `2db2cbe1e04f393367d8ad13aef56b3e1581f385`; Q3 updates only its two TLS text
 blocks to the approved peer-authentication and manual-maintenance contract.
+Q4 updates the two namespace-review text blocks to the approved exact-name
+read grant, with runtime proof still pending; all geometry and links remain.
 The two additional diagrams
 preserve the complete Docker and reuse content from
 `915673e31ab23ef772dc6e0c4eba46187804935e`, with line wrapping adjusted where
@@ -109,6 +111,14 @@ Controller Pod-write authority can expose workload-namespace Secrets/PVCs,
 so that dedicated namespace is its trust domain. A read-only observer must
 have a separately provisioned role without exec, forwarding, Secret reads or
 mutation.
+
+Q4 is owner-approved for every Kubernetes installation: keep both namespace
+UID bindings and grant Controller GET of exactly those two Namespace objects
+through a restricted ClusterRole/ClusterRoleBinding. Their metadata/status is
+readable, but their contents gain no additional grant. Controller independently
+checks at startup/admission, including background work with clients offline.
+This baseline identity check is separate from strong-network enforcement and
+does not replace per-object preconditions, reconciliation or fencing.
 
 Q3 is owner-approved: private Hub-to-Controller mutual TLS verifies the exact
 server and client identities before carrying existing bounded control frames.

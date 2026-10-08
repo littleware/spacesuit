@@ -87,7 +87,10 @@ must prove conformance with both backends and single ownership of the shared
 sequences. Q2's mechanism is recorded in its researched design. The owner
 approved Q3 on 2026-10-07: Docker retains its Unix control socket; Kubernetes
 uses mutual TLS with static owner-provisioned material and no automatic 90-day
-rotation or service restart. Remaining decisions, shared contracts and full
+rotation or service restart. Q4 is also approved: retain namespace UID binding
+and the two exact Namespace reads at Controller startup/operation admission.
+This is baseline installation identity protection, independent of strong-network
+support. Remaining decisions, shared contracts and full
 trusted validation still block T001 completion.
 
 ## Required baseline

@@ -201,6 +201,14 @@ offline, attempt the background Slack lifecycle path. Controller startup/admissi
 must report K8S_TARGET_MISMATCH before effects because the system UID changed.
 Repeat with the workload namespace and with a denied/unavailable Namespace GET;
 the latter is an uncertainty/permission failure, never proof of a matching UID.
+For a temporary read outage with already-running default-allow work, verify its
+Pod/app-server identity and work remain intact while new effects are blocked.
+Inject namespace replacement between the identity read and a subsequent
+mutation. Recheck before credential release/project execution; preserve any
+uncertain effect for exact reconciliation and prove no automatic adoption,
+blind retry or cleanup in the replacement namespace. Restore only fixture
+resources through explicit owner authority. These checks apply to the baseline,
+independently of any later strong-network qualification.
 
 <a id="k03"></a>
 ## K03 - Repeat installation and disable Radio
@@ -360,9 +368,11 @@ only its state/server TLS/projected API token; primary receives neither.
 From the primary (including qualified UID-0 cell) and Hub, attempt token-file
 reads, runtime API mutations, system-state reads and forbidden mounts. All fail.
 As the Controller account, test the exact RBAC allowlist with administrator
-impersonation only in the test client: no system namespace reads, Secret read,
+impersonation only in the test client: no system-namespace content reads, Secret read,
 RBAC write, namespace list, nodes/proxy, token issuance, ephemeral-container
-injection or wildcard effect. Exact workload Namespace GET succeeds. Verify
+injection or wildcard effect. Exact GET of both configured Namespace objects
+succeeds; GET of an unrelated Namespace and namespace list/watch/mutation fail.
+The two allowed objects include metadata/status, not their namespaced contents. Verify
 actual API denial, not only `auth can-i`; create permission's namespace-wide
 indirect mount authority is the documented trust boundary.
 

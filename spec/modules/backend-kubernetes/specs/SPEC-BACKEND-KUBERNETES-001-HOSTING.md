@@ -295,7 +295,7 @@ executes a project-supplied plugin or inherits a laptop kubeconfig.
 | Principal | Exact required authority |
 |---|---|
 | Controller | Workload namespace get/list/watch/create/update/patch/delete on StatefulSets, Pods, PVCs, Services, ConfigMaps and NetworkPolicies; get/create on pods/exec and pods/portforward as required by negotiated streaming transport; get/list/watch Events for bounded diagnostics |
-| Controller identity reader | Cluster-scoped get on only the exact system and workload Namespace names via administrator-provisioned resourceNames; no list/watch or mutation of namespaces |
+| Controller identity reader | Administrator-provisioned ClusterRole and ClusterRoleBinding: core API group, resource namespaces, verb get, resourceNames containing only the configured system and workload names; no list/watch or mutation of namespaces |
 | Hub | No Kubernetes role/token; bounded runtime TLS client credential and its own provider/session credentials |
 | Environment | No Kubernetes role/token, system mounts, node socket or host namespaces |
 | Owner installer | Administrator-delegated namespace management for the declared manifests only; no implicit privilege escalation |
@@ -305,6 +305,12 @@ executes a project-supplied plugin or inherits a laptop kubeconfig.
 No wildcard verbs/resources, broad cluster binding, nodes/proxy, certificate signing,
 RBAC modification, impersonation, service-account token creation, ephemeral
 container injection or deletecollection is granted to the Controller.
+Q4 approves the two exact Namespace reads for all Kubernetes installations.
+A Namespace is cluster-scoped; a namespaced RoleBinding cannot confer this
+authority. Each successful read returns that Namespace's metadata and status,
+including labels/annotations, but grants no access to its namespaced contents.
+The grant is provisioned by an administrator with the required delegated
+authority; Controller never receives authority to manage its own RBAC.
 Kubernetes create-Pod authority can indirectly expose namespace Secrets and
 PVCs even without direct read permission; the writable workload namespace is
 therefore an explicit trusted domain. System secrets and unrelated workloads
@@ -406,6 +412,20 @@ leaves admission closed with the corresponding uncertainty/permission reason.
 Either namespace changing requires explicit reconfiguration; names, labels and
 workload annotations cannot substitute for this proof. This also protects fresh
 creation, where no pre-existing object UID can establish the installation scope.
+
+Q4 preserves this identity boundary independently of default-allow or future
+strong networking. No cached name/label match, automatic UID adoption or marker
+store substitutes for the two authenticated reads. A temporary observation
+outage alone does not terminate healthy default-allow work already running;
+new effects remain blocked and existing strong lease rules still apply.
+
+A Namespace GET is not an atomic lock over a later namespaced create. Keep the
+per-object UID/resourceVersion preconditions and exact reconciliation above,
+and recheck namespace identity before credential release/project execution.
+If replacement races with an API mutation, retain its uncertain effect in the
+existing operation record and require exact owner reconciliation; never retry
+or clean up blindly in the replacement namespace. Namespace checking does not
+replace execution/storage fencing.
 
 ## 6. Registration, images and private input transfer
 

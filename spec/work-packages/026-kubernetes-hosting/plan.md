@@ -79,6 +79,10 @@ lower a disposable quota instead of allocating dozens of workspaces.
    rotation-driven restart; Docker keeps its current Unix implementation.
 4. Add owner-local runtime-profile and registered-project selectors. Ordinary
    remote operation reads no laptop checkout or new credentials.
+   Q4 retains namespace UID binding and grants exact-name GET of both Namespace
+   objects through administrator-provisioned ClusterRole/ClusterRoleBinding.
+   Controller performs these checks independently at startup/admission; all
+   networking modes require them, including work with native clients offline.
 5. Keep Compose as project image/build authority; publish before registration
    and resolve the result to a registry digest.
 6. Bind explicit cluster PVC inputs through private prepared-input data,

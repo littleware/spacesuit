@@ -35,6 +35,12 @@ metadata access, cloud credential absence and unsupported strong-network input.
 Repeat after replacement and rotation. Match normal behavior through allowed
 paths and verify peers' UIDs/data remain unchanged.
 
+For Q4, prove actual authenticated GET succeeds on the two configured Namespace
+objects and fails on an unrelated namespace. Deny namespace list/watch/mutation
+and system-namespace contents. Labels/annotations/status of the two selected
+Namespace objects are within the explicit read grant, not evidence of a leak.
+These baseline checks apply independently of strong-network support.
+
 For the real Hub-to-Controller connection, K22 must reject missing/untrusted,
 wrong-name, wrong-usage, expired and not-yet-valid certificates before dispatch.
 Test a wrong-name certificate under the otherwise trusted CA and attempts to

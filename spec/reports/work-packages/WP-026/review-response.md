@@ -10,9 +10,9 @@ progress. Production implementation and G12 remain unapproved.
 
 ## Decisions and remaining proposals
 
-Q1 and Q3 were approved by the owner on 2026-10-07 in this review conversation.
+Q1, Q3 and Q4 were approved by the owner on 2026-10-07 in this review conversation.
 Q2 has a concrete researched draft. The owner directed publication of these
-updates and progression to Q4. Q4–Q9 remain for individual discussion; there is
+updates and progression to Q5. Q5–Q9 remain for individual discussion; there is
 no batch approval or production authorization.
 
 The comment's D1–D7 preserve the intended outcome: independently running cluster
@@ -21,7 +21,7 @@ inputs, and a credible path to the full strong sandbox. D5 permits deferral of
 strong mode only with the necessary seams fixed now. These directions do not
 by themselves prove a bootstrap, CNI, CSI or concurrent authentication mechanism.
 
-The following records the decisions and remaining Q4–Q9 recommendations. Approval of Q1
+The following records the decisions and remaining Q5–Q9 recommendations. Approval of Q1
 authorizes its draft boundary, requirement and test-intent corrections. It does
 not activate interfaces, decide primary startup or authorize implementation.
 
@@ -30,8 +30,8 @@ not activate interfaces, decide primary startup or authorize implementation.
 | Q1 — shared code | Put the Controller executable/service, private admin types, registration, prepared launch/Fresh completion, setup sequence and Codex update orchestration in one shared runtime implementation. Keep the existing core `RuntimeBackend` port and generic Controller. Docker and Kubernetes implement physical effects. The CLI command layer uses the shared admin API. | One shared runtime crate plus the already proposed Kubernetes adapter; no second Controller, journal or setup implementation. Move/rename the concrete Docker service/admin/preparation types; keep genuinely Docker-specific realization, image build and engine effects in that adapter. |
 | Q2 — primary startup | Defined for review in the [Q2 proposal](../../../work-packages/026-kubernetes-hosting/q2-primary-start.md): shared setup/admission, unchanged native Docker strong mechanics, a transient Kubernetes execution helper, the existing supervisor/tini, and one shared seccomp source resolved to OCI node profiles. | The trusted API-exec context has six fixed administrative capabilities; bootstrap and ordinary workload processes drop them. Protected static helper packaging, separate bootstrap UID, exact per-mode authority, fresh-start binding, detached spawn and file effects are specified. Linux mechanism checks passed; Kubernetes implementation/qualification is not claimed. No further feasibility package is needed to choose Q2's mechanism. Owner ratification and the remaining interface decisions still precede production implementation. |
 | Q3 — control TLS | Approved: preserve Docker's Unix implementation; use simple mutual TLS in Kubernetes with static owner-provisioned material, fixed peer identities and finite operator-selected validity. No automatic 90-day rotation or service restart. | Hosting section 3, runtime-interface draft 6.1, K22, security/contract test intent and the affected diagram text now agree. Renewal may keep the CA and does not revoke old certificates; deliberate revocation removes old trust and proves old-key rejection. No CA service, enrolment store or hot-reload protocol is added. |
-| Q4 — namespace identity | Keep UID pinning and fix R4 with exact-name GET of both namespaces at Controller startup/admission. | Object UID checks protect existing objects; they do not bind a fresh create to the original namespace. The grant reveals only those namespace objects, adds no Secret/Pod authority, and can be provisioned by a delegated administrator. No marker object/store is needed. |
-| Q5 — live source declaration | Add one private owner-authored binding document to registration, keyed to existing validated input identities, carrying the already defined exact claim UID/path/type/access. Allow several bindings to select the same RWX claim. Add explicit bounded host-to-cluster refresh of selected paths. | Preserve public project configuration and arbitrary supported source kinds. An installation-wide replacement for the whole host home would be an additional mapping/trust convention. A temporary trusted workload-namespace helper can seed/check/refresh the claim; it has no API token, no persistent store and is deleted by UID. At most one helper per serialized operation. Shared file visibility does not guarantee safe concurrent OAuth refresh. See the separate auth decision below. |
+| Q4 — namespace identity | Approved: keep UID pinning and exact-name GET of both namespaces at Controller startup/admission, including background work with clients offline. | This baseline identity check applies to every Kubernetes installation. An administrator-provisioned ClusterRole/ClusterRoleBinding permits only the two Namespace reads; it reveals their metadata/status, adds no authority over their contents and requires no marker store. Runtime proof remains pending. |
+| Q5 — live source declaration | Proposed below: one private registration mapping from existing declaration kind/ID to exact claim/path, allowing several inputs to share one RWX claim. Pin observed UIDs and derive target/access from the validated project. Add explicit bounded host-to-cluster refresh. | Keep supported source bases and current project configuration. A transient tokenless workload-namespace helper performs bounded source operations. Official Codex guidance rejects assuming one managed auth session is safe across concurrent jobs/machines; independently issued environment sessions are recommended, but this restriction of D7's shared-token example needs an explicit owner decision. |
 | Q6 — strong-mode path | Use existing network-control plan/admission types for baseline isolation. Pin `provider-outer` as the later strong topology, an in-cluster Controller placement, closed-on-start compute, plan-owned DNS, workload capability restrictions and continuous policy-drift observation. Permit future per-environment policy-service resources without changing logical environment ownership. | Baseline still rejects default-deny. One primary/application writer does not mean one Pod of any kind forever. A later gateway/resolver uses the existing core policy implementation outside the workload. Plain NetworkPolicy acceptance never proves the full strong contract; local-node, NAT, additive policy and API-bypass cases need explicit qualification. No gateway Pod or node daemon is added by this draft correction. |
 | Q7 — client dependency | Use the established kube-rs client, generated Kubernetes types and its exec/attach/forward support; isolate a Tokio runtime within the Kubernetes adapter/transport. Preserve synchronous shared lifecycle APIs. | Explicitly acknowledge Tokio/Hyper and streaming dependencies instead of implying the existing synchronous client can do everything. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. Pin compatible versions/features and record transitive/MSRV/license impact before implementation. |
 | Q8 — verification tiers | Reuse the project's k3d experience for a reproducible local development cell, with explicitly installed enforcing CNI, RWOP-capable CSI and node seccomp profile. Separate automated contract/cluster/headless tests from human Desktop/Slack/phone/operator journeys. | Stock k3d/local-path storage is not evidence of RWOP or cross-node recovery. The multi-worker fencing cell remains separate. Map every observable to a closed command/output field and every catalog subcase to its runner or exact human procedure. No fake provider or handshake substitutes for real work. |
@@ -50,14 +50,15 @@ reused/revoked refresh-token failures. This supports the file-binding correction
 it does not establish a distributed refresh lock or safe independent host/Pod
 writers. Qualification must pin the actual distributed Codex version.
 
-Recommended initial authority: the cluster has an independently obtained login;
-host refresh is explicit one-way reseeding, with affected authentication writers
-quiesced and source capture checked before publication. No automatic bidirectional
-credential synchronization or new token broker. Concurrent multi-app-server use
-of one refreshing login requires upstream-supported coordination and a real
-qualification case; it remains unproven until that exists. If continuous host
-mirroring is required, specify its conflict/credential ownership protocol before
-adding it to the acceptance promise.
+The Q5 research below adds direct official guidance against sharing one managed
+Codex auth file across concurrent jobs/machines. The recommendation is now an
+independently issued session for each independently running environment, retained
+in its own Codex home; copying one token file does not issue independent sessions.
+Explicit reseeding requires a chosen maintenance boundary without retaining a
+second active refresher of the same session. This needs the owner's Q5 decision,
+not silent removal of D7's shared-refresh expectation. No automatic bidirectional
+sync or new token broker is approved. A managed session serving concurrent
+environments requires a reviewed refresh-coordination mechanism and qualification.
 
 ### Exact amendment footprint
 
@@ -473,11 +474,12 @@ open. No gate, runtime qualification or completion of all review findings was
 claimed. Q3 was still open at that publication; its later approval is recorded
 above. The remaining shared-contract decisions remain review work.
 
-### Q4 — proposed namespace identity check
+### Q4 — approved namespace identity check
 
-The next decision is whether to retain the existing namespace UID binding and
-grant the Controller the two exact Namespace reads needed to verify it. The
-recommended answer is yes. Kubernetes gives a newly created object a new UID;
+The owner approved retaining namespace UID binding and the Controller's two
+exact Namespace reads on 2026-10-07, then moved the discussion to Q5. This
+identity check protects all Kubernetes installations, including default-allow
+networking; it is not proof of strong-network enforcement. Kubernetes gives a newly created object a new UID;
 deleting and recreating a namespace with the same name must not silently select
 that replacement as the old installation.
 
@@ -508,7 +510,12 @@ namespaces and denied/unavailable reads; these remain unexecuted test intent.
 
 Primary references: [Kubernetes object UIDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids)
 and [RBAC resource-name restrictions](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
-This Q4 recommendation still awaits the individual owner decision.
+Hosting sections 3/5, FR-001, ADR-027, the threat model, contract/security test
+intent, K02/K14, package records and the two affected SVG review blocks now
+record the approved decision. K14's stale workload-only positive read and its
+ambiguous system-namespace-read denial are corrected: both Namespace objects
+are readable; system-namespace contents remain denied. Q4 adds no source-code,
+schema, store, service or deployed resource. Its runtime checks remain unrun.
 
 ## Q3 amendment checks — 2026-10-07
 
@@ -573,3 +580,144 @@ no clipping or overlap. Its single generated PNG stays ignored and uncommitted.
 No live Kubernetes/TLS qualification was run. Remaining owner decisions, exact
 shared-contract amendments, full trusted validation and the package's runtime
 acceptance still precede production entry. No gate or deployment is claimed.
+
+## Q5 — proposed live-input declaration and credential ownership
+
+Q5 remains open. It asks how an owner declares a cluster source and who owns a
+login whose tokens change. Shared storage alone does not resolve the latter.
+
+### Recommended declaration boundary
+
+Use one private mapping document in the existing owner registration flow. Each
+entry selects an existing validated declaration by kind and ID, then names a
+workload-namespace PVC and relative path. Registration obtains and pins observed
+namespace/claim UIDs against the selected installation. Derive target and access
+from the accepted project plan; the mapping cannot override them or add targets.
+The internal `ClusterInputBinding` retains its pinned identities and file/type/
+access facts. Existing registrations never adopt replacement claims silently.
+The closed owner input schema/selector follows the Q5 decision before implementation.
+
+Several inputs/projects may explicitly select the same claim and file. One
+shared claim can cover the common case; a claim per input is unnecessary.
+Cross-node writable sharing requires qualified RWX CSI support and a typed
+storage failure when unavailable. Enforce RO in the actual mount, not merely a
+PV access-mode label. Workspace and complete Codex homes remain private.
+
+The review's installation-level host-home replacement claim simplifies only
+that source base. Existing configuration also supports project-relative and
+absolute sources, while official Codex auth may use a selected `CODEX_HOME`.
+Those require additional mapping rules under the mirror proposal. Explicit
+source selection preserves current project configuration and all supported
+source bases without implicitly uploading or mounting a whole home.
+
+For example, an existing shared-settings declaration can select
+`shared-inputs/config/settings.json`; a live tools directory can select
+`shared-inputs/tools/project-a`. Their target/access still comes from the project.
+These are explanatory selections, not an added schema or created claim.
+
+### Source preparation and host refresh
+
+Use one transient trusted helper Pod per serialized source operation in the
+workload namespace: the system-namespace Controller cannot mount that claim.
+The helper has no API token, listener or retained state. Reuse the selected
+trusted product binaries and bounded file-transfer rules, check exact Pod/claim
+identity and remove the helper by UID. Exact grants/limits and failure handling
+must be authored after approval; no resident service or extra store is proposed.
+
+Before mounting a workload file, verify an existing regular file or seed it
+only under explicit owner selection. Validate traversal, type and permissions;
+a missing file cannot silently become a directory. Mount only the selected
+file/directory using `subPath` and preserve INV-2/INV-4 file-object semantics.
+
+Host refresh is explicit and one-way into that selected cluster source. Capture
+only selected bytes privately and preserve the bound file object during refresh.
+Do not automatically copy cluster updates back to the laptop or reapply an old
+host seed on later launch. In-place visibility does not promise transactional
+multi-writer updates. Sensitive reseeding needs affected writers quiesced;
+uncertain/partial refresh is a visible failure, not a completion claim.
+
+### Managed Codex authentication needs an owner decision
+
+The official [authentication guide](https://learn.chatgpt.com/docs/auth) describes
+file storage, built-in token refresh and device-code login for headless use.
+Copying a login cache is also documented as a fallback. The official
+[persistent-auth guidance](https://learn.chatgpt.com/docs/auth/ci-cd-auth#operational-rules-that-matter)
+limits a managed auth file to one runner or serialized stream and warns against
+sharing it across concurrent jobs/machines or overwriting refreshed state with
+an old seed. Another machine/job rotating first is a documented failure cause.
+
+D7 explicitly includes shared continuously refreshed auth tokens. Restricting
+managed Codex OAuth sessions therefore needs the owner's decision; do not mark
+Q5 complete, change Docker's behavior or remove general shared-file support.
+
+Recommended choice: share ordinary selected files through explicit mappings;
+give each independently running Codex environment an independently issued session
+and let upstream Codex refresh it in its own retained home. This may use the same
+human account; it does not mean separate paid accounts. No laptop sync or auth
+service is needed. If one managed session must serve concurrent environments,
+define its single refresh authority and upstream-supported delivery/coordination
+before accepting that claim. A PVC alone is insufficient; no broker is approved.
+
+Required later proof covers two environments sharing an ordinary RW file,
+in-place host refresh, missing-file/type checks, wrong claim UID, unavailable
+RWX, exact source isolation, helper failure/cleanup and real upstream login/
+refresh with native clients offline. No live source/credential was accessed and
+no cluster/auth operation was performed during this research.
+
+Kubernetes primary references: [access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)
+and [selected subpaths](https://kubernetes.io/docs/concepts/storage/volumes/#using-subpath).
+
+## Q4 amendment checks — 2026-10-07
+
+The owner-approved Q4 amendment and pending Q5 proposal update these thirteen
+authored files for draft PR #176:
+
+- `spec/modules/backend-kubernetes/requirements/fr/FR-BACKEND-KUBERNETES-001-INSTALL.md`
+- `spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md`
+- `spec/modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/contract/TC-CON-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/security/TC-SEC-BACKEND-KUBERNETES-001.md`
+- `spec/system/architecture/adr/ADR-027.md`
+- `spec/work-packages/026-kubernetes-hosting/acceptance.md`
+- `spec/work-packages/026-kubernetes-hosting/architecture.md`
+- `spec/work-packages/026-kubernetes-hosting/architecture.svg`
+- `spec/work-packages/026-kubernetes-hosting/plan.md`
+- `spec/work-packages/026-kubernetes-hosting/spec.md`
+- `spec/work-packages/026-kubernetes-hosting/tasks.md`
+- `spec/reports/work-packages/WP-026/review-response.md`
+
+| Exact command/check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS |
+| `python -I -B bin/spec-tools validate interfaces --profile agent` with `GITHUB_BASE_REF=main` | PASS; Q4 changes no interface/schema |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 required scenarios; zero live cases |
+| Exact-base extracted trust bootstrap, invocation below | FAIL: accepted enforcement root verified; validator exited 1 after 316.062 seconds |
+| `git diff --check` | PASS |
+| `git diff --name-only -- crates images Cargo.toml Cargo.lock` | No product, image or dependency changes |
+| Relative Markdown-link check over changed files | PASS: 48 links, none missing |
+
+The existing repository interpreter and base-extracted bootstrap were reused
+with Q4's local amendments and the Q5 proposal:
+
+```text
+python -I -B <base-extracted-bootstrap> --repo-root <task-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit 25bfb7a4947acf36b6dcd64a0f60023c0dd429a6
+```
+
+The accepted root verified as
+`sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
+The receipt contains no individual validator diagnostics. The two previously
+confirmed protected ownership rules and their trust review remain pending;
+they are not asserted to be the full run's only failures. No enforcement tool,
+policy or trust anchor changed.
+
+XML comparison against the current `HEAD` SVG confirmed 197 text blocks remain,
+with changes only to `k8s-text-0141` and `k8s-text-0366`, plus accessible
+description wording. Geometry, IDs and links are unchanged; replacement lines
+fit their previous width bounds. Both affected panels were rendered with the
+bundled SVG renderer and visually checked without clipping/overlap. The two
+generated PNGs remain ignored and uncommitted.
+
+No live namespace, TLS, storage or authentication test ran. Q5's ownership
+decision, remaining contract amendments, trusted validation and full runtime
+qualification remain outstanding; this revision claims no gate or deployment.

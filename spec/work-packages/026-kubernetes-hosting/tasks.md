@@ -24,7 +24,7 @@ owner before implementation.
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Finish draft, schemas/examples, threat model, traces and executable procedures.
-     Q1's shared boundary and Q3's simple mutual-TLS transport are owner-approved;
+     Q1's shared boundary, Q3's mutual TLS and Q4's namespace UID checks are owner-approved;
      Q2's startup mechanism is defined. Close the remaining decisions,
      exact effect signatures and operation-envelope mapping before ratification.
   2. Run bounded specification checks; add the two explicit ownership mappings
@@ -70,6 +70,8 @@ owner before implementation.
      rotation/restart. Prove explicit renewal and revocation through K22.
   2. Add provider selection and independent process health/readiness.
   3. Test install/repeat install, token placement, confinement and failed preflight.
+     Prove Q4's exact two-Namespace grant, background/startup UID checks and the
+     replacement/observation-race cases in K02/K14 before claiming support.
 - Definition of done:
   - K01-K03 and installation portions of K14-K17 pass without local Docker.
 
