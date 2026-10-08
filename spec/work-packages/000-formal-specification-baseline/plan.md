@@ -184,13 +184,27 @@ every logo file with its digest.
   The CLI uses the host-loopback tunnel, and Desktop uses its key-authenticated
   SSH path or Codex Remote. Codex Remote clients reach OpenAI's relay, which the
   environment's app-server dials out to through the host egress allowlist, as
-  the 2026-09-04 Remote amendment in `SPEC-RADIO-003` describes. A dashed
-  planned card in the connection color shows the intended support for other
-  models and agent harnesses, such as Claude Code, Claude Desktop, and Pi. That
-  support stays outside the first version, as `docs/project/product-scope.md`
-  records, and the diagrams label it as planned. The visual brief adds the
-  planned element and the relay drawing rule, and the page alt text, manifest
-  records, provenance index, and `contentRevision` are updated.
+  the 2026-09-04 Remote amendment in `SPEC-RADIO-003` describes. Dashed
+  planned elements in the connection color show intended support for other
+  agent harnesses. That support stays outside the first version, as
+  `docs/project/product-scope.md` records, and the diagrams label it as
+  planned. The visual brief adds the planned element and the relay drawing
+  rule, and the page alt text, manifest records, provenance index, and
+  `contentRevision` are updated.
+- Owner decision, 2026-10-08: each agent harness has its own set of direct
+  clients, and Slack Radio is the only client that works with any harness, so
+  Spacesuit does not maintain harness-specific clients that would have to
+  follow frequent harness releases. The planned Claude harness is built on the
+  Claude Agent SDK; Claude Code and Claude Desktop are its direct clients, not
+  harnesses. A planned Pi harness likewise has its own Pi clients. The diagrams
+  show an agent harness group in the environment, with the official Codex
+  app-server as the current harness and planned Claude Agent SDK and Pi harness
+  cards, and group the client side by harness, with planned direct-client cards
+  and Slack Radio labeled for any harness. This records the Claude Agent SDK
+  choice from the owner's message of the same day; no earlier repository record
+  existed. The visual brief adds the harness group and the client grouping
+  rule, and the page alt text, manifest records, provenance index, and
+  `contentRevision` are updated.
 
 
 ## Summary of approach

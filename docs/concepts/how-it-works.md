@@ -24,7 +24,7 @@ model gateway, or hosted control plane.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-architecture-vertical.svg">
-    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: Codex Desktop uses key-authenticated SSH, the Codex CLI an authenticated host-loopback tunnel, a paired phone or Desktop Codex Remote through an OpenAI relay that the environment dials out to, and Slack Radio standard input and output, all reaching the same official app-server in one primary environment, where support for other models and harnesses is planned; the native Rust controller compiles the project configuration into an enforced plan with explicit authority gates">
+    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles the project config into a plan enforced by explicit authority gates">
   </picture>
 </div>
 

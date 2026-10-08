@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:d39866b4c38e516cbacd39f4d8415c053cbadec8e3b358461562cb84c37d8490"
+contentRevision: "sha256:b5bc678ca2a8527444ae8651cbdafa15365549cea84dee0932321c019848a227"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -2512,71 +2512,71 @@ assets:
     renderContexts: ["light", "dark"]
     toolMetadata: "Block-character text art generated in code from a rendering of the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-VERTICAL"
-    purpose: "Narrow architecture showing Codex Desktop, the Codex CLI, a phone paired through Codex Remote, and Radio reaching the same environment app-server through the trusted host or the OpenAI relay, a planned slot for other models and harnesses, and policy compilation and authority gates."
+    purpose: "Narrow architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, Radio as the one client for any harness, and policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture-vertical.svg"
-    sourceDigest: "sha256:099adc85f969296f3ccc3453c22201dc32e42061d5ab799b8ca764d66898446e"
+    sourceDigest: "sha256:20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit architecture: Codex Desktop uses key-authenticated SSH, the Codex CLI an authenticated host-loopback tunnel, a paired phone or Desktop Codex Remote through an OpenAI relay that the environment dials out to, and Slack Radio standard input and output, all reaching the same official app-server in one primary environment, where support for other models and harnesses is planned; the native Rust controller compiles spacesuit.yaml into an enforced plan with explicit authority gates"
+      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles spacesuit.yaml into a plan enforced by explicit authority gates"
     exports:
       - path: "docs/assets/spacesuit-architecture-vertical.svg"
         format: "svg"
         width: 640
-        height: 1860
-        digest: "sha256:099adc85f969296f3ccc3453c22201dc32e42061d5ab799b8ca764d66898446e"
+        height: 2080
+        digest: "sha256:20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-WIDE"
-    purpose: "Wide architecture showing Codex Desktop, the Codex CLI, a phone paired through Codex Remote, and Radio reaching the same environment app-server through the trusted host or the OpenAI relay, a planned slot for other models and harnesses, and policy compilation and authority gates."
+    purpose: "Wide architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, Radio as the one client for any harness, and policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture.svg"
-    sourceDigest: "sha256:d18a721ee572b35e7db848c323f63b2e9baa33d728109f6e3b716209284d2d2a"
+    sourceDigest: "sha256:50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit architecture: Codex Desktop uses key-authenticated SSH, the Codex CLI an authenticated host-loopback tunnel, a paired phone or Desktop Codex Remote through an OpenAI relay that the environment dials out to, and Slack Radio standard input and output, all reaching the same official app-server in one primary environment, where support for other models and harnesses is planned; the native Rust controller compiles spacesuit.yaml into an enforced plan with explicit authority gates"
+      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles spacesuit.yaml into a plan enforced by explicit authority gates"
     exports:
       - path: "docs/assets/spacesuit-architecture.svg"
         format: "svg"
         width: 1280
-        height: 812
-        digest: "sha256:d18a721ee572b35e7db848c323f63b2e9baa33d728109f6e3b716209284d2d2a"
+        height: 938
+        digest: "sha256:50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-VERTICAL"
-    purpose: "Narrow Mission Control illustration showing the Codex CLI, Codex Desktop, a phone paired through Codex Remote, Slack Radio, the trusted host and relay paths, one environment app-server and thread, a planned slot for other models and harnesses, and explicit authority gates."
+    purpose: "Narrow Mission Control illustration showing the Codex direct clients, Slack Radio as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero-vertical.svg"
-    sourceDigest: "sha256:5da10e34018f61fd3024977b06ab2d0e3cd13c25b9a57deda70095dfe8326d0a"
+    sourceDigest: "sha256:e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit gives the owner the Codex CLI, Codex Desktop, a phone paired through Codex Remote, or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates, where support for other models and harnesses is planned"
+      altText: "Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
     exports:
       - path: "docs/assets/spacesuit-hero-vertical.svg"
         format: "svg"
         width: 640
-        height: 1244
-        digest: "sha256:5da10e34018f61fd3024977b06ab2d0e3cd13c25b9a57deda70095dfe8326d0a"
+        height: 1530
+        digest: "sha256:e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-WIDE"
-    purpose: "Wide Mission Control illustration showing the Codex CLI, Codex Desktop, a phone paired through Codex Remote, Slack Radio, the trusted host and relay paths, one environment app-server and thread, a planned slot for other models and harnesses, and explicit authority gates."
+    purpose: "Wide Mission Control illustration showing the Codex direct clients, Slack Radio as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero.svg"
-    sourceDigest: "sha256:5d6b2eda49e64ac2c90059f47cce201d6dc87fee5aa6eac06674c335b59ebb7b"
+    sourceDigest: "sha256:c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit gives the owner the Codex CLI, Codex Desktop, a phone paired through Codex Remote, or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates, where support for other models and harnesses is planned"
+      altText: "Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
     exports:
       - path: "docs/assets/spacesuit-hero.svg"
         format: "svg"
         width: 1280
-        height: 620
-        digest: "sha256:5d6b2eda49e64ac2c90059f47cce201d6dc87fee5aa6eac06674c335b59ebb7b"
+        height: 760
+        digest: "sha256:c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-VERTICAL"

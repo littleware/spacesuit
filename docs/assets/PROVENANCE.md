@@ -74,7 +74,12 @@ planned card for other models and agent harnesses. On 2026-10-08, by owner
 correction, Codex Remote became OpenAI's relay: a paired phone and Codex Desktop
 in remote mode connect to it, the environment dials out to it through the host
 egress allowlist, only the Codex CLI keeps the host-loopback tunnel, and the
-planned card takes the connection color. Raster previews of each
+planned card takes the connection color. Later on 2026-10-08, by owner
+decision, the planned card split by side: the client side groups clients by
+harness, with planned Claude Code, Claude Desktop, and Pi clients and Slack
+Radio as the only client for any harness, and the environment gains an agent
+harness group with the Codex app-server today and planned Claude Agent SDK and
+Pi harness cards. Raster previews of each
 diagram at its native width were produced only for visual review. No image
 generator, traced artwork, embedded raster payload, or external design asset
 was used.
@@ -83,10 +88,10 @@ was used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `d18a721ee572b35e7db848c323f63b2e9baa33d728109f6e3b716209284d2d2a` |
-| `spacesuit-architecture-vertical.svg` | `099adc85f969296f3ccc3453c22201dc32e42061d5ab799b8ca764d66898446e` |
-| `spacesuit-hero.svg` | `5d6b2eda49e64ac2c90059f47cce201d6dc87fee5aa6eac06674c335b59ebb7b` |
-| `spacesuit-hero-vertical.svg` | `5da10e34018f61fd3024977b06ab2d0e3cd13c25b9a57deda70095dfe8326d0a` |
+| `spacesuit-architecture.svg` | `50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff` |
+| `spacesuit-architecture-vertical.svg` | `20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07` |
+| `spacesuit-hero.svg` | `c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf` |
+| `spacesuit-hero-vertical.svg` | `e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff` |
 | `spacesuit-radio.svg` | `7a240a41412e2140be94464f4b86df06d9e8aa86a962fe9ea7872d1295b890ae` |
 | `spacesuit-radio-vertical.svg` | `9762f9abd8bdb388b5322bf1abdbac4243c121c583bc1281aed5cbc087e2e26a` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |

@@ -271,6 +271,7 @@ Sizes are given for wide diagrams, then narrow ones.
 | Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
 | Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
 | Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in the theme's deep shade on light fields and its bright shade on dark fields. It has a `PLANNED` caption in the same color, a primary-color title, secondary-color detail, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
+| Harness group | A panel with no fill and a 2 to 3 px solid outline, Deep slate outline on light fields and Slate on dark fields, with an `AGENT HARNESS` caption. It holds the current harness card and the planned harness cards; a line from a client that works with any harness lands on the group, not on one card |
 | Warning label | Warning coral text on dark fields, Deep coral text on light fields |
 | Container icon | An outlined square with a short lid line above it, in the connection color |
 
@@ -332,14 +333,17 @@ connection geometry, and boundary shapes carry the identity instead.
 ### Diagram files
 
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
-  the official Codex CLI, Codex Desktop, and Codex Remote paths, Slack-first
-  Radio, the equipped Spacesuit environment, and the planned slot for other
-  models and agent harnesses.
+  the Codex direct clients and their CLI, Desktop, and Codex Remote paths,
+  Slack-first Radio as the one client for any harness, planned Claude and Pi
+  direct clients, and the equipped Spacesuit environment with its agent
+  harness group.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
-  diagram for native interfaces (a phone on Codex Remote, Codex Desktop,
-  Codex CLI, VS Code, and Slack), the OpenAI relay and Slack cloud provider
-  boundaries, environment-side work, policy compilation,
-  runtime enforcement, external-target adapters, and explicit access.
+  diagram for native interfaces grouped by harness (a phone on Codex Remote,
+  Codex Desktop, and the Codex CLI for Codex; planned Claude Code, Claude
+  Desktop, and Pi clients; Slack for any harness; and VS Code), the OpenAI
+  relay and Slack cloud provider boundaries, the agent harness group,
+  environment-side work, policy compilation, runtime enforcement,
+  external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
   native Rust controller drives the official app-server inside the selected
@@ -367,9 +371,19 @@ as a provider boundary and the environment's outbound line in Tether Yellow.
 The Codex CLI uses the authenticated host-loopback tunnel. Every client,
 including Slack, attaches
 without a required prior disconnect and continues the same canonical thread;
-simultaneous presence is not guaranteed. A planned card marks the intended
-support for other models and agent harnesses, such as Claude Code, Claude
-Desktop, and Pi, which stays outside the first version.
+simultaneous presence is not guaranteed.
+
+Each environment runs one agent harness, and each harness has its own set of
+direct clients: today the official Codex app-server, with the phone, Codex
+Desktop, and the Codex CLI. Planned harness cards mark a Claude harness built
+on the Claude Agent SDK, whose direct clients are Claude Code and Claude
+Desktop, and a Pi harness with its own Pi clients; both stay outside the first
+version. Claude Code and Claude Desktop are clients, not harnesses, so they
+appear only on the client side. Slack Radio is the only client that works with
+any harness, because Spacesuit does not maintain harness-specific clients that
+would have to follow every harness release. Group the client side by harness,
+with each planned harness card naming its direct clients, and label the Slack
+client and its landing point as any harness.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
