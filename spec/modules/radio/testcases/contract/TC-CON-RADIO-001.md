@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-29'
+updated: '2026-10-07'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -107,8 +107,15 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    pending request ref, and that no driver cancel exists. Round-trip exact
    inner-approval and question response commands. Reject forged, replayed,
    stale, wrong-owner, wrong-plan, and wrong-Radio-fence responses; reject any
-   approval that could widen outer authority. When `requestUserInput` is not
-   advertised and G8R-qualified, require a failed terminal event with
+   approval that could widen outer authority. Drive ordinary factory capability
+   negotiation through native feature discovery; a test-only capability override
+   is insufficient. Preserve descriptions and custom-answer allowance through
+   driver, controller, thread/Home presentation, modal and upstream response.
+   Validate exact answer cardinality/options, malformed/secret questions and
+   unknown detail versions. Charge description/vector storage to display limits.
+   Round-trip current retained envelopes with missing details byte-identically,
+   preserving digests, deliveries and consumed requests. When `requestUserInput` is
+   unqualified or malformed, require a failed terminal event with
    `RAD_DRIVER_UNSUPPORTED`, no callback response, and no hang. Validate an
    exact-thread read/resume while another client remains attached, with no
    Spacesuit disconnect, client-ownership, quiescence, or no-pending-request

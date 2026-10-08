@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-24'
+updated: '2026-10-07'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -866,3 +866,33 @@ records exact source/artifacts, deterministic remote Delete coverage and
 cleanup. Final trusted review and merge remain pending. The separately
 observed Codex updater quiescence defect belongs to WP-006 T008; physical
 mobile and aggregate gates remain outside this result.
+
+### T019 - Enable and qualify native structured questions (issue 180)
+- Depends on: [T001, T004]
+- Impacts:
+  - Requirements: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-011-NOTIFICATIONS]
+  - Specs: [SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-CODEX-002-CONTROL, SPEC-RADIO-002-SLACK]
+  - Interfaces: [IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
+  - Tests: [TC-CON-CONFIGURATION-POLICY-001, TC-CON-RADIO-001, TC-ACC-RADIO-001, TC-ACC-RADIO-003]
+- Steps:
+  1. Qualify actual upstream Default-mode requests, answers, feature configuration
+     and retained-task permissions; validate this bounded canonical amendment.
+  2. Implement feature defaults, ordinary driver negotiation, versioned question
+     details and native Slack controls/strict answers with existing authority.
+  3. Test retained-state compatibility, malformed/secret and stale/replayed inputs,
+     exact first-response wins, notification policies and eligible approvals.
+  4. Run complete local package checks and prove real Slack Web and physical-phone
+     answer/continuation. Record publication, mention and observed push separately.
+- Definition of done:
+  - Real questions work through ordinary registration and same-task continuation;
+    unsupported-only, modal-only or unobserved phone results cannot close issue 180.
+  - Concise result records exact commands, outcomes and every unproven claim.
+
+**T019 status (2026-10-08):** Implementation, full Windows/Linux package checks,
+native Default-mode qualification, and live Slack thread/App Home questions,
+custom answers, notification policies and eligible approval pass. The owner
+confirmed the physical-phone answer and Slack push. The
+[issue-180 result](../../reports/work-packages/WP-021/result.md#native-default-mode-questions-issue-180-2026-10-08)
+records source/artifacts, commands, retained-state compatibility and distinct
+publication/mention/push observations. Final trusted review is recorded with
+the pull request. Aggregate G8R/G10 and unobserved desktop push remain unclaimed.

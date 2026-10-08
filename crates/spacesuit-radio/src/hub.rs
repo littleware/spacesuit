@@ -1150,14 +1150,44 @@ impl HubSlackRouter {
                 "Hub Slack ingress queue is full",
             ));
         }
-        let normalized =
-            shared
-                .connection
-                .normalize_routable(routed, &binding.provider_route(), observed_at)?;
+        let normalized = shared.connection.normalize_routable(
+            routed,
+            &binding.provider_route(),
+            observed_at.clone(),
+        )?;
         let Some(normalized) = normalized else {
             return Ok(HubSlackPumpStep::ControllerInteraction { binding });
         };
         let poll = match normalized {
+            SlackReceive::QuestionLauncher {
+                delivery_id,
+                trigger_id,
+                interaction_correlation_ref,
+            } => {
+                let display = services.get(&binding.binding_id).and_then(|service| {
+                    service.pending_owner_request_display(
+                        &interaction_correlation_ref,
+                        PendingOwnerRequestKind::Question,
+                        &observed_at,
+                    )
+                });
+                let questions = display
+                    .as_ref()
+                    .and_then(|display| match display.payload() {
+                        PendingRequestDisplay::Questions(questions) => Some(questions),
+                        _ => None,
+                    })
+                    .map(|questions| provider_questions(questions))
+                    .transpose()?;
+                shared.connection.open_thread_question(
+                    &delivery_id,
+                    trigger_id.as_str(),
+                    &interaction_correlation_ref,
+                    &binding.provider_route(),
+                    questions.as_deref(),
+                )?;
+                return Ok(HubSlackPumpStep::ControllerInteraction { binding });
+            }
             SlackReceive::Delivery(envelope) => ProviderPoll::Delivery(envelope),
             SlackReceive::AttachmentIntent(intent) => ProviderPoll::AttachmentIntent(intent),
             SlackReceive::PermanentlyRejected(delivery_id) => {
@@ -19991,6 +20021,43 @@ mod tests {
             },
             NotificationHint::Normal,
         );
+        let question = envelope(
+            OutboundPresentation::RequestUserInput {
+                interaction_correlation_ref: OpaqueRef::new("signed-native-question-correlation")
+                    .unwrap(),
+                questions: vec![
+                    crate::ProviderInteractiveQuestion::new(
+                        RadioId::new("color").unwrap(),
+                        BoundedText::new("Which color should the report use?").unwrap(),
+                        crate::ProviderQuestionResponseMode::SingleChoice,
+                        Some(vec![BoundedText::new("Cobalt").unwrap()]),
+                    )
+                    .unwrap()
+                    .with_choice_details(Some(crate::QuestionChoiceDetails::new(
+                        true,
+                        vec![Some(BoundedText::new("A cool blue.").unwrap())],
+                    )))
+                    .unwrap(),
+                ],
+            },
+            NotificationHint::Attention,
+        );
+        let approval = envelope(
+            OutboundPresentation::InnerApproval {
+                interaction_correlation_ref: OpaqueRef::new("signed-native-approval-correlation")
+                    .unwrap(),
+                text: BoundedText::new("Allow the configured action?").unwrap(),
+            },
+            NotificationHint::Attention,
+        );
+        for request in [&question, &approval] {
+            for policy in ProjectNotificationPolicy::ALL {
+                assert_eq!(
+                    notification_owner_for(policy, &first_owner, request),
+                    (policy != ProjectNotificationPolicy::Off).then_some(&first_owner),
+                );
+            }
+        }
 
         assert!(
             notification_owner_for(ProjectNotificationPolicy::Off, &first_owner, &failure)

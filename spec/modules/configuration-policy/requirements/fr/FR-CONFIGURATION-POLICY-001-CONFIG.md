@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-10-07'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-001]
@@ -152,9 +152,9 @@ And the value never enters upstream config.toml or the removed codex_git_commit 
 ### AC-12: Codex permission defaults are configurable
 
 ```gherkin
-Given agents.codex.configuration omits approval_policy or sandbox_mode
+Given agents.codex.configuration omits approval_policy sandbox_mode or features.default_mode_request_user_input
 When the project document is compiled
-Then each omitted key defaults independently to never or danger-full-access respectively
+Then each omitted key defaults independently to never danger-full-access or true respectively
 And explicit upstream values and unrelated configuration keys are preserved
 And the same defaults apply when agents or codex or configuration is omitted
 ```

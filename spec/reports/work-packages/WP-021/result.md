@@ -3009,3 +3009,97 @@ These deterministic checks establish result delivery and active-state recovery.
 Installed Hub/Slack and physical-Mac replay remain separate observations; this
 change does not repair the separate network-interface or Workspace sandbox
 failures.
+
+### Native Default-mode questions, issue 180 (2026-10-08)
+
+The owner approved the bounded option-description/custom-answer amendment before
+implementation. Canonical preflight at `b505dce` passed full trusted validation
+against `f696224172acb105d470e24874f9aacf273ffe32`. Runtime changes at `c33b3b1`
+and `af2f75b` enable the existing native question path, retain exact choices and
+descriptions, accept explicit custom answers, and render a visible deliberate
+owner mention with actionable question and approval blocks. Unsupported or
+malformed requests interrupt without inventing an empty answer.
+
+The managed Codex default enables `features.default_mode_request_user_input`;
+explicit feature and approval settings remain authoritative. Ordinary driver
+initialization checks the actual upstream feature advertisement. Current saved
+envelopes retain their versions and digests when optional `choiceDetails` is
+absent; new details carry their own checked version. The shared Codex schema
+identifier remains stable for unchanged session/auxiliary consumers. Native
+pending displays use the existing bounded in-memory budget. Thread buttons hold
+only their existing opaque correlation and resolve display through current
+controller and driver authority; existing embedded controls remain readable.
+No production dependency, service, store, or historical converter was added.
+
+Local validation used Rust 1.94.1 with `CARGO_BUILD_JOBS=2`,
+`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, and
+`CARGO_INCREMENTAL=0`:
+
+- `cargo test --workspace --all-targets --all-features --locked --quiet`:
+  final code passed on Windows (1,121 passed, 21 existing opt-in ignores) and
+  Linux (1,248 passed, 22 existing opt-in ignores).
+- `cargo test -p spacesuit-radio --lib --all-features --locked --quiet`:
+  final correction passed, Windows 398 passed/1 ignored and Linux
+  520 passed/1 ignored. Existing opt-in ignores remain unclaimed.
+- `cargo clippy --workspace --all-targets --all-features --locked --quiet -- -D warnings`:
+  passed on Windows and Linux after the correction.
+- `cargo fmt --all -- --check`: passed.
+- Linux checks used the official `rust:1.94.1-bookworm` image, a read-only source
+  mount, disposable Cargo caches, and a temporary writable mount for existing
+  core projection tests. No GitHub Actions run was dispatched.
+
+Native qualification used Codex 0.160.0 and its existing official app-server
+proxy. `thread/start`, `turn/start`, the actual `item/tool/requestUserInput`
+request, an explicit response, `serverRequest/resolved`, and useful completed
+output passed for a new Default-mode YOLO task and a resumed task with a custom
+answer. A saved `on-request`/read-only task passed after `thread/unsubscribe`
+and `thread/resume`; both restrictions remained intact. Upstream intentionally
+ignores config overrides for already loaded threads, so feature adoption uses
+managed configuration and ordinary reload. An actual
+`item/commandExecution/requestApproval` with no additional permissions accepted
+the exact response, completed its synthetic command, and reported its result.
+These native checks do not substitute for the Slack journeys below.
+
+The local candidate was built with
+`cargo build -p spacesuit-radio --bin spacesuit-radio-hub --all-features --locked --quiet`
+and installed through `spacesuit radio ensure --image spacesuit-radio-hub:issue180-af2f75b`.
+Hub executable SHA-256:
+`0a429b9d11fd29ff1def4c0e8a55fb1036fe6bf27b9ccb8b1631e433e639d8da`.
+The existing environment was launched through the candidate CLI using the
+normal project launch path. Other project environments were not changed.
+
+An initial real question was published under `needs-attention-and-completion`,
+an authenticated Slack answer was recorded once, and the same task completed a
+report containing that answer and the expected arithmetic. The owner confirmed
+answering Cobalt on a physical phone after receiving a Slack push notification.
+Publication, explicit answer/continuation, and that observed phone push passed.
+The initial displayed question blocks omitted the visible mention although its
+fallback text carried it; `af2f75b` adds the visible mention. A later opening of
+the consumed control correctly showed an unavailable request. Browser/OS push
+delivery is not claimed. Personal notification settings were not changed.
+
+Final-candidate live observations used the same retained native task:
+
+| Journey | Observed result |
+| --- | --- |
+| `needs-attention` question | Actual question, Answer control and visible owner mention; explicit Amber answer produced the requested report and arithmetic. |
+| `needs-attention-and-completion` question | Thread modal displayed actual options and descriptions; cancel left the request pending. App Home displayed the same pending question and reopened its modal. Empty submission showed field feedback without resolving the request. Explicit custom answer Moonstone produced the requested two-line report, with visible question and completion mentions. The request remained pending for almost two minutes before submission. |
+| `off` question | Actual question and Answer control remained visible without an owner mention. Explicit selection of Brief through the thread modal produced the correct report, also without a deliberate mention. |
+| Eligible native command approval | Only the synthetic task was temporarily set to `on-request` and `:read-only` using `thread/settings/update`. A real request for `printf radio-approval-check` displayed its reason, Approve/Deny and the owner mention. Explicit Web approval produced the exact output in the same task. |
+| Exact consumption | Controller state recorded four successful question responses and one successful approval response, with no pending interactions after completion. Unit/contract tests additionally cover invalid authority, expired/stale/replayed responses, exact response shape and first-response wins. |
+
+Policy changes used `spacesuit radio set-project-notifications --project-id
+spacesuit --policy <policy>` for each of `needs-attention`, `off`, and
+`needs-attention-and-completion`. The original combined policy and the synthetic
+task's original `never`/`:danger-full-access` settings were restored and read
+back. Hub replacement was followed by the ordinary project launch to restore
+the environment registration; retained task identity and useful continuation
+were verified afterward. The review fixture remains available to the owner.
+
+Final trusted validation uses the repository's independently materialized
+bootstrap with `GITHUB_BASE_REF=main`, the base commit above, the reviewed HEAD,
+and enforcement root
+`sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
+The exact final receipt and reviewed commit are recorded with the pull request.
+This bounded issue-180 evidence does not accept aggregate G8R/G10 or claim
+desktop OS/browser push delivery, other notification settings, or other devices.

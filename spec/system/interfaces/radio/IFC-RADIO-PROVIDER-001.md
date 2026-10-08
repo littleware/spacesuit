@@ -7,12 +7,12 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-03'
-version: 8.0.0
+updated: '2026-10-07'
+version: 9.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 7.x
+breaking_change_from: 8.x
 deprecation_date: null
 ---
 
@@ -208,6 +208,21 @@ validates the accepted profile against its authenticated installation before a
 service can run.
 
 ## Compatibility notes
+
+Version 9 preserves native question semantics using optional `choiceDetails`:
+a closed record with `version: 1`, boolean `allowOther`, and position-aligned
+nullable bounded `optionDescriptions`. Its length equals the options length;
+`allowOther` applies only to single choice and free text has no details.
+Reject unknown versions and invalid shapes. Render all admitted descriptions
+with bounded inert text; exactly one explicit selection or permitted custom
+answer is required. Opening or dismissing a form sends no response. Do not
+include descriptions in signed answer metadata. Keep existing owner, route,
+generation, plan, expiry and single-use checks.
+Ordinary work envelopes remain `5.0.0` and owner interactions remain `6.0.0`.
+Absent details retain byte-identical current serialization, saved digests and
+delivery identities. Deploy producer/consumer changes together and test retained
+state reads. Unknown detail versions fail visibly without discarding or replaying
+state; this requires no historical converter and preserves the WP-024 decision.
 
 Version 8 replaces the optional collaboration calls with the v3 records in
 WP-022 `contracts/collaboration.schema.json`. Its port provides discovery query

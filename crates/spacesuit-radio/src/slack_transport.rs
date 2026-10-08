@@ -312,6 +312,7 @@ impl SlackSettingsRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SlackQuestionLauncherPayload {
     correlation: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     questions: Vec<ProviderInteractiveQuestion>,
 }
 
@@ -339,6 +340,12 @@ struct SlackQuestionAnswerSchema {
     response_mode: ProviderQuestionResponseMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     options: Option<Vec<BoundedText>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    allow_other: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 pub struct SlackCredentials {
@@ -567,6 +574,11 @@ struct SlackApiResponse {
 pub enum SlackReceive {
     Delivery(Box<ProviderInboundEnvelope>),
     AttachmentIntent(Box<ProviderAttachmentIntent>),
+    QuestionLauncher {
+        delivery_id: RadioId,
+        trigger_id: Zeroizing<String>,
+        interaction_correlation_ref: OpaqueRef,
+    },
     PermanentlyRejected(RadioId),
     Idle,
     Disconnect,
@@ -1026,6 +1038,7 @@ impl SlackTransport {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn open_question_modal(
         &self,
         trigger_id: &str,
@@ -3113,7 +3126,7 @@ impl SlackConnection {
                     return Ok(None);
                 }
                 Ok(SlackInteractiveKind::QuestionLauncher) => {
-                    let (trigger_id, correlation, questions) =
+                    let (trigger_id, correlation, _) =
                         match delivery.question_modal_request(binding) {
                             Ok(request) => request,
                             Err(error) if !error.retryable => {
@@ -3123,14 +3136,11 @@ impl SlackConnection {
                             }
                             Err(error) => return Err(error),
                         };
-                    self.socket.acknowledge(&delivery.delivery_id)?;
-                    self.transport.open_question_modal(
-                        trigger_id.as_str(),
-                        &correlation,
-                        &questions,
-                        binding,
-                    )?;
-                    return Ok(None);
+                    return Ok(Some(SlackReceive::QuestionLauncher {
+                        delivery_id: delivery.delivery_id,
+                        trigger_id,
+                        interaction_correlation_ref: correlation,
+                    }));
                 }
                 Ok(_) => delivery.normalize_interaction(binding, received_at),
                 Err(error) => Err(error),
@@ -3138,9 +3148,16 @@ impl SlackConnection {
         };
         match normalized {
             Ok(envelope) => Ok(Some(SlackReceive::Delivery(Box::new(envelope)))),
-            Err(error) if !error.retryable => Ok(Some(SlackReceive::PermanentlyRejected(
-                delivery.delivery_id,
-            ))),
+            Err(error) if !error.retryable => {
+                if let Some(payload) = delivery.question_submission_errors(binding) {
+                    self.socket
+                        .acknowledge_with_payload(&delivery.delivery_id, Some(payload))?;
+                    return Ok(None);
+                }
+                Ok(Some(SlackReceive::PermanentlyRejected(
+                    delivery.delivery_id,
+                )))
+            }
             Err(error) => Err(error),
         }
     }
@@ -3407,6 +3424,26 @@ impl SlackConnection {
         self.socket.acknowledge(&request.delivery_id)?;
         self.transport
             .open_mission_control_steer_modal(trigger_id.as_str(), interaction_correlation_ref)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn open_thread_question(
+        &mut self,
+        delivery_id: &RadioId,
+        trigger_id: &str,
+        correlation: &OpaqueRef,
+        binding: &ProviderRoute,
+        questions: Option<&[ProviderInteractiveQuestion]>,
+    ) -> Result<(), RadioError> {
+        self.socket.acknowledge(delivery_id)?;
+        if let Some(questions) = questions {
+            self.transport
+                .open_question_modal(trigger_id, correlation, questions, binding)
+        } else {
+            let modal = render_pending_unavailable_modal_request(trigger_id)?;
+            self.transport.call_bot("views.open", &modal)?;
+            Ok(())
+        }
     }
 
     #[cfg(unix)]
@@ -5517,7 +5554,9 @@ impl SlackSocketDelivery {
         let payload: SlackQuestionLauncherPayload = serde_json::from_str(action_value)
             .map_err(|_| interaction_error("Slack question action payload is malformed"))?;
         let correlation = OpaqueRef::new(payload.correlation)?;
-        validate_provider_questions(&payload.questions)?;
+        if !payload.questions.is_empty() {
+            validate_provider_questions(&payload.questions)?;
+        }
         Ok((
             Zeroizing::new(trigger_id.to_owned()),
             correlation,
@@ -5765,6 +5804,38 @@ impl SlackSocketDelivery {
             InboundAction::interactive_steer(text, interaction_correlation_ref),
             content_digest,
         )
+    }
+
+    fn question_submission_errors(&self, binding: &ProviderRoute) -> Option<Value> {
+        if self.interactive_kind().ok()? != SlackInteractiveKind::QuestionSubmission
+            || json_id(&self.payload, "/api_app_id").ok()? != binding.provider.application_id
+            || json_id(&self.payload, "/team/id").ok()? != binding.provider.tenant_id
+            || json_id(&self.payload, "/user/id").ok()? != binding.owner_user_id
+        {
+            return None;
+        }
+        let metadata = self.question_modal_metadata().ok()?;
+        if metadata.conversation_id != binding.conversation_id
+            || metadata.provider_thread_id != binding.provider_thread_id
+        {
+            return None;
+        }
+        let errors: serde_json::Map<String, Value> = metadata
+            .questions
+            .iter()
+            .enumerate()
+            .map(|(index, question)| {
+                (
+                    question_block_id(index),
+                    json!(if question.allow_other {
+                        "Choose one option or enter your own answer, leaving the other field empty."
+                    } else {
+                        "Provide an explicit answer for this question."
+                    }),
+                )
+            })
+            .collect();
+        Some(json!({"response_action":"errors", "errors":errors}))
     }
 
     fn normalize_question_submission(
@@ -6196,6 +6267,18 @@ fn render_message_requests_with_owner_notification(
                 }
                 ControllerBlocks::ModelCatalog => model_catalog_blocks(chunk),
             };
+            // Slack displays blocks instead of the fallback text. Keep the
+            // deliberate owner mention in that displayed surface as well.
+            if let Some(prefix) = notification_prefix
+                .as_ref()
+                .filter(|_| provider_mentions_owner)
+                && let Some(blocks) = request["blocks"].as_array_mut()
+            {
+                blocks.push(json!({
+                    "type": "context",
+                    "elements": [{"type": "mrkdwn", "text": prefix}]
+                }));
+            }
         }
         requests.push(request);
     }
@@ -6361,7 +6444,7 @@ fn question_launcher_blocks(
     validate_provider_questions(questions)?;
     let payload = serde_json::to_string(&SlackQuestionLauncherPayload {
         correlation: correlation.as_str().to_owned(),
-        questions: questions.to_vec(),
+        questions: Vec::new(),
     })
     .map_err(|_| interaction_error("Slack question action payload could not be encoded"))?;
     if payload.chars().count() > MAX_SLACK_ACTION_VALUE_CHARACTERS {
@@ -7203,6 +7286,7 @@ fn validate_home_pending_correlation(correlation: &OpaqueRef) -> Result<(), Radi
     Ok(())
 }
 
+#[cfg(any(unix, test))]
 fn encode_question_modal_metadata(
     correlation: &OpaqueRef,
     questions: &[ProviderInteractiveQuestion],
@@ -7216,6 +7300,8 @@ fn encode_question_modal_metadata(
         response_mode: ProviderQuestionResponseMode,
         #[serde(skip_serializing_if = "Option::is_none")]
         options: Option<&'a [BoundedText]>,
+        #[serde(skip_serializing_if = "is_false")]
+        allow_other: bool,
     }
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -7236,6 +7322,10 @@ fn encode_question_modal_metadata(
                 question_id: &question.question_id,
                 response_mode: question.response_mode,
                 options: question.options.as_deref(),
+                allow_other: question
+                    .choice_details
+                    .as_ref()
+                    .is_some_and(|details| details.allow_other),
             })
             .collect(),
     })
@@ -7248,6 +7338,7 @@ fn encode_question_modal_metadata(
     Ok(metadata)
 }
 
+#[cfg(any(unix, test))]
 fn render_question_modal_request(
     trigger_id: &str,
     correlation: &OpaqueRef,
@@ -7267,51 +7358,86 @@ fn render_question_modal_request(
         provider_thread_id,
     )?;
 
-    let blocks = questions
-        .iter()
-        .enumerate()
-        .map(|(index, question)| {
-            let element = match question.response_mode {
-                ProviderQuestionResponseMode::FreeText => json!({
-                    "type": "plain_text_input",
-                    "action_id": QUESTION_INPUT_ACTION_ID,
-                    "multiline": true,
-                    "max_length": MAX_SLACK_QUESTION_ANSWER_CHARACTERS,
-                }),
-                ProviderQuestionResponseMode::SingleChoice => json!({
-                    "type": "static_select",
-                    "action_id": QUESTION_INPUT_ACTION_ID,
-                    "placeholder": {
-                        "type": "plain_text",
-                        "text": "Choose an answer",
-                        "emoji": false,
-                    },
-                    "options": slack_question_options(question),
-                }),
-                ProviderQuestionResponseMode::MultipleChoice => json!({
-                    "type": "multi_static_select",
-                    "action_id": QUESTION_INPUT_ACTION_ID,
-                    "placeholder": {
-                        "type": "plain_text",
-                        "text": "Choose one or more answers",
-                        "emoji": false,
-                    },
-                    "options": slack_question_options(question),
-                    "max_selected_items": 10,
-                }),
-            };
-            json!({
-                "type": "input",
-                "block_id": question_block_id(index),
-                "label": {
+    let mut blocks = Vec::new();
+    for (index, question) in questions.iter().enumerate() {
+        let allow_other = question
+            .choice_details
+            .as_ref()
+            .is_some_and(|details| details.allow_other);
+        if let Some(details) = &question.choice_details {
+            for text in split_chars(question.text.as_str(), MAX_SLACK_BLOCK_TEXT_CHARACTERS) {
+                blocks.push(json!({"type":"section", "text":{"type":"plain_text", "text":text, "emoji":false}}));
+            }
+            for (label, description) in question
+                .options
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .zip(&details.option_descriptions)
+            {
+                if let Some(description) = description {
+                    for text in split_chars(
+                        &format!("{}: {}", label.as_str(), description.as_str()),
+                        MAX_SLACK_BLOCK_TEXT_CHARACTERS,
+                    ) {
+                        blocks.push(json!({"type":"section", "text":{"type":"plain_text", "text":text, "emoji":false}}));
+                    }
+                }
+            }
+        }
+        let element = match question.response_mode {
+            ProviderQuestionResponseMode::FreeText => json!({
+                "type": "plain_text_input",
+                "action_id": QUESTION_INPUT_ACTION_ID,
+                "multiline": true,
+                "max_length": MAX_SLACK_QUESTION_ANSWER_CHARACTERS,
+            }),
+            ProviderQuestionResponseMode::SingleChoice => json!({
+                "type": "static_select",
+                "action_id": QUESTION_INPUT_ACTION_ID,
+                "placeholder": {
                     "type": "plain_text",
-                    "text": question.text.as_str(),
+                    "text": "Choose an answer",
                     "emoji": false,
                 },
-                "element": element,
-            })
-        })
-        .collect::<Vec<_>>();
+                "options": slack_question_options(question),
+            }),
+            ProviderQuestionResponseMode::MultipleChoice => json!({
+                "type": "multi_static_select",
+                "action_id": QUESTION_INPUT_ACTION_ID,
+                "placeholder": {
+                    "type": "plain_text",
+                    "text": "Choose one or more answers",
+                    "emoji": false,
+                },
+                "options": slack_question_options(question),
+                "max_selected_items": 10,
+            }),
+        };
+        let mut input = json!({
+            "type": "input",
+            "block_id": question_block_id(index),
+            "label": {
+                "type": "plain_text",
+                "text": if question.choice_details.is_some() { "Answer" } else { question.text.as_str() },
+                "emoji": false,
+            },
+            "element": element,
+        });
+        if allow_other {
+            input["optional"] = json!(true);
+            input["hint"] = json!({"type":"plain_text", "text":"Choose an option or enter your own answer below. Fill only one.", "emoji":false});
+        }
+        blocks.push(input);
+        if allow_other {
+            blocks.push(json!({
+                "type":"input", "block_id":question_other_block_id(index), "optional":true,
+                "label":{"type":"plain_text", "text":"Your own answer", "emoji":false},
+                "element":{"type":"plain_text_input", "action_id":QUESTION_INPUT_ACTION_ID,
+                    "multiline":true, "max_length":MAX_SLACK_QUESTION_ANSWER_CHARACTERS}
+            }));
+        }
+    }
 
     Ok(json!({
         "trigger_id": trigger_id,
@@ -7456,6 +7582,7 @@ fn render_pending_unavailable_modal_request(trigger_id: &str) -> Result<Value, R
     }))
 }
 
+#[cfg(any(unix, test))]
 fn slack_question_options(question: &ProviderInteractiveQuestion) -> Vec<Value> {
     question
         .options
@@ -7480,6 +7607,10 @@ fn question_block_id(index: usize) -> String {
     format!("{QUESTION_BLOCK_PREFIX}{index}")
 }
 
+fn question_other_block_id(index: usize) -> String {
+    format!("{QUESTION_BLOCK_PREFIX}{index}_other")
+}
+
 fn validate_provider_questions(
     questions: &[ProviderInteractiveQuestion],
 ) -> Result<(), RadioError> {
@@ -7489,7 +7620,9 @@ fn validate_provider_questions(
         ));
     }
     let mut question_ids = BTreeSet::new();
+    let mut block_count = questions.len();
     for question in questions {
+        question.validate()?;
         match question.response_mode {
             ProviderQuestionResponseMode::SingleChoice
             | ProviderQuestionResponseMode::MultipleChoice
@@ -7514,7 +7647,9 @@ fn validate_provider_questions(
                 "Slack question payload repeats a question identity",
             ));
         }
-        if question.text.as_str().chars().count() > MAX_SLACK_MODAL_LABEL_CHARACTERS {
+        if question.choice_details.is_none()
+            && question.text.as_str().chars().count() > MAX_SLACK_MODAL_LABEL_CHARACTERS
+        {
             return Err(interaction_error(
                 "Slack question text exceeds its provider bound",
             ));
@@ -7530,6 +7665,33 @@ fn validate_provider_questions(
                 "Slack question option exceeds its provider bound",
             ));
         }
+        if let Some(details) = &question.choice_details {
+            block_count += question
+                .text
+                .as_str()
+                .chars()
+                .count()
+                .div_ceil(MAX_SLACK_BLOCK_TEXT_CHARACTERS)
+                + usize::from(details.allow_other);
+            for (label, description) in question
+                .options
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .zip(&details.option_descriptions)
+            {
+                if let Some(description) = description {
+                    block_count +=
+                        (label.as_str().chars().count() + 2 + description.as_str().chars().count())
+                            .div_ceil(MAX_SLACK_BLOCK_TEXT_CHARACTERS);
+                }
+            }
+        }
+    }
+    if block_count > 100 {
+        return Err(interaction_error(
+            "Slack question descriptions exceed the modal block limit",
+        ));
     }
     Ok(())
 }
@@ -7557,7 +7719,10 @@ fn validate_question_answer_schemas(
                 .as_ref()
                 .is_some_and(|options| (1..=20).contains(&options.len())),
         };
-        if !valid_options {
+        if !valid_options
+            || (question.allow_other
+                && question.response_mode != ProviderQuestionResponseMode::SingleChoice)
+        {
             return Err(interaction_error("Slack question schema is malformed"));
         }
     }
@@ -7572,7 +7737,14 @@ fn parse_question_answers(
     let state = payload
         .pointer("/view/state/values")
         .and_then(Value::as_object)
-        .filter(|state| state.len() == questions.len())
+        .filter(|state| {
+            state.len()
+                == questions.len()
+                    + questions
+                        .iter()
+                        .filter(|question| question.allow_other)
+                        .count()
+        })
         .ok_or_else(|| interaction_error("Slack question submission is incomplete"))?;
     questions
         .iter()
@@ -7609,12 +7781,52 @@ fn parse_question_answers(
                     if answer.get("type").and_then(Value::as_str) != Some("static_select") {
                         return Err(interaction_error("Slack choice answer is malformed"));
                     }
-                    vec![selected_question_option(
-                        answer
-                            .get("selected_option")
-                            .ok_or_else(|| interaction_error("Slack choice answer is missing"))?,
-                        question,
-                    )?]
+                    let selected = answer
+                        .get("selected_option")
+                        .filter(|value| !value.is_null());
+                    let other = if question.allow_other {
+                        let other = state
+                            .get(&question_other_block_id(index))
+                            .and_then(Value::as_object)
+                            .filter(|block| block.len() == 1)
+                            .and_then(|block| block.get(QUESTION_INPUT_ACTION_ID))
+                            .filter(|answer| {
+                                answer.get("type").and_then(Value::as_str)
+                                    == Some("plain_text_input")
+                            })
+                            .ok_or_else(|| {
+                                interaction_error("Slack alternative answer is malformed")
+                            })?;
+                        match other.get("value") {
+                            Some(Value::Null) => None,
+                            Some(Value::String(value)) if value.is_empty() => None,
+                            Some(Value::String(value))
+                                if !value.trim().is_empty()
+                                    && value.chars().count()
+                                        <= MAX_SLACK_QUESTION_ANSWER_CHARACTERS =>
+                            {
+                                Some(BoundedText::new(value.clone())?)
+                            }
+                            _ => {
+                                return Err(interaction_error(
+                                    "Slack alternative answer is outside its bound",
+                                ));
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    match (selected, other) {
+                        (Some(selected), None) => {
+                            vec![selected_question_option(selected, question)?]
+                        }
+                        (None, Some(other)) => vec![other],
+                        _ => {
+                            return Err(interaction_error(
+                                "Choose exactly one listed or alternative answer",
+                            ));
+                        }
+                    }
                 }
                 ProviderQuestionResponseMode::MultipleChoice => {
                     if answer.get("type").and_then(Value::as_str) != Some("multi_static_select") {
@@ -11810,6 +12022,23 @@ mod tests {
                     None,
                 )
                 .unwrap();
+                if matches!(
+                    envelope.presentation,
+                    OutboundPresentation::InnerApproval { .. }
+                        | OutboundPresentation::RequestUserInput { .. }
+                ) {
+                    let visible_mentions = original
+                        .iter()
+                        .filter_map(|request| request["blocks"].as_array())
+                        .flatten()
+                        .filter_map(|block| block["elements"].as_array())
+                        .flatten()
+                        .filter(|element| {
+                            element["type"] == "mrkdwn" && element["text"] == "<@UOWNER> "
+                        })
+                        .count();
+                    assert_eq!(visible_mentions, usize::from(notification_owner.is_some()));
+                }
                 for labels in [
                     ("Current project", "Current objective"),
                     ("Renamed project", "Renamed task"),
@@ -12185,7 +12414,16 @@ mod tests {
                     request["client_msg_id"],
                     render_message_requests(&envelope).unwrap()[0]["client_msg_id"],
                 );
-                assert_eq!(request["blocks"].as_array().unwrap().len(), 2);
+                assert_eq!(
+                    request["blocks"].as_array().unwrap().len(),
+                    2 + usize::from(notification_owner.is_some())
+                );
+                if notification_owner.is_some() {
+                    assert_eq!(
+                        request["blocks"][2],
+                        json!({"type":"context","elements":[{"type":"mrkdwn","text":"<@UOWNER> "}]})
+                    );
+                }
                 assert_eq!(request["blocks"][0]["text"]["type"], "plain_text");
                 assert_eq!(request["blocks"][0]["text"]["text"], expected_preview);
                 let controls = request["blocks"][1]["elements"].as_array().unwrap();
@@ -12197,7 +12435,7 @@ mod tests {
                     payload.correlation,
                     "signed-question-correlation-1234567890"
                 );
-                assert_eq!(payload.questions, questions[..count]);
+                assert!(payload.questions.is_empty());
             }
             assert_eq!(recovered.content_digest, envelope.content_digest);
             assert_eq!(serde_json::to_vec(&envelope).unwrap(), durable_bytes);
@@ -12266,11 +12504,11 @@ mod tests {
                         .unwrap(),
                 )
                 .unwrap();
-                assert_eq!(payload.questions, vec![question.clone()]);
+                assert!(payload.questions.is_empty());
                 let modal = render_question_modal_request(
                     "12345.67890.questions",
                     &OpaqueRef::new(payload.correlation).unwrap(),
-                    &payload.questions,
+                    std::slice::from_ref(&question),
                     &id("C123"),
                     &id("1700000000.000001"),
                 )
@@ -12865,12 +13103,29 @@ mod tests {
             delivery.question_modal_request(&binding).unwrap();
         assert_eq!(trigger.as_str(), "12345.67890.questions");
         assert_eq!(launched_correlation, correlation);
-        assert_eq!(launched_questions, questions);
+        assert!(launched_questions.is_empty());
+
+        // Existing posted controls remain readable after the update. Their
+        // embedded text is never used as authority for the retained request.
+        let mut saved_launcher: Value = serde_json::from_str(&launcher).unwrap();
+        saved_launcher["payload"]["actions"][0]["value"] = json!(
+            serde_json::to_string(&super::SlackQuestionLauncherPayload {
+                correlation: correlation.as_str().to_owned(),
+                questions: questions.clone(),
+            })
+            .unwrap()
+        );
+        let SlackSocketFrame::Delivery(saved) =
+            parse_socket_frame(&saved_launcher.to_string()).unwrap()
+        else {
+            panic!("expected a saved question launcher");
+        };
+        assert_eq!(saved.question_modal_request(&binding).unwrap().2, questions);
 
         let modal = render_question_modal_request(
             trigger.as_str(),
             &launched_correlation,
-            &launched_questions,
+            &questions,
             &binding.conversation_id,
             &binding.provider_thread_id,
         )
@@ -13026,6 +13281,244 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, RadioErrorCode::ProviderInteraction);
+    }
+
+    fn native_choice_question() -> ProviderInteractiveQuestion {
+        ProviderInteractiveQuestion::new(
+            id("color"),
+            BoundedText::new("Which color should the report use?").unwrap(),
+            ProviderQuestionResponseMode::SingleChoice,
+            Some(vec![
+                BoundedText::new("Cobalt").unwrap(),
+                BoundedText::new("Amber").unwrap(),
+            ]),
+        )
+        .unwrap()
+        .with_choice_details(Some(crate::QuestionChoiceDetails::new(
+            true,
+            vec![
+                Some(
+                    BoundedText::new(
+                        "A cool blue, suitable for the chart background and headings.",
+                    )
+                    .unwrap(),
+                ),
+                Some(
+                    BoundedText::new("A warm orange, suitable for highlighting important values.")
+                        .unwrap(),
+                ),
+            ],
+        )))
+        .unwrap()
+    }
+
+    #[test]
+    fn native_question_launcher_fits_with_full_descriptions_and_preserves_owner_attention() {
+        let mut questions = Vec::new();
+        for index in 0..3 {
+            let mut question = native_choice_question();
+            question.question_id = id(&format!("question-{index}"));
+            question
+                .choice_details
+                .as_mut()
+                .unwrap()
+                .option_descriptions[0] =
+                Some(BoundedText::new("Detailed choice context. ".repeat(100)).unwrap());
+            questions.push(question);
+        }
+        let envelope = notification_context_envelope(
+            OutboundPresentation::RequestUserInput {
+                interaction_correlation_ref: OpaqueRef::new("signed-native-question-correlation")
+                    .unwrap(),
+                questions: questions.clone(),
+            },
+            NotificationHint::Attention,
+        );
+        let owner = id("UOWNER");
+        for recipient in [None, Some(&owner)] {
+            let requests =
+                render_message_requests_with_owner_notification(&envelope, recipient, None)
+                    .unwrap();
+            assert_eq!(requests.len(), 1);
+            let request = &requests[0];
+            assert_eq!(
+                request["text"].as_str().unwrap().starts_with("<@UOWNER>"),
+                recipient.is_some()
+            );
+            let button = &request["blocks"][1]["elements"][0];
+            assert_eq!(button["action_id"], super::QUESTION_ACTION_ID);
+            let payload = button["value"].as_str().unwrap();
+            assert!(payload.chars().count() < super::MAX_SLACK_ACTION_VALUE_CHARACTERS);
+            assert_eq!(
+                serde_json::from_str::<Value>(payload).unwrap(),
+                json!({
+                    "correlation":"signed-native-question-correlation"
+                })
+            );
+        }
+        let modal = render_question_modal_request(
+            "trigger-questions",
+            &OpaqueRef::new("signed-native-question-correlation").unwrap(),
+            &questions,
+            &id("C123"),
+            &id("1700000000.000001"),
+        )
+        .unwrap();
+        assert_eq!(modal["view"]["blocks"].as_array().unwrap().len(), 15);
+        assert_eq!(
+            modal["view"]["blocks"][1]["text"]["text"],
+            format!("Cobalt: {}", "Detailed choice context. ".repeat(100))
+        );
+    }
+
+    #[test]
+    fn native_question_modal_preserves_descriptions_and_requires_one_explicit_answer() {
+        let question = native_choice_question();
+        let binding = binding();
+        let correlation = OpaqueRef::new("signed-native-question-correlation-1234").unwrap();
+        let modal = render_question_modal_request(
+            "trigger-questions",
+            &correlation,
+            std::slice::from_ref(&question),
+            &binding.conversation_id,
+            &binding.provider_thread_id,
+        )
+        .unwrap();
+        let blocks = modal["view"]["blocks"].as_array().unwrap();
+        assert_eq!(blocks[0]["text"]["text"], question.text.as_str());
+        assert_eq!(
+            blocks[1]["text"]["text"],
+            "Cobalt: A cool blue, suitable for the chart background and headings."
+        );
+        assert_eq!(
+            blocks[2]["text"]["text"],
+            "Amber: A warm orange, suitable for highlighting important values."
+        );
+        assert_eq!(blocks[3]["element"]["type"], "static_select");
+        assert!(blocks[3]["element"].get("initial_option").is_none());
+        assert_eq!(blocks[4]["element"]["type"], "plain_text_input");
+        let encoded = modal["view"]["private_metadata"].as_str().unwrap();
+        assert!(!encoded.contains("suitable"));
+        let metadata: super::SlackQuestionModalMetadata = serde_json::from_str(encoded).unwrap();
+        assert!(metadata.questions[0].allow_other);
+        for (selected, custom, expected) in [
+            (json!({"value":"0"}), Value::Null, Some("Cobalt")),
+            (Value::Null, json!("Moonstone"), Some("Moonstone")),
+            (Value::Null, Value::Null, None),
+            (json!({"value":"0"}), json!("Moonstone"), None),
+            (Value::Null, json!("   "), None),
+            (json!({"value":"2"}), Value::Null, None),
+        ] {
+            let payload = json!({"view":{"state":{"values":{
+                "spacesuit_radio_question_0":{"spacesuit_radio_question_answer":{"type":"static_select","selected_option":selected}},
+                "spacesuit_radio_question_0_other":{"spacesuit_radio_question_answer":{"type":"plain_text_input","value":custom}}
+            }}}});
+            let answer = super::parse_question_answers(&payload, &metadata.questions);
+            if let Some(expected) = expected {
+                assert_eq!(answer.unwrap()[0].values[0].as_str(), expected);
+            } else {
+                assert!(answer.is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn native_question_descriptions_obey_modal_and_retained_record_bounds() {
+        let mut question = native_choice_question();
+        question
+            .choice_details
+            .as_mut()
+            .unwrap()
+            .option_descriptions[0] = Some(BoundedText::new("界".repeat(3001)).unwrap());
+        let binding = binding();
+        let correlation = OpaqueRef::new("signed-native-question-correlation-1234").unwrap();
+        super::validate_home_question_modal(
+            &correlation,
+            &[question.clone()],
+            &binding.conversation_id,
+            &binding.provider_thread_id,
+        )
+        .unwrap();
+        let modal = render_question_modal_request(
+            "trigger-questions",
+            &correlation,
+            &[question.clone()],
+            &binding.conversation_id,
+            &binding.provider_thread_id,
+        )
+        .unwrap();
+        let descriptions = modal["view"]["blocks"].as_array().unwrap()[1..3]
+            .iter()
+            .map(|block| block["text"]["text"].as_str().unwrap())
+            .collect::<String>();
+        assert_eq!(descriptions, format!("Cobalt: {}", "界".repeat(3001)));
+        assert!(
+            modal["view"]["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|block| block.pointer("/text/text").and_then(Value::as_str))
+                .all(|text| text.chars().count() <= 3000)
+        );
+        question
+            .choice_details
+            .as_mut()
+            .unwrap()
+            .option_descriptions[0] = Some(BoundedText::new("x".repeat(65536)).unwrap());
+        let questions = (0..5)
+            .map(|index| {
+                let mut value = question.clone();
+                value.question_id = id(&format!("question-{index}"));
+                value
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            super::validate_home_question_modal(
+                &correlation,
+                &questions,
+                &binding.conversation_id,
+                &binding.provider_thread_id
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn native_question_invalid_submission_keeps_form_open_only_for_its_owner_and_route() {
+        let binding = binding();
+        let modal = render_question_modal_request(
+            "trigger-questions",
+            &OpaqueRef::new("signed-native-question-correlation-1234").unwrap(),
+            &[native_choice_question()],
+            &binding.conversation_id,
+            &binding.provider_thread_id,
+        )
+        .unwrap();
+        let mut frame = json!({"type":"interactive","envelope_id":"invalid-question-answer","payload":{
+            "type":"view_submission","api_app_id":"A123","team":{"id":"T123"},"user":{"id":"U123"},
+            "view":{"id":"VQUESTIONS","callback_id":"spacesuit_radio_question_modal","private_metadata":modal["view"]["private_metadata"],"state":{"values":{}}}
+        }});
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&frame.to_string()).unwrap()
+        else {
+            panic!("expected submission")
+        };
+        assert!(
+            delivery
+                .normalize_interaction(
+                    &binding,
+                    RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap()
+                )
+                .is_err()
+        );
+        let errors = delivery.question_submission_errors(&binding).unwrap();
+        assert_eq!(errors["response_action"], "errors");
+        assert!(errors["errors"]["spacesuit_radio_question_0"].is_string());
+        frame["payload"]["user"]["id"] = json!("U999");
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&frame.to_string()).unwrap()
+        else {
+            panic!("expected submission")
+        };
+        assert!(delivery.question_submission_errors(&binding).is_none());
     }
 
     fn home_pending_launcher(action_id: &str, correlation: &OpaqueRef) -> serde_json::Value {

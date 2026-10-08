@@ -7,18 +7,24 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-01'
-version: 8.0.0
+updated: '2026-10-07'
+version: 9.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 7.x
+breaking_change_from: 8.x
 deprecation_date: null
 ---
 
 # IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
 
 ## Associated contract files
+
+Version 9 reviews the shared version-8 bundle fingerprint for issue 180. Only
+the independently owned Radio question subset adds versioned choice details;
+all session records and behavior remain unchanged. Current session state needs
+no conversion. Deploy the Radio producers/consumers together as specified by
+IFC-RADIO-AGENT-DRIVER-001; preserve retained session identities and state.
 
 Version 8 changes runtime-identity semantics without changing serialized fields.
 The existing version-7 provider-root schema and independent Radio driver subset

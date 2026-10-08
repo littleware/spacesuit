@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-20'
+updated: '2026-10-07'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-003-AUTHORITY, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -41,9 +41,14 @@ answer to a question in a terminal
 agent response is a normal resumed turn. Native inner approvals are distinct:
 Radio MAY return a route-owner answer to the exact pending app-server request
 only when it stays within the unchanged outer plan. Experimental
-`requestUserInput` is available only when the pinned app-server advertises it
-and the exact G8R fixtures pass. Otherwise it fails the exact turn visibly as
-unsupported, never hangs or auto-answers.
+`requestUserInput` SHALL work in ordinary Default collaboration mode on the
+qualified app-server, independently of execution approval policy. Preserve the
+question text, option labels/descriptions and explicit alternative-answer
+allowance. Qualification requires a real native question, explicit owner answer
+and useful continuation in the same task. Advertised runtime support and the
+request/response, reconnect and failure fixtures remain mandatory. An
+unqualified or malformed request fails the exact turn visibly without sending
+an empty answer; that safe failure does not satisfy question acceptance.
 
 Radio and official clients SHALL be able to read or resume the same exact
 thread without a Spacesuit-required prior disconnect, client-ownership lock,
@@ -124,9 +129,16 @@ Then the app-server resolution is authoritative
 And the Hub invalidates every remaining signed interaction for that exact request
 And a later response cannot produce a second app-server effect
 
-Given requestUserInput is not advertised and accepted by the exact G8R corpus
+Given a qualified Default-mode task under default YOLO or explicit approval settings
+When it asks a native structured question
+Then the owner can answer the exact pending request and the agent consumes the answer in the same task
+And opening or dismissing its form sends no answer
+And explicit saved permission settings remain unchanged
+
+Given requestUserInput is unqualified or malformed
 When the app-server emits it
 Then the exact turn fails visibly as unsupported without hanging or auto-answering
+And this failure does not satisfy the required structured-question journey
 ```
 
 ### AC-6: Exact Codex status without runtime authority
