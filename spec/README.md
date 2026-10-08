@@ -10,7 +10,8 @@ Docker-compatible realization. Kubernetes control-plane realization remains
 deferred for implementation. The owner-requested
 [WP-026 Kubernetes hosting draft](work-packages/026-kubernetes-hosting/quickstart.md)
 specifies the same components on a cluster, a bounded provider adapter and
-executable qualification scenarios; proposed G12 is separate from G9. Existing
+strong network control with node and Pod guards. Its 38 acceptance scenarios
+run automatically on local k3d; proposed G12 is separate from G9. Existing
 kubeconfig projection and external-cluster operation remain unchanged.
 WP-021's corrected G8R contribution and G10 must be
 accepted before final G9. The owner initially activated WP-022 on 2026-10-01,

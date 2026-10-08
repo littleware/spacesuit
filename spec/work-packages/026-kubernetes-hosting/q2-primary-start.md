@@ -254,6 +254,14 @@ or duplicate process, and owns repair/update decisions. The helper never
 auto-restarts Codex or repeats a turn. Its receipt is followed by the existing
 real SSH/app-server readiness checks.
 
+The fixed protected `/.spacesuit-runtime/exec-helper inspect-primary` role
+returns `PrimaryProcessObservation` from the provider schema over that same
+boot-bound stream. It performs bounded read-only process/executable inspection
+under the authority already defined here; it adds no capability. Inaccessible
+or unstable identity is incomplete, never an inferred count. Tests require one
+complete matching PID/start-time/artifact tuple and a real session handshake;
+Pod readiness, generation fields and process-name matches cannot establish it.
+
 Share file staging, allowed destination/type/mode/ownership rules, byte/digest
 limits, atomic publication, cleanup and result-collection logic. Docker may use
 its engine copy operation; Kubernetes streams bytes to/from the fixed helper.

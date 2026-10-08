@@ -7,12 +7,12 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-30'
-version: 4.0.0
+updated: '2026-10-07'
+version: 5.0.0
 provided_by:
   module: network-control
   spec: SPEC-NETWORK-CONTROL-001-ENFORCEMENT
-breaking_change_from: 3.x
+breaking_change_from: 4.x
 deprecation_date: null
 ---
 
@@ -29,6 +29,13 @@ deprecation_date: null
   short-lived installer disposition, and typed quiescence proof.
 
 ## Contract definition
+
+Version 5 additionally publishes `NetworkPlan`, `BaselineIsolationPlan`,
+`BaselineIsolationObservation`, `KubernetesHostedTopology`,
+`KubernetesGuardTarget`, `KubernetesStrongBinding`,
+`KubernetesPolicyListenerBinding`, `PolicyRouteListener` and
+`KubernetesStrongObservation`. The hosting provider uses the explicit
+`kubernetes-hosting` discriminator, distinct from external target access.
 
 The schema publishes `IPAddress`, `CIDRNetwork`, `Destination`,
 `AddressDestination`, `TransportRoute`, `IcmpRoute`, `NetworkRoute`,
@@ -53,7 +60,7 @@ payloads.
 
 - INV-1: Effective route, DNS, ingress, and publication grants come only from
   the immutable resolved plan; this module cannot author or broaden intent.
-- INV-9: Default egress is always deny. TCP/UDP routes name at least one port;
+- INV-9: In the restricted case, default egress is always deny. TCP/UDP routes name at least one port;
   ICMP routes name no ports and cannot mix with transport. Every IP value is a
   closed `{family,address}` object and every CIDR value is a closed
   `{family,address,prefixLength}` object; the discriminator and address text
@@ -223,6 +230,49 @@ payloads.
 - INV-8: Destination control is not described as process isolation, payload
   inspection, DLP, or prevention of disclosure to an allowed destination.
 
+### Kubernetes hosting and baseline discrimination
+
+`NetworkPlan.baseline-isolation` contains only installation/control/peer
+isolation intent and observations. Its ordinary Internet egress is not a
+strong grant; `containmentClaim` is always `none`. A matched baseline result
+cannot be converted to `PolicyContainmentVerification.verified`. The shared
+planner/admission code owns both cases with separate predicates; restricted
+validation is never weakened to accommodate default-allow input.
+
+The restricted `kubernetes-hosting` variant has an in-cluster Controller,
+node-plus-Pod enforcement, a terminated trusted init, a separate policy Pod,
+explicit listener/Service/endpoint translation and closed-bootstrap restarts.
+Its per-container nonce changes even when a Pod network namespace survives.
+The native Docker topology, installer removal and controller-gated restart
+remain exact conditional requirements for Docker.
+
+Successful hosting receipts and verified containment require both actual
+programs matched, the node floor active, init terminated and policy service
+healthy. Bind their normalized digests, target/runtime/namespace/node/boot,
+Pod/container, supervisor nonce, interface inventory, guard and policy-service
+incarnations. Shared health must carry the corresponding `kubernetesStrong`
+observation for this topology. Freshness is at most 1000 ms and enforced by
+monotonic elapsed time; a timestamp or cached Ready Pod does not establish it.
+The host-control aggregate checks these fields against the same current
+receipt/plan; missing, mismatched or stale data is unverifiable.
+
+`KubernetesPolicyListenerBinding` supplies physical addresses and ports to the
+shared resolver/gateway/compiler. Each listener maps one declared route;
+route IDs and protocol/Service-port pairs are unique, synthetic addresses
+match the qualified family, and active Codex routes require exact SNI/TLS.
+Service, Pod, endpoint and translation identities must agree with the receipt.
+No listener creates a destination grant. Validate addresses/CIDRs with the
+existing parsers, compare all referenced IDs/digests and reject cross-runtime,
+cross-environment or incarnation mismatches before effects/admission. A
+syntactically valid observation alone is never authority.
+
+The concrete node authority, API-exec channel, packet hooks, bounds, endpoint
+replacement, lease and cleanup are owned by
+[SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK](../../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md).
+Unknown provider/topology/installer variants fail closed. A qualified baseline
+is not evidence for the strong variant; K33-K38 and the existing complete
+external negative corpus are required.
+
 ### Error model
 
 | Code | Meaning | Retryable |
@@ -266,8 +316,23 @@ semantics are breaking.
 - `SPEC-ENVIRONMENT-001-DEFINITION`
 - `SPEC-BACKEND-DOCKER-001-PROVIDER`
 - `SPEC-KUBERNETES-TARGETS-001-ACCESS`
+- `SPEC-BACKEND-KUBERNETES-001-HOSTING`
+- `SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK`
 
 ## Migration guidance
+
+Version 5 extends closed provider/topology/placement/installer unions and
+adds the explicit baseline case and Kubernetes listener/evidence binding.
+Version 4 readers reject v5 rather than ignore new authority. Update core
+contract types, the shared planner/admission/health aggregate, host-control,
+projections/environment consumers and both provider adapters together before
+production activation. Existing Docker serialized values and all its strict
+predicates remain valid; no new field is required on Docker records, and no
+old receipt is promoted to Kubernetes proof. Any topology/image/incarnation
+change requires fresh admission. External `kubernetes-targets` keeps its
+separate native-host provider-outer meaning. No compatibility decoder, new
+policy store or implementation change is introduced by this draft revision.
+
 
 Version 4 retains the Version 3 local containment contract and additionally
 requires every policy plan to carry `privateControlIngress` and every receipt

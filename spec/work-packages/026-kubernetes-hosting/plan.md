@@ -36,14 +36,14 @@ This package adds no dependency to existing G9.
 
 | Item | Change | Necessity |
 |---|---|---|
-| Resident services | Zero new logical services; separate existing Hub/Controller Pods, existing primary per environment | Preserve independent lifecycle, failure and credential boundaries |
+| Resident processes | Existing Hub/Controller/primary; strong mode adds one node guard per dedicated node and one shared policy-service Pod per strong environment | External guard and resolver/gateway authority required by Q10; no second lifecycle/policy owner |
 | Runtime/provider code | One shared runtime crate extracting common orchestration, plus one Rust Kubernetes adapter | Q1 requires one implementation of key behavior; backends supply infrastructure effects and transport |
 | Runtime dependencies | Q7-approved kube-rs/generated API types, existing rustls/ring and one bounded continuing Tokio runtime inside each Kubernetes adapter/native process | Synchronous neutral shared APIs; no resident kubectl, operator framework or bespoke streaming SDK |
 | Application stores | Existing Controller and Hub stores on separate claims | No duplicate lifecycle journal, database, broker or CRD state |
 | Environment storage | Two logical durable scopes become two claims; selected input PVCs remain external | Independent retention and at-most-one writer |
 | Deployment | Namespaced manifests/Kustomize plus an administrator-provisioned exact-name Namespace-get ClusterRole/Binding | No operator, CRD, webhook, mesh, wildcard or cluster-admin role |
 | Native transport | Ephemeral API exec/port-forward to existing admin/SSH/app-server paths | No resident workstation bridge |
-| Verification | One portable checker, finite scenario catalog and command/operator runbook | No evidence service or transcript archive |
+| Verification | One bounded checker, 38 automatic scenarios, local k3d and existing real-client automation | No VM/human tier, evidence service or transcript archive |
 
 Expected production areas: one shared runtime crate, a Kubernetes provider
 crate, native transport selection, necessary image startup hooks, manifests
@@ -111,8 +111,8 @@ lower a disposable quota instead of allocating dozens of workspaces.
    dedicated to strong mode, the trusted Pod guard init container, one
    workload-namespace policy Pod per strong environment, the outer
    NetworkPolicy, lease-bound admission and the complete negative matrix. A
-   default-allow environment creates none of these. Q10's mechanism awaits
-   ratification.
+   default-allow environment creates none of these. SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK
+   closes the guard channel/authority, configuration, bindings and failure rules.
 
 Q1 does not authorize replacing Docker's strong-mode startup or privilege
 mechanism. Preserve its native authority, existing supervisor and lease,
@@ -130,19 +130,19 @@ inspection predicate or generic lifecycle conformance result.
 
 | Boundary | Proposed change | Compatibility |
 |---|---|---|
-| IFC-BACKEND-KUBERNETES-PROVIDER-001 v2 draft | Closed Kubernetes target, resource and effect facts, with the reviewed shared-ID correction | Unimplemented draft supersedes its initial v1 constraints; Docker contract unchanged |
+| IFC-BACKEND-KUBERNETES-PROVIDER-001 v3 draft | Deployment v2 strong node/namespace facts, closed guard and policy-service protocol, exact strong resource scopes and shared-ID grammar | Recompile draft consumers together; no deployed Kubernetes data migration; Docker unchanged |
 | IFC-HOST-CONTROL-OPERATIONS-001 v6 | Runtime-profile / registered-project selection and closed provider observations | Activate v7 before production; old readers reject unfamiliar variants |
 | IFC-CONFIGURATION-POLICY-PLAN-001 v9 | Internal backend union and observations; public project schema unchanged | Activate v10; Docker serialized meaning unchanged; typed consumers compile together |
 | IFC-PROJECTIONS-MATERIALIZATION-001 | Exact PVC UID/path/access in the new provider interface's ClusterInputBinding | Write and activate a scoped major revision for the closed provider-source variant before production |
-| IFC-HOST-CONTROL-RUNTIME-002 v6.1 draft | Q3's private mutual-TLS binding is now authored; existing closed operations, capabilities and receipts | Production activation remains gated; no new Hub authority or frame/schema version; local Unix transport remains |
-| IFC-NETWORK-CONTROL-ENFORCEMENT-001 | Q6-approved closed baseline/restricted cases, hosting topology/in-cluster placement, observed facts and listener/route/effect bindings | Author the scoped versioned definitions and owning design/test amendments before T001 completion; preserve strict strong validation and native Docker behavior; strong hosting activates only with Q10's ratified mechanism and its qualification |
+| IFC-HOST-CONTROL-RUNTIME-002 v7 draft | Q3 mutual TLS plus provider-owned strong admission: qualified Kubernetes uses runtime-managed Fresh/start/restart; Docker remains native-strong | Same closed operations and frame values; update Controller/Hub/native/provider consumers together; production activation gated |
+| IFC-NETWORK-CONTROL-ENFORCEMENT-001 v5 draft | Authored baseline/restricted union, hosting topology, both guard/current-instance observations and explicit policy listeners | Update shared planner/admission/health and provider consumers together; strict Docker behavior preserved; live strong qualification remains required |
 | IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 / wire 3 | Same restricted SSH byte stream | Unmodified Hub/session peers interoperate |
 | Codex / Slack / provider adapters | No protocol or policy change | Existing behavior tests run with both runtime providers |
 
 The [new provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
 and its schema define the current Kubernetes draft inputs. The shared revisions
 listed above are still incomplete: closed plan/provider variants, owner binding
-intake, per-command selection, status observations and Q6 network seams must be
+intake, per-command selection, and status observations must be
 authored and validated during T001, before owner ratification or production entry.
 Existing v1-only assertions and closed discriminants are not silently promoted
 to active support during drafting. Approval reconciliation versions the affected
@@ -173,13 +173,14 @@ governance step is complete.
 | Draft | Full trusted specification tooling; strict schemas/examples; checker compile/help/catalog checks; local links and diff |
 | Contract | Target binding, unknown fields, UID/resourceVersion preconditions, timeout vs absence, replay, admission and retention; common lifecycle/Fresh/update conformance with both backends and structural sharing review |
 | Regression | Workspace tests/lints and affected installed Docker lifecycle/session/update/projection/client journeys |
-| Cluster | All K01-K32, immutable images, real CNI/CSI, both architectures |
+| Cluster | All K01-K38 automatically on local k3d, immutable images, actual CNI/CSI and both architectures |
 | Clients | Windows/macOS CLI, Desktop SSH, VS Code SSH, real Slack and phone same-thread useful work |
 | Faults | Lost reply, service crash, Pod replacement, node partition/fencing, API/provider failure and quota/storage/image errors |
 | Operations | Timing/resources, upgrade/rollback, quiesced backup/restore and exact cleanup |
 
-Run locally. Hosted CI is permitted only for required work impossible locally
-under repository policy. Fake APIs cannot prove networking, CSI durability,
+Run all Kubernetes acceptance locally with k3d as [automation.md](automation.md)
+specifies. It replaces the withdrawn VM and human-tier proposal. All real-client
+and administration steps are automated; an unavailable path is BLOCKED. Fake APIs cannot prove networking, CSI durability,
 real model actions or official-client behavior.
 
 ## Rollout and rollback

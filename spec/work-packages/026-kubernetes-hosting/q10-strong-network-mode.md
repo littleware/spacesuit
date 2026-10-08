@@ -1,9 +1,12 @@
 # Q10: strong network mode on Kubernetes
 
 Date: 2026-10-07. Baseline: `abd5a39` plus this amendment's edits.
-**Scope and required strength are owner-directed. The mechanism is a proposal
-that awaits the owner's ratification.** It is not production authorization or
-a qualification result.
+**Scope and required strength are owner-directed.** The owner subsequently
+directed autonomous completion of this specification. The concrete mechanism
+and closed interfaces are now defined in
+[SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md).
+Production entry and qualification remain gated. This file retains the Q10
+rationale; its earlier open options are resolved below.
 
 ## Decisions
 
@@ -18,18 +21,19 @@ The owner made two decisions on 2026-10-07:
    strength.
 
 Q6 left the enforcement mechanism open: "its exact mechanism, installation
-authority and full negative matrix". Q10 proposes it.
+authority and full negative matrix". Q10 now specifies it.
 
-## Proposed mechanism
+## Selected specification mechanism
 
-Four layers. Each denies by default, none is within workload authority, and
-each keeps the environment closed when another is lost.
+Four layers outside workload authority. Both kernel guards enforce the shared
+default-drop meaning independently; loss of required health closes admission
+and expires the existing execution lease.
 
 | Layer | Where it lives | What it does | Docker today |
 |---|---|---|---|
-| Node guard | The node's own network namespace, outside every Pod | Installs the compiled kernel program on the host side of the Pod's interface, denies a strong Pod until its program is set, and re-reads both guards from outside while work runs | The native controller process inspects from the host; there is no second enforcement point |
-| Pod guard | The Pod's network namespace | A trusted init container installs the same program and exits before any workload starts | A short-lived setup instance does the same in the container's network namespace |
-| Policy Pod | A separate Pod per environment, behind a ClusterIP Service | Runs the shared resolver and pass-through gateway; the only destination both guards permit | Native controller process on the trusted host |
+| Node guard | The node's network namespace, outside workload network namespaces | Installs the node-specific kernel program on the host side of the Pod's interface, denies a strong Pod until its program is set, and re-reads both guards from outside while work runs | The native controller process inspects from the host; there is no second enforcement point |
+| Pod guard | The Pod's network namespace | A trusted init container installs the shared program at the Pod-specific hooks and exits before any workload starts | A short-lived setup instance does the same in the container's network namespace |
+| Policy Pod | A separate Pod per environment, behind a ClusterIP Service | Runs the shared resolver and pass-through gateway for hostname routes; separate explicit IP/CIDR grants retain direct routing | Native controller process on the trusted host |
 | Outer policy | NetworkPolicy, enforced by the network plugin | Allows only the policy Pod, explicit IP/CIDR grants and the Hub's SSH session | None |
 
 Admission and the three-second lease are the shared ones, over API attach as
@@ -53,9 +57,9 @@ The normative text is the "Strong network mode (Q10)" section of the
 - **Verification from outside while work runs.** The node guard re-reads both
   programs and the interface inventory continuously, which is what Docker's
   host process does. The first draft could only re-verify at admission.
-- **It reuses what is already qualified.** The plan, the compiled program, the
-  policy services, the admission sequence and the negative test corpus are
-  shared with Docker.
+- **It shares the existing network behavior.** The plan/compiler semantics,
+  policy services, admission predicates and negative test corpus are shared
+  with Docker. Node-specific hooks and provider effects still require new proof.
 
 ## What it changes in Q6
 
@@ -64,7 +68,7 @@ adds one node component, the node guard, because the owner asked for the
 strongest control. The policy Pod, plan-owned DNS, lease, drift observation
 and shared planning from Q6 are unchanged.
 
-## Costs to accept
+## Declared costs
 
 1. **A privileged component on nodes.** The node guard needs host networking
    and node network administration. It is the largest new authority in this
@@ -96,18 +100,22 @@ and shared planning from Q6 are unchanged.
 - Data sent to an allowed destination. This is network control, not content
   control.
 
-## Open design points
+## Completed design choices
 
-- **The Controller-to-node-guard channel.** Candidates: API exec into the node
-  guard, which needs a namespace where the Controller may exec and nothing
-  else runs; or the node guard dialing the Controller with the same static
-  mutual TLS as the Hub link. The first adds a namespace and no listener; the
-  second adds certificates and no namespace. Recommended: API exec, because it
-  matches the existing private administration path.
-- **The node guard's exact authority**, and how it finds a Pod's host-side
-  interface without broad access to the node.
-- **Whether the policy Pod may run outside the strong node pool**, which is
-  what a segment without a direct Internet route would need.
+- **Channel:** authenticated API exec into a dedicated guard namespace, with
+  a same-stream hello and closed bounded prepare/inspect/revoke/remove frames.
+  No network listener or guard API credential is introduced.
+- **Authority:** hostNetwork/hostPID, NET_ADMIN/SYS_ADMIN/SYS_PTRACE, read-only
+  root filesystem and host cgroup observation; no runtime socket, data mount
+  or arbitrary command. This is trusted node administration on the dedicated
+  pool. Exact Pod cgroup/namespace/interface identity is externally resolved.
+- **Policy placement:** outside the strong node pool, still in the workload
+  namespace, with a selectorless Service and exact owned EndpointSlice.
+- **Proof:** both actual placement-specific programs and every current boot/
+  endpoint binding are inspected, including bridge/DNAT paths. Init completion
+  does not substitute for current-container admission.
+- **Verification:** all K01-K38 run automatically on the one local k3d fixture
+  described in [automation.md](automation.md); no VM or manual test tier.
 
 ## Alternatives considered
 
@@ -122,7 +130,7 @@ and shared planning from Q6 are unchanged.
 
 ## Evidence required
 
-No live Kubernetes networking test ran for this proposal. K15 carries the
+No live Kubernetes networking test ran for this specification. K15 and K33-K38 carry the
 required proof: allowed and denied paths from every origin and exec context,
 both address families and all IP protocols; denial held through policy
 deletion, policy Pod loss, Controller loss, node guard loss and restarts;
@@ -130,11 +138,11 @@ lease expiry and fresh admission; failed attempts to change either guard; and
 the node guard holding by itself after the Pod guard is removed with injected
 `NET_ADMIN`. The Docker strong suite remains a mandatory regression.
 
-## Remaining contract work
+## Closed contract additions
 
-The network-control and provider interfaces need the versioned additions that
-plan.md lists: the hosting topology with both guard placements, both guard
-receipts, the policy Pod and Service as closed resource scopes, the node
-guard's channel and authority, the strong node pool as a deployment fact, and
-the listener bindings. The review decision table in the review response does
-not yet list Q10.
+Network interface v5 and provider interface v3 now define the hosting topology,
+node and Pod guard evidence, listener bindings, closed guard channel and policy
+configuration/health, strong deployment facts and exact resource scopes. The
+shared Docker realization stays unchanged. K33-K38 provide the required
+admission, bypass, independent-guard, failure, restart and cleanup test intent.
+No live qualification is claimed by those definitions.

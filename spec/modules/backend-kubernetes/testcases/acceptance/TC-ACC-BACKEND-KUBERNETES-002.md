@@ -26,7 +26,7 @@ Obtain operator/owner credentials privately; never store them in fixtures.
 
 ## Steps and expected results
 
-Execute the runbook's operator procedures for install, quota/resource errors,
+Automatically execute the runbook's administration procedures for install, quota/resource errors,
 credential rotation, existing Codex updates, compatible upgrade/rollback,
 quiesced backup/restore into original retained claims, retained reinstall and
 explicit purge. Preserve foreign canaries and namespace UIDs.
@@ -36,7 +36,7 @@ documentation commands, image SBOMs/licenses and affected Docker regression.
 Report actual budget failures and unavailable matrix cells without weakening
 thresholds or claiming production availability from a local smoke cluster.
 
-Required cases: K01, K02, K03, K18, K20, K22, K23, K24, K25, K26, K27, K30, K31, K32. Each numbered runbook case has concrete
+Required cases: K01, K02, K03, K18, K20, K22, K23, K24, K25, K26, K27, K30, K31, K32, K38. Each numbered runbook case has concrete
 setup/actions, observable assertions, deadline and cleanup. PASS requires every
 listed mandatory assertion; a missing implementation/credential/platform or
 unverified observation is BLOCKED, not a skipped success.
@@ -50,7 +50,9 @@ transcripts, copied Codex state, API dumps, real secrets or private paths.
 
 ## Automation status
 
-These are complete test intents with executable command/operator procedures.
-The work-package checker implements the identified portable checks. Product
+These are complete test intents with executable automatic command/client/administration procedures.
+All acceptance runs locally on k3d under automation.md. The checker implements
+only the identified partial command checks and specification contract vectors;
+missing live automation is BLOCKED, with no manual acceptance tier. Product
 Rust tests and live acceptance are not yet implemented or executed; no
 `automated_by` link or passing runtime claim is fabricated.

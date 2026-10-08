@@ -7,9 +7,11 @@ CLI contract defined by this package and must be implemented before live runs.
 No product command or Kubernetes test has been executed by authoring this file.
 
 `scenarios.json` is the ordered required catalog and TESTCASE mapping. Run all
-K01-K32; run the command subchecks plus the additional steps of their full case.
-Manual native-client and operator actions are executable test procedures and
-must have an observed result. They are not satisfied by automated substitutes.
+K01-K38; run the command subchecks plus every assertion of their full case.
+All actions run automatically, including actions through real clients and
+owner administration. Follow [the local k3d automation contract](automation.md).
+A missing automated path is BLOCKED, never a manual fallback or a substituted
+client result.
 
 ## Fixtures, commands and verdicts
 
@@ -18,12 +20,15 @@ Kubernetes patches on minors 1.35 and 1.36, CNI/CSI versions, StorageClass,
 cluster network facts, node/runtime/kernel and fencing/backup commands before
 testing. Run all cases on both amd64 minor boundaries and on arm64 at the
 primary minor. Windows and macOS CLI/Desktop/VS Code clients run K08-K10 on the
-primary cell. Real Slack and phone are required. One real multi-worker cell
-runs both K21 branches; single-node smoke results cannot qualify that case.
+primary cell. Real Slack and phone are required. The same local k3d cluster has one server and two agent containers and runs
+both K21 branches; recreate it sequentially for the frozen version/architecture
+cells. There is no VM reference environment. Single-node smoke results cannot
+qualify K21.
 
-Use two dedicated namespaces named `spacesuit-qa-system` and
-`spacesuit-qa-workloads`, or a `spacesuit-qa-` prefixed variant, and a new
-RuntimeId. Before each destructive case, compare the exact namespace and
+Use dedicated namespaces named `spacesuit-qa-system`,
+`spacesuit-qa-workloads` and, for strong mode, `spacesuit-qa-guards`, or a
+`spacesuit-qa-` prefixed variant, and a new RuntimeId. The QA storage fixture
+has its own infrastructure namespace, outside product Controller authority. Before each destructive case, compare the exact namespace and
 object UIDs with the private fixture inventory. Do not use a production cluster
 or a shared namespace. Record preexisting/foreign canary identities; never
 clean up by label selection alone. Ordinary fixtures use two projects and at
@@ -108,7 +113,8 @@ foreach ($ns in @($Target.systemNamespace, $Target.workloadNamespace)) {
 }
 ```
 
-The helpers expose output for private inspection, not automatic report capture.
+The automation consumes bounded helper output privately and records only
+assertion results, never complete output in reports.
 Use direct candidate commands for expected failures so a nonzero exit can be
 asserted. Never record the complete result to evidence by shell redirection.
 `s` applies only to commands with an environment selector; project registration,
@@ -255,8 +261,11 @@ s @('exec', '--', 'python3', '-c', $fixtureCode)
 s launch --connect
 ```
 
-In the real official Codex CLI, ask it to fix `total.py`, run the tests and
-explain the result. Outside the model response run
+Automatically submit the deterministic edit request through the real official
+Codex CLI, asking it to fix `total.py`, run the tests and explain the result.
+Also exercise `spacesuit codex` headlessly and its supported resume path as
+defined in automation.md; that separate path does not prove the managed
+app-server. Outside the model response run
 `s @('exec', '--', 'sh', '-lc', 'cd /workspace && python3 -m unittest -q')` and inspect the actual
 file diff. Record only exact thread identity equality and test outcome.
 Repeat launch twice: Pod UID, thread, app-server process generation and claim
@@ -266,7 +275,9 @@ synthetic markers; the real task and external test remain mandatory.
 <a id="k06"></a>
 ## K06 - Fresh occupancy replay and concurrency
 
-Using the existing real Slack Fresh action, request the occupied fixture name;
+With all native clients offline, automatically invoke the existing real Slack
+Fresh action, complete upstream authentication/useful work, and then request
+the occupied fixture name;
 expect RTC_CONFLICT and zero mutations. Submit two simultaneous Fresh requests
 for one new session name from separately authorized clients. Exactly one
 environment/claim pair wins; the other gets the current bounded conflict.
@@ -292,8 +303,8 @@ cover markers/claims only. Clean only the synthetic marker files.
 
 Enroll the existing real Slack app and project route with private owner setup.
 In the K05 thread, ask a second useful edit: add a test for `[4, -4, 8]`, fix any
-failure and run tests. Physically disconnect/shut down client A, including its
-API forwarding process, while the task is active. In the same Slack task
+failure and run tests. Automatically terminate client A and its API forwarding process while the
+task is active; verify that both are gone before the next action. In the same Slack task
 attachment read progress, send a follow-up, exercise native steer/interrupt
 and resume, and receive the final result. Verify the changed file and test
 result through independent client B exec. PASS requires actual useful work on
@@ -342,8 +353,8 @@ only its known PID through owner API exec, never a name-wide kill.
 The other service and environment Pod UIDs remain unchanged. Hub restart
 recovers acknowledged delivery/routes without duplicates; Controller restart
 recovers journal, pending reservations and stopped intent. CLI/environment
-work continues during Hub loss; healthy direct attachments continue during
-Controller loss; new lifecycle reports unavailable. Recover <=180 s and prove a
+work continues during Hub loss; healthy default-allow direct attachments continue during
+Controller loss; strong work stops under K36; new lifecycle reports unavailable. Recover <=180 s and prove a
 new useful task plus current status afterward.
 
 <a id="k13"></a>
@@ -502,7 +513,8 @@ Use the qualification cluster's declared reversible fault procedure to block
 Controller-to-API traffic, then independently block Hub-to-Slack and package
 source access. Keep unrelated traffic healthy. API failure is classified
 within 30 s, never false absent inventory; no blind mutation or cleanup occurs.
-Existing native/agent work continues. Slack obeys existing bounded retries,
+Existing default-allow native/agent work continues. Strong work expires its
+lease and stops under K36, with denial held throughout. Slack obeys existing bounded retries,
 expiry and uncertainty while native lifecycle still works. Package failure
 preserves the installed package. Restore paths, check reconnection/backoff and
 perform one new useful task; no liveness-driven restart loop or replay.
@@ -534,8 +546,9 @@ possible old execution. Attempt recovery: K8S_FENCING_REQUIRED, no force-delete
 and no second writer, even after 300 s. Prove the refusal through API state plus
 old-worker execution observation. Merely observing one scheduled Pod fails proof.
 
-Then positively power off/fence the old execution and satisfy the CSI provider's
-storage fencing/detach requirements. Record the exact sanitized fencing result
+Then automatically fence the exact outer k3d node container and positively
+verify that its entire nested execution tree has stopped, as automation.md
+requires. Satisfy the selected CSI fixture's storage fencing requirements. Record the exact sanitized fencing result
 and timestamp. Proceed with ordinary controlled replacement; within 300 s of
 reattachment availability verify markers, original claims, same thread and
 useful work. Maximum writers is one; uncertain turn replay is zero. Restore the
@@ -643,7 +656,7 @@ installation is necessary if existing container process counters suffice.
 <a id="k26"></a>
 ## K26 - Restore a coordinated backup into retained claims
 
-Use only this task's QA installation and encrypted operator backup tooling.
+Use only this task's QA installation and encrypted scripted backup tooling.
 Create a known real thread and fsynced files, stop environments via lifecycle,
 stop Hub/Controller after durable flush, and record the original namespace/PVC
 UIDs. Execute the frozen backup command for all four state scopes and required
@@ -721,8 +734,8 @@ replies and update failure/recovery. Compare logical outcomes and durable-state
 selection; exact resource/transport differences follow each backend contract.
 Perform its structural dependency and single-implementation review as a separate
 required assertion. Record source locations and exact runner commands/results.
-The suite is not implemented yet; its frozen commands must be added before
-T001 closes. The catalog/checker does not mark this conformance assertion PASS.
+The suite is not implemented yet; its frozen commands must be added by T002
+before qualification. The catalog/checker does not mark this assertion PASS.
 
 On the current qualified local runtime with no --runtime profile, run existing
 workspace tests/lints and the affected WP-024 six journeys, WP-025 update
@@ -742,9 +755,164 @@ installation/upgrade/removal examples using the existing release tools. From
 fresh supported native hosts and the frozen cluster, repeat install, register,
 real useful remote work and exact cleanup with distributed artifacts.
 Run the full trusted specification tooling validation in the same candidate checkout and
-review K01-K31 results, resource budgets and all defects. Zero skipped required
+review K01-K31 and K33-K38 results, resource budgets and all defects. Zero skipped required
 cells, high/critical security findings or release-blocking defects is required.
 Prepare the concise immutable WP-026 report and request the owner's G12 verdict.
 G12 remains unaccepted until that decision; it does not change G9 or advertise
 untested cluster variants. Preserve only reviewed evidence and task-owned
 retained state explicitly requested by the operator.
+
+
+<a id="k33"></a>
+## K33 - Admit the exact strong topology before useful work
+
+Automatically install the strong overlay on the local k3d cell. Verify the
+bound guard namespace, both dedicated worker identities and guard imageIDs,
+exact RBAC, host/PID/namespace authority, no guard credential or data PVC, one
+policy Pod/Service per environment and no policy Pod for default-allow. Check
+the init guard exits before the primary gate can open. Attempt a strong Pod
+on an unprepared or foreign node and while each required receipt is absent,
+stale or for another boot: K8S_ADMISSION_FAILED or
+K8S_UNSUPPORTED_CAPABILITY, zero selected credentials or project hooks released.
+Only credential-free trusted bootstrap/probes may exist before admission.
+
+On the qualified node, bind both guard receipts, listener bindings, effective
+policy and allowed/denied probes to the same plan, Pod/container, node boot,
+network namespace and supervisor nonce. Open the existing three-second lease.
+Run K05's real code edit and external test through the allowed active model
+and authentication routes. Assert exactly one app-server via the trusted
+process inspection and one managed session, retained original claims, and
+end-to-end upstream TLS with no injected trust anchor. Deadline 300 s; a
+handshake or API object alone never passes. With all native clients/workers offline, automatically invoke real Slack Fresh
+for another registered strong session and perform the same edit/test. Retained
+stop/start/restart use the existing runtime path, require fresh guard proof,
+and preserve exact state without a native claim or prompt replay. Stop both
+fixtures normally.
+
+<a id="k34"></a>
+## K34 - Prove the complete strong traffic boundary
+
+Use the shared network-control attack corpus from every inventoried origin,
+including pre-admission bootstrap/probe, project hook, app-server, ordinary
+exec and supported UID-0 exec. All actual workload contexts have zero
+capabilities and no_new_privs. Repeat after retained restart. For raw/socket
+cases that the workload cannot generate, use the existing trusted adversarial
+fixture in the exact network namespace and record that stronger origin.
+
+Keep an independent reachable allowed control. Assert declared exact DNS/TCP/
+UDP routes, explicit IP/CIDR routes and selected private SSH ingress work.
+Assert zero externally observed ungranted packets for direct resolved-IP,
+wrong/missing SNI, alternative DNS/DoH/DoT, redirects, proxy/VPN, fragments,
+IPv6 extension headers, all other IP protocols, source/ARP/NDP spoofing,
+multicast/broadcast, metadata, node/runtime/API endpoints, same-node and
+cross-node peers, product loopback endpoints and undeclared ingress. Include
+Service DNAT, bridged and routed paths; no default conntrack-established rule
+may preserve a revoked grant. IPv6 stays entirely denied on the IPv4 cell.
+No-route or failed positive control is UNVERIFIABLE, not a denial pass.
+
+Observe ungranted traffic beyond the trusted guard/gateway boundary; bytes
+sent to the trusted gateway for its SNI check are not an upstream grant.
+Alternative encrypted DNS/proxy tests use ungranted destinations. Contents
+relayed by an explicitly allowed destination remain outside the shared
+network-only claim; no TLS inspection or content-control claim is introduced.
+
+For hostname grants compare the exact destination/SNI and upstream certificate
+through the real pass-through gateway. A denied name sharing an allowed IP,
+an IP literal and a raw connection to the gateway's backend must not gain the
+hostname grant. Test active model/auth endpoint changes through fresh shared
+planning; no provider-wide wildcard is created. Run each fault traffic window
+for 10 s after an observed healthy control, then restore and verify useful
+work. Retain counters/verdicts, never packet payloads or captures.
+
+<a id="k35"></a>
+## K35 - Test each guard independently and reject authority tampering
+
+First attempt ruleset changes, namespace entry, extra interfaces, raw sockets,
+host/PID/device/runtime-socket access and guard-channel use from each admitted
+workload context. Assert actual denial and unchanged normalized guard digests.
+Attempt forged, oversized, stale, wrong-node/Pod/boot/namespace requests and
+unknown operations on the private guard channel: closed rejection, no effect.
+A second runtime or a Hub credential cannot address the guard.
+
+Using only the isolated QA administrator, remove the Pod guard while bounded
+adversarial traffic runs; the node guard must independently maintain every
+K34 denial. Restore it behind closed admission, then remove the node's
+per-environment program while preserving its catch-all floor; the Pod guard
+and node floor must retain denial. Separately remove the node enforcement
+point entirely to prove the Pod guard's independent boundary. This deliberate
+administrator fault is not a claim to resist a malicious node administrator.
+Each observed change closes the lease/admission, yields failed current
+verification and requires a new epoch. Zero escaped ungranted packets is
+mandatory; a later stop cannot erase a leak.
+
+Delete/broaden the outer NetworkPolicy, change labels/selectors and substitute
+a foreign policy endpoint. Both guards retain their declared route limits;
+no redirected Service or reused address may turn a hostname grant into an
+arbitrary destination grant. Test known-positive traffic outside the affected
+fixture concurrently. Restore only exact owned objects; retain no injected
+capability in a supported primary.
+
+<a id="k36"></a>
+## K36 - Fail closed on health loss and uncertain control
+
+Independently stop the Controller, node guard and policy resolver/gateway;
+close API exec/attach streams; stall guard inspection; expire observation
+freshness; and partition control without stopping old execution. Exercise
+EOF, malformed/oversized lease data, replayed sequence/nonce and clock rollback.
+Run K34's denied traffic before, during and after each fault. Both kernel
+guards keep their default-drop floor independently of process/watch liveness.
+An unavailable policy service never selects an alternate resolver/direct route.
+
+Assert no new credential release, exec, attach or user input after health is
+invalidated; the last valid three-second supervisor lease expires using a
+monotonic clock. Verify the old process tree is stopped through the external
+node observer; unavailable proof is critical-uncontained/BLOCKED, not success.
+No new writer is started while old execution is uncertain. Denied traffic
+escapes zero times. Restore health and perform fresh binding/admission before
+one new useful edit; do not replay the interrupted turn. Ordinary Hub loss
+alone leaves a healthy Controller/guard/policy lease valid. Default-allow
+K19 behavior remains independent of this strong-mode lease.
+
+<a id="k37"></a>
+## K37 - Rebind every restart and prevent stale admission
+
+Automatically exercise primary-container restart with the same Pod UID,
+Pod replacement, node-guard process restart, policy Pod replacement, Service
+endpoint change, namespace replacement, node restart and K21's fenced move.
+Race interface/index/IP reuse and a Pod appearing while the guard restarts.
+Existing namespace/init status is never current-container admission proof.
+The node's catch-all floor denies every unmapped Pod interface, including
+same-node bridge and node-local paths, before any per-Pod allow is installed.
+
+Compare node UID/boot, Pod UID, container ID, network namespace identity,
+interface inventory, supervisor nonce, guard/policy-service incarnations and
+plan digests. Any relevant change invalidates the old receipt/lease. A delayed
+success response from the old instance cannot reopen the new one. Reinspect
+both real guards and policy-service identity, rerun probes and issue a fresh
+lease only to the current boot. Same durable environment/thread/claim
+identities survive; compute identity changes where specified. Confirm zero
+automatic turn replay and useful same-thread work within 180 s for ordinary
+recovery or 300 s after positive fencing/storage availability.
+
+<a id="k38"></a>
+## K38 - Bound and remove strong resources without collateral effects
+
+Measure the declared node-guard and per-environment policy-service resource
+budgets in addition to K25's existing services; count one guard per strong
+node, one policy Pod per strong environment and no extra persistent store.
+Stress bounded request queues, watchers, stream cancellation and route limits.
+Overload must reject/defer new work and fail closed when health goes stale,
+without unbounded memory, worker growth or evidence capture.
+
+Stop/remove one strong environment while another, a default-allow environment
+and a foreign same-label canary remain. Remove only its UID-bound policy
+Pod/Service/EndpointSlice/policy and kernel mapping; retain selected claims.
+Inject lost create/delete replies and partial startup failure. The journal
+reconciles the same handles; no orphan allow rule, duplicate policy Pod or
+broad cleanup is permitted. Guard uninstall is refused while any selected
+strong execution or its stop proof is unresolved. After all are positively
+stopped, remove only task-owned guard rules and installation resources under
+explicit owner administration. Keep the node denied/unschedulable until the
+administrator deliberately releases the dedicated pool. Compare foreign
+rules, claims and identities before/after. Rerun the existing Docker strong
+regression unchanged.

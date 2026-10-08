@@ -111,8 +111,11 @@ exact resource listing. A failed inspection or listing is never absence.
   registration or launch. Do not add recurring probe containers or silent fallback.
 - Concurrent requests: existing serialization and ownership prevent conflicting
   effects. Registration replacement does not reconfigure running environments.
-- Strong mode: require existing native enforcement/admission and report host
-  dependence. Do not weaken network policy to make a runtime-only request pass.
+- Strong mode: Docker requires existing native enforcement/admission and
+  reports host dependence. Qualified Kubernetes hosting uses Controller-owned
+  external guard admission under IFC-HOST-CONTROL-RUNTIME-002 v7, including
+  runtime-only Fresh/start/restart. Missing current guard proof is unavailable;
+  no worker fallback or weaker policy can make the request pass.
 
 ## Test hooks
 

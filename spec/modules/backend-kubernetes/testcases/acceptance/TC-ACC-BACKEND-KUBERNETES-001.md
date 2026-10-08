@@ -50,7 +50,9 @@ transcripts, copied Codex state, API dumps, real secrets or private paths.
 
 ## Automation status
 
-These are complete test intents with executable command/operator procedures.
-The work-package checker implements the identified portable checks. Product
+These are complete test intents with executable automatic command/client/administration procedures.
+All acceptance runs locally on k3d under automation.md. The checker implements
+only the identified partial command checks and specification contract vectors;
+missing live automation is BLOCKED, with no manual acceptance tier. Product
 Rust tests and live acceptance are not yet implemented or executed; no
 `automated_by` link or passing runtime claim is fabricated.

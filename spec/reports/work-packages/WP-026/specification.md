@@ -366,3 +366,142 @@ and interface validators, `acceptance.py check`, `git diff --check`, the
 relative link check, the design-system lint and the browser measurement of
 the three changed diagrams pass. Full trusted validation was not repeated, and
 no live Kubernetes networking test ran.
+
+## Strong mode and automatic local acceptance — 2026-10-08
+
+The owner directed autonomous completion of the strong Kubernetes design and
+all tests on local k3d. This amendment incorporates the incoming `abd5a39` and
+`5a817a9` scope/node-guard designs and closes their remaining channel,
+authority and policy-placement choices. Earlier Q8 VM/human tiers are withdrawn;
+earlier Q10 statements that these choices remain open are historical.
+
+The new SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK defines the dedicated node
+pool/guard namespace, exact administrative authority, private API-exec protocol,
+node and Pod packet paths, role seccomp profiles, policy configuration and
+listener translation, current physical identity, external inspection,
+three-second lease, failures/recovery, resource bounds and exact removal.
+Node and Pod rules share policy meaning with distinct placement-specific
+program digests. Unknown observations carry no fabricated digest. A terminated
+init is not evidence that a restarted application container is admitted.
+
+Network v5, provider v3 and runtime v7 publish the required closed types.
+Qualified Kubernetes strong work uses the existing runtime launch/Fresh/start/
+restart path while native clients are offline. Docker retains its native
+strong boundary and deferred WP-023 scope. No new operation journal, lifecycle
+owner or public project setting is introduced. Requirements, threat model,
+shared consumers, use case, test intent and explanatory captions are reconciled.
+
+K01-K38 are automatic, including real clients and administration. K33-K38
+cover exact strong admission/useful work, the complete attack corpus, each
+guard independently, health/control loss, stale identities/restart races,
+bounds and cleanup. One local server/two-agent k3d hosting fixture is recreated
+sequentially for required cells; K28 alone adds a temporary one-server local
+external target. Upstream test storage, real process-tree fencing and exact
+resource budgets are explicit. Missing automation or proof is BLOCKED.
+
+### Verification performed
+
+Commands below ran locally in the repository validation environment, with
+`GITHUB_BASE_REF=main` for interface comparisons. The trusted run used HEAD
+`5a817a966f95e656d54fb243cc6048f8e55dee2a` plus this authored amendment. Final
+Docker-specific wording and the runtime-version reference were then clarified;
+schema, traces and interfaces passed again after those edits. This report is
+the final evidence-only addition. No full-validation PASS is claimed.
+
+| Command/check | Result |
+|---|---|
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 6 ordinary valid examples, 13 rejected examples, 15 identity cases, 10 typed strong examples, 31 strong rejection cases, 38 required scenarios; zero live cases |
+| Same checker `list` | PASS: K01-K38, each bound to a testcase and runbook procedure |
+| Checker bounded-command self-checks | PASS: normal output, 4-MiB overflow and deadline cases |
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS |
+| Same validator targets `traces`, `interfaces`, `semantics`, `modules`, `coverage`, `tasks`, `work-packages`, `work-package-readiness` | PASS |
+| Same validator target `codeowners` | FAIL: the two exact provider mappings below are missing |
+| Trusted exact-base bootstrap | FAILED: accepted enforcement root verified; validator exit 1 after 313,538 ms. Its receipt does not enumerate individual validator failures |
+| SVG XML/geometry and changed-label measurement | PASS: all four diagrams preserve geometry; seven changed visible labels fit within previously validated widths; four descriptions reconciled |
+| Relative Markdown links and `git diff --check` | PASS; all 139 relative file links in the final changed Markdown set resolve |
+| Product/tooling scope check | No changes to crates, images, Cargo files, protected tooling, CODEOWNERS or trust policy |
+
+The full trusted command was:
+
+```text
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit 5a817a966f95e656d54fb243cc6048f8e55dee2a
+```
+
+It verified enforcement root
+`sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
+Private machine paths are intentionally omitted. Focused ownership validation
+confirmed missing `/spec/modules/backend-kubernetes/ @emyhrer` and
+`/spec/system/interfaces/backend-kubernetes/ @emyhrer`. Apply these through the
+separate reviewed integrity procedure in the bootstrap guide. No anchor was
+silently refreshed, and the full receipt does not establish these are the only
+remaining failures.
+
+### Remaining work and unproven claims
+
+No product runtime, dependency, cluster, VM, live client action or hosted CI was
+created/run for this amendment. All live Kubernetes/client/strong-containment
+results are NOT_RUN. The checker still exposes only five partial live command
+subchecks; the rest of the automatic actions belong to T002-T006. No catalog
+row, synthetic digest, handshake or successful schema check qualifies a cell.
+
+Before production entry, T001 still requires the separate non-network closed
+plan/source/effect mapping, protected ownership review, passing full trusted
+validation and owner activation. No manual acceptance tier remains; human
+work is limited to the existing ownership/release decisions and any private
+credential provisioning prerequisite. G12 remains unaccepted. K3d results will
+not claim physical power fencing, host-loss durability or production HA.
+
+### Files in this amendment
+
+The following exact paths changed relative to `5a817a9`; generated previews and
+temporary checking/publication files are excluded.
+
+- `spec/README.md`
+- `spec/modules/backend-kubernetes/architecture/arc-mod/ARC-MOD-BACKEND-KUBERNETES-0001.md`
+- `spec/modules/backend-kubernetes/requirements/fr/FR-BACKEND-KUBERNETES-005-ISOLATION.md`
+- `spec/modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md`
+- `spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md`
+- `spec/modules/backend-kubernetes/testcases/acceptance/TC-ACC-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/acceptance/TC-ACC-BACKEND-KUBERNETES-002.md`
+- `spec/modules/backend-kubernetes/testcases/contract/TC-CON-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/integration/TC-INT-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/security/TC-SEC-BACKEND-KUBERNETES-001.md`
+- `spec/modules/host-control/requirements/fr/FR-HOST-CONTROL-009-RUNTIME-CONTROLLER.md`
+- `spec/modules/host-control/requirements/fr/FR-HOST-CONTROL-010-RUNTIME-LAUNCH.md`
+- `spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md`
+- `spec/modules/host-control/specs/SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH.md`
+- `spec/modules/host-control/testcases/contract/TC-CON-HOST-CONTROL-002.md`
+- `spec/modules/network-control/specs/SPEC-NETWORK-CONTROL-001-ENFORCEMENT.md`
+- `spec/modules/network-control/testcases/acceptance/TC-ACC-NETWORK-CONTROL-001.md`
+- `spec/modules/network-control/testcases/contract/TC-CON-NETWORK-CONTROL-001.md`
+- `spec/reports/work-packages/WP-026/review-response.md`
+- `spec/reports/work-packages/WP-026/specification.md`
+- `spec/system/architecture/adr/ADR-027.md`
+- `spec/system/gates.yaml`
+- `spec/system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md`
+- `spec/system/interfaces/backend-kubernetes/examples.json`
+- `spec/system/interfaces/backend-kubernetes/schema.json`
+- `spec/system/interfaces/backend-kubernetes/strong-example.json`
+- `spec/system/interfaces/host-control/IFC-HOST-CONTROL-RUNTIME-002.md`
+- `spec/system/interfaces/host-control/runtime-controller.schema.json`
+- `spec/system/interfaces/network-control/IFC-NETWORK-CONTROL-ENFORCEMENT-001.md`
+- `spec/system/interfaces/network-control/schema.json`
+- `spec/system/requirements/nfr/operability/NFR-PLATFORM-OPS-005.md`
+- `spec/system/use-cases/UC-KUBERNETES-HOSTING-001.md`
+- `spec/work-packages/026-kubernetes-hosting/acceptance.md`
+- `spec/work-packages/026-kubernetes-hosting/acceptance.py`
+- `spec/work-packages/026-kubernetes-hosting/architecture-docker.svg`
+- `spec/work-packages/026-kubernetes-hosting/architecture-objects.svg`
+- `spec/work-packages/026-kubernetes-hosting/architecture-reuse.svg`
+- `spec/work-packages/026-kubernetes-hosting/architecture.md`
+- `spec/work-packages/026-kubernetes-hosting/architecture.svg`
+- `spec/work-packages/026-kubernetes-hosting/automation.md`
+- `spec/work-packages/026-kubernetes-hosting/plan.md`
+- `spec/work-packages/026-kubernetes-hosting/q10-strong-network-mode.md`
+- `spec/work-packages/026-kubernetes-hosting/q2-primary-start.md`
+- `spec/work-packages/026-kubernetes-hosting/quickstart.md`
+- `spec/work-packages/026-kubernetes-hosting/scenarios.json`
+- `spec/work-packages/026-kubernetes-hosting/spec.md`
+- `spec/work-packages/026-kubernetes-hosting/tasks.md`
+- `spec/work-packages/README.md`

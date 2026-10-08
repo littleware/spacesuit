@@ -30,7 +30,7 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, 
 | Remove | Removal SHALL default to the complete selected environment, with explicit component retention. It SHALL preserve unrelated environments and project registration, require existing authorization/confirmation, and not wait for agent tasks to finish. |
 | Mount auth | Selected Codex auth SHALL support `live` and `copy`, default live RW. Only the selected auth file SHALL be shared. RO/RW live mounts SHALL preserve source, target and access; cleanup SHALL not delete host sources. |
 | Restrict authority | Hub requests SHALL only select authorized registered projects/environments. They SHALL not supply arbitrary engine commands, mounts, images, privileges or launch policy. Credentials and private input content SHALL not enter logs or public receipts. |
-| Preserve strong mode | Existing native strong enforcement SHALL remain host-dependent and functional. Default-allow SHALL not require its worker or silently fall back to a native lifecycle. |
+| Preserve strong mode | Existing Docker native strong enforcement SHALL remain host-dependent and functional. Qualified Kubernetes strong mode SHALL use the existing runtime path with its fresh external guard admission and lease. Neither Kubernetes hosting nor default-allow SHALL require the Docker native worker or silently fall back to its lifecycle. |
 
 ```gherkin
 Given project A is registered and autoUpdate is false

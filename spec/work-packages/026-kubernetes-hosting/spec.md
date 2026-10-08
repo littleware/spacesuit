@@ -55,7 +55,8 @@ G12 is a proposed independent acceptance gate; it does not reopen or satisfy G9.
   shortest complete verification sequence.
 - [Acceptance scenario catalog](scenarios.json) is the finite required case
   list. The portable checker in `acceptance.py` runs the identified command
-  scenarios. Real-client/operator procedures remain mandatory.
+  subchecks. All 38 full cases, including real-client and administration
+  actions, run automatically on local k3d under [automation.md](automation.md).
 
 Statements in these new draft artifacts describe the required finished
 implementation. Commands marked **WP-026 target command** do not exist in the
@@ -103,12 +104,15 @@ this package as the strongest network control the product can provide (Q10):
 a node guard, a Pod guard, the policy Pod and their qualification are in
 scope, and default-deny is rejected only on a cell that is not qualified for
 them. Q10's mechanism is in hosting section 4 and
-[its proposal](q10-strong-network-mode.md), and awaits ratification.
+[the completed strong design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md).
+Q8 is owner-directed: automatic local k3d qualification, with no VM/human tier.
+Q9 retains explicit backend-neutral settings and unsupported-capability errors.
 Q7 is approved: kube-rs/generated types and one continuing bounded Tokio runtime
 remain inside the Kubernetes adapter/native transport. Shared lifecycle/setup/
 CLI and Hub/session semantics keep synchronous neutral APIs. Dependency pinning,
 cost measurement and real streaming/recovery qualification remain required.
-Remaining decisions, exact shared contracts/baseline network matrix and full
+The strong contracts and baseline network matrix are authored; remaining
+non-network shared-contract activation and full
 trusted validation still block T001 completion.
 
 ## Required baseline
@@ -197,7 +201,7 @@ Scenario: Hold the strong network boundary
   And every other path stays denied when the Controller or policy Pod is lost
 ```
 
-UC-KUBERNETES-HOSTING-001 defines the cross-component sequence. K01-K32 in the
+UC-KUBERNETES-HOSTING-001 defines the cross-component sequence. K01-K38 in the
 acceptance catalog cover the positive, negative, failure, recovery, performance
 and cleanup cases.
 
@@ -207,7 +211,7 @@ Specification delivery requires closed schemas/examples, complete traces,
 executable command checks, real-client procedures and full trusted specification tooling
 validation. Structural validation is not runtime acceptance.
 
-Implementation acceptance requires all K01-K32 cases and every required matrix
+Implementation acceptance requires all K01-K38 cases and every required matrix
 cell PASS at one frozen candidate revision, with no skipped required case.
 Missing credentials/hardware or unverified fencing leave G12 unaccepted.
 Record exact versions/commands, concise outcomes, timings, sanitized identity

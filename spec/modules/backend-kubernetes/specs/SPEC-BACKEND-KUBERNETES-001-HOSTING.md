@@ -204,8 +204,10 @@ StorageClass, registry access and any namespace quotas before installation.
 Spacesuit installs no cluster, CRD or webhook, and no node component except
 the strong-mode node guard on the nodes dedicated to it. The administrator
 also provisions one ClusterRole/Binding granting only get on the exact system
-and workload Namespace names, so the Controller can verify both UIDs without namespace listing
-or cluster-wide mutation. This is an explicit infrastructure prerequisite.
+and workload Namespace names, so the Controller can verify both UIDs without
+namespace listing or cluster-wide mutation. Strong mode additionally has the
+guard namespace, exact Node GETs and narrowly scoped guard exec grant defined
+in [the strong realization](SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md). This is an explicit infrastructure prerequisite.
 Namespace deletion is never a Spacesuit cleanup operation.
 
 | Resource | Placement and cardinality | Ownership / lifecycle |
@@ -224,6 +226,8 @@ Namespace deletion is never a Spacesuit cleanup operation.
 | Environment claims | One workspace and one complete Codex-home claim per EnvironmentId | RWOP; independent retention; retained across scale/delete of compute |
 | Environment headless Service | Workload namespace, one per environment, private SSH port 2222 and targetPort 2222 | Existing runtime-user sshd; exact owned selector; no NodePort, LoadBalancer, externalIP or public ingress |
 | NetworkPolicy | Both namespaces; exact installation/environment selection | Installation control isolation and per-environment peer isolation |
+| Strong node guard | Dedicated guard namespace; administrator-installed DaemonSet on exact dedicated node pool | Host network/PID administration; no API token/data claim; private API exec only; no Controller installation mutation |
+| Strong policy resources | Workload namespace, one policy Pod/Service/EndpointSlice and immutable ConfigMap per strong environment | Existing journal/UID ownership; shared gateway/resolver; no credentials/data PVC; remove only after quiescence |
 | Selected input claims / pull Secrets | Owner-provisioned in correct namespace | External references; not adopted or deleted by Spacesuit |
 
 Manifests are a small versioned base with a documented Kustomize overlay.
@@ -354,7 +358,7 @@ executes a project-supplied plugin or inherits a laptop kubeconfig.
 | Controller | Workload namespace get/list/watch/create/update/patch/delete on StatefulSets, Pods, PVCs, Services, ConfigMaps and NetworkPolicies; get/create on pods/exec and pods/portforward as required by negotiated streaming transport; get/list/watch Events for bounded diagnostics |
 | Controller identity reader | Administrator-provisioned ClusterRole and ClusterRoleBinding: core API group, resource namespaces, verb get, resourceNames containing only the configured system and workload names; no list/watch or mutation of namespaces |
 | Hub | No Kubernetes role/token; bounded runtime TLS client credential and its own provider/session credentials |
-| Node guard | Strong mode only, on nodes dedicated to it: host networking and node network administration; no Secret, claim, project data, workload credential or workload-namespace mutation; its channel and exact authority are Q10 open points |
+| Node guard | Strong mode only: hostNetwork/hostPID, NET_ADMIN/SYS_ADMIN/SYS_PTRACE, fixed private API-exec protocol; no API token, Secret, data claim or runtime socket. The exact authority and additional Controller read/exec grants are in SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK |
 | Environment | No Kubernetes role/token, system mounts, node socket or host namespaces |
 | Owner installer | Administrator-delegated namespace management for the declared manifests only; no implicit privilege escalation |
 | Owner native client | Read exact installation/workload metadata and exec/forward to system/environment Pods; this is trusted owner administration, not a restricted workload identity |
@@ -429,7 +433,8 @@ Before project-controlled execution:
    checks pass. Admission evidence binds this compute and current generation.
 
 Every Pod/container replacement returns to trusted bootstrap. When the Controller
-is unavailable, already-admitted healthy work continues; new compute waits
+is unavailable, already-admitted healthy default-allow work continues; strong
+work stops through its existing lease; new compute waits
 closed. Probes and image bootstrap are existing component work, not persistent
 policy sidecars. `doctor inspect` is read-only: it reports known qualification,
 identity and prerequisite observations and never creates a probe. Launch
@@ -447,14 +452,13 @@ proves only declared installation/control/peer isolation. Its restricted case
 retains the complete strong contract; default-allow input must never acquire
 a strong-containment receipt by bypassing current default-deny validation.
 
-Before T001 completion, write the versioned network-control amendments for
-these two cases, the hosting-provider topology and in-cluster Controller,
-provider-observed facts, and physical listener/route bindings. The current
-compiler/receipts are Docker-local, `ProviderOuterTopology` fixes native-host
-placement, and `HostPolicyServices::start` binds native loopback listeners.
-Reuse its DNS/SNI/TLS behavior through an explicit listener/endpoint seam;
-those restrictions cannot be removed by renaming the provider. The existing
-Docker strong realization and mandatory verification remain unchanged.
+IFC-NETWORK-CONTROL-ENFORCEMENT-001 v5 now defines the closed baseline and
+restricted cases, `kubernetes-hosting` topology, in-cluster Controller,
+listener translation and exact strong evidence. The current implementation
+still has Docker-local compiler/listener restrictions; implementation must
+consume those explicit bindings while reusing DNS/SNI/TLS behavior. Renaming
+a provider is insufficient. Docker's topology, guard/helper predicates and
+mandatory verification are unchanged.
 
 Both modes use Q2's trusted closed bootstrap and fresh Pod/container/boot
 binding. Default-allow opens once after verified admission; strong mode adds the
@@ -498,98 +502,68 @@ Q4 while blocking new admission and a fresh-verification claim. Strong mode
 treats stale/unknown required health as failure and expires the lease; its
 guard remains independent. An unproven stop or denial remains visibly unproven.
 
-The exact baseline rule/probe matrix from deployment facts, including DNS/NAT,
-declared exclusions, reachable controls and drift outcomes, is still required
-before T001 completion. The existing IPv4-only baseline remains; the strong
-dual-family obligation is met by the guard denying IPv6 entirely on such a
-cell and does not extend default-allow support.
+### Baseline rule and probe matrix
+
+Derive one `BaselineIsolationPlan` from the bound deployment/API facts. On
+the initial IPv4 cell the following matrix is exact; IPv6/dual-stack baseline
+requests remain unsupported. Expand every protected address to an exact /32
+and preserve normalized cluster CIDRs. Resolve Service translation before
+checking the realized rule; an unexpected DNAT path is unverifiable.
+
+| Origin and path | Realization and required probe |
+|---|---|
+| Primary to ordinary external IPv4 | Egress allow 0.0.0.0/0 excluding all protected cluster/node/API/metadata CIDRs and addresses; reachable external control and real useful work pass |
+| Primary to selected DNS | Only explicit selected resolver IPs, TCP/UDP 53, with exact Service/endpoint translation; a selected query passes and an unselected infrastructure resolver stays outside this exception |
+| Primary to system namespace, peer environments, hosting API/runtime and metadata | No egress exception for those targets; assert peer/control/metadata denial and no successful ungranted authenticated API operation, distinguishing CNI node/discovery exemptions from authorization |
+| Hub to Controller | Exact system peer and TCP 7443, plus required mutual TLS identity; primary, peer and unauthenticated requests fail |
+| Hub to selected primary | Exact realized Hub attachment and TCP 2222; existing SSH/session authentication remains mandatory; all other peer ingress fails |
+| Controller/Hub infrastructure access | Only their declared DNS/API/package/provider/control paths under their trusted service configuration; they are not workload escape routes and no workload ingress reaches them |
+| Change or loss | Policy removal/additive allows/selector or endpoint changes invalidate current proof and invoke shared stop/quiescence on detected loss; API observation outage alone blocks new admission and preserves healthy default-allow work |
+
+Protected sets include all observed system/workload/guard/policy endpoints,
+node/runtime endpoints, hosting API endpoints and declared metadata addresses.
+A requested legitimate exception is a typed existing grant, never a label
+match, inferred host credential or arbitrary project policy object. Compare
+known-positive paths while probing denials. Watch effective additive policies
+and endpoint identity, then rerun the relevant probes after changes. A CNI
+exemption the baseline cannot enforce is reported explicitly and cannot pass
+an assertion that requires that denial. No baseline result is strong proof.
 
 ### Strong network mode (Q10)
 
-The owner directed on 2026-10-07 that strong network mode is delivered in
-WP-026 and that it is the strongest network control the product can provide.
-The realization below is proposed as Q10 and awaits the owner's ratification;
-the [Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
-holds its reasoning, costs and alternatives. It changes Q6 in one respect: it
-adds a node guard, which Q6 had not selected.
+The owner directed that WP-026 deliver strong mode with the strongest product
+network boundary. The incoming Q10 design selects two independent kernel
+enforcement points: one on the dedicated node, outside Pod authority, and
+one installed by a trusted init in the Pod network namespace. A separate
+policy Pod runs the shared resolver/gateway; outer NetworkPolicy is a further
+layer. Explicit IP/CIDR routes and declared private ingress retain their exact
+meaning; hostname grants traverse the policy services with end-to-end TLS.
 
-A `network.mode: default-deny` environment keeps the complete existing
-contract of IFC-NETWORK-CONTROL-ENFORCEMENT-001 and uses the shared plan,
-kernel program, policy services, admission and health decisions. Four layers
-enforce it. Each denies by default, none is within workload authority, and
-each keeps the environment closed when another is lost:
+[SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK](SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md)
+fully defines placement, the dedicated guard namespace/node pool, capability
+and RBAC authority, API-exec protocol, immutable policy configuration, both
+packet paths, typed receipts, listener translation, 250 ms inspection,
+1000 ms health freshness, the existing three-second lease, restart/admission,
+resource limits and exact cleanup. It closes the initial Q10 channel and
+authority options. The [Q10 rationale](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
+retains the design history and tradeoffs.
 
-1. **Node guard.** A trusted node guard from the pinned release image runs on
-   every node that may host a strong environment. It installs the compiled
-   kernel program in the node's own network namespace, on the host side of
-   that Pod's interface, where no process in any Pod can reach it. It denies
-   all traffic of a strong Pod until that Pod's program is installed. It
-   re-reads its own rules, the Pod guard and the interface inventory from
-   outside the Pod while work runs, and reports health to the Controller. Its
-   rules stay in the node kernel if its process dies. It accepts programs only
-   from the Controller and holds no project data, claim or workload credential.
-2. **Pod guard.** A trusted init container installs the same program in the
-   Pod's network namespace, verifies it against the plan digest, records a
-   bounded receipt and exits. It holds only `NET_ADMIN` and has no API token,
-   claim, credential or project code. Kubernetes [runs it before every
-   application container and again whenever the Pod
-   restarts](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/).
-   The primary and every exec context run without `NET_ADMIN` and `NET_RAW`.
-3. **Policy Pod.** The per-environment policy Pod runs the shared resolver and
-   pass-through gateway. A ClusterIP Service gives it the stable address that
-   both guards permit and that the primary's `dnsConfig` names. Every hostname
-   grant traverses it, and upstream TLS is never terminated.
-4. **Outer policy.** An owned NetworkPolicy denies the environment all egress
-   and ingress except the policy Pod, explicit IP/CIDR grants and the Hub's
-   SSH session. The CNI enforces it. It is a further independent layer and is
-   never the proof by itself.
+A qualified strong workload has zero capabilities and no_new_privs; the
+transient trusted init alone has NET_ADMIN in the Pod. Node guard authority
+is explicitly trusted node administration, isolated in its own namespace and
+pool. No primary/Hub API token, runtime socket or generic proxy is introduced.
+The first IPv4 cell denies IPv6 entirely at both guards. Unknown or failed
+strong capability is K8S_UNSUPPORTED_CAPABILITY or K8S_ADMISSION_FAILED before
+credential-bearing work; it never falls back to ordinary mode.
 
-Both guards deny all traffic in both directions, for IPv4, IPv6 and every IP
-protocol, with anti-spoofing. They permit only the policy Pod's resolver and
-gateway endpoints, explicit IP/CIDR grants and the declared private ingress.
-
-Strong environments run only on nodes that the administrator dedicates to
-strong mode. On those nodes the node guard denies every Pod interface for
-which it holds no program. A strong Pod scheduled anywhere else is not
-admitted.
-
-Admission follows the numbered list above with these additions. Controller
-verifies the node guard's receipt and health for that node and Pod, the Pod
-guard receipt and its image identity, the policy Pod and its endpoints, and
-the effective NetworkPolicy. It then runs the existing allowed and denied
-probe suite from the primary's network context through the trusted helper,
-and only then opens the gate with the three-second lease. Loss of the
-Controller, the node guard's health report, the policy Pod or other required
-health expires the lease and stops execution, while both guards keep denying.
-Recovery needs fresh admission on current evidence. Strong work therefore
-depends on those three being available; uninterrupted strong work is not
-promised.
-
-Prerequisites and limits:
-
-- The administrator dedicates a node pool to strong environments and admits
-  the node guard there. The node guard has host networking and node network
-  administration. It is the largest new authority in this package and is
-  confined to that pool. A cluster that cannot admit it cannot offer strong
-  mode.
-- The workload namespace must admit the Pod guard's `NET_ADMIN`.
-  [Pod Security Baseline](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
-  disallows that capability, so the administrator sets the namespace to the
-  privileged level or exempts exactly the pinned guard image.
-- No CRD or CNI-specific policy type is added. The node guard needs a host-side
-  interface per Pod that it can govern from the node. A network plugin without
-  one is an unqualified cell.
-- Neither guard stops a process that controls the node itself, or a cluster
-  administrator. A sandboxed runtime class and a network segment in which
-  strong nodes have no direct route to the Internet are the administrator's
-  further defenses. Spacesuit records them as declared cell facts and claims
-  neither.
-- The node guard's control channel and exact node authority, both guard
-  receipts, the policy Pod and its Service become closed interface additions
-  during T001. The Q10 proposal lists the channel options.
-- Each cell is qualified separately for the node guard on its network plugin,
-  both address families, restarts and the complete negative matrix. A cell
-  without that qualification reports the capability as unsupported.
+Loss of Controller, guard/inspection/channel or policy-service health closes
+new admission and expires execution's lease while the independent kernel
+floor retains denial. Every relevant node/Pod/container/service incarnation
+change requires fresh external proof. An init's old terminated status, a Ready
+Pod, a policy object or a later successful stop cannot establish containment.
+K33-K38 automatically qualify these claims on local k3d alongside K15 and
+Docker's existing strong suite. Production implementation and G12 acceptance
+remain gated; this authored contract is not a passing runtime result.
 
 ## 5. Identity and provider effects
 
@@ -627,8 +601,7 @@ Either namespace changing requires explicit reconfiguration; names, labels and
 workload annotations cannot substitute for this proof. This also protects fresh
 creation, where no pre-existing object UID can establish the installation scope.
 
-Q4 preserves this identity boundary independently of default-allow or future
-strong networking. No cached name/label match, automatic UID adoption or marker
+Q4 preserves this identity boundary independently of default-allow or strong networking. No cached name/label match, automatic UID adoption or marker
 store substitutes for the two authenticated reads. A temporary observation
 outage alone does not terminate healthy default-allow work already running;
 new effects remain blocked and existing strong lease rules still apply.
@@ -964,9 +937,10 @@ objects, unselected scopes, external PVCs/Secrets and Slack history.
 
 Initial target minor versions are Kubernetes 1.35 and 1.36, with exact supported
 patches frozen in the candidate compatibility manifest. Qualify both boundaries
-on Linux amd64; qualify Linux arm64 on the primary minor. Require one real
-multi-worker CSI/CNI cell for node recovery; a single-node local cluster is only
-a development smoke cell. Test IPv4; IPv6-only/dual-stack is unsupported until
+on Linux amd64; qualify Linux arm64 on the primary minor. Run every case
+automatically on local k3d, with one server and two agents and the bounded
+CSI/CNI fixture in the package's automation contract. A single-node smoke run
+does not prove node replacement. Test IPv4; IPv6-only/dual-stack is unsupported until
 the same denial corpus passes for every enabled family.
 
 The candidate manifest records exact Kubernetes, CNI, CSI, kernel/runtime,
@@ -980,7 +954,7 @@ Tests inject clocks, operation IDs, deterministic identities and API loss/
 conflict boundaries through existing test seams. Live tests use synthetic
 files and small fsynced markers; model tests perform a real edit plus a
 deterministic test command, whose result is checked outside the model response.
-Test workloads are disposable and explicitly named. K01-K32 define all
+Test workloads are disposable and explicitly named. K01-K38 define all
 required verdicts. Required missing cells remain BLOCKED.
 
 This design is complete for the declared baseline. Additional capability support

@@ -38,22 +38,24 @@ provides. Red text marks a present limitation.
 
 Strong network mode is drawn where it acts, outside the workload, and as a
 working path in both deployments. All environment egress passes a kernel
-guard and then a resolver and gateway that pass only declared routes. On
+guard; hostname routes use a resolver and gateway that pass only declared
+routes. A separately declared IP/CIDR grant permits its direct address path. On
 Docker the resolver and gateway run on the trusted host. On Kubernetes the
 path passes two guards, one in the Pod and one on the node, outside every
 Pod, and then a separate policy Pod. Both diagrams say that the mode is off
 by default.
 
-The Kubernetes diagrams show the design at `3e42a97b615c08bebd5b2f3fcbff7d723e6e61cc`
-plus Q10: Q1 and Q3 to Q7 approved, Q2 proposed, and strong network mode
-placed in this package by the owner on 2026-10-07. Strong hosting is
+The Kubernetes diagrams include the owner's Q10 direction and its completed
+guard/channel/authority/listener specification. Q1 and Q3 to Q7 are approved;
+Q2 defines primary startup. The owner requires all tests to run automatically
+on local k3d. Strong hosting is
 unimplemented and unqualified. The following elements retain these design or
 qualification dependencies:
 
 | Element | Open item |
 |---|---|
 | Admission supervisor that starts closed until the Controller admits it; node seccomp profile | Q2 |
-| Strong network mode: Pod guard, node guard and the policy Pod as the only way out | Q10: scope and strength directed by the owner; mechanism, including the new node guard, awaiting ratification; exact contracts and enforcement qualification pending |
+| Strong network mode: Pod guard, node guard and policy-service hostname routes | Q10 is specified by the strong design and network v5/provider v3/runtime v7 contracts; implementation and K33-K38 qualification remain required |
 | "Kubernetes API · tunnel" for the Codex CLI | The hosting design names the current authenticated loopback transport without fixing its Kubernetes stream |
 
 The shared components diagram shows the boundary the owner approved as Q1.
@@ -90,7 +92,7 @@ Controller executable identical.
 | Configuration | Public project schema and policy meaning | Version the closed internal backend union, observations and affected private interfaces before production |
 | Workspace / projections | Complete selected state, copy/live semantics and access intent | Claims and exact external PVC bindings; R1/R5 remain unresolved |
 | Codex updates | Verified preparation, staging, lock, observed-idle activation and notices | Provider transport; Docker image-refresh builder is separately unavailable on Kubernetes |
-| Strong networking | Existing policy meaning and admission requirements | Kubernetes rejects the capability; there is no approved equivalent adapter |
+| Strong networking | One policy compiler, resolver/gateway, admission, health and attack corpus | Node and Pod kernel programs with placement-specific hooks; a private API-exec node guard and policy Pod listeners. Unsupported or unqualified cells reject strong admission |
 
 Current source supports the distinction:
 
@@ -141,6 +143,9 @@ readable, but their contents gain no additional grant. Controller independently
 checks at startup/admission, including background work with clients offline.
 This baseline identity check is separate from strong-network enforcement and
 does not replace per-object preconditions, reconciliation or fencing.
+Strong mode adds a third dedicated guard namespace, exact bound Node GETs and
+guard Pod exec; it grants no Node or RBAC mutation. These additional scopes
+are defined in the strong realization's authority table.
 
 Q3 is owner-approved: private Hub-to-Controller mutual TLS verifies the exact
 server and client identities before carrying existing bounded control frames.
@@ -155,15 +160,15 @@ arbitrary tunnel or agent forwarding. Docker keeps its current Unix control path
 The Docker diagram shows the **existing local strong-network realization** on
 the egress path. A kernel program in the container's network namespace denies
 all traffic in and out by default; it is set and proven from outside and the
-workload cannot change it. The only way out is the policy resolver and gateway
+workload cannot change it. Hostname routes go through the policy resolver and gateway
 in the native controller process on the trusted host, outside every container.
 The mode is off by default, and raw host-engine access voids it. Its full
 mechanism is in the network enforcement design. The
 Kubernetes diagrams draw the same path for Kubernetes, as
-[Q10](q10-strong-network-mode.md) proposes it: the same kernel program, set in
-the Pod's network namespace by a trusted init container and again on the node
-by a node guard, and a policy Pod whose resolver and gateway are the only way
-out. It is in this package's
+[Q10](q10-strong-network-mode.md) specifies it: the same policy meaning,
+compiled for Pod hooks installed by a trusted init and node hooks installed
+by the node guard, plus a policy Pod for resolver/gateway hostname routes.
+Explicit address grants keep their shared direct-address semantics. It is in this package's
 scope, without implementation or runtime proof. Strong mode requires external,
 current proof covering every governed origin, interface, address family,
 protocol and alternate authority path; the workload cannot administer its
@@ -204,7 +209,8 @@ the canonical text for the complete contract and test matrix.
 | `health` | [Health and quiescence requirement](../../modules/network-control/requirements/fr/FR-NETWORK-CONTROL-004-HEALTH.md) |
 | `storage` | [Storage scopes / ADR-024](../../system/architecture/adr/ADR-024.md) |
 | `updates` | [Codex update ownership](../../modules/host-control/specs/SPEC-HOST-CONTROL-011-CODEX-UPDATES.md) |
-| `acceptance` | [K01–K32 procedures](acceptance.md) |
+| `strong` | [Strong Kubernetes realization](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md) |
+| `acceptance` | [K01–K38 automatic procedures](acceptance.md) and [local fixture](automation.md) |
 | `review` | [Open R1–R6 findings](../../reports/work-packages/WP-026/review.md) |
 | `provider-code`, `plan-code`, `controller-code`, `hub-code`, `session-code` | Current source links in the reuse discussion above |
 

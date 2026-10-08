@@ -11,7 +11,7 @@ updated: '2026-09-22'
 implements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
 interfaces:
   provides: [IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  consumes: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-KUBERNETES-TARGETS-ACCESS-001]
+  consumes: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-KUBERNETES-TARGETS-ACCESS-001, IFC-BACKEND-KUBERNETES-PROVIDER-001]
 related_adrs: [ADR-004, ADR-005, ADR-013, ADR-018]
 ---
 
@@ -39,6 +39,25 @@ policy gateway and resolver processes.
 - Consumes: effective grants, host lifecycle, projection credential-gate
   handles, governed-origin inventory, environment graph, and provider-specific
   enforcement/inspection primitives.
+
+## Provider-specific realization under one shared contract
+
+IFC-NETWORK-CONTROL-ENFORCEMENT-001 v5 adds an explicit baseline-isolation case
+for hosting. It proves only its declared boundaries and never enters the
+restricted containment predicate. The restricted behavior below remains exact
+for Docker. For `kubernetes-hosting`, substitute only the provider realization
+specified by SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK: in-cluster Controller,
+node and Pod programs, terminated init, separate policy Pod and explicit
+listener translation, per-container bootstrap binding and lease. Reuse route,
+DNS/SNI/TLS, active endpoint, probe, eligibility, health and quiescence logic.
+
+Physical placement is typed input to the shared compiler/service binding,
+not a copied Kubernetes policy engine. Compare both program digests and all
+current node/Pod/guard/policy identities before admission and while running.
+The node's catch-all floor, bridge/routed paths, API-exec protocol and failure
+bounds belong to that provider design. Existing Docker native loopback binding,
+helper removal and disabled autonomous restart remain conditional invariants.
+No ordinary NetworkPolicy or baseline observation can satisfy strong proof.
 
 ## Detailed behavior
 

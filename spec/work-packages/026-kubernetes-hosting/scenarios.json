@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "spacesuit.kubernetes-acceptance/v1",
+  "schemaVersion": "spacesuit.kubernetes-acceptance/v2",
   "workPackage": "WP-026",
   "resultPolicy": "All required assertions/cells must pass. Command-check PASS is only its named subcheck; it is never a full scenario or G12 verdict.",
   "scenarios": [
@@ -10,7 +10,8 @@
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k01",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K02",
@@ -19,7 +20,8 @@
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k02",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K03",
@@ -28,7 +30,8 @@
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k03",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K04",
@@ -37,7 +40,8 @@
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k04",
       "commandCheck": true,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K05",
@@ -46,7 +50,8 @@
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k05",
       "commandCheck": true,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K06",
@@ -55,7 +60,8 @@
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k06",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K07",
@@ -64,7 +70,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k07",
       "commandCheck": true,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K08",
@@ -73,7 +80,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k08",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K09",
@@ -82,7 +90,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k09",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K10",
@@ -91,7 +100,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k10",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K11",
@@ -100,7 +110,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k11",
       "commandCheck": true,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K12",
@@ -109,7 +120,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k12",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K13",
@@ -118,7 +130,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k13",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K14",
@@ -127,7 +140,8 @@
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k14",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K15",
@@ -136,7 +150,8 @@
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k15",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K16",
@@ -145,7 +160,8 @@
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k16",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K17",
@@ -154,7 +170,8 @@
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k17",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K18",
@@ -163,7 +180,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k18",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K19",
@@ -172,7 +190,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k19",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K20",
@@ -181,7 +200,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k20",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K21",
@@ -190,7 +210,8 @@
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k21",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K22",
@@ -199,7 +220,8 @@
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k22",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K23",
@@ -208,7 +230,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k23",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K24",
@@ -217,7 +240,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k24",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K25",
@@ -226,7 +250,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k25",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K26",
@@ -235,7 +260,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k26",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K27",
@@ -244,7 +270,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k27",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K28",
@@ -253,7 +280,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k28",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K29",
@@ -262,7 +290,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k29",
       "commandCheck": false,
-      "realClientRequired": true
+      "realClientRequired": true,
+      "automation": "agent-client"
     },
     {
       "id": "K30",
@@ -271,7 +300,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k30",
       "commandCheck": true,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K31",
@@ -280,7 +310,8 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k31",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
     },
     {
       "id": "K32",
@@ -289,7 +320,71 @@
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k32",
       "commandCheck": false,
-      "realClientRequired": false
+      "realClientRequired": false,
+      "automation": "command"
+    },
+    {
+      "id": "K33",
+      "title": "Admit the exact strong topology before useful work",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k33",
+      "commandCheck": false,
+      "realClientRequired": true,
+      "automation": "agent-client"
+    },
+    {
+      "id": "K34",
+      "title": "Prove the complete strong traffic boundary",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k34",
+      "commandCheck": false,
+      "realClientRequired": false,
+      "automation": "command"
+    },
+    {
+      "id": "K35",
+      "title": "Test each guard independently and reject authority tampering",
+      "required": true,
+      "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k35",
+      "commandCheck": false,
+      "realClientRequired": false,
+      "automation": "command"
+    },
+    {
+      "id": "K36",
+      "title": "Fail closed on health loss and uncertain control",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k36",
+      "commandCheck": false,
+      "realClientRequired": true,
+      "automation": "agent-client"
+    },
+    {
+      "id": "K37",
+      "title": "Rebind every restart and prevent stale admission",
+      "required": true,
+      "testcase": "TC-INT-BACKEND-KUBERNETES-001",
+      "procedure": "acceptance.md#k37",
+      "commandCheck": false,
+      "realClientRequired": true,
+      "automation": "agent-client"
+    },
+    {
+      "id": "K38",
+      "title": "Bound and remove strong resources without collateral effects",
+      "required": true,
+      "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
+      "procedure": "acceptance.md#k38",
+      "commandCheck": false,
+      "realClientRequired": false,
+      "automation": "command"
     }
-  ]
+  ],
+  "execution": "automated",
+  "cluster": "local-k3d",
+  "manualAcceptance": false
 }

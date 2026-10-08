@@ -19,8 +19,8 @@ owner before implementation.
 - Depends on: []
 - Impacts:
   - Requirements: [HLR-PLATFORM-011, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Specs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
+  - Specs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Finish draft, schemas/examples, threat model, traces and executable procedures.
@@ -28,10 +28,10 @@ owner before implementation.
      shared source bindings/manual host refresh are owner-approved, as are Q6's
      shared network-control and provider-outer constraints. The owner has also
      placed strong network mode in this package (Q10); its mechanism in hosting
-     section 4 awaits ratification. Q2's startup
+     section 4 and SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK is fully specified. Q2's startup
      mechanism is defined. Q7's kube-rs/contained Tokio boundary is approved.
-     Author Q6's closed network/listener/evidence contracts
-     and exact baseline rule/probe matrix. Close the remaining decisions,
+     Validate the authored network v5/provider v3/runtime v7 contracts and
+     baseline rule/probe matrix. Complete the remaining non-network contracts,
      exact effect signatures and operation-envelope mapping before ratification.
   2. Run bounded specification checks; add the two explicit ownership mappings
      in plan.md through the separately reviewed integrity-refresh procedure,
@@ -88,7 +88,8 @@ owner before implementation.
      Prove Q4's exact two-Namespace grant, background/startup UID checks and the
      replacement/observation-race cases in K02/K14 before claiming support.
 - Definition of done:
-  - K01-K03 and installation portions of K14-K17 pass without local Docker.
+  - K01-K03 and installation portions of K14-K17/K33 pass without a product
+    Docker backend; k3d uses the local test engine.
 
 ### T004 - Realize registered environments and durable inputs
 - Depends on: [T003]
@@ -116,7 +117,8 @@ owner before implementation.
      Qualify Q7's binary I/O, EOF/status, TTY resize, idle sessions, projected
      credential rotation and cleanup on both minors and native platforms.
   2. Enroll existing Hub routes and restricted sessions without Kubernetes authority.
-  3. Run real-task CLI, Desktop, Slack, phone and VS Code journeys with client A offline.
+  3. Automate real-task CLI, Desktop, Slack, phone and VS Code journeys with
+     client A offline; missing client automation is BLOCKED.
 - Definition of done:
   - K08-K10 and K28-K29 pass; handshake-only checks do not count.
 
@@ -130,10 +132,12 @@ owner before implementation.
   2. Test credential/peer isolation and quota/storage/image errors from every origin.
      Include running-policy removal/broadening, changed selectors/endpoints and
      observation loss under K15; a successful stop is not a packet-denial proof.
-  3. Run upgrade/rollback, encrypted backup/restore, retained reinstall and explicit purge.
+  3. Automate upgrade/rollback, encrypted backup/restore, retained reinstall
+     and explicit purge. Run K33-K38 for both strong guards, the private
+     channel, policy services, lease, boot/endpoint changes and exact cleanup.
   4. Measure fixed timing/resource budgets and exact cleanup beside foreign canaries.
 - Definition of done:
-  - K14-K27 and K30-K32 pass without force, weakened denial or hidden skips.
+  - K14-K27 and K30-K38 pass automatically on local k3d without force, weakened denial or hidden skips.
 
 ### T007 - Freeze matrix and submit G12
 - Depends on: [T006]
@@ -141,7 +145,8 @@ owner before implementation.
   - Requirements: [HLR-PLATFORM-011, NFR-PLATFORM-OPS-005]
   - Tests: [TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Run all cases on the frozen version/CNI/CSI/architecture/client matrix and Docker regressions.
+  1. Run all 38 cases automatically on the frozen local k3d
+     version/CNI/CSI/architecture/client matrix and run Docker regressions.
   2. Publish installation, inputs, connection, limits, recovery and cleanup examples.
   3. Review concise evidence/diff/findings and remove only qualification-owned resources.
   4. Request the owner verdict; retain failed or blocked cases as unaccepted.

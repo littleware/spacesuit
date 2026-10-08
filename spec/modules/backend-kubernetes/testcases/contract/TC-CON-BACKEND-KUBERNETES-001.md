@@ -10,7 +10,7 @@ created: '2026-10-06'
 updated: '2026-10-07'
 level: contract
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION]
-spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
+spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
 automated_by: []
 ---
@@ -124,7 +124,19 @@ transcripts, copied Codex state, API dumps, real secrets or private paths.
 
 ## Automation status
 
-These are complete test intents with executable command/operator procedures.
-The work-package checker implements the identified portable checks. Product
+These are complete test intents with executable automatic command/client/administration procedures.
+All acceptance runs locally on k3d under automation.md. The checker implements
+only the identified partial command checks and specification contract vectors;
+missing live automation is BLOCKED, with no manual acceptance tier. Product
 Rust tests and live acceptance are not yet implemented or executed; no
 `automated_by` link or passing runtime claim is fabricated.
+
+
+## Automatic strong-mode coverage
+
+Execute K33-K38 from the WP-026 catalog: exact strong admission and offline-native
+Fresh, complete all-origin traffic denial, independent node/Pod guard tampering,
+closed-channel authority, health/lease failure, every incarnation change and
+exact bounded cleanup. Reuse the shared network corpus and real model edit/test.
+A control handshake, stop request or later recovery cannot erase escaped traffic.
+No runtime result is claimed by schema/catalog validation.

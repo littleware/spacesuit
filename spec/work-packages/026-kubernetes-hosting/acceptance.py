@@ -2,28 +2,33 @@
 """WP-026 executable specification checks and bounded live command subchecks.
 
 This is test tooling, not a product runtime. Live checks require the future
-WP-026 implementation and explicit disposable-fixture selection. Real-client,
-security, fault and operator procedures in acceptance.md remain mandatory.
+WP-026 implementation and explicit disposable-fixture selection. All procedures,
+including real clients and administration, run automatically on local k3d.
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import queue
+import signal
 import subprocess
 import sys
 import time
+import threading
 import uuid
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 CONTRACT = REPO / "spec/system/interfaces/backend-kubernetes"
 PORTABLE = ("K04", "K05", "K07", "K11", "K30")
+OUTPUT_LIMIT = 4 * 1024 * 1024
 
 
 class Blocked(Exception):
@@ -49,10 +54,21 @@ def semantic(document):
     if "systemNamespace" in document:
         a, b = document["systemNamespace"], document["workloadNamespace"]
         require(a["name"] != b["name"] and a["uid"] != b["uid"], "namespaces overlap")
+        if "strongNetwork" in document:
+            guard = document["strongNetwork"]["guardNamespace"]
+            require(all(guard["name"] != n["name"] and guard["uid"] != n["uid"]
+                        for n in (a, b)), "guard namespace overlaps")
+            nodes = document["strongNetwork"]["nodes"]
+            require(len({n["name"] for n in nodes}) == len(nodes) ==
+                    len({n["uid"] for n in nodes}), "duplicate strong node identity")
     if "quotas" in document:
         q = document["quotas"]
         require(q["maxRunningEnvironments"] <= q["maxEnvironments"], "invalid quotas")
-        for item in document["resources"].values():
+        resources = list(document["resources"].values())
+        if "strongNetwork" in document:
+            resources += [document["strongNetwork"][key]
+                          for key in ("nodeGuardResources", "policyResources")]
+        for item in resources:
             require(item["cpuRequestMilli"] <= item["cpuLimitMilli"], "CPU request exceeds limit")
             require(item["memoryRequestMiB"] <= item["memoryLimitMiB"], "memory request exceeds limit")
         for value in document["network"]["clusterCidrs"]:
@@ -62,14 +78,149 @@ def semantic(document):
                 require(ipaddress.ip_address(value).version == 4, "unsupported IP family")
 
 
-def validator():
+def validator(contract="backend-kubernetes"):
     try:
-        from jsonschema import Draft202012Validator
+        from jsonschema import Draft202012Validator, FormatChecker
+        from referencing import Registry, Resource
     except ImportError as error:
         raise Blocked("Use the repository specification tooling Python environment with jsonschema") from error
     schema = load(CONTRACT / "schema.json")
+    network = load(CONTRACT.parent / "network-control/schema.json")
     Draft202012Validator.check_schema(schema)
-    return Draft202012Validator(schema)
+    Draft202012Validator.check_schema(network)
+    registry = Registry().with_resources((s["$id"], Resource.from_contents(s))
+                                         for s in (schema, network))
+    selected = schema if contract == "backend-kubernetes" else network
+    return Draft202012Validator(selected, registry=registry, format_checker=FormatChecker())
+
+
+def strong_checks(v):
+    bundle = load(CONTRACT / "strong-example.json")
+    nv = validator("network-control")
+    for name, document in bundle.items():
+        if name == "description":
+            continue
+        selected = v if name.startswith(("NodeGuard", "PolicyService", "PrimaryProcess")) else nv
+        require(selected.evolve(schema={"$ref": selected.schema["$id"] +
+                                       "#/$defs/" + name}).is_valid(document),
+                "strong contract example rejected: " + name)
+    require(nv.schema["$defs"]["KubernetesGuardTarget"]["properties"]["runtimeId"] ==
+            v.schema["$defs"]["Id"], "guard runtime identity contract drift")
+    # These mutations exercise accepted authority/containment boundaries.
+    negatives = [
+        ("NetworkPolicyPlan", ("input", "defaultEgress"), "allow"),
+        ("NetworkPolicyPlan", ("admissionGate", "initialState"), "open"),
+        ("NetworkPolicyPlan", ("topology", "persistentControlPlaneSidecarCount"), 1),
+        ("NetworkPolicyPlan", ("topology", "nodeGuardControl"), "public-http"),
+        ("GatewayPlan", ("genericForwardProxy",), True),
+        ("GatewayPlan", ("injectsTrustAnchor",), True),
+        ("GatewayPlan", ("listenerBinding", "resolverTargetPort"), 53),
+        ("NetworkReceipt", ("kubernetesStrong", "nodeState"), "unverifiable"),
+        ("NetworkReceipt", ("kubernetesStrong", "podState"), "mismatched"),
+        ("NetworkReceipt", ("kubernetesStrong", "nodeFloorActive"), False),
+        ("NetworkReceipt", ("kubernetesStrong", "podGuardInitTerminated"), False),
+        ("NetworkReceipt", ("kubernetesStrong", "policyServiceHealthy"), False),
+        ("NetworkReceipt", ("kubernetesStrong", "freshForMilliseconds"), 1001),
+        ("NetworkReceipt", ("kubernetesStrong", "nodeProgramDigest"), None),
+        ("NetworkReceipt", ("kubernetesStrong", "listenerBindingDigest"), None),
+        ("BaselineIsolationPlan", ("containmentClaim",), "verified"),
+        ("NodeGuardRequest", ("operation",), "shell"),
+        ("NodeGuardRequest", ("command",), ["arbitrary"]),
+        ("NodeGuardResponse", ("target", "hostInterfaceIndex"), 0),
+        ("NodeGuardResponse", ("nodeProgramDigest",), None),
+        ("NodeGuardResponse", ("podProgramDigest",), None),
+        ("PrimaryProcessObservation", ("appServerProcesses", 0, "pid"), 0),
+    ]
+    for name, path, value in negatives:
+        doc = copy.deepcopy(bundle[name])
+        leaf = doc
+        for key in path[:-1]:
+            leaf = leaf[key]
+        leaf[path[-1]] = value
+        selected = v if name.startswith(("NodeGuard", "PolicyService", "PrimaryProcess")) else nv
+        require(not selected.evolve(schema={"$ref": selected.schema["$id"] +
+                                           "#/$defs/" + name}).is_valid(doc),
+                "strong boundary mutation accepted")
+    for name, field in (("NetworkReceipt", "kubernetesStrong"),
+                        ("GatewayPlan", "listenerBinding")):
+        doc = copy.deepcopy(bundle[name])
+        del doc[field]
+        require(not nv.is_valid(doc), "required strong evidence missing")
+    request = copy.deepcopy(bundle["NodeGuardRequest"])
+    request["operation"] = "prepare"
+    require(not v.is_valid(request), "prepare accepted without policy")
+    request.update(policy=bundle["NetworkPolicyPlan"],
+                   listeners=bundle["GatewayPlan"]["listenerBinding"])
+    require(v.is_valid(request), "typed prepare rejected")
+    request["operation"] = "inspect"
+    require(not v.is_valid(request), "inspect accepted mutation authority")
+    unavailable = copy.deepcopy(bundle["NodeGuardResponse"])
+    unavailable.update(state="unverifiable", nodeProgramDigest=None,
+                       podProgramDigest=None, nodeFloorDigest=None, nodeFloorActive=False)
+    require(v.is_valid(unavailable), "unknown observations require invented evidence")
+    removed = copy.deepcopy(bundle["NodeGuardResponse"])
+    removed.update(state="removed", nodeProgramDigest=None, podProgramDigest=None)
+    require(v.is_valid(removed), "confirmed removal cannot represent absent target programs")
+    strong_semantic(bundle)
+    for name, path, value in (
+        ("GatewayPlan", ("listenerBinding", "policyPodUid"),
+         "00000099-0099-4099-8099-000000000099"),
+        ("GatewayPlan", ("listenerBinding", "routes", 0, "routePort"), 8443),
+        ("GatewayPlan", ("listenerBinding", "routes", 0, "routeId"), "undeclared"),
+        ("PolicyServiceConfiguration", ("input", "routes"), []),
+    ):
+        candidate = copy.deepcopy(bundle)
+        leaf = candidate[name]
+        for key in path[:-1]:
+            leaf = leaf[key]
+        leaf[path[-1]] = value
+        try:
+            strong_semantic(candidate)
+        except AssertionError:
+            continue
+        raise AssertionError("cross-binding authority mismatch accepted")
+    deployment = next(x for x in load(CONTRACT / "examples.json")["valid"]
+                      if "strongNetwork" in x)
+    deployment["strongNetwork"]["guardNamespace"] = deployment["workloadNamespace"]
+    try:
+        semantic(deployment)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("overlapping guard authority accepted")
+    return len(negatives) + 9
+
+
+def strong_semantic(bundle):
+    plan = bundle["NetworkPolicyPlan"]
+    listeners = bundle["GatewayPlan"]["listenerBinding"]
+    service = bundle["PolicyServiceConfiguration"]
+    binding = bundle["NetworkReceipt"]["kubernetesStrong"]["binding"]
+    response = bundle["NodeGuardResponse"]
+    programs = [response[key] for key in
+                ("nodeProgramDigest", "podProgramDigest", "nodeFloorDigest")]
+    program_digest = "sha256:" + hashlib.sha256(
+        json.dumps(programs, separators=(",", ":")).encode("utf-8")).hexdigest()
+    require(bundle["NodeGuardRequest"]["expectedProgramDigest"] ==
+            bundle["NetworkReceipt"]["observedRuleDigest"] == program_digest,
+            "compiled program pair differs")
+    require(plan["policyId"] == listeners["policyId"] == service["policyId"],
+            "policy identities differ")
+    require(plan["input"] == service["input"], "policy service changed route intent")
+    require(listeners["routes"] == service["routes"], "policy listener maps differ")
+    for listener_key, receipt_key in (
+        ("policyPodUid", "policyPodUid"), ("policyContainerId", "policyContainerId"),
+        ("policyBootNonceDigest", "policyBootNonceDigest"),
+        ("serviceUid", "policyServiceUid"), ("endpointSliceUid", "policyEndpointSliceUid"),
+        ("endpointInventoryDigest", "policyEndpointInventoryDigest"),
+    ):
+        require(listeners[listener_key] == binding[receipt_key], "listener identity differs")
+    expected = {(r["routeId"], protocol, port) for r in plan["input"]["routes"]
+                if r["routingMode"] == "host-policy-gateway"
+                for protocol in r["protocols"] for port in r["ports"]}
+    actual = [(r["routeId"], r["protocol"], r["routePort"]) for r in listeners["routes"]]
+    require(len(actual) == len(set(actual)) and set(actual) == expected,
+            "listener map omits, duplicates or broadens a route")
 
 
 def label_value(identity):
@@ -101,33 +252,122 @@ def check():
         except (AssertionError, ValueError):
             continue
         raise AssertionError("an invalid semantic example was accepted")
-    scenarios = load(HERE / "scenarios.json")["scenarios"]
-    require([s["id"] for s in scenarios] == [f"K{i:02d}" for i in range(1, 33)], "catalog incomplete")
+    strong_rejections = strong_checks(v)
+    catalog = load(HERE / "scenarios.json")
+    require(catalog["execution"] == "automated" and catalog["cluster"] == "local-k3d"
+            and catalog["manualAcceptance"] is False, "wrong acceptance execution policy")
+    scenarios = catalog["scenarios"]
+    require([s["id"] for s in scenarios] == [f"K{i:02d}" for i in range(1, 39)], "catalog incomplete")
     runbook = (HERE / "acceptance.md").read_text(encoding="utf-8")
     for item in scenarios:
         require(item["required"] is True, "required scenario was weakened")
+        require(item["automation"] in ("command", "agent-client"), "missing automation path")
         require(f'id="{item["id"].lower()}"' in runbook, "missing executable procedure")
         matches = list((REPO / "spec/modules/backend-kubernetes/testcases").rglob(item["testcase"] + ".md"))
         require(len(matches) == 1, "testcase trace missing or duplicated")
     ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    command_checks()
     print(json.dumps({"scope": "specification-only", "verdict": "PASS",
                       "valid_examples": len(examples["valid"]),
                       "rejected_examples": len(examples["invalid"]) + len(examples.get("invalidSemantic", [])),
                       "identity_cases": len(examples["identityCases"]),
+                      "strong_boundary_rejections": strong_rejections,
                       "required_scenarios": len(scenarios), "live_cases_run": 0}))
 
 
 def command(argv, *, stdin=None, timeout=120, expect=0):
+    data = None if stdin is None else stdin.encode("utf-8")
+    require(data is None or len(data) <= OUTPUT_LIMIT, "command input exceeds bound")
     try:
-        proc = subprocess.run(argv, input=stdin, capture_output=True, text=True,
-                              encoding="utf-8", timeout=timeout, check=False)
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, bufsize=0,
+                                start_new_session=os.name != "nt",
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
+                                if os.name == "nt" else 0)
     except FileNotFoundError as error:
         raise Blocked("required executable unavailable") from error
-    except subprocess.TimeoutExpired as error:
-        raise AssertionError("command deadline exceeded; fixture state must be inspected") from error
-    require(len(proc.stdout) + len(proc.stderr) <= 4 * 1024 * 1024, "command output exceeds bound")
-    require(proc.returncode == expect, "command failed; inspect privately without retaining raw output")
-    return proc.stdout
+    pending = queue.Queue(maxsize=8)
+    cancelled = threading.Event()
+
+    def read(stream, is_stdout):
+        try:
+            while not cancelled.is_set():
+                chunk = stream.read(16384)
+                while not cancelled.is_set():
+                    try:
+                        pending.put((is_stdout, chunk), timeout=0.05)
+                        break
+                    except queue.Full:
+                        continue
+                if not chunk:
+                    return
+        except OSError:
+            return
+
+    def feed():
+        try:
+            if data is not None:
+                view = memoryview(data)
+                while view and not cancelled.is_set():
+                    written = proc.stdin.write(view[:16384])
+                    view = view[written:]
+        except (BrokenPipeError, OSError):
+            pass
+        finally:
+            proc.stdin.close()
+
+    workers = [threading.Thread(target=read, args=(stream, output), daemon=True)
+               for stream, output in ((proc.stdout, True), (proc.stderr, False))]
+    workers.append(threading.Thread(target=feed, daemon=True))
+    for worker in workers:
+        worker.start()
+    output, size, closed = bytearray(), 0, 0
+    deadline = time.monotonic() + timeout
+    try:
+        while closed < 2 or proc.poll() is None:
+            require(time.monotonic() < deadline,
+                    "command deadline exceeded; fixture state must be inspected")
+            try:
+                is_stdout, chunk = pending.get(timeout=min(0.05, max(0.001, deadline - time.monotonic())))
+            except queue.Empty:
+                continue
+            if not chunk:
+                closed += 1
+                continue
+            size += len(chunk)
+            require(size <= OUTPUT_LIMIT, "command output exceeds bound")
+            if is_stdout:
+                output.extend(chunk)
+        require(proc.returncode == expect, "command failed; inspect privately without retaining raw output")
+        return output.decode("utf-8")
+    finally:
+        cancelled.set()
+        if proc.poll() is None:
+            if os.name == "nt":
+                # Only the process tree started above, never name-wide cleanup.
+                killer = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
+                subprocess.run([str(killer), "/PID", str(proc.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=10, check=False)
+            else:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+        for worker in workers:
+            worker.join(timeout=0.2)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            stream.close()
+
+
+def command_checks():
+    require(command([sys.executable, "-I", "-c", "print('ok')"]).strip() == "ok",
+            "bounded capture failed")
+    for script, timeout in (("import sys; sys.stderr.buffer.write(b'x' * 4194305)", 10),
+                            ("import time; time.sleep(5)", 0.1)):
+        try:
+            command([sys.executable, "-I", "-c", script], timeout=timeout)
+        except AssertionError:
+            continue
+        raise AssertionError("command resource bound was not enforced")
 
 
 def poll(action, predicate, deadline=180):

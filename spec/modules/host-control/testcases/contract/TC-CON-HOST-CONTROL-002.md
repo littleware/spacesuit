@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-01'
+updated: '2026-10-07'
 verifies: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -52,7 +52,7 @@ compute and a native strong-mode project. Use synthetic secret canaries only.
    for live or archived tasks.
    Verify requested retention/physical coupling, exact registration cleanup and
    survival of project definitions, host live sources and unrelated resources.
-5. Verify strong launch still requires native authority and fresh admission;
+5. Verify Docker strong launch still requires native authority and fresh admission;
    remote default-deny restart is rejected before mutation. Native worker loss
    does not affect default-allow availability or weaken strong policy.
 6. For owned running default-allow compute with missing app-server/SSH services,
@@ -79,3 +79,17 @@ Hub/Remote task readiness. TC-ACC-HOST-CONTROL-002 proves the complete journeys.
 Record exact revision and commands, concise outcomes and owned fixture cleanup.
 Reuse relevant tests; do not enumerate internal write permutations or preserve
 historical protocol/implementation names as negative test requirements.
+
+
+## WP-026 provider-owned strong admission
+
+Run the same registered Fresh/start/restart/recreate, replay, occupancy/quota,
+partial failure and lost-response assertions with a qualified Kubernetes
+strong provider and no native host registration or worker. The server reports
+`launchMode: runtime`; every successful execution has fresh current external
+guard proof and a lease. Missing/stale/wrong-provider proof fails before
+credential-bearing work. A Hub request cannot override mode or carry guard,
+network or deployment inputs. Controller restart reconciles the original
+operation and never resubmits an uncertain turn. Re-run the Docker
+`native-strong` refusal/worker/claim cases unchanged. Live K33/K36/K37 prove
+useful offline-client work beyond this deterministic contract harness.

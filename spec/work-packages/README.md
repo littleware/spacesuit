@@ -56,7 +56,8 @@ is not a dependency of G9 or v1.
 
 WP-026 is the owner-requested full Kubernetes hosting specification. Its
 [entry point](026-kubernetes-hosting/quickstart.md) links the provider design,
-closed inputs and all 32 executable acceptance procedures. The existing
+closed inputs and all 38 automatic acceptance procedures. Qualification uses
+local k3d only, including the owner-directed node/Pod strong-network guards. The existing
 Controller, Hub, environment, Codex and client responsibilities remain.
 Drafting is authorized; production entry requires the owner decision recorded
 by T001 and accepted G10, plus G11 when enabled collaboration is advertised.

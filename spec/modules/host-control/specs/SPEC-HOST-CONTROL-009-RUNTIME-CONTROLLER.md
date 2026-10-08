@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-01'
+updated: '2026-10-07'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -27,8 +27,9 @@ Hub access, not lifecycle ownership or healthy client attachment.
 
 ## Public interfaces
 
-Provide IFC-HOST-CONTROL-RUNTIME-002 v5 over the existing private authenticated
-sockets. Consume IFC-BACKEND-DOCKER-PROVIDER-001. The Hub never receives the engine
+Provide IFC-HOST-CONTROL-RUNTIME-002 v7 through each provider's private
+authenticated transport. Consume IFC-BACKEND-DOCKER-PROVIDER-001 for Docker;
+WP-026 binds the Kubernetes provider below. The Hub never receives the engine
 socket or private administration authority. CLI supplies prepared local inputs
 through private administration and uses Controller inventory for operations.
 
@@ -47,8 +48,9 @@ through private administration and uses Controller inventory for operations.
    resources before continuing. Normal launch after a corrected failure uses a
    new request identity for the same environment, without lifetime attempt limits.
 4. Default-allow creation/deletion does not depend on a native wait lease or local
-   environment record. Strong mode retains the existing private native claim and
-   completion authority; its host dependence affects only that selected mode.
+   environment record. Docker strong mode retains the existing private native
+   claim and completion authority; its host dependence affects only that path.
+   Qualified Kubernetes strong mode uses the provider-owned boundary below.
 5. Stop/removal coordinates exact Hub route unavailability and release of route
    I/O, then executes selected cleanup. No task-draining requirement applies.
    Keep the operation intent until exact selected resource and registration
@@ -75,7 +77,7 @@ their current ownership and service checks, and recovery retains its full checks
 Use the existing service-recovery operation identity and journal to preserve
 service-only intent across interruption. Recovery never starts/stops compute,
 creates absent resources, reapplies current project/auth inputs or replays tasks.
-Restricted compute requires native fresh admission. No launchability probe loop
+Docker restricted compute requires native fresh admission. No launchability probe loop
 or additional scheduler is introduced.
 
 ## Data contracts
@@ -83,7 +85,7 @@ or additional scheduler is introduced.
 Current IFC request/capability/receipt shapes and the existing journal are the
 only lifecycle authority. Provider records retain exact ownership/resource facts.
 Selected prepared inputs reside privately in existing Controller storage, outside
-redacted plans, ordinary journal payloads and public receipts. Strong claim
+redacted plans, ordinary journal payloads and public receipts. Docker strong claim
 metadata stays on the existing private native administration boundary.
 
 ## Error handling and recovery
@@ -115,3 +117,15 @@ Use existing fake provider/clock/fault seams for exact ownership, current
 authorization, lost response/interrupted operation and service-only recovery.
 TC-CON-HOST-CONTROL-002 covers this boundary; TC-ACC-HOST-CONTROL-002 covers the
 six complete user journeys after the ownership transfer is finished.
+
+
+## Kubernetes strong admission (WP-026)
+
+For the qualified hosting provider, existing `launchMode: runtime` covers
+both network modes. The shared Controller owns launch/Fresh/recovery through
+the same journal and quota/occupancy rules; the provider supplies external
+node/Pod guard effects and current proof. Apply IFC-HOST-CONTROL-RUNTIME-002 v7
+and SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. No native worker is involved and
+no Hub request can carry guard configuration or broader grants. Fresh
+admission and a current lease precede all strong execution, including after
+Controller/compute recovery. Docker's native strong boundary remains intact.

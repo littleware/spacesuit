@@ -35,7 +35,11 @@ Then read:
 4. [Delivery plan](plan.md), [ordered tasks](tasks.md) and proposed
    [ADR-027](../../system/architecture/adr/ADR-027.md).
 5. [Executable acceptance procedures](acceptance.md), indexed by the
-   [32-case catalog](scenarios.json).
+   [38-case catalog](scenarios.json) and [automatic local k3d contract](automation.md).
+
+Strong mode is fully specified in the
+[guard realization](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md):
+node and Pod guards, private control, policy services, admission and recovery.
 
 The architecture retains the existing Controller, Radio Hub, primary images,
 app-server, session protocol and stores. One Kubernetes provider realizes
@@ -77,8 +81,8 @@ The runtime ID must match the deliberately created QA profile. This command
 does mutate that selected fixture. It checks namespace UIDs and refuses an
 existing environment. It is not safe to point it at ordinary work.
 
-Every result from `run` is labelled a command subcheck. All 32 complete cases,
-real clients, negative boundaries, fault recovery and operator procedures
+Every result from `run` is labelled a command subcheck. All 38 complete cases,
+real clients, negative boundaries, fault recovery and automatic administration
 remain mandatory. A command exit, connected socket or Ready Pod cannot satisfy
 the useful-work criteria. An absent implementation, cluster, credential,
-physical client or fencing proof is BLOCKED, never PASS or a skipped gate cell.
+automatic client access or fencing proof is BLOCKED, never PASS or a skipped gate cell.

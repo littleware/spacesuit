@@ -23,8 +23,9 @@ multi-owner adversarial tenancy.
 
 The system and workload namespaces are separate. Hub and Controller use separate
 Pods and a private mutually authenticated control stream. The Controller API token
-writes only the workload namespace and has at most exact-name namespace identity
-read authority. It cannot create a system-namespace Pod to mount the Hub's
+writes resources only in the workload namespace. Strong mode adds exec into
+the dedicated guard namespace and exact-name GETs of its Namespace and selected
+Nodes; these are explicit privileged control grants. It cannot create a system-namespace Pod to mount the Hub's
 credentials. Hub and primary have no API token. A native owner with system
 Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 
@@ -51,7 +52,10 @@ Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 | Containment overclaim | NetworkPolicy accepted as full hostname enforcement | A strong verdict requires the kernel guard, the policy Pod and the complete negative matrix; NetworkPolicy alone never yields one, and an unqualified cell reports the capability unsupported | K15-K17 |
 | Running-policy drift | Added allow policy, changed selector or endpoint silently weakens admitted isolation | Watch effective policy/identity plus bounded reinspection; shared quiescence/stop on detected loss and fresh proof before recovery; baseline observation outage alone does not kill healthy work | K15, TC-SEC-BACKEND-KUBERNETES-001 |
 | Strong fail-open | Policy deletion, control loss or stale watch opens a path before shutdown | Independent workload-inaccessible default-drop guard, shared policy services outside the primary, exact evidence and expiring strong lease; unproven denial/stop cannot pass | K15; Q10 in hosting section 4 |
-| Strong guard tampering | A process in the Pod obtains `NET_ADMIN`, or a container is injected into the Pod | The node guard enforces the same program on the node, where no process in a Pod can reach it, and re-reads the Pod guard from outside; no container holds `NET_ADMIN` after the Pod guard init step; the outer NetworkPolicy is a further layer | K15, K17 |
+| Strong guard tampering | A process in the Pod obtains `NET_ADMIN`, or a container is injected into the Pod | The node guard enforces the same program on the node, outside workload Pod authority, and re-reads the Pod guard from outside; no container holds `NET_ADMIN` after the Pod guard init step; the outer NetworkPolicy is a further layer | K15, K17 |
+| Stale strong proof | Pod/container/node/guard/endpoint is replaced under an old receipt | Bind every incarnation and both actual program digests; close lease, inspect and probe before fresh admission | K33, K36, K37 |
+| Guard-channel abuse | Workload submits a command, false target or stale hello | API-exec only in dedicated guard namespace, exact current identity and closed bounded frames; no token/listener in guard | K33, K35 |
+| Address/Service redirection | A selector or reused address redirects a hostname grant | Selectorless Service, UID-bound EndpointSlice and physical translation, revoke before managed changes; actual negative proof for unowned changes | K34, K35, K37 |
 | Node guard misuse | The privileged node guard is compromised or given a false program | It runs only on nodes dedicated to strong mode, accepts programs only from the Controller, holds no project data or workload credential, and its receipts bind plan digest and Pod identity; node and cluster administration remain the trusted base | K14, K15 |
 
 ## Residual risks
@@ -69,7 +73,7 @@ No NetworkPolicy or lease is a positive power-off proof for an isolated node.
 The strong-mode policy Pod runs inside the workload namespace without any
 hosting token or selected private input; the system ingress boundary remains.
 NetworkPolicy alone cannot supply the independent all-protocol default-drop
-floor. Q10 proposes to supply it twice with the existing kernel program: on
+floor. Q10 supplies two placement-specific realizations of one shared program: on
 the node by a node guard, and in the Pod's network namespace by an init
 container that holds `NET_ADMIN`, which the workload namespace must explicitly
 admit. The node guard is new node authority, confined to nodes dedicated to

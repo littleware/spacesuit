@@ -56,8 +56,8 @@ credential/store authority. Each guard must retain default drop during policy
 loss, control failure and loss of the other guard, and the node guard must
 re-read both from outside the Pod while work runs. A cell that is not
 qualified for strong mode rejects the request before credential-bearing work,
-and nothing weaker substitutes for it. Hosting section 4 defines the proposed
-mechanism, which awaits ratification.
+and nothing weaker substitutes for it. Hosting section 4 and SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK define the
+complete mechanism, authority, bounds and current-instance proof.
 
 ## Acceptance criteria
 
@@ -75,11 +75,11 @@ And every other path stays denied and execution stops until fresh admission
 ```
 
 Running-policy removal/broadening and stale-observation cases are required in
-K15. A stop request or policy object alone is not proof that packets were denied.
+K15 and K33-K38, automatically on local k3d. A stop request or policy object alone is not proof that packets were denied.
 
 ## Data, errors and evidence
 
-Validate K02, K06, K14-K17, K20-K22 and K27-K30. Negative tests run at every supported workload origin and permitted UID including a controlled UID-0 test cell.
+Validate K02, K06, K14-K17, K20-K22, K27-K30 and K33-K38. Negative tests run at every supported workload origin and permitted UID including a controlled UID-0 test cell.
 Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
 Individual I/O is bounded; retry does not authorize another target, broaden
 policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the

@@ -102,3 +102,16 @@ automated_by: []
   client-version allowlist, route manifest, or candidate-update workflow.
 - No test runner, verifier service, fixture corpus, or retained generated
   evidence hierarchy is introduced.
+
+
+## WP-026 hosting realization
+
+Validate network v5's distinct baseline/restricted cases, hosting topology,
+listener translation, both guard receipts and current node/container/boot
+bindings. Reject a baseline strong claim, missing/stale/mismatched guard,
+expanded workload authority, generic proxy, TLS interception and unknown
+physical variants. Run the same shared route/eligibility/probe/health logic
+with both adapters; Docker's strict local rules remain unchanged. K33-K38 in
+WP-026 automatically exercise actual local k3d traffic, independent guards,
+health loss, incarnation races and exact cleanup. The specification checker
+validates synthetic contracts only; it cannot qualify a containment cell.

@@ -28,7 +28,7 @@ Controller continues to consume core's existing `RuntimeBackend` port; the
 shared runtime composes Docker or Kubernetes effects behind it. This module
 owns Kubernetes resource/API effects and transport, not a second implementation
 of those sequences. Shared contracts stay in core and adapter selection stays
-at the executable boundary. The exact primary startup effects remain pending Q2.
+at the executable boundary. Q2 defines the trusted primary startup/helper effects.
 
 Q7 is owner-approved: kube-rs and generated Kubernetes types remain inside this
 adapter and native Kubernetes transport, behind synchronous neutral effect APIs.
@@ -38,6 +38,18 @@ queues, backpressure, cancellation and explicit stream ownership; keep blocking
 shared work off its I/O workers. Docker selection and Hub start no such runtime.
 The dependency/feature selection, thread budget and recovery constraints are
 defined in hosting section 1 and tested by the contract/integration cases.
+
+## Strong network effects
+
+The owner-directed Q10 scope adds one trusted node guard per dedicated node,
+a transient Pod guard init and one policy-service Pod per strong environment.
+The shared network module still owns route planning, DNS/SNI, admission and
+health decisions. This adapter supplies the private API-exec guard channel,
+namespace/interface observations, kernel placement and exact resource effects.
+SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK defines authority, current-instance
+bindings and the bounded state machine. No new lifecycle or policy store is
+created. IFC-HOST-CONTROL-RUNTIME-002 v7 keeps hosted strong work on the
+Controller's runtime-managed path without a native worker.
 
 ## Data stores
 

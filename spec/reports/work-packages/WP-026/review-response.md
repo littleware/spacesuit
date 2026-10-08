@@ -5,8 +5,10 @@ This records the ongoing analysis and amendment decisions for the
 [external PR review](https://github.com/littleware/spacesuit/pull/176#issuecomment-6048872059)
 and revisits [R1–R6](review.md). Findings are assessed against source and the
 canonical contracts. A proposed resolution is not a completed correction or
-runtime proof. Individual decisions and review dispositions are still in
-progress. Production implementation and G12 remain unapproved.
+runtime proof. The owner subsequently directed autonomous completion, local k3d-only
+automatic testing and strong mode in this package. The current decisions below
+supersede older proposals in this chronological record. Production
+implementation and G12 remain unapproved.
 
 ## Decisions and remaining proposals
 
@@ -17,8 +19,11 @@ declarations to exact cluster sources and makes host-to-PVC sync manual.
 Reconnection preserves cluster bytes; upstream Codex renewal remains unchanged.
 Q6 fixes the shared network-control and future provider-outer constraints below.
 Q7 accepts kube-rs with a bounded continuing Tokio runtime confined to Kubernetes
-effects/transport. Q8–Q9 remain for individual discussion. There is no batch approval or
-production authorization; versioned contract reconciliation is still required.
+effects/transport. The owner rejected the Q8 VM/human tiers and directed
+autonomous completion: all cases run automatically on local k3d. Q9 retains
+existing explicit capability rejections. Q10 now has concrete guard, channel,
+authority, listener, admission and test contracts. This authorizes specification
+completion; production entry still requires the package gates.
 
 The comment's D1–D7 preserve the intended outcome: independently running cluster
 work, shared key components, small backend harnesses, optional Hub, live cluster
@@ -26,7 +31,7 @@ inputs, and a credible path to the full strong sandbox. D5 permits deferral of
 strong mode only with the necessary seams fixed now. These directions do not
 by themselves prove a bootstrap, CNI, CSI or concurrent authentication mechanism.
 
-The following records the decisions and remaining Q8–Q9 recommendations. Approval of Q1
+The following records the current decisions, including the later Q8/Q10 direction. Approval of Q1
 authorizes its draft boundary, requirement and test-intent corrections. It does
 not activate interfaces, decide primary startup or authorize implementation.
 
@@ -37,10 +42,11 @@ not activate interfaces, decide primary startup or authorize implementation.
 | Q3 — control TLS | Approved: preserve Docker's Unix implementation; use simple mutual TLS in Kubernetes with static owner-provisioned material, fixed peer identities and finite operator-selected validity. No automatic 90-day rotation or service restart. | Hosting section 3, runtime-interface draft 6.1, K22, security/contract test intent and the affected diagram text now agree. Renewal may keep the CA and does not revoke old certificates; deliberate revocation removes old trust and proves old-key rejection. No CA service, enrolment store or hot-reload protocol is added. |
 | Q4 — namespace identity | Approved: keep UID pinning and exact-name GET of both namespaces at Controller startup/admission, including background work with clients offline. | This baseline identity check applies to every Kubernetes installation. An administrator-provisioned ClusterRole/ClusterRoleBinding permits only the two Namespace reads; it reveals their metadata/status, adds no authority over their contents and requires no marker store. Runtime proof remains pending. |
 | Q5 — source realization | Approved: existing configuration determines whether/how `auth.json` is shared. The [concrete source seam](#concrete-q5-design-resolve-the-source-share-the-projection-code) retains one projection/authentication implementation; only physical source binding and file/mount effects vary. | Map enabled live declarations to exact PVC/path bindings during private registration. Configured live sharing binds the same writable file across environments; other Codex-home state stays separate. Q2's file helper provides bounded inspection/seeding/manual refresh in one transient Pod. Reconnection never automatically uploads host bytes. Exact closed schema definitions and qualification remain T001/later work. |
-| Q6 — strong-mode path | Approved: one network-control planning/admission implementation with an explicit baseline-isolation case and the unchanged strict strong-containment case. Pin provider-outer enforcement, the in-cluster Controller, Q2's closed bootstrap/strong lease, plan-owned DNS, constrained workload authority and continuous drift observation. | The [Q6 decision](#q6--approved-shared-network-control-and-provider-outer-enforcement) identifies current Docker-only compiler/listener restrictions and exact contract amendments. Reserve one later gateway/resolver Pod per strong environment, outside its primary; baseline adds none and still rejects default-deny. Full strong proof requires qualified enforcement beyond ordinary NetworkPolicy. |
+| Q6 — strong-mode path | Approved: one network-control planning/admission implementation with an explicit baseline-isolation case and the unchanged strict strong-containment case. Pin provider-outer enforcement, the in-cluster Controller, Q2's closed bootstrap/strong lease, plan-owned DNS, constrained workload authority and continuous drift observation. | The [Q6 decision](#q6--approved-shared-network-control-and-provider-outer-enforcement) identifies current Docker-only compiler/listener restrictions and the amended v5 network contract. Q10 realizes one gateway/resolver policy Pod per strong environment, outside its primary, plus node and Pod guards; baseline adds none. Full strong proof requires qualified enforcement beyond ordinary NetworkPolicy. |
 | Q7 — client dependency | Approved: use kube-rs, generated Kubernetes types and its exec/attach/forward support, with one continuing Tokio runtime inside each Kubernetes adapter/transport process. Preserve synchronous shared lifecycle APIs. | The [source-checked Q7 decision](#q7--approved-kubernetes-client-and-contained-async-runtime) identifies compatible candidates, features, dependency costs, stream ownership and retry/authentication constraints. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. No dependency has been added. |
-| Q8 — verification tiers | Proposed: two execution tiers, automated and human, with k3d for local component checks and a real multi-worker reference cell for full hosting qualification. Candidate full stack: K3s, Cilium and Longhorn V1 on three Linux VMs. | The [Q8 proposal](#q8--proposed-reference-environments-and-verification-tiers) maps all 32 cases and distinguishes headless work from app-server/client proof. Local demo CSI never satisfies production admission; no cluster, VM, dependency or test runner is created by this decision draft. |
-| Q9 — default project settings | Keep the explicit Kubernetes rejections and document the owner changes: `container.engine.host: deny`, `storage.workspace: volume`, `storage.codex_home: volume`, published image and cluster-resident/copy inputs. | `raw` is an explicit engine-authority request and cannot silently become `deny`; mapping container-local storage to a retained PVC would change ADR-024 semantics. Public configuration remains backend-neutral, while supported values differ. Agents cannot build/run containers in this baseline. |
+| Q8 — automatic local verification | Owner-directed: all K01–K38 run automatically using local k3d, with real-client actions also automated. The VM/reference-environment and human-tier proposal is withdrawn. | [automation.md](../../../work-packages/026-kubernetes-hosting/automation.md) defines one server/two agents, bundled K3s networking, bounded upstream test storage and exact fencing proof. K28 alone adds a temporary one-server local k3d external target. Missing automation or proof is BLOCKED. No infrastructure is created in this amendment. |
+| Q9 — default project settings | Retained under autonomous drafting direction: keep the explicit Kubernetes rejections and document the owner changes: `container.engine.host: deny`, `storage.workspace: volume`, `storage.codex_home: volume`, published image and cluster-resident/copy inputs. | `raw` is an explicit engine-authority request and cannot silently become `deny`; mapping container-local storage to a retained PVC would change ADR-024 semantics. Public configuration remains backend-neutral, while supported values differ. Agents cannot build/run containers in this baseline. |
+| Q10 — strong network mode | Owner-directed in-scope delivery with the strongest selected design: independent node and Pod guards, policy service and outer NetworkPolicy; detailed in [SPEC-002](../../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md). | Private API-exec guard protocol, dedicated node/namespace authority, non-root policy service outside the strong pool, shared route/compiler semantics, fresh physical identities, fail-closed lease and K33–K38 are specified. Network v5/provider v3/runtime v7 support runtime-managed Kubernetes strong Fresh/start/restart while Docker keeps native enforcement. Implementation and qualification remain gated. |
 
 ### Existing authentication contract and source refresh
 
@@ -91,7 +97,8 @@ read-only binary volume per primary Pod, using the existing supervisor/tini and
 no new resident service. Separately, the proposed additional transient compute
 for selected inputs/stopped services is one owner/Controller-authorized helper
 at a time; no retained helper data, queue or service. Strong-mode policy
-services are a future capability and require separate evidence/activation.
+services are now part of WP-026 under Q10; implementation and qualification
+remain required before activation.
 
 No production code, dependency, deployed resource or helper is created during
 this review correction. The protected ownership entries and integrity refresh
@@ -1229,6 +1236,10 @@ T001 completion, implementation authorization and G12 remain unclaimed.
 
 ## Q8 — proposed reference environments and verification tiers
 
+**Withdrawn by the owner.** This section preserves the earlier proposal for
+review history only. Its VM environment and manual tier are not current
+requirements; the automatic local contract linked in the decision table governs.
+
 **Recommendation for the individual Q8 decision:** adopt an automated tier and
 a human tier, with explicit subcase coverage. Use k3d for local component checks
 and a real multi-worker reference environment for full hosting acceptance.
@@ -1396,3 +1407,31 @@ unresolved. No cluster, VM, image pull, dependency resolution, production code,
 test-runner implementation or live client action was performed. Q8's proposed
 environment is source-checked only. Exact pending contracts, T001 completion,
 implementation entry and G12 remain unaccepted.
+
+## Autonomous strong-mode completion — 2026-10-07
+
+The owner rejected separate k3d/VM environments and human acceptance tiers,
+required automatic tests on local k3d, and asked for strong mode to be fully
+specified without further individual design questions. The current Q8/Q9/Q10
+rows implement that direction. Historical statements above that defer strong
+mode or await Q8/Q9 discussion no longer govern this amendment.
+
+The new strong design closes the inherited channel/authority/placement choices:
+private Kubernetes API-exec streams, the fixed node-guard authority on dedicated
+nodes in its own namespace, and non-root policy Pods outside that pool. It
+defines closed typed messages, route/listener translation, complete physical
+identity binding, both packet paths, init/restart behavior, continuous external
+inspection, three-second leases, exact removal and resource bounds. Node and
+Pod rules share semantics but have placement-specific compiled digests.
+Application-container restart cannot assume init ran again.
+
+Network v5, provider v3 and runtime v7 reconcile the corresponding contracts;
+qualified Kubernetes strong work is runtime-managed and can Fresh/start/restart
+while native clients are offline. Docker's native strong path and deferred
+WP-023 scope are retained. The 38-case catalog adds K33–K38 and extends K06,
+K19 and K21. All actions are automatic, including real clients. The synthetic
+schema checker and five partial command subchecks are not live acceptance.
+
+The validation and remaining entry conditions are recorded in the latest
+[specification report](specification.md). The separate non-network C1/effect
+mapping and trusted ownership updates still precede implementation.

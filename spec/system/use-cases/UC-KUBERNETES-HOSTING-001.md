@@ -6,7 +6,7 @@ title: Continue useful cluster-hosted work across clients and compute replacemen
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 modules_involved: [host-control, configuration-policy, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 supports: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS]
 ---
@@ -52,7 +52,10 @@ sequenceDiagram
 
 ## Preconditions and action
 
-Use the finite WP-026 candidate matrix, synthetic repository and canaries.
+Use the finite WP-026 local k3d matrix, synthetic repository and canaries.
+Every action and check is automated, including the real clients, through the
+package's automation contract. No separate VM environment or manual tier is
+required. An unavailable real-client automation path is a visible blocker.
 Keep client B free of project A checkout and local Docker. Obtain real upstream
 auth/MFA and the owner's Slack app through their existing private setup paths.
 No provider credential or device code belongs in the report.
@@ -87,6 +90,21 @@ Scenario: Rejected control cannot cross boundaries
   When either supplies a new image mount namespace or raw runtime command
   Then the request is rejected before any unauthorized effect
   And normal authorized work remains available
+
+Scenario: Strong work continues without the original native client
+  Given both external guard observations and the policy service are current
+  And every governed origin passes the shared allowed and denied probes
+  When client A disconnects and Slack requests Fresh from its saved definition
+  Then the existing Controller admits a fresh strong environment in the cluster
+  And its real task changes a file and passes the independent deterministic test
+  And exactly one app-server is proven in the matching container incarnation
+
+Scenario: Strong enforcement uncertainty closes work
+  Given a strong task is running under the current admission lease
+  When Controller guard channel policy service or either guard becomes unhealthy
+  Then no new exec attachment or credential release is admitted
+  And old work stops within three seconds of the last valid lease
+  And replacement waits for positive stop proof and fresh current admission
 ```
 
 ## Alternate and misuse paths
@@ -96,6 +114,8 @@ namespace UID fails before mutation. Lost launch response uses the same
 operation identity. A node partition waits for positive fencing. A revoked
 provider credential affects only its owning path. A foreign same-label resource
 is never adopted or removed. These paths map to K02, K06 and K11-K30.
+K33-K38 cover strong admission, both guards independently, the full attack
+corpus, component loss, physical identity reuse, resource bounds and cleanup.
 
 ## Metrics and evidence
 

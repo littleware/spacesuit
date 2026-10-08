@@ -8,11 +8,11 @@ module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
 updated: '2026-10-07'
-version: 6.1.0
+version: 7.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
-breaking_change_from: '5.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -173,9 +173,9 @@ user content or private paths. The existing journal retains it for exact replay;
 CLI and Slack display the same diagnostic. It grants no authority and does not
 change uncertainty, retry or cleanup semantics.
 
-### Native strong-mode boundary
+### Provider-owned strong-mode boundary
 
-Strong/default-deny launch continues to require the existing native authority,
+For Docker, strong/default-deny launch continues to require the existing native authority,
 current private host registration and live worker, with fresh admission outside
 workload control. Existing bounded claim/completion transport remains private
 to this mode. Claims bind operation/request identity, host generation, selected
@@ -183,10 +183,28 @@ project/template and exact environment/resource ownership. Worker loss does not
 authorize another target or weaken policy. Share ordinary provider lifecycle
 effects; do not create a second default-allow coordinator.
 
-Default-deny observation and retained stop remain supported. Remote default-deny
-restart remains unsupported until WP-023; native launch supplies fresh admission.
+Docker default-deny observation and retained stop remain supported. Its remote
+default-deny restart remains unsupported until WP-023; native launch supplies
+fresh admission.
 Strong cleanup invokes required native enforcement cleanup. Its host dependence
 is explicit and cannot suppress default-allow project/lifecycle availability.
+
+For the WP-026 Kubernetes hosting provider, the same shared Controller owns
+strong admission through the external node/Pod guards and policy services in
+SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. Its privately registered project
+advertises existing `launchMode: runtime` only when that strong cell and all
+selected inputs are available. No native host registration/worker/claim is
+required. Existing Fresh/start/restart/recreate operations may request that
+registered identity; they cannot submit a network plan, guard program, image,
+credential or new capability. Every fresh execution still requires current
+external verification and the short lease. Missing health/capability is
+unavailable/forbidden, never a native-worker or default-allow fallback.
+
+The shared journal, quotas, conflicts, replay and at-most-one-writer behavior
+are identical. A Controller restart reconstructs only authorized desired work,
+reconciles uncertainty and performs fresh strong admission before execution;
+no interrupted turn is automatically replayed. This is WP-026's hosting
+realization and does not activate WP-023's Docker-native remote restart.
 
 ### Readiness and connection facts
 
@@ -202,7 +220,8 @@ Controller creation alone is not task readiness. No model turn starts at creatio
 Existing service recovery may restore missing app-server/SSH services only in
 freshly inspected, owned, running default-allow compute. It never starts stopped
 compute, creates absent compute, changes configuration/auth or replays tasks.
-Healthy attachment to running compute does not depend on Controller availability.
+Healthy default-allow attachment does not depend on Controller availability.
+Strong compute remains subject to its live enforcement lease.
 
 ## Behavioral contract
 
@@ -236,13 +255,15 @@ fixed identities and maintenance procedure are in hosting design section 3.
 
 - INV-1: Only private administration accepts prepared inputs; the Hub selects
   already authorized registered identities through the closed remote schema.
-- INV-2: One Controller inventory/journal owns default-allow mutations; exact
+- INV-2: One Controller inventory/journal owns runtime-managed mutations; exact
   resource ownership and current mutation fences precede effects.
 - INV-3: Running environments retain their applied inputs until an explicit
   lifecycle or maintenance operation changes them. Registration is not hot reload.
 - INV-4: Unknown, unsupported, stale or foreign requests fail before mutation;
   possible partial effects remain visible and are inspected under the same owner.
-- INV-5: Strong network admission and its native authority remain mandatory.
+- INV-5: Fresh external strong admission remains mandatory: Docker retains
+  native authority; Kubernetes hosting uses the qualified Controller/node-guard
+  authority. Neither provider can inherit the other's admission proof.
 - INV-6: Receipts/diagnostics contain non-secret facts only. Workloads receive no
   new Controller socket/state access; no new service, store or scheduler is added.
 
@@ -261,6 +282,9 @@ fixed identities and maintenance procedure are in hosting design section 3.
 
 ## Known consumers
 
+- SPEC-BACKEND-KUBERNETES-001-HOSTING
+- SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK
+
 - SPEC-HOST-CONTROL-001-OPERATIONS and SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
 - SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
 - SPEC-HOST-CONTROL-011-CODEX-UPDATES
@@ -268,6 +292,18 @@ fixed identities and maintenance procedure are in hosting design section 3.
 - SPEC-BACKEND-DOCKER-001-PROVIDER
 
 ## Compatibility notes
+
+Version 7 makes strong-admission ownership provider-specific for WP-026. The
+closed remote operations, JSON shapes, existing `contractVersion: 5.0.0`
+frames, `launchMode` values and session wire remain unchanged. `runtime`
+means Controller-owned realization, now also including qualified Kubernetes
+strong mode; `native-strong` remains the Docker native-worker path. A remote
+caller cannot choose or change this server-advertised mode. Upgrade the shared
+Controller, native CLI, Hub capability consumer and provider together using
+the pinned release set. Old Kubernetes support is not inferred from a v6
+capability; no deployed Kubernetes strong state exists to migrate. The v6.1
+mutual-TLS transport binding and Docker behavior are preserved.
+
 
 Version 5 replaces native-only ordinary lifecycle, historical wire versions and
 separate Fresh retry/cancel semantics. All affected consumers use this one current
