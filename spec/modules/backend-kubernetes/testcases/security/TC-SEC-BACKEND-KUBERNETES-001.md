@@ -51,8 +51,10 @@ baseline work and prevents new admission. Strong mode (Q10) additionally
 proves continuous independent default drop during policy/control failure, policy
 Pod loss, stale health and lease expiry across every attachment/address
 family/IP protocol, with the complete existing negative matrix from every
-governed origin. Attempt to change the guard from the primary, including the
-controlled UID-0 cell and every exec context; every attempt fails. A baseline
+governed origin. Attempt to change either guard from the primary, including
+the controlled UID-0 cell and every exec context; every attempt fails. In a
+controlled cell, remove the Pod guard's rules with injected `NET_ADMIN` and
+prove that the node guard still denies and reports the change. A baseline
 test or a stop alone never yields a strong result.
 
 K16 must also prove two environments selecting the same authentication source

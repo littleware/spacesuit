@@ -201,7 +201,8 @@ flowchart LR
 
 An administrator provisions two dedicated namespaces, a tested CNI, CSI
 StorageClass, registry access and any namespace quotas before installation.
-Spacesuit installs no cluster, node component, CRD or webhook. The administrator
+Spacesuit installs no cluster, CRD or webhook, and no node component except
+the strong-mode node guard on the nodes dedicated to it. The administrator
 also provisions one ClusterRole/Binding granting only get on the exact system
 and workload Namespace names, so the Controller can verify both UIDs without namespace listing
 or cluster-wide mutation. This is an explicit infrastructure prerequisite.
@@ -353,6 +354,7 @@ executes a project-supplied plugin or inherits a laptop kubeconfig.
 | Controller | Workload namespace get/list/watch/create/update/patch/delete on StatefulSets, Pods, PVCs, Services, ConfigMaps and NetworkPolicies; get/create on pods/exec and pods/portforward as required by negotiated streaming transport; get/list/watch Events for bounded diagnostics |
 | Controller identity reader | Administrator-provisioned ClusterRole and ClusterRoleBinding: core API group, resource namespaces, verb get, resourceNames containing only the configured system and workload names; no list/watch or mutation of namespaces |
 | Hub | No Kubernetes role/token; bounded runtime TLS client credential and its own provider/session credentials |
+| Node guard | Strong mode only, on nodes dedicated to it: host networking and node network administration; no Secret, claim, project data, workload credential or workload-namespace mutation; its channel and exact authority are Q10 open points |
 | Environment | No Kubernetes role/token, system mounts, node socket or host namespaces |
 | Owner installer | Administrator-delegated namespace management for the declared manifests only; no implicit privilege escalation |
 | Owner native client | Read exact installation/workload metadata and exec/forward to system/environment Pods; this is trusted owner administration, not a restricted workload identity |
@@ -481,9 +483,9 @@ report health/drift, and revoke/isolate through shared decisions. Hostname grant
 traverse shared policy services; direct resolved-IP access is not an equivalent
 grant. Preserve explicit IP/CIDR routes, anti-spoofing and end-to-end upstream
 TLS. The guard must keep default drop independently of
-policy deletion and control-process loss. Q6 selects no node daemon and grants
-no node-admin authority; Q10 below proposes the exact mechanism within those
-limits, and its full negative matrix is a prerequisite to any strong result.
+policy deletion and control-process loss. Q6 selected no node daemon. Q10
+below adds one by owner direction, the node guard, and its full negative
+matrix is a prerequisite to any strong result.
 Ordinary NetworkPolicy, watch polling and a subsequent stop cannot prove zero
 leakage.
 
@@ -505,69 +507,89 @@ cell and does not extend default-allow support.
 ### Strong network mode (Q10)
 
 The owner directed on 2026-10-07 that strong network mode is delivered in
-WP-026: Kubernetes hosting is not complete without the guaranteed sandbox. The
-realization below is proposed as Q10 and awaits the owner's ratification; the
-[Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
-holds its reasoning and alternatives. It refines Q6 in one respect: the guard
-is the existing kernel program in the Pod's network namespace, not a
-CNI-specific or node-installed profile.
+WP-026 and that it is the strongest network control the product can provide.
+The realization below is proposed as Q10 and awaits the owner's ratification;
+the [Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
+holds its reasoning, costs and alternatives. It changes Q6 in one respect: it
+adds a node guard, which Q6 had not selected.
 
 A `network.mode: default-deny` environment keeps the complete existing
 contract of IFC-NETWORK-CONTROL-ENFORCEMENT-001 and uses the shared plan,
-kernel program, policy services, admission and health decisions. Three parts
-enforce it, and none is within workload authority:
+kernel program, policy services, admission and health decisions. Four layers
+enforce it. Each denies by default, none is within workload authority, and
+each keeps the environment closed when another is lost:
 
-1. **Guard.** A trusted init container from the pinned release image installs
-   the compiled kernel program in the Pod's network namespace, verifies it
-   against the plan digest, records a bounded receipt and exits. It holds only
-   `NET_ADMIN` and has no API token, claim, credential or project code.
-   Kubernetes [runs it before every application container and again whenever
-   the Pod restarts](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/).
-   The program denies all traffic by default in both directions, for IPv4,
-   IPv6 and every IP protocol, with anti-spoofing. It permits only loopback,
-   the policy Pod's resolver and gateway endpoints, explicit IP/CIDR grants
-   and the declared private ingress. The primary and every exec context run
-   without `NET_ADMIN` and `NET_RAW`, so nothing that runs project code can
-   change it. Afterwards it depends on no API object or control process.
-2. **Policy Pod.** The per-environment policy Pod runs the shared resolver and
+1. **Node guard.** A trusted node guard from the pinned release image runs on
+   every node that may host a strong environment. It installs the compiled
+   kernel program in the node's own network namespace, on the host side of
+   that Pod's interface, where no process in any Pod can reach it. It denies
+   all traffic of a strong Pod until that Pod's program is installed. It
+   re-reads its own rules, the Pod guard and the interface inventory from
+   outside the Pod while work runs, and reports health to the Controller. Its
+   rules stay in the node kernel if its process dies. It accepts programs only
+   from the Controller and holds no project data, claim or workload credential.
+2. **Pod guard.** A trusted init container installs the same program in the
+   Pod's network namespace, verifies it against the plan digest, records a
+   bounded receipt and exits. It holds only `NET_ADMIN` and has no API token,
+   claim, credential or project code. Kubernetes [runs it before every
+   application container and again whenever the Pod
+   restarts](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/).
+   The primary and every exec context run without `NET_ADMIN` and `NET_RAW`.
+3. **Policy Pod.** The per-environment policy Pod runs the shared resolver and
    pass-through gateway. A ClusterIP Service gives it the stable address that
-   the guard permits and that the primary's `dnsConfig` names. Every hostname
+   both guards permit and that the primary's `dnsConfig` names. Every hostname
    grant traverses it, and upstream TLS is never terminated.
-3. **Outer policy.** An owned NetworkPolicy denies the environment all egress
+4. **Outer policy.** An owned NetworkPolicy denies the environment all egress
    and ingress except the policy Pod, explicit IP/CIDR grants and the Hub's
-   SSH session. The CNI enforces it on the node. It is a second, independent
-   layer and is never the proof by itself.
+   SSH session. The CNI enforces it. It is a further independent layer and is
+   never the proof by itself.
+
+Both guards deny all traffic in both directions, for IPv4, IPv6 and every IP
+protocol, with anti-spoofing. They permit only the policy Pod's resolver and
+gateway endpoints, explicit IP/CIDR grants and the declared private ingress.
+
+Strong environments run only on nodes that the administrator dedicates to
+strong mode. On those nodes the node guard denies every Pod interface for
+which it holds no program. A strong Pod scheduled anywhere else is not
+admitted.
 
 Admission follows the numbered list above with these additions. Controller
-verifies the guard receipt and its image identity, the policy Pod and its
-endpoints, and the effective NetworkPolicy. It then runs the existing allowed
-and denied probe suite from the primary's network context through the trusted
-helper, and only then opens the gate with the three-second lease. Loss of the
-Controller, the policy Pod or required health expires the lease and stops
-execution, while the guard keeps denying. Recovery needs fresh admission on
-current evidence. Strong work therefore depends on the Controller and the
-policy Pod being available; uninterrupted strong work is not promised.
+verifies the node guard's receipt and health for that node and Pod, the Pod
+guard receipt and its image identity, the policy Pod and its endpoints, and
+the effective NetworkPolicy. It then runs the existing allowed and denied
+probe suite from the primary's network context through the trusted helper,
+and only then opens the gate with the three-second lease. Loss of the
+Controller, the node guard's health report, the policy Pod or other required
+health expires the lease and stops execution, while both guards keep denying.
+Recovery needs fresh admission on current evidence. Strong work therefore
+depends on those three being available; uninterrupted strong work is not
+promised.
 
 Prerequisites and limits:
 
-- The workload namespace must admit the guard's `NET_ADMIN`.
+- The administrator dedicates a node pool to strong environments and admits
+  the node guard there. The node guard has host networking and node network
+  administration. It is the largest new authority in this package and is
+  confined to that pool. A cluster that cannot admit it cannot offer strong
+  mode.
+- The workload namespace must admit the Pod guard's `NET_ADMIN`.
   [Pod Security Baseline](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
   disallows that capability, so the administrator sets the namespace to the
-  privileged level or exempts exactly the pinned guard image. Controller
-  authority does not change. No node daemon, CRD or CNI-specific policy type
-  is added.
-- The guard holds because no container in the Pod has `NET_ADMIN` after
-  initialization. A cluster administrator who injects a debug container or
-  edits the Pod can defeat it; that is trusted administration, as on Docker.
-- Running-state proof uses repeated probes and the Q6 object and health
-  observation. Reading the installed program back needs `NET_ADMIN`, so it is
-  re-verified at every admission and not while work runs. Q10 must confirm
-  that this meets the existing health requirement.
-- The provider interface gains the guard receipt, the policy Pod and its
-  Service as closed resource scopes during T001.
-- Each cell is qualified separately for CNI interaction with Pod-namespace
-  rules, both address families, restarts and the complete negative matrix. A
-  cell without that qualification reports the capability as unsupported.
+  privileged level or exempts exactly the pinned guard image.
+- No CRD or CNI-specific policy type is added. The node guard needs a host-side
+  interface per Pod that it can govern from the node. A network plugin without
+  one is an unqualified cell.
+- Neither guard stops a process that controls the node itself, or a cluster
+  administrator. A sandboxed runtime class and a network segment in which
+  strong nodes have no direct route to the Internet are the administrator's
+  further defenses. Spacesuit records them as declared cell facts and claims
+  neither.
+- The node guard's control channel and exact node authority, both guard
+  receipts, the policy Pod and its Service become closed interface additions
+  during T001. The Q10 proposal lists the channel options.
+- Each cell is qualified separately for the node guard on its network plugin,
+  both address families, restarts and the complete negative matrix. A cell
+  without that qualification reports the capability as unsupported.
 
 ## 5. Identity and provider effects
 

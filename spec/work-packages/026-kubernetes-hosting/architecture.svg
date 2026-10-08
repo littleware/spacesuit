@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1114" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit on Kubernetes: owner clients, system namespace, and one project environment</title>
-  <desc id="desc">The owner reaches a Spacesuit installation in an owner-provided Kubernetes cluster from any machine, and work continues with the workstation off. A paired phone connects to the Codex Remote relay in OpenAI's cloud, which the environment's official Codex app-server reaches by dialing out. The Codex CLI, Codex Desktop, VS Code, and the Spacesuit CLI enter only through the authenticated Kubernetes API: a tunnel to the app-server, a port-forward to the environment's sshd on port 2222, and exec to the Runtime Controller's private administration. Slack reaches the optional Radio Hub, which opens the outbound connection to Slack. The system namespace holds the Radio Hub and the Runtime Controller as two Pods with separate retained claims. The Hub calls the Controller over mutual TLS on port 7443 and opens a key-authenticated SSH session that can run only the agent session bridge to the app-server. The Controller is the only holder of a scoped Kubernetes API token; through the API it creates each environment and admits each boot of its admission supervisor, which starts closed. Each project environment is one Pod per session in the workload namespace with no peer access and no cluster token, a workspace claim and a Codex home claim that are retained when it is stopped, and selected live input paths from an owner-provided shared claim. In strong network mode a kernel program in the Pod's network namespace, set by a trusted init container, denies all traffic by default, and the only way out is a separate policy Pod whose resolver and gateway pass only declared names and ports. Strong mode is off by default, and without it egress is direct. The cluster administrator provides two namespaces, a storage class, enforced network policy, an image registry, and a node profile. Spacesuit adds no public listener, operator, or custom resource definition. Below, the same project configuration and the same shared components, the Controller, Hub, agent session, and images, run on one backend port with a Docker adapter and a Kubernetes adapter, and the Kubernetes adapter realizes the cluster resources.</desc>
+  <desc id="desc">The owner reaches a Spacesuit installation in an owner-provided Kubernetes cluster from any machine, and work continues with the workstation off. A paired phone connects to the Codex Remote relay in OpenAI's cloud, which the environment's official Codex app-server reaches by dialing out. The Codex CLI, Codex Desktop, VS Code, and the Spacesuit CLI enter only through the authenticated Kubernetes API: a tunnel to the app-server, a port-forward to the environment's sshd on port 2222, and exec to the Runtime Controller's private administration. Slack reaches the optional Radio Hub, which opens the outbound connection to Slack. The system namespace holds the Radio Hub and the Runtime Controller as two Pods with separate retained claims. The Hub calls the Controller over mutual TLS on port 7443 and opens a key-authenticated SSH session that can run only the agent session bridge to the app-server. The Controller is the only holder of a scoped Kubernetes API token; through the API it creates each environment and admits each boot of its admission supervisor, which starts closed. Each project environment is one Pod per session in the workload namespace with no peer access and no cluster token, a workspace claim and a Codex home claim that are retained when it is stopped, and selected live input paths from an owner-provided shared claim. In strong network mode the same kernel program denies all traffic by default at two points the workload cannot change, a Pod guard set by a trusted init container and a node guard on the node outside every Pod, and the only way out is a separate policy Pod whose resolver and gateway pass only declared names and ports. Strong mode is off by default, and without it egress is direct. The cluster administrator provides two namespaces, a storage class, enforced network policy, an image registry, and a node profile. Spacesuit adds no public listener, operator, or custom resource definition. Below, the same project configuration and the same shared components, the Controller, Hub, agent session, and images, run on one backend port with a Docker adapter and a Kubernetes adapter, and the Kubernetes adapter realizes the cluster resources.</desc>
 
   <defs>
     <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
@@ -122,7 +122,7 @@
     <text class="tiny warning" x="568" y="118">OFF BY DEFAULT: EGRESS IS DIRECT</text>
     <text class="tiny" x="568" y="140">STRONG MODE · THE ONLY WAY OUT</text>
     <rect x="568" y="152" width="260" height="78" rx="17" fill="#1A2331" stroke="#98A3B3" stroke-width="3"/>
-    <text class="island-tiny" x="588" y="176">POLICY POD</text>
+    <text class="island-tiny" x="588" y="176">NODE GUARD + POLICY POD</text>
     <text class="host-label" x="588" y="198">Resolver + gateway</text>
     <text class="island-small" x="588" y="219">only declared names and ports</text>
   </g>
@@ -159,7 +159,7 @@
     <text class="tiny" x="902" y="108">WORKLOAD NAMESPACE</text>
     <text class="heading" x="902" y="134">Project environment</text>
     <text class="small" x="902" y="158">one Pod per session · no peer access</text>
-    <text class="tiny" x="944" y="194">KERNEL DEFAULT-DENY</text>
+    <text class="tiny" x="944" y="194">POD GUARD · DEFAULT-DENY</text>
 
     <rect class="card" x="894" y="239" width="312" height="62" rx="14"/>
     <circle class="light" cx="918" cy="259" r="7"/>
@@ -191,7 +191,7 @@
     <text class="tiny" x="902" y="763">LIVE INPUTS · SELECTED PATHS</text>
   </g>
 
-  <g aria-label="In strong mode environment egress passes the kernel guard and then the policy Pod">
+  <g aria-label="In strong mode environment egress passes the Pod guard, the node guard at the gate, and then the policy Pod">
     <path class="active" d="M930 239v-49H828"/>
     <rect class="gate" x="837" y="172" width="28" height="36" rx="9"/>
     <path class="accent-casing" d="M568 190h-39"/>

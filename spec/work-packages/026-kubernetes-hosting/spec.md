@@ -99,7 +99,8 @@ network-control planning/admission implementation has distinct baseline and
 restricted cases, explicit hosting/listener seams, running-drift observation
 and a workload-inaccessible guard plus per-environment policy Pod. On
 2026-10-07 the owner also directed that strong network mode is delivered in
-this package (Q10): the guard, the policy Pod and their qualification are in
+this package as the strongest network control the product can provide (Q10):
+a node guard, a Pod guard, the policy Pod and their qualification are in
 scope, and default-deny is rejected only on a cell that is not qualified for
 them. Q10's mechanism is in hosting section 4 and
 [its proposal](q10-strong-network-mode.md), and awaits ratification.
@@ -146,7 +147,7 @@ trusted validation still block T001 completion.
 | Live Codex auth on a cluster file | Existing configuration controls sharing; environments selecting one source bind that exact RW file, with verified file semantics |
 | Host refresh of selected cluster inputs | Explicit bounded one-way transfer; in-place update of existing live files; no automatic sync on reconnect |
 | Default-allow workload networking | Supported with installation control/peer isolation and an accurate authority report |
-| Existing default-deny hostname/gateway/enforcement-health contract | Required as strong network mode (Q10): kernel guard in the Pod's network namespace, per-environment policy Pod and outer NetworkPolicy; rejected before credential delivery only on a cell not qualified for it |
+| Existing default-deny hostname/gateway/enforcement-health contract | Required as strong network mode (Q10): kernel guard on the node, second guard in the Pod's network namespace, per-environment policy Pod and outer NetworkPolicy; rejected before credential delivery only on a cell not qualified for it |
 | Host engine `deny` | Supported; no node socket, raw runtime endpoint or hosting credential reaches a workload |
 | Host engine `raw` / `mediated`, private Docker engine | Unsupported; no implicit node-engine or nested Docker access |
 | External kubeconfig projection | Existing selected-input behavior with cluster-routable endpoints; Docker loopback rewriting is unsupported here and hosting credentials are never inferred |

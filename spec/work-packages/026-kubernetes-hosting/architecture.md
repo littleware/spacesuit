@@ -39,9 +39,10 @@ provides. Red text marks a present limitation.
 Strong network mode is drawn where it acts, outside the workload, and as a
 working path in both deployments. All environment egress passes a kernel
 guard and then a resolver and gateway that pass only declared routes. On
-Docker the resolver and gateway run on the trusted host. On Kubernetes they
-run in a separate policy Pod, and the guard is set by a trusted init
-container. Both diagrams say that the mode is off by default.
+Docker the resolver and gateway run on the trusted host. On Kubernetes the
+path passes two guards, one in the Pod and one on the node, outside every
+Pod, and then a separate policy Pod. Both diagrams say that the mode is off
+by default.
 
 The Kubernetes diagrams show the design at `3e42a97b615c08bebd5b2f3fcbff7d723e6e61cc`
 plus Q10: Q1 and Q3 to Q7 approved, Q2 proposed, and strong network mode
@@ -52,7 +53,7 @@ qualification dependencies:
 | Element | Open item |
 |---|---|
 | Admission supervisor that starts closed until the Controller admits it; node seccomp profile | Q2 |
-| Strong network mode: kernel guard set by an init container, and the policy Pod as the only way out | Q10: scope directed by the owner; mechanism awaiting ratification; exact contracts and enforcement qualification pending |
+| Strong network mode: Pod guard, node guard and the policy Pod as the only way out | Q10: scope and strength directed by the owner; mechanism, including the new node guard, awaiting ratification; exact contracts and enforcement qualification pending |
 | "Kubernetes API · tunnel" for the Codex CLI | The hosting design names the current authenticated loopback transport without fixing its Kubernetes stream |
 
 The shared components diagram shows the boundary the owner approved as Q1.
@@ -64,7 +65,7 @@ Its Kubernetes column also depends on the first two rows of the table above.
 | Names, identity and isolation domains | Objects, identity column | Authority column |
 | Authority and credentials | Objects, identity column | Authority column |
 | Network baseline and admission | Objects, network column | Network column |
-| Strong-network enforcement | Kernel guard, the only way out and the policy Pod | Kernel guard, the only way out and the trusted host gateway; the network enforcement design has the full mechanism |
+| Strong-network enforcement | Pod guard, node guard and the policy Pod | Kernel guard, the only way out and the trusted host gateway; the network enforcement design has the full mechanism |
 | Durable state, lifecycle and recovery | Objects, storage column; recovery is in the hosting design | Storage column |
 
 Phone/upstream Remote does not go through the Hub's Slack adapter. Connection
@@ -109,7 +110,8 @@ Current source supports the distinction:
 
 The draft adds one Rust Kubernetes provider and bounded transport/storage
 adaptations. It does not add a second Hub, a second operation journal, an
-operator, CRD, mesh, broker, node agent or resident workstation bridge. Docker
+operator, CRD, mesh, broker or resident workstation bridge. Its one node
+component is the strong-mode node guard. Docker
 remains a separate backend path. Kubernetes does not realize environments by
 calling through a Docker daemon.
 
@@ -159,8 +161,9 @@ The mode is off by default, and raw host-engine access voids it. Its full
 mechanism is in the network enforcement design. The
 Kubernetes diagrams draw the same path for Kubernetes, as
 [Q10](q10-strong-network-mode.md) proposes it: the same kernel program, set in
-the Pod's network namespace by a trusted init container, and a policy Pod
-whose resolver and gateway are the only way out. It is in this package's
+the Pod's network namespace by a trusted init container and again on the node
+by a node guard, and a policy Pod whose resolver and gateway are the only way
+out. It is in this package's
 scope, without implementation or runtime proof. Strong mode requires external,
 current proof covering every governed origin, interface, address family,
 protocol and alternate authority path; the workload cannot administer its

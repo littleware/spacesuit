@@ -335,3 +335,34 @@ The schema and trace validators, `acceptance.py check`, `git diff --check`,
 the relative link check over the changed documents, the design-system lint
 and the browser measurement of the three changed diagrams pass. Full trusted
 validation was not repeated.
+
+## Strongest network control chosen for Q10 — 2026-10-07
+
+The owner answered Q10's open choice: the product needs the strongest network
+control it can have. The proposal is revised accordingly and still awaits
+ratification, because it adds a privileged node component:
+
+- A node guard on nodes dedicated to strong mode installs the kernel program
+  on the node, outside every Pod, denies a strong Pod until its program is
+  set, and re-reads both guards from outside while work runs.
+- The Pod guard, the policy Pod and the outer NetworkPolicy remain as further
+  independent layers. The lease also depends on the node guard's health.
+- This replaces "no node component". The hosting design, FR-005, ADR-027, the
+  threat model, the security test intent, the package spec, plan and tasks,
+  K15, the Q2 proposal, the guide and the
+  [Q10 proposal](../../../work-packages/026-kubernetes-hosting/q10-strong-network-mode.md)
+  say so. K15 gains the proof that the node guard holds by itself.
+- The Kubernetes overview, the Kubernetes objects view and the shared
+  components diagram draw the path through both guards and the policy Pod.
+  They now have 80, 91 and 73 text blocks.
+
+Open in the proposal: the Controller-to-node-guard channel, the node guard's
+exact authority, and whether the policy Pod may run outside the strong node
+pool. Not done here: the review decision table does not list Q10; the
+interface additions are T001 work; K15 has no exact probe endpoints yet.
+
+The schema, trace, work-package, task, readiness, coverage, semantics, module
+and interface validators, `acceptance.py check`, `git diff --check`, the
+relative link check, the design-system lint and the browser measurement of
+the three changed diagrams pass. Full trusted validation was not repeated, and
+no live Kubernetes networking test ran.

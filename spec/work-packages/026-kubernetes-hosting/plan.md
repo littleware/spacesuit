@@ -107,11 +107,12 @@ lower a disposable quota instead of allocating dozens of workspaces.
    effective-policy observation, with the exact rule/probe matrix closed first.
    Version the restricted hosting topology/listener/evidence seams now; preserve
    Docker's strict path. Deliver strong network mode in this package (Q10,
-   owner-directed scope): the trusted guard init container, one
+   owner-directed scope, strongest control): the node guard on nodes
+   dedicated to strong mode, the trusted Pod guard init container, one
    workload-namespace policy Pod per strong environment, the outer
    NetworkPolicy, lease-bound admission and the complete negative matrix. A
-   default-allow environment creates none of these, and no node component is
-   added. Q10's mechanism awaits ratification.
+   default-allow environment creates none of these. Q10's mechanism awaits
+   ratification.
 
 Q1 does not authorize replacing Docker's strong-mode startup or privilege
 mechanism. Preserve its native authority, existing supervisor and lease,
@@ -205,13 +206,15 @@ copy with the same RuntimeId.
 - StatefulSet plus ReadWriteOncePod does not prove a partitioned node stopped
   executing. Replacement requires positive fencing; a timeout cannot force it.
 - Plain NetworkPolicy does not satisfy the existing full strong-network
-  contract. Strong mode therefore adds a kernel guard in the Pod's network
-  namespace and a policy Pod (Q10). The guard's init container needs
-  `NET_ADMIN`, which Pod Security Baseline disallows, so the workload namespace
-  needs an explicit administrator exemption.
-- Strong environments stop when the Controller or their policy Pod is
-  unavailable. That is the fail-closed lease, and it limits unattended strong
-  work to the availability of those two.
+  contract. Strong mode therefore adds a node guard, a Pod guard and a policy
+  Pod (Q10). The node guard is a privileged component on nodes dedicated to
+  strong mode; a cluster that cannot admit it cannot offer strong mode. The
+  Pod guard's init container needs `NET_ADMIN`, which Pod Security Baseline
+  disallows, so the workload namespace needs an explicit administrator
+  exemption.
+- Strong environments stop when the Controller, the node guard's health
+  report or their policy Pod is unavailable. That is the fail-closed lease,
+  and it limits unattended strong work to the availability of those three.
 - Live input must reside in the cluster; a laptop file cannot preserve its live
   meaning after disconnection.
 - Exact CNI/CSI/architecture/client cells need live qualification.

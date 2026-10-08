@@ -313,9 +313,10 @@ processes, including trusted bootstrap and transient administration, remain in
 the same inventoried Pod origin. None receives network-enforcement authority,
 a host namespace, a second network attachment or a hosting credential.
 Kubernetes strong mode consumes the existing network-control plan, admission,
-gateway/resolver and the guard that [Q10](q10-strong-network-mode.md) proposes.
-That guard is installed by a separate trusted init container, the only
-container that ever holds `NET_ADMIN`. Qualified all-protocol IPv4/IPv6
+gateway/resolver and the two guards that [Q10](q10-strong-network-mode.md)
+proposes. The Pod guard is installed by a separate trusted init container, the
+only container in the Pod that ever holds `NET_ADMIN`; the node guard runs on
+the node, outside the Pod. Qualified all-protocol IPv4/IPv6
 default drop, anti-spoofing, DNS/SNI routing and health failure behavior remain
 mandatory. Ordinary NetworkPolicy creation cannot establish those guarantees.
 

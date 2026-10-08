@@ -81,9 +81,9 @@ owner before implementation.
   2. Add provider selection and independent process health/readiness.
      Use Q6's shared baseline planning/admission case and effective-policy drift
      observation. Keep restricted validation intact. Realize Q10's strong
-     network mode: the guard init container, the per-environment policy Pod and
-     its Service, the outer NetworkPolicy, plan-owned DNS and lease-bound
-     admission. Reject default-deny only on a cell that is not qualified.
+     network mode: the node guard, the Pod guard init container, the
+     per-environment policy Pod and its Service, the outer NetworkPolicy,
+     plan-owned DNS and lease-bound admission. Reject default-deny only on a cell that is not qualified.
   3. Test install/repeat install, token placement, confinement and failed preflight.
      Prove Q4's exact two-Namespace grant, background/startup UID checks and the
      replacement/observation-race cases in K02/K14 before claiming support.

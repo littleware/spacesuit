@@ -47,11 +47,14 @@ its lease. A baseline observation outage alone preserves healthy admitted work
 and blocks new admission pending fresh proof.
 
 The system SHALL realize `network.mode: default-deny` as strong network mode.
-The owner placed it in this package on 2026-10-07 (Q10). It requires a
-workload-inaccessible kernel guard, one per-environment policy Pod for the
-shared gateway/resolver, an outer NetworkPolicy, plan-owned DNS and lease-bound
-admission, with no new credential/store authority. The independent guard must
-retain default drop during policy loss and control failure. A cell that is not
+The owner placed it in this package on 2026-10-07 (Q10) as the strongest
+network control the product can provide. It requires a kernel guard on the
+node, outside every Pod, a second kernel guard in the Pod's network namespace,
+one per-environment policy Pod for the shared gateway/resolver, an outer
+NetworkPolicy, plan-owned DNS and lease-bound admission, with no new
+credential/store authority. Each guard must retain default drop during policy
+loss, control failure and loss of the other guard, and the node guard must
+re-read both from outside the Pod while work runs. A cell that is not
 qualified for strong mode rejects the request before credential-bearing work,
 and nothing weaker substitutes for it. Hosting section 4 defines the proposed
 mechanism, which awaits ratification.

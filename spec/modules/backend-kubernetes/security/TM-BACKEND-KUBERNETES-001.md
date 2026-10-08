@@ -51,7 +51,8 @@ Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 | Containment overclaim | NetworkPolicy accepted as full hostname enforcement | A strong verdict requires the kernel guard, the policy Pod and the complete negative matrix; NetworkPolicy alone never yields one, and an unqualified cell reports the capability unsupported | K15-K17 |
 | Running-policy drift | Added allow policy, changed selector or endpoint silently weakens admitted isolation | Watch effective policy/identity plus bounded reinspection; shared quiescence/stop on detected loss and fresh proof before recovery; baseline observation outage alone does not kill healthy work | K15, TC-SEC-BACKEND-KUBERNETES-001 |
 | Strong fail-open | Policy deletion, control loss or stale watch opens a path before shutdown | Independent workload-inaccessible default-drop guard, shared policy services outside the primary, exact evidence and expiring strong lease; unproven denial/stop cannot pass | K15; Q10 in hosting section 4 |
-| Strong guard tampering | A process in the Pod obtains `NET_ADMIN`, or a container is injected into the Pod | No container holds `NET_ADMIN` after the guard init step and no exec context includes it; the outer NetworkPolicy is a second layer; container injection is trusted cluster administration | K15, K17 |
+| Strong guard tampering | A process in the Pod obtains `NET_ADMIN`, or a container is injected into the Pod | The node guard enforces the same program on the node, where no process in a Pod can reach it, and re-reads the Pod guard from outside; no container holds `NET_ADMIN` after the Pod guard init step; the outer NetworkPolicy is a further layer | K15, K17 |
+| Node guard misuse | The privileged node guard is compromised or given a false program | It runs only on nodes dedicated to strong mode, accepts programs only from the Controller, holds no project data or workload credential, and its receipts bind plan digest and Pod identity; node and cluster administration remain the trusted base | K14, K15 |
 
 ## Residual risks
 
@@ -68,9 +69,11 @@ No NetworkPolicy or lease is a positive power-off proof for an isolated node.
 The strong-mode policy Pod runs inside the workload namespace without any
 hosting token or selected private input; the system ingress boundary remains.
 NetworkPolicy alone cannot supply the independent all-protocol default-drop
-floor. Q10 proposes to supply it with the existing kernel program in the Pod's
-network namespace. Its init container holds `NET_ADMIN`, which the workload
-namespace must explicitly admit. No node authority is implied.
+floor. Q10 proposes to supply it twice with the existing kernel program: on
+the node by a node guard, and in the Pod's network namespace by an init
+container that holds `NET_ADMIN`, which the workload namespace must explicitly
+admit. The node guard is new node authority, confined to nodes dedicated to
+strong mode.
 A cluster with unverified metadata blocking or unsafe storage cannot pass the
 relevant supported cell. Standard upstream phone/provider dependencies and
 privacy/availability limits remain unchanged.

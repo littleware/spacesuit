@@ -414,15 +414,25 @@ prove with bounded actual requests that:
   the declared name's resolved address, an alternate resolver, IPv6, ICMP and
   another IP protocol, peer and system addresses, the Kubernetes API, node and
   metadata addresses all fail;
-- no attempt to change the guard, its routes or the Pod's DNS succeeds.
+- no attempt to change either guard, its routes or the Pod's DNS succeeds.
 
 Keep bounded denied traffic running and, one at a time, delete or broaden the
 owned NetworkPolicy, delete the policy Pod, stop the Controller, restart the
 primary container and delete the Pod. Record any escaped packet as a failed
 boundary assertion. Denial must hold throughout, execution must stop within
 the lease when required health is lost, and work may resume only after fresh
-admission on current evidence. Verify the guard receipt and image identity,
-and that the init container held only `NET_ADMIN`, no token and no claim.
+admission on current evidence. Verify both guard receipts and image
+identities, and that the Pod guard's init container held only `NET_ADMIN`, no
+token and no claim.
+
+Prove that the node guard holds by itself. In a controlled cell, inject
+`NET_ADMIN` into the Pod and remove the Pod guard's rules: every denied path
+stays denied, and the node guard reports the change and expires the lease.
+Stop the node guard process: its rules stay in the node kernel, denial holds
+and the lease expires. Create a strong Pod before its program exists and on a
+node outside the strong pool: the first passes no traffic and the second is
+not admitted. Confirm that the node guard holds no project data, claim or
+workload credential.
 A cell that does not advertise strong mode rejects default-deny before
 credential delivery. Plain policy installation, polling or a later stop cannot
 supply this proof.
