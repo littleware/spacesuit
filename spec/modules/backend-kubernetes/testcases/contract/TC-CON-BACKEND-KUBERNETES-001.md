@@ -64,6 +64,13 @@ TC-ACC-NETWORK-CONTROL-001. An alternate startup mechanism cannot inherit those
 results; it needs separate approved contract and evidence. Source inspection
 here is not a new runtime qualification result.
 
+For Q3, exercise the same bounded control requests and results over native Unix
+and Kubernetes mutual TLS. Preserve Docker's socket/mount permissions and the
+separation between control and private admin protocols. Test handshake/frame
+bounds, static material loading, validity before admission and operation recovery
+after an interrupted connection. Certificate maintenance occurs only through
+explicit owner action; K22 supplies real authentication and revocation evidence.
+
 Required cases: K01, K02, K03, K04, K05, K06, K13, K17, K18, K20, K31. Each numbered runbook case has concrete
 setup/actions, observable assertions, deadline and cleanup. PASS requires every
 listed mandatory assertion; a missing implementation/credential/platform or

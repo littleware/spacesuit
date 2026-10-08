@@ -84,7 +84,11 @@ common CLI command semantics/admin API. Core retains the existing
 effects and transport, selected at the executable boundary. The design's
 shared implementation section defines extraction from the Docker crate. K31
 must prove conformance with both backends and single ownership of the shared
-sequences. Q2 and remaining contract decisions still block T001 completion.
+sequences. Q2's mechanism is recorded in its researched design. The owner
+approved Q3 on 2026-10-07: Docker retains its Unix control socket; Kubernetes
+uses mutual TLS with static owner-provisioned material and no automatic 90-day
+rotation or service restart. Remaining decisions, shared contracts and full
+trusted validation still block T001 completion.
 
 ## Required baseline
 

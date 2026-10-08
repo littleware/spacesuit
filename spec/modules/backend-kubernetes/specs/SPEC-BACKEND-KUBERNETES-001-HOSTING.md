@@ -206,12 +206,22 @@ The cluster may use containerd or CRI-O; no Docker daemon is assumed.
 
 ## 3. Private connections and least privilege
 
-Hub and Controller use their existing bounded authenticated control framing
-inside a mutually authenticated TLS 1.3 stream to the private Controller Service
-on port 7443. Private administration remains a local Unix socket reached only
-through owner API exec. No operation or payload field is added to remote Hub
-requests. Neither Pod receives the other's state, admin socket or private key.
-Local Docker retains its current Unix transport.
+The owner approved Q3 on 2026-10-07: preserve Docker's existing Unix-socket
+implementation and use mutual TLS for Kubernetes, with no automatic 90-day
+rotation or rotation-driven interruption. Keep the transport small and secure.
+
+Hub and Controller carry the existing bounded control framing inside a mutually
+authenticated TLS 1.3 stream to the private Controller Service on port 7443.
+The current local framing is length-prefixed JSON; access to the shared Docker
+socket mount is its trust boundary. TLS supplies network peer authentication
+in Kubernetes. Existing Hub user/project authorization and the Controller's
+closed operations, target checks and quotas remain. There is no caller-enrolment
+database or separate frame-authentication protocol. Private administration stays
+on its local Unix socket, reached through owner API exec. TLS exposes only the
+1-MiB control protocol, never the 384-MiB private admin/prepared-input protocol.
+No operation or payload field is added to remote Hub requests. Neither Pod
+receives the other's state, admin socket or private key. Local Docker retains
+its current socket permissions, mounts and transport.
 
 When Radio is enabled, deployment input requires controlTls.controllerSecretName
 and controlTls.hubSecretName. Each Secret contains ca.crt, tls.crt and tls.key,
@@ -222,22 +232,58 @@ world-readable. Use no subPath inode pinning.
 Only Secret names appear in deployment inputs. Radio-disabled installation
 creates no Hub, TLS control listener, client Secret mount or runtime authorization.
 
-The operator provisions a private trust root and distinct server/client
-certificates as system-namespace Secrets. The server certificate binds the
-exact Service DNS name and serverAuth usage; the Hub client certificate has
-clientAuth usage and its exact identity is enrolled for this RuntimeId using
-the existing authorization store. Trust-chain success alone does not enroll a
-new caller. Keep existing frame authentication and ACL checks above TLS.
-Do not use a public CA wildcard, TLS termination proxy, plaintext fallback or
-custom cryptography. Existing Rust TLS facilities handle verification.
+The operator provisions installation-scoped private trust and distinct
+server/client certificates through these two Secrets. A dedicated installation
+CA created with ordinary PKI tooling is the reference provisioning method; it
+is offline signing material, not a Spacesuit service. Its signing key is never
+mounted into either Pod. Each process trusts only its configured installation
+root and the peer's fixed identity, not system/public or Kubernetes API roots.
+The server certificate binds
+`spacesuit-runtime-controller.<systemNamespace.name>.svc` with serverAuth usage;
+the client binds `spacesuit-radio-hub.<systemNamespace.name>.svc` with clientAuth
+usage. The client name is a certificate identity, not another Service or lookup.
+Require valid chains, certificate validity and exact expected DNS SANs. Reject
+wildcard/common-name-only identities, anonymous clients and plaintext fallback.
+Use existing rustls/webpki verification, including the additional fixed client
+name check before reading any control frame; do not implement cryptography.
+Disable session resumption and early data on this low-volume control link.
 
-Certificates have a finite validity selected by the operator (at most 90 days).
-Rotation explicitly enrolls the successor trust/key, reloads without changing
-runtime identity, proves the new connection, then revokes the old one. Old
-connections close within 60 seconds of revocation. Expiry or unknown identity
-makes remote lifecycle unavailable while native private administration and
-healthy environment connections continue. No automatic cert-manager service
-is introduced; missed rotation is visible, not bypassed.
+Load one coherent trust/certificate/key generation at process startup. Retain
+one request/reply per connection, bounded handshake/frame I/O and the existing
+connection/queue limits. Check certificate validity before admitting a request;
+an operation already durably admitted retains its existing recovery semantics.
+An invalid or expired TLS configuration makes this endpoint unavailable, with
+a bounded reason. It does not trigger a restart loop, stop healthy environments
+or disable the Controller's local administration and lifecycle work.
+
+Certificate validity is finite and selected by the operator. Spacesuit imposes
+no 90-day maximum, automatic renewal/rotation schedule or automatic service
+restart. Owner preflight reports the public expiry dates so maintenance can be
+chosen before expiry. A Secret projection update is not a process reload or
+proof that new trust is active. There is no hot-reload protocol or CA controller.
+
+Ordinary renewal and deliberate revocation are different owner operations:
+
+- **Renewal:** prepare and verify successor certificates under the same trusted
+  CA, replace the corresponding Secrets and explicitly restart the affected
+  service at an owner-chosen maintenance time. Verify the loaded public
+  fingerprint and a real control request. An old certificate remains trusted
+  until its expiry; renewal does not claim to revoke it.
+- **Revocation:** stop the affected control path and prove old processes and
+  connections ended, using normal fencing when termination is uncertain.
+  Replace the installation root and both leaf keypairs, remove old trust and
+  deliberately restart Hub/Controller from retained state. Verify both new
+  peers and rejection of the old credentials before completing the operation.
+  An incomplete cutover remains unavailable; never restore compromised trust
+  as fallback. This is observed completion, not a timed revocation promise.
+
+Manual maintenance can interrupt Hub delivery and remote lifecycle control;
+it never recreates healthy environment Pods merely to change TLS credentials.
+Default-allow work remains independent of this link. A Controller restart for
+future strong environments follows their existing fail-closed lease and recovery
+contract; no uninterrupted strong-work claim is made. Ordinary Hub stop/start
+does not by itself require Controller restart. No service, identity store or
+automatic certificate-management dependency is added.
 
 The Controller API token has an API-server audience and rotates through the
 standard projected-token mechanism. Do not copy it into the journal, environment

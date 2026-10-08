@@ -7,8 +7,8 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-29'
-version: 6.0.0
+updated: '2026-10-07'
+version: 6.1.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
@@ -205,6 +205,32 @@ compute, creates absent compute, changes configuration/auth or replays tasks.
 Healthy attachment to running compute does not depend on Controller availability.
 
 ## Behavioral contract
+
+### Optional Kubernetes control transport
+
+Version 6.1 records the owner-approved WP-026 Q3 transport binding. It preserves
+the closed request/response schema, 1-MiB control-frame limit, operation authority,
+receipts and durable state. Production Kubernetes support remains gated by
+WP-026; this draft does not activate an implementation. Native Docker retains
+its existing Unix socket and mount-based access boundary.
+
+Kubernetes uses a private TLS 1.3 connection with mandatory mutual certificate
+authentication, installation-scoped trust and fixed Hub/Controller peer names.
+Complete chain, usage, name and validity checks before accepting a control
+request. Reject anonymous clients, wrong peers and plaintext; do not add caller
+enrolment or a second authentication frame. Hub authorization and Controller
+target/capability checks still apply. Private administration and prepared inputs
+remain on the separate owner-only local socket; they are never accepted here.
+
+Each process loads static TLS material from its own owner-provisioned Secret.
+The operator selects finite validity. There is no automatic certificate rotation,
+renewal or rotation-driven restart. Explicit maintenance activates replacement
+material through affected service restarts and proves the new connection.
+Renewal under unchanged trust does not revoke a still-valid old certificate;
+deliberate revocation removes old trust and proves old credentials are rejected.
+Invalid TLS material makes control unavailable without weakening authentication
+or changing already-admitted operation/workload semantics. The exact provisioning,
+fixed identities and maintenance procedure are in hosting design section 3.
 
 ### Invariants
 

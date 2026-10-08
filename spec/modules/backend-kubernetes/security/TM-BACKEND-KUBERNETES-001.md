@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001]
 data_assets: [runtime-authority, provider-credentials, selected-project-credentials, workspace, codex-home, operation-journal, hub-delivery-state]
 ---
@@ -36,6 +36,9 @@ Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 | Tampering | Same-name/label foreign object is adopted or deleted | Journaled intent, actual UID/spec checks, resourceVersion and delete UID preconditions | K06, K13, K30 |
 | Elevation | Hub gains cluster authority through mounts or control transport | Token only in Controller; no shared state/admin mounts; mutual TLS plus existing closed control frames | K14, TC-SEC-BACKEND-KUBERNETES-001 |
 | Elevation | Controller creates a Pod mounting Hub secrets | No Pod-write/system-state authority in system namespace | K14 |
+| Spoofing | A reachable peer impersonates Hub or Controller | Mandatory mutual TLS with installation trust, exact peer name/usage/validity checks before control dispatch; no admin protocol on that endpoint | K22, TC-SEC-BACKEND-KUBERNETES-001 |
+| Credential reuse | Renewal is mistaken for revocation of a stolen key | Explicit revocation removes old installation trust, terminates old connections and proves old credentials fail; renewed credentials alone are insufficient | K22 |
+| Availability | Certificate maintenance unexpectedly restarts services or work | No automatic rotation/restart; owner-chosen maintenance; TLS failure is a bounded control-path failure and preserves healthy work under its existing lease contract | K12, K22 |
 | Disclosure | Workload receives SA/cloud/registry/provider credentials | No token or metadata grant; external enforcement; scoped imagePullSecret not volume; private input boundaries | K14-K17 |
 | Lateral access | Another project reaches SSH/session or data | Exact network selection, unique restricted keys, generation/identity handshake and separate claims | K15, K22 |
 | Tampering | Input subpath/symlink exposes a parent/other claim | Exact PVC UID, safe subPath and direct-entry/target validation; no whole-claim mount to primary | K16-K17 |
@@ -51,7 +54,11 @@ Pod exec is already a trusted administrator; per-container RBAC is not claimed.
 
 Hub and Controller may share a node kernel; separate Pods are not a
 hostile-kernel sandbox. TLS key theft has only the corresponding existing
-bounded control authority and must be revoked. Pod-write authority implies broad access to
+bounded control authority and requires explicit owner revocation. Operator-chosen
+finite validity can expire if maintenance is missed; the affected control path
+fails closed without an automatic restart or plaintext fallback. The CA signing
+key stays outside both Pods. No automatic CA/rotation service is introduced.
+Pod-write authority implies broad access to
 the workload namespace. API/CSI/CNI or registry compromise is in the trusted
 base. Allowed external destinations can relay data under their granted authority.
 No NetworkPolicy or lease is a positive power-off proof for an isolated node.

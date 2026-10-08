@@ -10,10 +10,10 @@ progress. Production implementation and G12 remain unapproved.
 
 ## Decisions and remaining proposals
 
-Q1 was approved by the owner on 2026-10-07 in this review conversation. Q2 now
-has a concrete researched draft, and the owner directed publication of the
-updates and progression to Q3. Q3–Q9 remain for individual discussion; there
-is no batch approval or production authorization.
+Q1 and Q3 were approved by the owner on 2026-10-07 in this review conversation.
+Q2 has a concrete researched draft. The owner directed publication of these
+updates and progression to Q4. Q4–Q9 remain for individual discussion; there is
+no batch approval or production authorization.
 
 The comment's D1–D7 preserve the intended outcome: independently running cluster
 work, shared key components, small backend harnesses, optional Hub, live cluster
@@ -21,7 +21,7 @@ inputs, and a credible path to the full strong sandbox. D5 permits deferral of
 strong mode only with the necessary seams fixed now. These directions do not
 by themselves prove a bootstrap, CNI, CSI or concurrent authentication mechanism.
 
-The following records Q1, the Q2 draft and the recommended answers to Q3–Q9. Approval of Q1
+The following records the decisions and remaining Q4–Q9 recommendations. Approval of Q1
 authorizes its draft boundary, requirement and test-intent corrections. It does
 not activate interfaces, decide primary startup or authorize implementation.
 
@@ -29,7 +29,7 @@ not activate interfaces, decide primary startup or authorize implementation.
 |---|---|---|
 | Q1 — shared code | Put the Controller executable/service, private admin types, registration, prepared launch/Fresh completion, setup sequence and Codex update orchestration in one shared runtime implementation. Keep the existing core `RuntimeBackend` port and generic Controller. Docker and Kubernetes implement physical effects. The CLI command layer uses the shared admin API. | One shared runtime crate plus the already proposed Kubernetes adapter; no second Controller, journal or setup implementation. Move/rename the concrete Docker service/admin/preparation types; keep genuinely Docker-specific realization, image build and engine effects in that adapter. |
 | Q2 — primary startup | Defined for review in the [Q2 proposal](../../../work-packages/026-kubernetes-hosting/q2-primary-start.md): shared setup/admission, unchanged native Docker strong mechanics, a transient Kubernetes execution helper, the existing supervisor/tini, and one shared seccomp source resolved to OCI node profiles. | The trusted API-exec context has six fixed administrative capabilities; bootstrap and ordinary workload processes drop them. Protected static helper packaging, separate bootstrap UID, exact per-mode authority, fresh-start binding, detached spawn and file effects are specified. Linux mechanism checks passed; Kubernetes implementation/qualification is not claimed. No further feasibility package is needed to choose Q2's mechanism. Owner ratification and the remaining interface decisions still precede production implementation. |
-| Q3 — control TLS | Proposed below: one dedicated installation CA, fixed peer SANs, TLS 1.3 and separate owner-provisioned Secrets. Rotation replaces the CA and both leaf keypairs, removes old trust, and deliberately restarts Hub/Controller. Use finite operator-selected validity. | Authentication comes from TLS and fixed peer checks. Existing JSON framing is bounded but unauthenticated. Retain Hub authorization and closed Controller operations; remove the invented caller-enrolment store, hot reload, 60-second revocation and arbitrary 90-day limit. Restart closes existing connections; replacing the CA is what rejects still-valid old certificates. Control downtime is explicit. |
+| Q3 — control TLS | Approved: preserve Docker's Unix implementation; use simple mutual TLS in Kubernetes with static owner-provisioned material, fixed peer identities and finite operator-selected validity. No automatic 90-day rotation or service restart. | Hosting section 3, runtime-interface draft 6.1, K22, security/contract test intent and the affected diagram text now agree. Renewal may keep the CA and does not revoke old certificates; deliberate revocation removes old trust and proves old-key rejection. No CA service, enrolment store or hot-reload protocol is added. |
 | Q4 — namespace identity | Keep UID pinning and fix R4 with exact-name GET of both namespaces at Controller startup/admission. | Object UID checks protect existing objects; they do not bind a fresh create to the original namespace. The grant reveals only those namespace objects, adds no Secret/Pod authority, and can be provisioned by a delegated administrator. No marker object/store is needed. |
 | Q5 — live source declaration | Add one private owner-authored binding document to registration, keyed to existing validated input identities, carrying the already defined exact claim UID/path/type/access. Allow several bindings to select the same RWX claim. Add explicit bounded host-to-cluster refresh of selected paths. | Preserve public project configuration and arbitrary supported source kinds. An installation-wide replacement for the whole host home would be an additional mapping/trust convention. A temporary trusted workload-namespace helper can seed/check/refresh the claim; it has no API token, no persistent store and is deleted by UID. At most one helper per serialized operation. Shared file visibility does not guarantee safe concurrent OAuth refresh. See the separate auth decision below. |
 | Q6 — strong-mode path | Use existing network-control plan/admission types for baseline isolation. Pin `provider-outer` as the later strong topology, an in-cluster Controller placement, closed-on-start compute, plan-owned DNS, workload capability restrictions and continuous policy-drift observation. Permit future per-environment policy-service resources without changing logical environment ownership. | Baseline still rejects default-deny. One primary/application writer does not mean one Pod of any kind forever. A later gateway/resolver uses the existing core policy implementation outside the workload. Plain NetworkPolicy acceptance never proves the full strong contract; local-node, NAT, additive policy and API-bypass cases need explicit qualification. No gateway Pod or node daemon is added by this draft correction. |
@@ -342,15 +342,14 @@ ownership/trust prerequisites remain unresolved. No new runtime acceptance or
 gate claim follows from these checks. These checks preceded publication of
 the Q1/Q2/review amendments; individual decision status remains as stated above.
 
-### Q3 — proposed static Hub-to-Controller TLS
+### Q3 — approved simple Hub-to-Controller TLS
 
-The owner requested individual discussion of Q3 after the Q2 design. This is a
-concrete recommendation for that discussion, not owner ratification of Q3 or
-an activated shared-interface revision. Hosting section 3, K22 and the diagrams
-still contain the earlier unapproved rotation/enrolment proposal; reconcile
-them after this decision instead of treating their claims as implemented facts.
+On 2026-10-07 the owner selected the existing Docker implementation and mutual
+TLS for Kubernetes, rejected automatic 90-day rotation especially when it
+interrupts work, and requested a simple secure design. The owner then moved the
+discussion to Q4. This ratifies Q3's draft direction, not production entry.
 
-**Recommended boundary:** retain the two existing Pods and their separate state.
+**Approved boundary:** retain the two existing Pods and their separate state.
 Use the existing bounded control request/response over a private TLS 1.3 stream,
 with a dedicated CA for this installation, mandatory mutual certificate
 authentication and fixed peer identities. Native Docker keeps its Unix socket.
@@ -393,21 +392,24 @@ configuration before enabling the TLS endpoint. A projected Secret update alone
 does not change a running process's accepted trust. Keep the existing read-only
 directory mounts, with no subPath pinning, and report public certificate expiry
 without returning key/certificate content in ordinary diagnostics. Validity is
-finite and selected by the operator; no product-imposed 90-day cap is proposed.
+finite and selected by the operator. There is no product-imposed 90-day cap,
+automatic renewal/rotation or rotation-driven restart. Invalid or expired
+material makes the TLS endpoint unavailable without restarting Controller,
+stopping healthy environments or disabling its local administration/lifecycle.
 
-Rotation is an explicit maintenance operation:
+Routine renewal keeps the installation CA: the owner prepares and verifies a
+successor leaf certificate, replaces the relevant Secret and deliberately
+restarts the affected service at a chosen maintenance time. Verify its public
+fingerprint and an actual control request. The predecessor remains trusted
+until expiry; this operation does not promise revocation.
 
-1. Prepare a new dedicated CA and both successor leaf keypairs using the same
-   fixed identities. Verify the material privately before cutover.
-2. Quiesce control requests, stop Hub and Controller through owner authority,
-   and prove the old processes/connections have ended. If their termination is
-   uncertain, rotation is incomplete and the normal fencing rules apply.
-3. Replace both Secrets with the new trust/key generation, removing the old
-   CA, and restart the existing services from their retained state. Verify the
-   loaded public fingerprints and a real authenticated control request.
-4. Prove that both old peer credentials, a trusted-chain wrong-name certificate,
-   an expired certificate and a client without a certificate are rejected before
-   any operation is dispatched. Do not restore a compromised CA as fallback.
+Deliberate revocation is a distinct maintenance operation. Quiesce the control
+path, stop Hub/Controller and prove old processes/connections ended; uncertainty
+requires normal fencing. Replace the CA and both leaf keypairs, remove old trust,
+then restart from retained state. Verify new peers and a real control request,
+and prove both old credentials are rejected before dispatch. An incomplete
+cutover fails closed; never restore compromised trust as fallback. A dedicated
+installation CA is offline provisioning material, not a new running service.
 
 Replacing leaf keys under the same still-trusted CA does **not** revoke the old
 certificates. Restart alone closes sessions, not credential authority. Replacing
@@ -423,12 +425,13 @@ fail-closed lease when the Controller restarts, so uninterrupted strong work is
 not promised. Ordinary Hub stop/start must not require Controller restart; its
 exact owner-side lifecycle/RBAC mapping remains the H2 amendment.
 
-After owner selection, the direct edits are hosting section 3, K22 and the
-security/contract test intent, the threat model, the runtime transport appendix
-and the affected diagram text. They must prove the real private link, denied
-wrong peers/admin operations, exact cutover/old-key rejection, expiry, bounded
+The direct edits now reconcile hosting section 3, K22, security/contract test
+intent, the threat model, runtime-interface draft 6.1 and the two affected SVG
+text blocks. Plan/spec/tasks and ADR-027 record the decision. They require proof
+of the real private link, denied wrong peers/admin operations, cutover/old-key
+rejection, expiry, bounded
 handshake failure, retained-state recovery and Docker transport regression.
-No live TLS test or runtime implementation is claimed by this proposal.
+No live TLS test or runtime implementation is claimed by these draft amendments.
 
 Primary references checked against rustls 0.23.43 / webpki 0.103.15, matching
 the existing lockfile: [rustls client verification](https://docs.rs/rustls/latest/rustls/server/struct.WebPkiClientVerifier.html),
@@ -466,5 +469,107 @@ The invocation includes the local amendments. Its verified enforcement root was
 `sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
 Full trusted validation is not passing and was not repeated after the patch
 version correction: the protected ownership/trust-review prerequisite is still
-open. No gate, runtime qualification or completion of all review findings is
-claimed. Q3 and the remaining shared-contract decisions remain review work.
+open. No gate, runtime qualification or completion of all review findings was
+claimed. Q3 was still open at that publication; its later approval is recorded
+above. The remaining shared-contract decisions remain review work.
+
+### Q4 — proposed namespace identity check
+
+The next decision is whether to retain the existing namespace UID binding and
+grant the Controller the two exact Namespace reads needed to verify it. The
+recommended answer is yes. Kubernetes gives a newly created object a new UID;
+deleting and recreating a namespace with the same name must not silently select
+that replacement as the old installation.
+
+Use an administrator-provisioned ClusterRole and ClusterRoleBinding for the
+Controller service account, with core resource `namespaces`, verb `get`, and
+`resourceNames` containing only the configured system and workload names.
+Namespaces are cluster-scoped; a namespaced RoleBinding cannot confer this read.
+The grant adds no namespace list/watch/write/delete and no access to Secrets,
+Pods or PVC contents. Kubernetes necessarily returns the two Namespace objects,
+including their labels/annotations/status; it does not offer a UID-field-only
+RBAC permission. No marker ConfigMap, second store or background component is
+needed; compare against the UIDs already in the installation/profile.
+
+At Controller startup and before admitting new effects, perform authenticated
+exact-name reads of both namespaces and compare their UIDs. A mismatch is
+`K8S_TARGET_MISMATCH`; denied/unavailable reads remain permission/uncertainty
+failures, not proof of a match. No automatic adoption or re-binding is allowed.
+Default-allow work already running is not stopped solely because observation
+is temporarily unavailable; new effects remain blocked until checks pass.
+
+Keep per-object UID/resourceVersion preconditions and reconciliation. A prior
+Namespace GET is not an atomic lock spanning a later create. Qualification must
+inject namespace replacement between observation and mutation, recheck before
+credential/workload admission, and preserve uncertain effects for exact owner
+reconciliation. Namespace UID checking is not a replacement for execution or
+storage fencing. The draft's K02 already includes recreated system/workload
+namespaces and denied/unavailable reads; these remain unexecuted test intent.
+
+Primary references: [Kubernetes object UIDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids)
+and [RBAC resource-name restrictions](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
+This Q4 recommendation still awaits the individual owner decision.
+
+## Q3 amendment checks — 2026-10-07
+
+The approved Q3 amendment and Q4 discussion proposal were prepared for the
+owner-directed update of draft PR #176. Fourteen authored files changed:
+
+- `spec/modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md`
+- `spec/modules/backend-kubernetes/security/TM-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/contract/TC-CON-BACKEND-KUBERNETES-001.md`
+- `spec/modules/backend-kubernetes/testcases/security/TC-SEC-BACKEND-KUBERNETES-001.md`
+- `spec/system/interfaces/host-control/IFC-HOST-CONTROL-RUNTIME-002.md`
+- `spec/system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md`
+- `spec/system/architecture/adr/ADR-027.md`
+- `spec/work-packages/026-kubernetes-hosting/acceptance.md`
+- `spec/work-packages/026-kubernetes-hosting/architecture.md`
+- `spec/work-packages/026-kubernetes-hosting/architecture.svg`
+- `spec/work-packages/026-kubernetes-hosting/plan.md`
+- `spec/work-packages/026-kubernetes-hosting/spec.md`
+- `spec/work-packages/026-kubernetes-hosting/tasks.md`
+- `spec/reports/work-packages/WP-026/review-response.md`
+
+The interface validator also found that the earlier logical-ID correction in
+the newly committed provider draft was a compatibility change against its
+initial v1 revision. Its existing schema is unchanged by Q3; draft v2 and the
+compatibility note now record that correction. There is no deployed provider
+data or compatibility decoder to migrate. Runtime-interface 6.1 adds the
+optional transport binding without changing control frames or operations.
+
+| Exact command/check | Result |
+|---|---|
+| `python -I -B bin/spec-tools validate schema --profile agent` | PASS after the interface version correction |
+| `python -I -B bin/spec-tools validate traces --profile agent` | PASS after the interface version correction |
+| `python -I -B bin/spec-tools validate interfaces --profile agent` with `GITHUB_BASE_REF=main` | PASS after recording provider draft v2 |
+| `python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check` | PASS: 5 valid, 13 rejected, 15 identity vectors, 32 required scenarios; zero live cases |
+| Exact-base extracted trust bootstrap, invocation below | FAIL: accepted enforcement root verified; validator exited 1 after 318.122 seconds |
+| `git diff --check` | PASS |
+| `git diff --name-only -- crates images Cargo.toml Cargo.lock` | No product, image or dependency changes |
+| Relative Markdown-link check over the changed files | PASS: 48 links, none missing |
+
+The repository virtual-environment interpreter and the existing extracted
+bootstrap were reused. The full run included these local amendments after
+both interface version corrections:
+
+```text
+python -I -B <base-extracted-bootstrap> --repo-root <task-checkout> --git-executable <trusted-physical-git> --base-commit bd319daa553f6fbd47fc657f3cdf11dbc23304c7 --head-commit f897421b2702e30a1e1552d1069b797d5cf721d1
+```
+
+The verified enforcement root remains
+`sha256:0a88db4ea3999118e9b91c39a9fa4c047307d1fac0360725a6e23d2ddb81a80a`.
+The bootstrap receipt does not expose individual validator diagnostics; it
+does not establish that the two previously confirmed missing CODEOWNERS rules
+are its only failures. The protected ownership/trust-review prerequisite in
+plan.md is still unresolved. No enforcement tool, policy or trust anchor changed.
+
+An in-memory XML comparison against `git show HEAD:spec/work-packages/026-kubernetes-hosting/architecture.svg`
+confirmed all 197 current text blocks remain, with text changes confined to
+`k8s-text-0161` and `k8s-text-0197`. Element geometry, IDs and links are unchanged;
+the replacement lines fit their prior measured width bounds. The affected
+authority panel was rendered with the bundled SVG renderer and visually checked:
+no clipping or overlap. Its single generated PNG stays ignored and uncommitted.
+
+No live Kubernetes/TLS qualification was run. Remaining owner decisions, exact
+shared-contract amendments, full trusted validation and the package's runtime
+acceptance still precede production entry. No gate or deployment is claimed.

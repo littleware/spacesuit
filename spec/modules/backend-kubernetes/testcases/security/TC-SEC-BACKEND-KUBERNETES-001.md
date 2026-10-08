@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-07'
 level: security
 verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -34,6 +34,16 @@ denial, unknown fields, stale key/generation, malicious path, RO write,
 metadata access, cloud credential absence and unsupported strong-network input.
 Repeat after replacement and rotation. Match normal behavior through allowed
 paths and verify peers' UIDs/data remain unchanged.
+
+For the real Hub-to-Controller connection, K22 must reject missing/untrusted,
+wrong-name, wrong-usage, expired and not-yet-valid certificates before dispatch.
+Test a wrong-name certificate under the otherwise trusted CA and attempts to
+send private admin requests over the control connection. Confirm that renewal
+under unchanged trust does not falsely claim old-key revocation. After explicit
+revocation/cutover, both old peer credentials must fail and old connections
+must be gone. With valid unchanged credentials and no owner maintenance action,
+TLS must cause no credential replacement or service/workload restart. Preserve
+the existing fail-closed strong lease when the owner does restart Controller.
 
 Required cases: K02, K14, K15, K16, K17, K20, K22, K29, K30. Each numbered runbook case has concrete
 setup/actions, observable assertions, deadline and cleanup. PASS requires every

@@ -73,7 +73,10 @@ lower a disposable quota instead of allocating dozens of workspaces.
    hooks; existing app-server/SSH/session recovery handles startup.
 3. Preserve Hub control/session message contracts. Wrap existing bounded
    Controller control framing in private mutual TLS for Kubernetes; private
-   administration stays local and no state mount is shared.
+   administration stays local and no state mount is shared. Q3 is owner-approved:
+   static installation trust, exact peer verification, operator-selected finite
+   validity and explicit maintenance. No automatic certificate rotation or
+   rotation-driven restart; Docker keeps its current Unix implementation.
 4. Add owner-local runtime-profile and registered-project selectors. Ordinary
    remote operation reads no laptop checkout or new credentials.
 5. Keep Compose as project image/build authority; publish before registration
@@ -100,11 +103,11 @@ inspection predicate or generic lifecycle conformance result.
 
 | Boundary | Proposed change | Compatibility |
 |---|---|---|
-| IFC-BACKEND-KUBERNETES-PROVIDER-001 v1 | Closed Kubernetes target, resource and effect facts | New provider; Docker contract unchanged |
+| IFC-BACKEND-KUBERNETES-PROVIDER-001 v2 draft | Closed Kubernetes target, resource and effect facts, with the reviewed shared-ID correction | Unimplemented draft supersedes its initial v1 constraints; Docker contract unchanged |
 | IFC-HOST-CONTROL-OPERATIONS-001 v6 | Runtime-profile / registered-project selection and closed provider observations | Activate v7 before production; old readers reject unfamiliar variants |
 | IFC-CONFIGURATION-POLICY-PLAN-001 v9 | Internal backend union and observations; public project schema unchanged | Activate v10; Docker serialized meaning unchanged; typed consumers compile together |
 | IFC-PROJECTIONS-MATERIALIZATION-001 | Exact PVC UID/path/access in the new provider interface's ClusterInputBinding | Write and activate a scoped major revision for the closed provider-source variant before production |
-| IFC-HOST-CONTROL-RUNTIME-002 v6 | Add private mutual-TLS transport binding as v6.1; existing closed operations, capabilities and receipts | No new Hub authority or frame/schema version; local Unix transport remains |
+| IFC-HOST-CONTROL-RUNTIME-002 v6.1 draft | Q3's private mutual-TLS binding is now authored; existing closed operations, capabilities and receipts | Production activation remains gated; no new Hub authority or frame/schema version; local Unix transport remains |
 | IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 / wire 3 | Same restricted SSH byte stream | Unmodified Hub/session peers interoperate |
 | Codex / Slack / provider adapters | No protocol or policy change | Existing behavior tests run with both runtime providers |
 

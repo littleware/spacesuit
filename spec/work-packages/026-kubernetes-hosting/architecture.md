@@ -22,8 +22,10 @@ content has been summarized or moved into this guide. Small colored markers
 retain the original semantic legends while the component drawings use the
 repository's visual style.
 
-The Kubernetes diagram preserves all 194 text blocks from
-`2db2cbe1e04f393367d8ad13aef56b3e1581f385` verbatim. The two additional diagrams
+The Kubernetes diagram retains all 194 text blocks and connections from
+`2db2cbe1e04f393367d8ad13aef56b3e1581f385`; Q3 updates only its two TLS text
+blocks to the approved peer-authentication and manual-maintenance contract.
+The two additional diagrams
 preserve the complete Docker and reuse content from
 `915673e31ab23ef772dc6e0c4eba46187804935e`, with line wrapping adjusted where
 needed. These explanatory views were revised on 2026-10-07. They do not
@@ -108,11 +110,15 @@ so that dedicated namespace is its trust domain. A read-only observer must
 have a separately provisioned role without exec, forwarding, Secret reads or
 mutation.
 
-Private Hub-to-Controller TLS verifies the exact Service DNS name and enrolled
-client, with existing bounded frames and ACLs above it. Operator-provisioned
-server and client keys have distinct mounts. Certificates last at most 90 days;
-revocation must close affected connections within 60 seconds. The Hub's forced
-SSH session permits no caller command, PTY, arbitrary tunnel or agent forwarding.
+Q3 is owner-approved: private Hub-to-Controller mutual TLS verifies the exact
+server and client identities before carrying existing bounded control frames.
+Hub authorization and Controller operation checks remain. Operator-provisioned
+server/client keys have distinct mounts; the CA signing key stays outside both
+Pods. Validity is finite and operator-selected. There is no automatic certificate
+rotation or rotation-driven restart. Explicit renewal preserves existing trust;
+revocation removes old trust and proves old-key rejection after deliberate
+maintenance. The Hub's forced SSH session permits no caller command, PTY,
+arbitrary tunnel or agent forwarding. Docker keeps its current Unix control path.
 
 Kubernetes section 05 and Docker section 06 show the
 **existing local strong-network realization**.

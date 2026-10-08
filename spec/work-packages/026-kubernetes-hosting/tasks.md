@@ -24,7 +24,8 @@ owner before implementation.
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Finish draft, schemas/examples, threat model, traces and executable procedures.
-     Q1's shared boundary is owner-approved; close the remaining decisions,
+     Q1's shared boundary and Q3's simple mutual-TLS transport are owner-approved;
+     Q2's startup mechanism is defined. Close the remaining decisions,
      exact effect signatures and operation-envelope mapping before ratification.
   2. Run bounded specification checks; add the two explicit ownership mappings
      in plan.md through the separately reviewed integrity-refresh procedure,
@@ -63,7 +64,10 @@ owner before implementation.
   - Specs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
   - Tests: [TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Add pinned manifests, two-namespace RBAC, separate claims and private mutual-TLS credentials.
+  1. Add pinned manifests, two-namespace RBAC, separate claims and Q3's private
+     mutual TLS. Preserve native Unix transport; load owner-provisioned static
+     material, verify exact peers and implement no automatic certificate
+     rotation/restart. Prove explicit renewal and revocation through K22.
   2. Add provider selection and independent process health/readiness.
   3. Test install/repeat install, token placement, confinement and failed preflight.
 - Definition of done:

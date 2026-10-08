@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
-version: 1.0.0
+updated: '2026-10-07'
+version: 2.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: null
+breaking_change_from: '1.x'
 deprecation_date: null
 ---
 
@@ -174,7 +174,13 @@ history is retained as a new catalog.
 
 ## Compatibility notes
 
-This new provider interface starts at v1. Existing Docker provider v4 behavior,
+Draft version 2 records the review correction from the initial draft's narrowed
+logical identifiers to the existing shared ID and session types, together with
+their label-encoding rules. The initial draft's stricter readers could reject
+these valid values. No provider implementation or deployed v1 data exists in
+this package; no compatibility decoder or migration is introduced. This version
+increment records corrections already authored in the schema, not a new schema
+change in the Q3 amendment. Existing Docker provider v4 behavior,
 Runtime Controller remote v6 operation frames and session wire v3 are preserved.
 The runtime transport binding is extended as v6.1 for private mutual TLS. Before production,
 activate the explicitly described internal plan/provider-source and native

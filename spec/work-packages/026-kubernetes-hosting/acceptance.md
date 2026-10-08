@@ -480,16 +480,36 @@ access/proof is BLOCKED, not an alternate force-recovery pass.
 <a id="k22"></a>
 ## K22 - Rotate and revoke credentials without disclosure
 
-Independently rotate projected API credentials, Hub control TLS client/server
-credentials and selected Slack/upstream auth through their existing owner
-flows. Verify the new identity on actual connections, then revoke the old one.
-Old control sessions close within 60 s; expired/unrecognized certificates fail
-even with network reachability. A trusted-chain but unenrolled Hub identity is
-denied. Native owner administration/healthy environment work remain available.
-Renewed projected tokens require no plaintext copy. With unique synthetic
-canaries, scan bounded logs/errors/diagnostic bundles/plan output/manifests;
-no secret, auth file, private path or task content appears. Delete only test
-canary credentials; do not retain scanned content.
+Exercise projected API credentials and selected Slack/upstream authentication
+through their existing renewal/owner flows. Renewed projected tokens require no
+plaintext copy; these upstream mechanisms are separate from control TLS.
+
+For control TLS, use synthetic material with operator-selected finite validity:
+
+1. Verify the actual Hub/Controller peer names, loaded public fingerprints and a
+   successful bounded control request. With valid unchanged credentials and no
+   owner action, observe no TLS credential replacement or service/workload restart.
+2. Reject missing/untrusted, expired, not-yet-valid, wrong-usage and wrong-name
+   certificates before dispatch, including a wrong name under the trusted CA.
+   Reject plaintext and private admin requests on the TLS control endpoint.
+3. Prepare renewed certificates under the same CA. Replace the relevant Secret
+   and explicitly restart only the affected service at the chosen maintenance
+   boundary. Prove the new fingerprint/request and retained service state. A
+   still-valid old certificate remains trusted; do not call this revocation.
+4. Exercise deliberate revocation separately: terminate/fence the old control
+   processes, replace the installation CA and both leaf keypairs, remove old
+   trust, then restart and verify a real control request. Both old credentials
+   must now fail; no old connection survives. Partial replacement cannot pass
+   cutover or fall back to old trust. No fixed-duration revocation pass is used.
+5. Preserve healthy default-allow environment Pod/app-server identities through
+   TLS maintenance and report control downtime truthfully. Invalid TLS material
+   makes control unavailable without restarting the Controller or disabling its
+   local owner administration. Controller restarts in a future strong cell must
+   meet its existing fail-closed lease; uninterrupted strong work is not assumed.
+
+With unique synthetic canaries, scan bounded logs/errors/diagnostic bundles/plan
+output/manifests; no secret, auth file, private path or task content appears.
+Delete only test canary credentials; do not retain scanned content.
 
 <a id="k23"></a>
 ## K23 - Update Codex while native clients are offline
