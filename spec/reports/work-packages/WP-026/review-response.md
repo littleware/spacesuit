@@ -33,7 +33,7 @@ not activate interfaces, decide primary startup or authorize implementation.
 | Q2 — primary startup | Defined for review in the [Q2 proposal](../../../work-packages/026-kubernetes-hosting/q2-primary-start.md): shared setup/admission, unchanged native Docker strong mechanics, a transient Kubernetes execution helper, the existing supervisor/tini, and one shared seccomp source resolved to OCI node profiles. | The trusted API-exec context has six fixed administrative capabilities; bootstrap and ordinary workload processes drop them. Protected static helper packaging, separate bootstrap UID, exact per-mode authority, fresh-start binding, detached spawn and file effects are specified. Linux mechanism checks passed; Kubernetes implementation/qualification is not claimed. No further feasibility package is needed to choose Q2's mechanism. Owner ratification and the remaining interface decisions still precede production implementation. |
 | Q3 — control TLS | Approved: preserve Docker's Unix implementation; use simple mutual TLS in Kubernetes with static owner-provisioned material, fixed peer identities and finite operator-selected validity. No automatic 90-day rotation or service restart. | Hosting section 3, runtime-interface draft 6.1, K22, security/contract test intent and the affected diagram text now agree. Renewal may keep the CA and does not revoke old certificates; deliberate revocation removes old trust and proves old-key rejection. No CA service, enrolment store or hot-reload protocol is added. |
 | Q4 — namespace identity | Approved: keep UID pinning and exact-name GET of both namespaces at Controller startup/admission, including background work with clients offline. | This baseline identity check applies to every Kubernetes installation. An administrator-provisioned ClusterRole/ClusterRoleBinding permits only the two Namespace reads; it reveals their metadata/status, adds no authority over their contents and requires no marker store. Runtime proof remains pending. |
-| Q5 — source realization | Existing configuration determines whether/how `auth.json` is shared; preserve that behavior through one shared projection/authentication implementation. The backend supplies only the selected host-file or PVC-file binding and bounded file effects. | When live sharing is selected, environments bind the same exact writable cluster file, including Codex refresh writes; each keeps its separate remaining Codex home. The remaining design work is cluster source realization and bounded host refresh. No new sharing policy or authentication redesign is authorized. |
+| Q5 — source realization | Existing configuration determines whether/how `auth.json` is shared. The [concrete source-seam proposal](#concrete-q5-proposal-resolve-the-source-share-the-projection-code) retains one projection/authentication implementation and substitutes only the selected physical source binding and file/mount effects. | Map enabled live declarations to exact PVC/path bindings during private registration. Configured live sharing binds the same writable file across environments; the remaining Codex homes stay separate. Q2's proposed file helper provides bounded source inspection/seeding/refresh in one transient Pod. The closed mapping/source definitions remain proposed; no new sharing policy or authentication redesign is authorized. |
 | Q6 — strong-mode path | Use existing network-control plan/admission types for baseline isolation. Pin `provider-outer` as the later strong topology, an in-cluster Controller placement, closed-on-start compute, plan-owned DNS, workload capability restrictions and continuous policy-drift observation. Permit future per-environment policy-service resources without changing logical environment ownership. | Baseline still rejects default-deny. One primary/application writer does not mean one Pod of any kind forever. A later gateway/resolver uses the existing core policy implementation outside the workload. Plain NetworkPolicy acceptance never proves the full strong contract; local-node, NAT, additive policy and API-bypass cases need explicit qualification. No gateway Pod or node daemon is added by this draft correction. |
 | Q7 — client dependency | Use the established kube-rs client, generated Kubernetes types and its exec/attach/forward support; isolate a Tokio runtime within the Kubernetes adapter/transport. Preserve synchronous shared lifecycle APIs. | Explicitly acknowledge Tokio/Hyper and streaming dependencies instead of implying the existing synchronous client can do everything. No kube-runtime operator framework, resident kubectl or handwritten Kubernetes streaming SDK. Pin compatible versions/features and record transitive/MSRV/license impact before implementation. |
 | Q8 — verification tiers | Reuse the project's k3d experience for a reproducible local development cell, with explicitly installed enforcing CNI, RWOP-capable CSI and node seccomp profile. Separate automated contract/cluster/headless tests from human Desktop/Slack/phone/operator journeys. | Stock k3d/local-path storage is not evidence of RWOP or cross-node recovery. The multi-worker fencing cell remains separate. Map every observable to a closed command/output field and every catalog subcase to its runner or exact human procedure. No fake provider or handshake substitutes for real work. |
@@ -599,8 +599,11 @@ Keep one authentication implementation and a small typed source/effect seam.
 ### Recommended declaration boundary
 
 Use one private mapping document in the existing owner registration flow. Each
-entry selects an existing validated declaration by kind and ID, then names a
-workload-namespace PVC and relative path. Registration obtains and pins observed
+entry selects an enabled live declaration by its existing mechanism and ID,
+then names a workload-namespace PVC and relative path. The eligible mechanisms
+are live RO, live RW and Codex authentication with live delivery. Copy/generated
+or disabled declarations cannot acquire live access through this mapping.
+Registration obtains and pins observed
 namespace/claim UIDs against the selected installation. Derive target and access
 from the accepted project plan; the mapping cannot override them or add targets.
 The internal `ClusterInputBinding` retains its pinned identities and file/type/
@@ -742,4 +745,130 @@ Focused checks after this correction passed: `python -I -B bin/spec-tools valida
 (5 valid, 13 rejected, 15 identity vectors, 32 scenarios; zero live cases),
 and `git diff --check`. The full trusted run immediately above preceded this
 bounded correction and remains failed; no new full-validation or runtime pass
-is claimed. Kubernetes source realization still needs its concrete shared seam.
+is claimed. The concrete source seam proposed below still requires its reviewed
+interface amendment and runtime qualification.
+
+### Concrete Q5 proposal: resolve the source, share the projection code
+
+This is the proposed implementation boundary for the owner's existing
+requirements. It does not add a sharing switch, change a project declaration,
+activate a new interface version or authorize production implementation.
+
+The current source shows the exact extraction required:
+
+| Existing implementation | Keep shared | Narrow change |
+|---|---|---|
+| `crates/spacesuit-core/src/projections/compile.rs`: `derive`, `resolve_authentication`, `validate_prepared_projections` | Enabled selection, delivery mode, dedicated auth target, normalized target claims and validation against the accepted configuration/plan | Separate logical source selection from native path resolution. Validate the selected source variant instead of requiring every mount to pass `has_valid_engine_source` |
+| `crates/spacesuit-core/src/projections/contract.rs`: `AuthenticationIntent`, `ProjectionMount` | Projection identity, plan/target binding, target path and access | Replace the mandatory native `PathBuf` source with a closed private source reference: a host path or an opaque provider binding. Kubernetes claim structures stay in the Kubernetes adapter |
+| `crates/spacesuit-core/src/projections/prepare.rs` and `source.rs` | One preparation flow; bounded file inspection/capture, authentication warnings, copy snapshots, file/type/permission checks and redaction | Resolve/inspect the selected physical source through the source port; reuse the shared filesystem routines where that source is accessible |
+| `crates/spacesuit-provider-docker/src/project.rs`: `capture_authentication` | Only configured copy delivery captures a snapshot; configured live delivery stays a mount | Move the existing branch into Q1's shared prepared-project path, with unchanged behavior |
+| `crates/spacesuit-provider-docker/src/runtime_control.rs`: authentication maintenance | Journal, generation/recovery decisions, selected app-server stop/start, route restoration and copy publication decisions | Include this existing orchestration in Q1's shared runtime extraction; adapters perform the existing process/file effects |
+| `crates/spacesuit-provider-docker/src/provider.rs`: `projection_mount_argument` | Accepted target and access arrive from the shared prepared result | Docker retains its exact host bind rendering. Kubernetes renders the verified PVC plus selected `subPath` and actual mount RO/RW setting |
+
+There is one source resolution/inspection port alongside the physical file and
+mount effects already required by Q1/Q2. It consumes an accepted declaration
+selection and returns a verified private source reference, observed file/type
+facts and source identity, or the existing typed failure. It cannot select a
+different mechanism, add a target, change access or return executable project
+code. Do not introduce a generic remote-filesystem abstraction, separate auth
+adapter or duplicate projection compiler. A provider handle is a reference to
+already admitted private registration data, never authority by itself.
+
+The shared compiler retains the configured source selector until physical
+resolution is needed. Docker resolves native home, project and absolute bases
+as today. Kubernetes resolves a live declaration through its registered mapping;
+it must not call `official_codex_home()` inside the Controller and accidentally
+select the Controller's home or require the registering laptop to be online.
+Native copied inputs and explicit host refresh still resolve their selected
+native sources through the existing code. The proposed ordinary provider-live
+source variant and private prepared-mount representation need the scoped major
+projection-interface amendment already listed in plan.md. Dedicated auth live
+bindings continue to use the existing opaque authentication binding semantics.
+
+For example, two projects may map their existing live-auth declaration IDs to
+claim `shared-inputs`, path `codex/auth.json`. Both workloads then mount that
+same file at their independently validated Codex-auth targets. Their remaining
+Codex homes use their private claims. The registration lookup is project/plan
+bound, but the storage lookup uses the pinned namespace UID, claim UID and
+normalized selected path; it is not made environment-specific. Each realized
+mount must also satisfy the existing file-object binding and verification rules.
+Different declaration IDs can resolve to the same physical source. A later change of
+claim/path never silently rebinds an already running environment.
+
+Only the exact selected file or directory is exposed to a workload. Claim/path
+metadata remains private; no credential bytes or credential-content digest is
+added to public plans, status, logs or receipts. Preserve the dedicated auth
+target's ownership and `0600` requirement. Incompatible ownership/storage is a
+visible binding failure, not permission to loosen the mode or expose a parent.
+The shared source's ownership cannot be silently changed while other registered
+consumers rely on it. Qualified RWX storage provides cross-node sharing when
+requested; mounting each environment's own copy cannot satisfy this case.
+
+### Cluster preparation and explicit host refresh
+
+Kubernetes needs filesystem access before a file `subPath` can be mounted and
+while no consuming environment exists. Reuse Q2's trusted static file helper
+and shared validation routines in one transient helper Pod in the bound workload
+namespace. This is the already proposed source helper, not a second executable
+or a resident service. It runs one admitted inspect/seed/refresh operation via
+private API streaming, mounts only its selected source claim, has no API token
+or listener, and exits. Source claims are owner-selected inputs; the helper does
+not provision a whole-home mirror or claim per declaration.
+
+Controller orchestration admits the operation through its existing journal and
+quotas, pins the helper Pod/claim identities, applies the existing byte/deadline
+bounds and removes only that helper by UID. Auth capture retains its current
+16-MiB bound; the existing 384-MiB admin-frame bound does not raise it. Shared
+descriptor-relative file handling rejects traversal, symlink substitution,
+wrong type and unsafe ownership. Observe both namespace and claim identity
+again before workload creation; a missing file fails explicitly instead of
+being auto-created as a directory by mount preparation. Actual mounted-source
+checks and fresh admission still precede workload code.
+
+An existing cluster source can be registered without reading a laptop source.
+Initial host seeding and subsequent host refresh are explicit owner operations
+on the admitted binding. Capture only the selected native source through the
+common bounded capture code, then transfer its opaque bytes over the existing
+private admin path to the helper. No new persistent upload store is needed.
+For an already bound live file, write through the opened selected file object;
+do not publish by renaming a new inode over the path. Creation is allowed only
+for an explicitly selected initial seed, before consumers are admitted.
+
+This operation updates the cluster source. It does not switch the configured
+projection to copy delivery, invoke another login flow or take ownership of
+upstream token renewal. Ordinary launch/start never reapplies a host seed.
+Cluster writes are not automatically copied to the laptop. Existing explicit
+authentication maintenance keeps its shared process-generation and recovery
+behavior; source refresh alone does not introduce a restart of every consumer.
+Multiple writers retain the existing ordinary shared-file semantics: a helper
+lock does not claim to serialize upstream Codex processes. A partial write or
+uncertain reply remains a visible failed/uncertain operation; recovery must not
+blindly replay an old seed over a file that Codex has since refreshed.
+
+### Required parity proof and drafting scope
+
+K16/K31 must exercise the same accepted configurations against both providers:
+disabled authentication, live shared authentication and copy authentication;
+ordinary live RO/RW files and directories; unavailable/unsafe selected sources;
+and copy refresh retaining the prior snapshot or none. Add the Kubernetes
+realization checks: two concurrent environments, including different nodes in
+the RWX cell, share the selected auth file and observe actual upstream refresh;
+other Codex-home files remain independent; native clients can disconnect;
+explicit host refresh reaches existing mounts; changed claim UID, incompatible
+ownership and helper interruption fail visibly. Shared-code review must verify
+that the Kubernetes adapter contains no second mode-selection, target-policy or
+authentication-maintenance implementation. No live result is claimed here.
+
+This elaboration changes this report and clarifies the private-claim scope in
+hosting section 7. It creates no code, schema, dependency, Pod, volume or probe.
+The source registration document and exact closed source-port definitions remain
+proposed Q5 contract work; they are not silently activated by this report.
+
+Drafting checks for this two-file elaboration passed:
+`python -I -B bin/spec-tools validate schema --profile agent`,
+`python -I -B bin/spec-tools validate traces --profile agent`,
+`python -I -B spec/work-packages/026-kubernetes-hosting/acceptance.py check`
+(5 valid, 13 rejected, 15 identity vectors, 32 scenarios; zero live cases),
+and `git diff --check`. The earlier full trusted failure remains unresolved;
+this bounded proposal did not rerun or replace that result. No interface schema
+or product code changed, and no Kubernetes storage/authentication test ran.

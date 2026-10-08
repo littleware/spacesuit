@@ -497,7 +497,10 @@ where applicable, enrollment, pairing and other upstream state, not an exported
 transcript subset. SSH host keys and required environment/session private state
 retain their existing owned paths in the appropriate retained scope.
 
-Never attach a claim to two independent writable environments. RWOP constrains
+These private system, workspace and complete Codex-home claims never serve two
+independent writable environments. Selected live inputs, including configured
+shared auth, use section 6's declared sharing; the exact auth-file mount overlays
+only that path in each private Codex home. RWOP constrains private-claim
 attachment, but it is not proof of old-process death. [Persistent volume access
 modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) and
 [forced StatefulSet deletion guidance](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/)
