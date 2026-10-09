@@ -7,12 +7,12 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-07'
-version: 9.0.0
+updated: '2026-10-09'
+version: 10.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 8.x
+breaking_change_from: 9.x
 deprecation_date: null
 ---
 
@@ -20,15 +20,10 @@ deprecation_date: null
 
 ## Associated contract files
 
-Version 9 reviews the shared version-8 bundle fingerprint for issue 180. Only
-the independently owned Radio question subset adds versioned choice details;
-all session records and behavior remain unchanged. Current session state needs
-no conversion. Deploy the Radio producers/consumers together as specified by
-IFC-RADIO-AGENT-DRIVER-001; preserve retained session identities and state.
-
-Version 8 changes runtime-identity semantics without changing serialized fields.
-The existing version-7 provider-root schema and independent Radio driver subset
-remain unchanged; no Radio wire-version or behavior change is required.
+This revision specifies ADR-013 same-boot continuation during observation loss.
+The existing session records and provider-root schema need no new fields or state
+conversion. Deploy affected Controller, provider and client consumers together;
+retain exact session identities and the independent Radio driver contract.
 
 - The Codex provider-root `schema.json` is the versioned Codex contract bundle.
   The definitions listed below belong to this interface. The same provider
@@ -160,6 +155,14 @@ fingerprint and requires all affected interface reviews.
   relocates tasks and creates no new process, transport, or local catalog.
   This does not change the Radio driver placement or any wire record.
 
+- INV-15: Both backends preserve authenticated remote control and reconnect to
+  the exact independently protected admitted boot during Controller/engine
+  observation loss under ADR-013. Existing credentials, plan and authority remain
+  fixed; new boots, credential delivery and authority changes are blocked. Unknown
+  or replaced identity is refused. Observed protection drift cuts existing and new
+  traffic, closes clients and halts compute. Restored observation verifies current
+  state without restarting the agent or replaying uncertain requests.
+
 ### Error model
 
 | Code | Meaning | Retryable |
@@ -168,9 +171,9 @@ fingerprint and requires all affected interface reviews.
 | `CDX_INTEGRITY_FAILED` | An artifact identity or digest check failed. | No; discard artifact |
 | `CDX_PAIR_MISMATCH` | An asset, host cell, shared architecture, or compatibility record contradicts the canonical compatibility-pair key or image identity. | No |
 | `CDX_INCOMPATIBLE` | Initialization or a required operation fails for the observed client/runtime tuple. | No for that tuple |
-| `CDX_TRANSPORT_LOST` | The opaque protected transport disconnected. | Yes when enforcement remains verified |
+| `CDX_TRANSPORT_LOST` | The opaque protected transport disconnected. | Yes for the authenticated same boot while verified or eligible for ADR-013 continuation |
 | `CDX_SESSION_STALE` | The environment, authenticated session, or app-server generation no longer matches the route. | After exact route reconciliation |
-| `CDX_ENFORCEMENT_BLOCKED` | Reconnect is blocked by enforcement recovery. | Yes only after verification |
+| `CDX_ENFORCEMENT_BLOCKED` | Identity or protection requires closed admission. | Only after current unchanged-plan admission inspection/comparison |
 | `CDX_UNSUPPORTED_ARGUMENT` | A documented protected or incompatible argument combination was supplied. | No |
 
 ## Compatibility notes
@@ -192,6 +195,7 @@ do not add migration adapters or compatibility code.
 
 ## Known consumers
 
+- `SPEC-BACKEND-KUBERNETES-001-HOSTING`
 - `SPEC-HOST-CONTROL-011-CODEX-UPDATES`
 - `SPEC-NETWORK-CONTROL-001-ENFORCEMENT`
 

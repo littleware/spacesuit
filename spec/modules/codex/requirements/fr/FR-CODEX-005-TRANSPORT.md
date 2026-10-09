@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-01'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001]
@@ -34,9 +34,13 @@ source/schema-qualified absolute-path value select one explicit bidirectional
 mapping. Version identity alone SHALL NOT select or reject translation. The
 shim SHALL change no non-path content and SHALL retain no frame or value.
 Ordinary loss SHALL reconcile the exact environment/session/app-server
-generations and reconnect that exact thread and pair without uncertain replay. Enforcement failure
-SHALL disconnect and block every client with no host harness, second-server,
-second-container, or sidecar fallback.
+generations and reconnect that exact thread and pair without uncertain replay.
+During Controller/engine observation loss, ADR-013 SHALL preserve authenticated
+remote control and reconnect to the same independently protected admitted boot on
+both backends, using existing credentials and unchanged authority. Unknown or
+replaced identity SHALL be refused. Observed protection drift SHALL cut traffic,
+disconnect clients and halt compute. No host harness, second-server,
+second-container or sidecar fallback is permitted.
 
 The native CLI, Codex Desktop, Codex Remote, and Radio SHALL be able to connect
 to the same app-server and thread without Spacesuit coordination, a prior
@@ -53,16 +57,21 @@ from stale Radio work; it SHALL NOT govern an official client.
 
 ### AC-1: Ordinary reconnect
 ```gherkin
-Given the selected Radio session, Remote WebSocket, or Desktop SSH transport is lost while all enforcement prerequisites stay verified
+Given the selected Radio session, Remote WebSocket, or Desktop SSH transport is lost while enforcement is verified or ADR-013 permits same-boot continuation
 When reconnect is attempted
 Then the same pair app-server and thread reconnect within the p95 budget without public exposure duplicate work or uncertain replay
 ```
 
-### AC-2: Enforcement loss
+### AC-2: Observation loss and protection drift
 ```gherkin
-Given an outer enforcement component is unhealthy or unverifiable
-When transport supervision observes it
-Then Codex disconnects and reconnect remains blocked until unchanged-plan recovery verification passes
+Given an independently protected boot has been admitted on either backend
+When Controller or engine observation becomes unavailable without observed protection drift
+Then authenticated chat steer interrupt and reconnect to that exact boot remain available on reachable transports
+And new boots credential delivery and authority changes remain blocked
+And observation recovery inspects current state without restarting the agent or replaying uncertain work
+When protection drift is observed
+Then traffic including existing connections is cut and compute is halted
+And access cannot reopen until fresh admission verifies the unchanged accepted plan
 ```
 
 ### AC-3: Transport discrimination
@@ -110,20 +119,26 @@ And no app-server process or environment generation is replaced
   let documented app-server turn, request, and target state arbitrate operations;
   bind Radio-originated mutation to the current Radio fence;
   every process generation is positive and strictly increases without
-  overlap; reject or disconnect when enforcement is unhealthy or unverifiable.
+  overlap; refuse unknown or replaced identity and enforce ADR-013 continuation
+  and drift closure without inferring fresh verification from a historical receipt.
 
 ## Error handling
 
-- `CDX_TRANSPORT_LOST` permits bounded reconnect only while the exact plan,
-  app-server, thread, and enforcement prerequisites remain verified.
-- `CDX_ENFORCEMENT_BLOCKED` is not retryable until unchanged-plan health, inspection, and negative verification pass; authentication failure never falls back to an unauthenticated endpoint.
+- `CDX_TRANSPORT_LOST` permits bounded authenticated reconnect to the exact plan,
+  admitted boot, app-server and thread while verified or eligible for ADR-013
+  continuation. Loss of the transport itself remains visible until it recovers.
+- `CDX_ENFORCEMENT_BLOCKED` requires current identity and unchanged-plan admission
+  inspection/comparison before reopening. Authentication failure never falls back
+  to an unauthenticated endpoint.
 
 ## Edge cases to test
 
 1. expired, replayed, wrong-session, or guessed authentication handle.
 2. port race across concurrent sessions and provider reconnects.
 3. IPv4 and IPv6 wildcard-binding attempts.
-4. transport loss coincident with enforcement-health loss.
+4. Real chat, steer, interrupt and reconnect during observation loss on both
+   backends; restored transport and observation recover without an agent restart,
+   new authority or uncertain replay; drift closes existing traffic.
 5. A new client connects while another is connected; upstream either keeps
    both or cleanly displaces one, the displaced client can later reconnect,
    and current and stale controls are resolved from app-server turn/request
@@ -141,7 +156,8 @@ And no app-server process or environment generation is replaced
   app-server/container process inventory; reconnect timing bound to the same
   thread/pair; uncoordinated client-attachment and exact-thread reconnect results;
   Radio-fence validation for Radio-originated commands; redacted translated/pass-through path-field counts and
-  canary verdicts without values; and enforcement-loss disconnect/block traces.
+  canary verdicts without values; same-boot continuation results and drift closure
+  with observed compute halt. Synthetic handshakes cannot prove remote control.
 
 ## Open questions
 

@@ -1012,7 +1012,7 @@
         "sourceId": {"$ref": "#/$defs/Id"},
         "required": {"type": "boolean", "default": true},
         "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
-        "binding": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0#/$defs/ClusterInputBinding"}
+        "binding": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:5.0.0#/$defs/ClusterInputBinding"}
       },
       "allOf": [
         {

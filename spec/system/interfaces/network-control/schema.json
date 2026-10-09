@@ -1375,7 +1375,8 @@
           "enum": [
             "required-exact-sni",
             "route-declared"
-          ]
+          ],
+          "description": "Managed routes require TLS and the exact route name. Ordinary route-declared traffic checks an opening TLS greeting when present, without waiting for one or blocking declared non-TLS, server-first or UDP traffic."
         },
         "routePort": {
           "type": "integer",

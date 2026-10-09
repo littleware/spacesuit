@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-10-09'
 level: acceptance
 verifies: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY, FR-CONFIGURATION-POLICY-004-TARGETS, FR-CONFIGURATION-POLICY-005-CHANGE, FR-CONFIGURATION-POLICY-006-AUTHORITY, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN]
@@ -31,8 +31,9 @@ automated_by: []
   capability add/drop, seccomp, user/host namespaces, dedicated SYS_PTRACE,
   restrictive omission defaults, and GPU no/all/specific grants. Docker facts
   cover rootless/rootful mode, storage driver, snapshotter, and private-engine
-  privilege requirements. Negative fixtures cover Kubernetes environment-backend,
-  cluster, RBAC, policy, lifecycle, and workload/PVC fields. Network, Git, Dockerfile, secret-permission,
+  privilege requirements. Runtime fixtures cover omitted/default Docker and named
+  Kubernetes bindings. Negative fixtures cover raw cluster, RBAC, policy,
+  lifecycle, and workload/PVC fields. Network, Git, Dockerfile, secret-permission,
   optional-host-input, and redacted-plan boundary fixtures are available.
   Negative public-project fixtures cover representative unknown fields,
   project Codex versions, and authored context targets or precedence.
@@ -51,16 +52,19 @@ automated_by: []
 4. Exercise private-engine omission, unknown or
    recursive capability nodes, invalid workspace-mode/source combinations,
    local-path Git remotes, invalid Codex selectors, malformed IPv4/IPv6/CIDR,
-   Dockerfile context escapes, unsafe runtime-secret-file modes, Kubernetes
-   environment-backend, cluster, RBAC, policy, lifecycle, and workload/PVC
-   fields, malformed kubeconfig declarations, effective dependencies on suppressed nodes,
+   Dockerfile context escapes, unsafe runtime-secret-file modes, raw cluster,
+   RBAC, policy, lifecycle, and workload/PVC fields, malformed kubeconfig declarations, effective dependencies on suppressed nodes,
    sharing-grant bypasses, unsupported
    capabilities, unverifiable facts, and global target collisions.
 5. Compile omitted-container, ordinary nested host/GPU, and strong-control
    variants. Verify omission selects only the documented distribution image
    channel and ordinary access defaults, explicit reductions are retained,
    and no project field selects a host product/context, Dockerfile/build
-   context, runtime user, or arbitrary Codex version.
+   context, runtime user, or arbitrary Codex version. Register omitted/default
+   Docker and named Kubernetes runtimes through machine-local bindings; later
+   commands reuse the saved selection. For default Kubernetes, preserve requested
+   engine values while reporting effective denial and their lack of effect.
+   Reject every incompatible strong-mode request before effects.
 6. Classify representative plan changes and render requested, effective, realized, verified, residual, and value-source explanations with redaction.
 7. Search resolved-plan serialization for generated-content, host-path, secret,
    provenance-source, target-claim, and selector sentinels; verify only typed
@@ -113,7 +117,9 @@ automated_by: []
 - Only configuration can create or broaden authority; selectors and provider defaults never do.
 - The compact default configuration does not encode a host product/context,
   image build, runtime user, or Codex version. Ordinary nested engine/GPU
-  defaults remain usable; explicit strong-control choices remain reductions.
+  defaults remain usable on Docker; Kubernetes reports default engine settings
+  as ineffective. Explicit strong-control choices remain reductions and
+  incompatible requests fail with their exact reason.
 - Equal inputs and facts produce an equal immutable redacted plan independent of declaration order or host syntax.
 - Unsupported or invalid plans fail before resource mutation, project execution, or credential delivery.
 - Omitted private-engine access resolves denied with `not-applicable`

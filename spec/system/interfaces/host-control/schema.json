@@ -1099,7 +1099,7 @@
         },
         "verdict": { "$ref": "#/$defs/CompatibilityVerdict" },
         "evaluatedAt": { "$ref": "#/$defs/Timestamp" },
-        "providerObservation": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0#/$defs/PhysicalObservation"}
+        "providerObservation": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:5.0.0#/$defs/PhysicalObservation"}
       },
       "allOf": [
         {
@@ -2597,7 +2597,7 @@
         "authenticationSourceVersion": { "anyOf": [{"type": "string", "pattern": "^auth-source-[0-9a-fA-F]{32}$"}, {"type": "null"}] },
         "environment": { "$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/environmentCapability" },
         "environmentInstance": { "$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/environmentInstanceId" },
-        "providerObservation": { "anyOf": [{"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0#/$defs/PhysicalObservation"}, {"type": "null"}] }
+        "providerObservation": { "anyOf": [{"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:5.0.0#/$defs/PhysicalObservation"}, {"type": "null"}] }
       }
     },
     "ListedProject": {

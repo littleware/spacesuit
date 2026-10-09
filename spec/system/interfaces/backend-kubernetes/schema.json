@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0",
+  "$id": "urn:spacesuit:interface:backend-kubernetes-provider:5.0.0",
   "title": "Closed Kubernetes hosting deployment and provider inputs",
   "oneOf": [
     {"$ref": "#/$defs/RuntimeConnection"},

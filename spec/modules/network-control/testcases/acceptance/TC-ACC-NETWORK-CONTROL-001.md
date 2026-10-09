@@ -53,22 +53,20 @@ automated_by: []
    inspect the current network-namespace policy. Prove it exits and is removed
    before admission opens.
 6. While admission is closed, inspect current supervisor, namespace, interface,
-   route, policy, and host-service health. Run uncredentialed TLS reachability
-   checks for every derived active Codex route. Prove one undeclared DNS name
-   and one undeclared direct IPv4 address fail.
-7. Open admission only after those checks pass. Stop/restart the container and
-   prove the prior epoch is invalid and fresh admission is required.
-   Create a persistent environment with the prior installed package, lose its
-   native policy controller, and verify compute stops. Relaunch locally under
-   unchanged configuration and accepted intent with later report and backend-observation timestamps.
-   Prove the exact immutable primary and network are retained, the existing
-   workspace/Codex-history sentinels survive, and a current official client
-   request succeeds only after a new nonce, helper removal, inspection, and
-   required allow/deny checks pass. Repeat local stop/launch. Reject changed
-   intent, crossed immutable ownership, and unexpected network members before
-   mutation; the old admission epoch cannot reopen a gate. This bounded
-   restart cell may use synthetic authentication and never sends credentials
-   in reachability probes or retains them as evidence.
+   route, policy and host-service readiness. Read back the installed program and
+   compare it with the exact expected plan and boot binding. Open only after
+   comparison passes. Confirm launch admission sends no packet probes. Separately
+   exercise qualification traffic: required model TLS routes work, ordinary
+   hostname routes preserve non-TLS/server-first/UDP behavior, and undeclared
+   DNS names and direct IPv4/IPv6 destinations fail.
+7. Explicitly stop and restart a persistent environment under unchanged accepted
+   intent. Prove the primary ownership and retained workspace/Codex sentinels
+   survive, while the new boot receives a fresh nonce and opens only after helper
+   removal and current inspection/comparison. Repeat stop/launch. Reject crossed
+   ownership and unexpected network members before mutation; a previous admission
+   cannot open a new boot. Controller or engine observation loss alone does not
+   revoke the same admitted boot; verify that separately in step 8. Keep credentials
+   out of qualification traffic records and evidence.
 8. Stop a host policy service and prove its routes become unavailable without
    direct fallback while independent kernel denials persist. Test ADR-013 same-boot
    remote control on reachable transports, blocked new authority, automatic recovery
@@ -95,8 +93,9 @@ a large bespoke harness.
   from the tested origins; undeclared test destinations are denied.
 - Provider TLS remains end to end and no plaintext or credential value is
   captured.
-- Workload admission is bound to current services, policy, namespace, helper
-  removal, and a fresh epoch; restart or service loss invalidates it.
+- New-boot admission is bound to current services, installed policy, namespace,
+  helper removal and a fresh epoch. Observation loss preserves only the exact
+  independently protected admitted boot under ADR-013; drift closes it.
 - The test retains only concise metadata and leaves zero exact owned runtime
   resources.
 

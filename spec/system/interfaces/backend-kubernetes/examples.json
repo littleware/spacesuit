@@ -159,7 +159,7 @@
         "projectId": "qa-project",
         "environmentId": "qa-environment",
         "provider": "kubernetes",
-        "providerContractVersion": "4.0.0",
+        "providerContractVersion": "5.0.0",
         "kind": "create",
         "targetFingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
         "planFingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",

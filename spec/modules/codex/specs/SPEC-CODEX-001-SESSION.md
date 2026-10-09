@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-09'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -147,10 +147,15 @@ race with shutdown; recovery and an owner-visible update notice are required.
    When a limit is exhausted, terminate with the discriminated backpressure
    reason, bounded accounting, and observed process result without dropping,
    reordering, fabricating, or decoding upstream events.
-8. Ordinary transport loss reconnects the exact app-server thread, image
-   runtime, and observed client identity within the performance contract only while enforcement
-   remains verified. Enforcement loss disconnects every client and blocks
-   reconnect until unchanged-plan recovery verification passes.
+8. Ordinary transport loss reconnects the exact app-server thread, runtime and
+   authenticated identity within the performance contract. ADR-013 permits
+   authenticated remote control and reconnect to the exact independently protected
+   admitted boot during Controller/engine observation loss on both backends, using
+   existing credentials and unchanged authority. New boots, credential delivery
+   and authority changes stay blocked. Unknown/replaced identity or observed
+   protection drift closes access; drift cuts traffic and halts compute. Restored
+   observation inspects current state without restarting the agent or replaying
+   uncertain work.
 9. Preserve every permission and sandbox-profile control advertised by the
    selected official release during an active session. The selected inner
    profile governs the next turn without replacing the session, but it cannot

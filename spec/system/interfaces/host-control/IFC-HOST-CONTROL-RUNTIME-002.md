@@ -8,11 +8,11 @@ module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
 updated: '2026-10-09'
-version: 5.0.0
+version: 7.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
-breaking_change_from: '4.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -27,7 +27,7 @@ they are not an extension map in the remote request.
 
 ## Contract definition
 
-Version 5 applies ADR-025. The Controller owns default-allow project definitions,
+Under ADR-025, the Controller owns default-allow project definitions,
 environment inventory and lifecycle operations for CLI and Hub. Native commands
 prepare selected inputs/images, submit requests, display results and attach
 clients. They are not a second lifecycle owner. Default-allow launch provisions
@@ -247,15 +247,15 @@ enrolment or a second authentication frame. Hub authorization and Controller
 target/capability checks still apply. Private administration and prepared inputs
 remain on the separate owner-only local socket; they are never accepted here.
 
-Each process loads static TLS material from its own owner-provisioned Secret.
-The operator selects finite validity. There is no automatic certificate rotation,
-renewal or rotation-driven restart. Explicit maintenance activates replacement
-material through affected service restarts and proves the new connection.
-Renewal under unchanged trust does not revoke a still-valid old certificate;
-deliberate revocation removes old trust and proves old credentials are rejected.
-Invalid TLS material makes control unavailable without weakening authentication
-or changing already-admitted operation/workload semantics. The exact provisioning,
-fixed identities and maintenance procedure are in hosting design section 3.
+Automatic setup provisions finite-lived TLS material into the two exact
+service Secrets. The Controller renews it before expiry under the installation
+trust and activates replacement material through the affected service lifecycle.
+Renewal proves the new connection; deliberate revocation removes old trust,
+closes old connections and proves old credentials are rejected. No operator
+certificate maintenance is required. Invalid TLS material makes control unavailable
+without weakening authentication or changing already-admitted operation/workload
+semantics. Hosting design section 3 defines the exact automatic provisioning,
+fixed identities, renewal and scoped Secret-update authority.
 
 ### Invariants
 
@@ -305,6 +305,8 @@ owned realization, including qualified Kubernetes strong mode; `native-strong`
 selects Docker's native enforcement path. A remote caller cannot override this
 server-advertised capability. The same bounded control frames use native Unix
 transport or the installation's automatically managed private mutual TLS.
+
+## Migration guidance
 
 Update shared Controller, native CLI, Hub capability consumer and provider together.
 Provider capability is observed, never inferred from a wire version or previous

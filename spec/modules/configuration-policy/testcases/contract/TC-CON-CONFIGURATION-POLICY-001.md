@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-07'
+updated: '2026-10-09'
 level: contract
 verifies: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY, FR-CONFIGURATION-POLICY-004-TARGETS, FR-CONFIGURATION-POLICY-005-CHANGE, FR-CONFIGURATION-POLICY-006-AUTHORITY, IFC-CONFIGURATION-POLICY-PLAN-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN]
@@ -33,7 +33,7 @@ automated_by: []
   every named capability family, both workspace modes, and both Codex selector
   forms. They also cover typed Git remotes, IPv4/IPv6/CIDR structures,
   optional kubeconfig projection,
-  Kubernetes environment-backend, cluster, RBAC, policy, and workload/PVC bypass attempts,
+  named runtime bindings and raw cluster, RBAC, policy, and workload/PVC bypass attempts,
   secret-file permissions, optional host-input requirement flags,
   Git-repository context/local-overlay declarations, configured-manager and
   command-secret source declarations, and redacted monotonic resolved-plan
@@ -88,10 +88,14 @@ automated_by: []
    configuration identity, component-plan input, resolved plan, diff, and
    policy report. Reject malformed references and token settings under
    disabled Radio.
-7. Validate the narrow kubeconfig seed/context/loopback-rewrite declaration.
-   Reject Kubernetes as an environment backend and reject cluster, workload,
-   PVC, storage, scheduling, token, service-account, RBAC, policy, privilege,
-   or security-context fields as unknown product behavior.
+7. Validate omitted/default Docker and named Kubernetes runtime selection,
+   machine-local connection binding and saved registration reuse. Reject raw
+   cluster, workload, PVC, scheduling, token, service-account, RBAC, policy,
+   privilege and security-context fields in public configuration. Preserve
+   documented storage scopes and optional kubeconfig seed/context/loopback rewrite.
+   Default Kubernetes retains requested engine values, resolves access denied and
+   reports them as ineffective. Every incompatible strong-mode request fails with
+   its exact reason before effects.
 8. Enumerate every `CanonicalCapabilityPath` and verify its exact immediate
    parent. Reject Windows/Unix paths, URIs, traversal, unknown roots, and wrong
    parent links in authority records, component plans, stale grants,
@@ -176,7 +180,7 @@ automated_by: []
   include remote-without-repository, local-only-with-source, invalid Codex
   selectors, removed backend/build/user/version/context-target fields, unknown
   capability nodes and recursive child maps, local-path remotes, malformed addresses/CIDRs,
-  Kubernetes environment-backend, cluster, RBAC, policy, workload/PVC, and
+  raw cluster, RBAC, policy, workload/PVC, and
   authority-bypass fields, unsafe secret modes, raw resolved
   identifiers, non-canonical capability paths, diff/report leak sentinels,
   sharing bypasses including shared-volume fields, invalid durability pairs,

@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-29'
+updated: '2026-10-09'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -238,8 +238,14 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
     enforces registration, generations, ownership, quotas, and bounded
     overrides. Hub failure affects Radio only; Controller failure affects
     lifecycle mutation only.
-20. When enforcement is unhealthy or identity is unverifiable, close mutating
-    admission for the affected route and permit only bounded truthful status.
+20. Apply ADR-013 to both backends. Controller/engine observation loss preserves
+    ordinary authorized work, chat, steer, interrupt and authenticated reconnect
+    to the same independently protected admitted boot through reachable transports.
+    Keep its plan, credentials and authority fixed; block new boots, credential
+    delivery and authority changes. Unknown/replaced identity or observed protection
+    drift closes mutating admission for the affected route; drift cuts traffic and
+    halts compute. Restored observation recovers automatically without restarting
+    the agent or replaying uncertain commands.
     One provider, project, session, environment, or route failure never weakens
     another environment or blocks ordinary official-client operation.
     A valid correlated upstream error for exact `thread/read` or

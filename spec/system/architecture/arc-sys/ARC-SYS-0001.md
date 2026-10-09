@@ -348,8 +348,9 @@ unrepresentable target but cannot move or rewrite it silently.
   by default, or explicit one-way copy into owned secret storage.
 - Host Codex configuration, sessions, history, logs, caches, and unrelated home
   content are not imported. Only the exact selected live file permits host writes.
-- Credential delivery is independent of network grants and waits for every
-  required uncredentialed policy probe.
+- Credential delivery is independent of network grants and waits for exact
+  installed-rule read-back and comparison bound to the current admitted boot.
+  Packet qualification belongs to setup and acceptance, not launch admission.
 - Secret bytes never appear in command arguments, portable configuration,
   resolved plans, ordinary logs, dry runs, diagnostics, generated project
   files, build contexts, image layers, exports, or archives.

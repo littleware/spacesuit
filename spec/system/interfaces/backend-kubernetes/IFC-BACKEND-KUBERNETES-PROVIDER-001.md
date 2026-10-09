@@ -8,11 +8,11 @@ module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
-version: 4.0.0
+version: 5.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: '3.x'
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -49,7 +49,7 @@ whose digests match `componentPlans`; arbitrary JSON is not an argument type.
 
 The common envelope has schema v2 and contract version `2.0.0`, with a closed
 `provider` discriminator. This provider requires `kubernetes` and provider contract
-`4.0.0`; Docker uses the same envelope definitions with its own provider contract.
+`5.0.0`; Docker uses the same envelope definitions with its own provider contract.
 IFC-HOST-CONTROL-OPERATIONS-001 owns the common conformance fingerprint. Validate
 the complete envelope/extension pair before effects; an extension alone conveys
 no authority.

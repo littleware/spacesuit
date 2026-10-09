@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-07'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-001]
@@ -26,7 +26,7 @@ provider records, tool inventories, hook graphs, verification state, lifecycle
 journals, and evidence data are internal and SHALL NOT be user settings.
 
 The public contract SHALL cover every project choice required to realize a
-usable project: project identity, repository and ref, an optional prebuilt
+usable project: project identity, named runtime, repository and ref, an optional prebuilt
 image selection, optional runtime resources, upstream Codex configuration,
 optional Spacesuit-owned commit attribution, update policy, Spacesuit context
 injection, skills,
@@ -36,7 +36,10 @@ and routes, container host/private-engine access, container GPU access, and
 Radio. Native host backend product, context, installation defaults, provider
 records, and image-build mechanics are host or distribution state and SHALL
 NOT be project settings. A setting is unsupported until its declared runtime
-effect is implemented and tested; accepting then dropping it is an error.
+effect is implemented and tested; accepting then silently dropping it is an error.
+Default-mode Kubernetes engine settings are the explicit exception: requested
+values remain visible, effective access is denied, and status explains that they
+have no effect. Strong mode rejects each incompatible request with its exact reason.
 
 The Codex version SHALL NOT be authored in project configuration or supplied as
 an invocation override. The selected image supplies the verified baseline
@@ -117,17 +120,21 @@ Then CFG_SCHEMA_INVALID is returned before source or provider access
 ```gherkin
 Given network mode is omitted or default-allow
 When configuration is resolved
-Then ordinary internet model endpoint Radio and separately granted host-engine connectivity remain available
+Then ordinary internet model endpoint and Radio connectivity remain available
+And Docker preserves separately granted host-engine connectivity
+And Kubernetes reports engine settings as ineffective with access denied
 And only explicit default-deny selects strong network enforcement
 ```
 
-### AC-8: Kubernetes remains external
+### AC-8: Named runtime selection has no cluster mechanics
 
 ```gherkin
-Given configuration declares Kubernetes as the Spacesuit environment backend or an internal cluster controller
-When configuration is validated
-Then CFG_SCHEMA_INVALID is returned
-And the only Kubernetes-specific project settings are kubeconfig seed context and loopback rewrite
+Given configuration selects a runtime name or omits it
+When the project is registered
+Then the name resolves through a machine-local runtime binding and omission selects docker
+And registration saves the selected runtime for later commands without per-command runtime flags
+And raw cluster workload RBAC policy scheduling and PVC fields are rejected as unknown settings
+And kubeconfig seed context and loopback rewrite remain optional workload inputs
 ```
 
 ### AC-9: Context and status settings have honest scopes
@@ -182,7 +189,7 @@ And an unknown field or storage value is rejected before provider mutation
   exact `branch:`, `tag:`, `commit:`, `remote-ref:`, or `pull-request:` value.
 - `container` is optional. It may select one prebuilt image and optional
   resources plus engine/GPU settings; omission selects the installation's
-  documented default image channel. `build`, `user`, and backend fields are
+  documented default image channel. `build`, `user`, and physical backend fields are
   invalid project settings. Project Dockerfiles are built only by an explicit
   image-build operation outside ordinary launch.
 - `agents.codex.configuration` retains upstream `config.toml` key shape;
@@ -209,8 +216,12 @@ And an unknown field or storage value is rejected before provider mutation
   model and Radio routes in addition to explicit routes.
 - Host-engine and GPU access are independent settings nested beneath
   `container`. Ordinary operation defaults to raw host-engine and allowed GPU
-  access; strong operation requires explicit grants and never silently widens
-  them.
+  access on Docker; strong operation requires explicit grants and never silently
+  widens them. Kubernetes resolves engine access denied and reports default-mode
+  requests as ineffective; incompatible strong-mode requests fail before effects.
+- `runtime` selects a registered name, defaulting to `docker`. Machine-local
+  connection details are private. Later operations use the saved registration;
+  invocation overrides cannot redirect it to another runtime.
 - Every host path is containment checked at use time and every secret is
   redacted before canonicalization.
 
