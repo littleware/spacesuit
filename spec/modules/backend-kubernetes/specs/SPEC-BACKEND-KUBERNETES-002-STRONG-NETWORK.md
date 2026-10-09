@@ -161,10 +161,14 @@ shared compiler/inspector tests and acceptance exercise actual packet behavior.
 API forwarding alone never proves routed ingress; acceptance checks real Hub SSH
 and hostile peer ingress separately.
 
-Inspect installed programs every second because the kernel exposes no reliable
-notification for all relevant rule drift. On drift, atomically install and inspect
-drop-all, including existing flows, then request normal stop. A failed or unknown
-drop-all/termination is a visible containment failure. Do not claim zero exposure
+The engine itself inspects each program it installed every second, on its own
+node, because the kernel exposes no reliable notification for all relevant rule
+drift. This check needs neither the Controller nor the API. On drift the engine
+atomically installs and reads back drop-all, including existing flows. The
+Controller learns of it through `inspect`, which then reports
+`drop-all-pending-quiescence`, and requests normal stop; traffic is already cut,
+so that stop is not time-critical. A failed or unknown drop-all/termination is a
+visible containment failure. Do not claim zero exposure
 between trusted rule removal and detection.
 
 Controller/API/engine observation loss preserves installed policy, admitted work

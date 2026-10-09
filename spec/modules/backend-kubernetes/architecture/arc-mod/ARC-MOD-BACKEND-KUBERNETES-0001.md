@@ -19,9 +19,9 @@ transport, not lifecycle decisions, policy or another store.
 Core's RuntimeBackend remains the generic Controller port. One shared runtime
 crate owns the extracted Controller service/executable, private admin/preparation
 types, registration, launch/Fresh completion, setup/recreation and Codex updates.
-The common CLI uses that neutral API. Rename the Docker-prefixed neutral types
-listed in the provider interface; adapters depend on core and are selected at
-the executable boundary. Hub/session behavior and data ownership remain shared.
+The common CLI uses that neutral API. Move the Docker-prefixed Controller service,
+administration and preparation types to neutral names in that crate; adapters
+depend on core and are selected at the executable boundary. Hub/session behavior and data ownership remain shared.
 
 The provider interface maps each lifecycle method and the shared preparation/
 transport paths to the existing operation envelope kinds. Its closed effect inputs

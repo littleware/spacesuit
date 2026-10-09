@@ -20,7 +20,7 @@ automated_by: []
 ## Preconditions
 
 Use the frozen bounded fixture and automatic real-client paths in the
-[qualification contract](../../../../work-packages/026-kubernetes-hosting/automation.md).
+[qualification rules](../../../../work-packages/026-kubernetes-hosting/acceptance.md#fixture-and-evidence-rules).
 No user work or real credentials belong in fixtures or reports.
 
 ## Steps and expected results

@@ -160,9 +160,11 @@ controller and never restart it or broaden its authority.
 | `spacesuit doctor inspect` | Inspect local operations stores and selected recorded compatibility without mutation. |
 
 `list` reads the existing Controller inventory, including registered projects
-with no environments. `--format json` returns `spacesuit.list/v2`; each project
+with no environments. `--format json` returns `spacesuit.list/v3`; each project
 contains environment entries with `environmentInstance` and the Controller's
-`environment` facts. The Controller must be reachable for this query.
+`environment` facts, plus an optional `providerObservation` holding typed
+physical facts when the runtime supplies them. Every runtime uses this one
+format. The Controller must be reachable for this query.
 
 Read-only operations do not start a runtime to improve the result. Missing
 required facts remain null or unverified; stale receipts are never presented

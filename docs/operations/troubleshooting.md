@@ -43,10 +43,11 @@ succeed. A version difference alone is not a failure and never selects path
 translation.
 
 For an interrupted TUI, distinguish native client exit, optional authenticated
-loopback-WebSocket loss, app-server exit, environment stop, and enforcement
-loss. Ordinary reconnect resumes the same compatible thread. Enforcement loss
-intentionally disconnects Codex and keeps reconnect closed until unchanged-plan
-verification passes.
+loopback-WebSocket loss, app-server exit, environment stop, and protection
+drift. Ordinary reconnect resumes the same compatible thread, including while
+status is degraded because the Controller or its inspection cannot be observed.
+Observed protection drift intentionally disconnects Codex and keeps reconnect
+closed until unchanged-plan verification passes.
 
 Radio without Remote uses app-server standard input and output. If that path
 fails, check backend exec/attach, the app-server process, the exact public
@@ -111,11 +112,10 @@ plaintext fallback.
 
 A policy refusal identifies the unsupported route/publication or uncovered
 workload origin. Health output identifies each origin as proven paused/stopped,
-running, or explicitly unverified and names the failed inspection or negative
-probe.
+running, or explicitly unverified and names the failed inspection.
 
-Do not add unrestricted egress, disable TLS verification, or suppress a probe
-to make the environment ready. Repair the exact runtime control, correct the
+Do not add unrestricted egress, disable TLS verification, or bypass an
+inspection to make the environment ready. Repair the exact runtime control, correct the
 destination, or deliberately change `.devcontainer/spacesuit.yaml` and review the resulting
 authority expansion.
 

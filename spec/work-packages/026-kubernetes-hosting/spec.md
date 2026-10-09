@@ -103,8 +103,8 @@ Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KU
 [network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md),
 [provider contract](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md),
 [plan](plan.md) and [ordered tasks](tasks.md). The [architecture guide](architecture.md)
-shows placement. [Acceptance](acceptance.md) and [automation](automation.md)
-define all K01-K35 assertions.
+shows placement. [Acceptance](acceptance.md) defines all K01-K35 assertions and
+the local qualification cell.
 
 T001 requires coherent and validated contracts plus ratification. Each entry
 decision in the plan closes before the tasks that depend on it; T002 depends on none. G10 and usable WP-024/WP-025 behavior are dependencies;

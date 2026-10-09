@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:backend-kubernetes-provider:6.0.0",
+  "$id": "urn:spacesuit:interface:backend-kubernetes-provider:7.0.0",
   "title": "Closed Kubernetes hosting deployment and provider inputs",
   "oneOf": [
     {"$ref": "#/$defs/RuntimeConnection"},
@@ -65,9 +65,7 @@
         "quotas",
         "networkEngine",
         "defaultRuntime",
-        "workloadServiceAccountName",
-        "systemImagePullSecretNames",
-        "workloadImagePullSecretNames"
+        "workloadServiceAccountName"
       ],
       "properties": {
         "schemaVersion": {"const": "spacesuit.kubernetes-deployment/v3"},
@@ -245,31 +243,7 @@
         },
         "networkEngine": {"$ref": "#/$defs/NetworkEngineDeployment"},
         "defaultRuntime": {"$ref": "#/$defs/DefaultRuntimeQualification"},
-        "workloadServiceAccountName": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"},
-        "systemImagePullSecretNames": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 63,
-            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
-          },
-          "minItems": 0,
-          "maxItems": 16,
-          "uniqueItems": true
-        },
-        "workloadImagePullSecretNames": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 63,
-            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
-          },
-          "minItems": 0,
-          "maxItems": 16,
-          "uniqueItems": true
-        }
+        "workloadServiceAccountName": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"}
       },
       "allOf": [
         {
@@ -611,7 +585,10 @@
       "additionalProperties": false,
       "required": ["qualificationDigest", "hostUsers", "seccomp"],
       "properties": {
-        "qualificationDigest": {"$ref": "#/$defs/Digest"},
+        "qualificationDigest": {
+          "$ref": "#/$defs/Digest",
+          "description": "Computed once by setup over the facts its installation check verified; plans and observations carry it unchanged."
+        },
         "hostUsers": {"const": false},
         "seccomp": {
           "type": "object",
@@ -649,8 +626,6 @@
         "namespaceDirectory",
         "resources",
         "policyResources",
-        "inspectionIntervalMilliseconds",
-        "imagePullSecretNames",
         "serviceAccountName",
         "profileDirectory"
       ],
@@ -661,19 +636,6 @@
         "namespaceDirectory": {"type": "string", "minLength": 2, "maxLength": 4096, "pattern": "^/[^\\r\\n]+$"},
         "resources": {"$ref": "#/$defs/Resources"},
         "policyResources": {"$ref": "#/$defs/Resources"},
-        "inspectionIntervalMilliseconds": {"const": 1000},
-        "imagePullSecretNames": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 63,
-            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
-          },
-          "minItems": 0,
-          "maxItems": 16,
-          "uniqueItems": true
-        },
         "serviceAccountName": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"},
         "profileDirectory": {
           "type": "string",

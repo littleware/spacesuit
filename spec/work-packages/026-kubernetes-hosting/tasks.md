@@ -21,7 +21,7 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Close the plan’s entry decisions without weakening required persistence or sandbox behavior. Align requirements, designs, schemas/examples, threat model, diagrams, user documentation and all 35 acceptance cases. Establish the bare-Pod baseline and necessary startup costs. Run trusted full validation and obtain ratification before production implementation.
+  1. Close the plan’s entry decisions without weakening required persistence or sandbox behavior. Align requirements, designs, schemas, threat model, diagrams, user documentation and all 35 acceptance cases. Establish the bare-Pod baseline and necessary startup costs. Run trusted full validation and obtain ratification before production implementation.
 - Definition of done:
   - The contract is coherent, validated and ratified; every dependent mechanism and automation path is specified and each trial result is in the feasibility record. Unresolved entry decisions remain visible and block only the tasks the plan lists for them.
 
@@ -29,8 +29,8 @@ production entry; specification drafting does not open later tasks.
 - Depends on: [T001]
 - Impacts:
   - Requirements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-005-TRANSPORT, HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Tests: [TC-ACC-CONFIGURATION-POLICY-001, TC-CON-CONFIGURATION-POLICY-001, TC-SEC-PLATFORM-004, TC-CON-NETWORK-CONTROL-001, TC-ACC-NETWORK-CONTROL-001, TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Interfaces: [IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001]
+  - Tests: [TC-ACC-CONFIGURATION-POLICY-001, TC-CON-CONFIGURATION-POLICY-001, TC-SEC-PLATFORM-004, TC-CON-NETWORK-CONTROL-001, TC-ACC-NETWORK-CONTROL-001, TC-ACC-BACKEND-DOCKER-001, TC-CON-BACKEND-DOCKER-001, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-ACC-HOST-CONTROL-001]
 - Steps:
   1. Docker admission and gateway. Remove run_network_probe_process, run_uncredentialed_network_probe and verify_probe_suite from launch admission; admit on install, read-back and compare. Keep packet tests in compiler/inspector tests, setup and acceptance. Fix services.rs ordinary merge_route behavior so an opening TLS greeting is checked without delaying non-TLS/server-first traffic; keep managed Codex TLS mandatory. Measure the Docker start path before and after.
   2. Shared loss policy. Implement ADR-013 continuation using existing components and records, on Docker and in the shared code Kubernetes will use: admitted work and authenticated same-boot remote control survive observation loss; new authority is blocked; observed drift cuts traffic and halts compute. Prove real chat, steer, interrupt, reconnect, restored transport and useful-work behavior under those faults.
@@ -41,9 +41,9 @@ production entry; specification drafting does not open later tasks.
 ### T003 - Deliver installation and the physical provider
 - Depends on: [T002]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
   1. Implement the ratified one-command setup, generated connection/deployment records, namespaces, address/storage discovery, certificates and automatic renewal, exact RBAC and node preparation. Install the unconditional node filter from the shared Docker definition, including new nodes. Implement typed provider transport and single-environment engine apply/inspect/remove. Keep startup closed until exact namespace read-back and node readiness. Prove no network plugin dependency.
 - Definition of done:
@@ -52,51 +52,51 @@ production entry; specification drafting does not open later tasks.
 ### T004 - Deliver default environments and live inputs
 - Depends on: [T003]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Requirements: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-REL-004]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-CONFIGURATION-POLICY-PLAN-001]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Implement the ratified persistent filesystem, user-namespace sudo without Pod NET_ADMIN/NET_RAW, Codex sandbox and one-container closed supervisor. Reuse image runtime contents and shared setup. Verify images before registration effects. Bind shared live inputs automatically and implement explicit in-place host refresh. Stage Codex updates durably, verify once and activate at observed idle inside the same Pod; preserve installed tools and the thread.
 - Definition of done:
-  - K04-K07/K11-K13/K16-K17/K23/K28 pass for default mode, including useful work, package persistence, exact source boundaries and in-place updates.
+  - K04-K05/K13/K16/K28 and the default-mode, native-client assertions in K06/K07/K11/K15/K17/K23 pass, including useful work, package persistence, baseline isolation, exact source boundaries and in-place updates.
 
 ### T005 - Connect real clients through saved registrations
 - Depends on: [T004]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-004-REMOTE]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
+  - Tests: [TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
   1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Automate actual CLI, Desktop, VS Code, Slack and phone interactions while the originating machine is off.
 - Definition of done:
-  - K08-K10/K28-K29 prove useful same-environment and same-thread work through the required real clients. Missing automation is BLOCKED.
+  - K08-K10/K29 and the Slack assertions in K06 prove useful same-environment and same-thread work through the required real clients. Missing automation is BLOCKED.
 
 ### T006 - Complete strong-mode admission and policy services
 - Depends on: [T005]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
+  - Requirements: [FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004]
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001]
 - Steps:
   1. Use the shared network compiler, inspector, resolver and gateway. Create the policy Pod at agent address assignment, install its baseline rules through the same engine, and overlap startup with primary rule installation. Open only after matching read-back and policy readiness. Enforce user namespace, no root/capabilities/escalation, exact strong-request refusal, protected resolver answers and the declared hostname/server guarantee. Deliver the ratified simple next-start update mechanism.
 - Definition of done:
-  - K33-K34 and strong-mode assertions in K15/K17/K23/K31 pass; launch contains no packet probes and every allowed protocol remains usable.
+  - K33-K34 and strong-mode assertions in K07/K11/K15/K17/K23/K31 pass; launch contains no packet probes and every allowed protocol remains usable.
 
 ### T007 - Qualify recovery, security and operations
 - Depends on: [T006]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
-  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Requirements: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-REL-004, NFR-PLATFORM-SEC-004]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-OPERATIONS-001]
+  - Tests: [TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
   1. Inject drift, control/policy/engine/API loss, boot replacement, uncertain replies, quotas, full storage and address/UID races. Verify drop-all cuts open connections, closed restart, automatic cluster-driven node recovery, exclusive storage and zero uncertain-turn replay. Exercise compatible upgrades, quiesced backup/restore and exact claim-owned deletion beside foreign canaries.
 - Definition of done:
-  - K18-K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
+  - K12/K18-K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
 
 ### T008 - Run complete release acceptance
 - Depends on: [T007]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION]
+  - Requirements: [HLR-PLATFORM-011, NFR-PLATFORM-OPS-005, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004]
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:

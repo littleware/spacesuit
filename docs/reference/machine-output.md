@@ -55,7 +55,7 @@ illustrative but structurally complete. The closed payload kinds are:
 | `lifecycle` | An environment state transition bound to operation and intent identities. |
 | `error` | Stable code/category, safe message, retryability, and typed safe references. |
 | `resource-receipt` | Immutable provider observation and ownership proof. |
-| `enforcement-state` | Healthy, quiescing, critical-uncontained, quiesced, or recovery-verification state. |
+| `enforcement-state` | Healthy, degraded, quiescing, critical-uncontained, quiesced, or recovery-verification state. |
 
 Unknown fields or payload kinds are invalid. A reader checks `schema`, the
 payload discriminator, and the operation/result relationship before consuming

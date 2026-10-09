@@ -78,7 +78,8 @@ copied input or reject the request.
 5. Run `spacesuit launch --connect` to create or reuse the managed workspace
    and environment and open Codex. Use bare `spacesuit` or `spacesuit launch`
    when it should start without attaching the native client.
-6. Confirm required denial probes before credentials are delivered.
+6. Confirm the installed protection was read back and matches the plan before
+   credentials are delivered.
 7. Choose one interface or several: reopen VS Code in the Dev Container, run
    `spacesuit launch --connect` for native Codex, or bind Slack Radio.
 

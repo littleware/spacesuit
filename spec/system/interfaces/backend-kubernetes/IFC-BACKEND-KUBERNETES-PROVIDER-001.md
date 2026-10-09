@@ -8,11 +8,11 @@ module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
-version: 6.0.0
+version: 7.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: '5.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -48,7 +48,7 @@ whose digests match `componentPlans`; arbitrary JSON is not an argument type.
 
 The common envelope has schema v2 and contract version `2.0.0`, with a closed
 `provider` discriminator. This provider requires `kubernetes` and provider contract
-`6.0.0`; Docker uses the same envelope definitions with its own provider contract.
+`7.0.0`; Docker uses the same envelope definitions with its own provider contract.
 IFC-HOST-CONTROL-OPERATIONS-001 owns the common conformance fingerprint. Validate
 the complete envelope/extension pair before effects; an extension alone conveys
 no authority.
@@ -119,7 +119,16 @@ verified images, storage and reclaim policy, service identities, network facts,
 resource limits, qualification and quotas. Users author none of those cluster
 identities. `networkEngine` is mandatory in both modes. `defaultRuntime` binds the
 automatically installed unconditional sandbox profile and user-namespace/storage
-facts. Both privilege modes use `hostUsers: false`.
+facts. Both privilege modes use `hostUsers: false`. Official images are public,
+so the record names no pull credentials.
+
+Setup computes `qualificationDigest` once, over the facts its installation check
+verified: Kubernetes and container-runtime versions, the storage class with its
+checked properties, user-namespace support and the installed profile digest.
+Capability inputs, plans and observations carry that value unchanged. A value
+that differs from the current deployment record means the installation changed
+after it was read; it confers no authority and blocks admission until
+registration or observation is repeated.
 
 `radioEnabled=true` requires Hub image/resources/claim and control TLS even when
 the Hub is stopped. False forbids those fields. Hub stop/start neither changes
@@ -247,7 +256,7 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-Provider v6 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
+Provider v7 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
 v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
 Update the adapter, automatic setup, shared runtime, registration, configuration,
 projection and network consumers together. Current Runtime Controller frames remain

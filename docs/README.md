@@ -25,6 +25,7 @@ losing work or widening access silently.
 - [Capabilities and authority](concepts/capabilities-and-authority.md)
 - [Codex boundary](concepts/codex-boundary.md)
 - [Environments and state](concepts/environments-and-state.md)
+- [Kubernetes hosting](concepts/kubernetes.md)
 - [Security model](security/model.md)
 - [Authority guarantees](security/authority-guarantees.md)
 - [Known limitations](security/limitations.md)

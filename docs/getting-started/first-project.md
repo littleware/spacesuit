@@ -142,7 +142,7 @@ Policy resolution is read-only. Review:
 - exact inputs, credential consumers, routes, ports, engines, devices,
   privilege, and external targets;
 - durability, ownership, and collision decisions;
-- required allow and denial probes; and
+- the network rules that launch installs, reads back, and compares; and
 - the final redacted plan fingerprint.
 
 Secret values and private file contents never appear in the plan.

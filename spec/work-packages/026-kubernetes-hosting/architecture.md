@@ -44,7 +44,7 @@ adds physical effects without a separate setup state machine, journal or store.
 Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md),
 [network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md),
 [provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md),
-[plan](plan.md), [acceptance](acceptance.md) and [automation](automation.md) for
-the exact resource/lifecycle contract and entry decisions. The views use the
+[plan](plan.md) and [acceptance](acceptance.md) for the exact resource/lifecycle
+contract and entry decisions. The views use the
 existing Periwinkle style, with no external assets. Only their SVG sources are
 retained; render previews are disposable.

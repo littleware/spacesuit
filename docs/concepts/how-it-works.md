@@ -105,7 +105,9 @@ official native Codex client:
    with project execution still blocked.
 8. Run the pinned setup instance, install and inspect the namespace-scoped kernel
    policy, prove the helper has exited and its handles are gone, then remove it.
-9. Run required allow and denial probes from every governed workload origin.
+9. Compare the inspected policy with the compiled program and keep the
+   environment closed unless they match exactly. Launch sends no packet probes;
+   setup and automated qualification prove packet behavior.
 10. Admit optional governed workloads only after their own controls pass.
 11. Deliver only the credentials needed by admitted interfaces after the
     boundary is healthy.
@@ -158,11 +160,14 @@ The resolved plan reports:
 - the selected backend and compatibility facts;
 - exact resource identities and durability;
 - every sensitive projection and intended consumer without secret content;
-- required allow and deny probes; and
+- the network rules that launch installs, reads back, and compares; and
 - an immutable fingerprint used to fence sessions and Radio bindings.
 
-If enforcement health is lost, Spacesuit quiesces affected workloads, blocks
-new sensitive delivery, and requires explicit recovery. It never silently
+If the Controller or its inspection cannot be observed, the installed rules
+stay in place and admitted work and remote control of that same boot continue;
+new boots, new credentials, and authority changes wait. If the protection
+itself is observed to have drifted, Spacesuit cuts traffic, quiesces affected
+workloads, and requires recovery under the unchanged plan. It never silently
 falls back to host execution or a weaker approximation.
 
 An unrestricted raw host-engine endpoint is expanded authority and voids a
@@ -187,8 +192,8 @@ affecting official Codex Remote use.
 ## What Spacesuit does not own
 
 Spacesuit does not implement the Codex TUI, a private Codex protocol, or the
-model API; provide a general remote shell; run a Spacesuit environment in
-Kubernetes; create or manage a Kubernetes cluster; recursively manage
+model API; provide a general remote shell; create or manage a Kubernetes
+cluster; recursively manage
 Spacesuit from inside Spacesuit; or operate a cloud account, endpoint, relay,
 or mobile client.
 

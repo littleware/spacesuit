@@ -55,7 +55,7 @@ is not a dependency of G9 or v1.
 ## Dependency and gate semantics
 
 WP-026 is the owner-requested full Kubernetes hosting specification. Its
-[entry point](026-kubernetes-hosting/quickstart.md) links the provider design,
+[specification](026-kubernetes-hosting/spec.md) links the provider design,
 closed inputs and all 35 automatic acceptance procedures. Qualification uses
 local k3d only, including the shared namespace engine for both network modes. The existing
 Controller, Hub, environment, Codex and client responsibilities remain.
@@ -214,7 +214,7 @@ after their own complete front doors are satisfied.
 | [WP-024](024-runtime-owned-launch/spec.md): Controller-owned default-allow registration and lifecycle, thin CLI and Slack clients, native strong enforcement preserved | Existing merged implementation baseline | Owner-approved approach; T001 contract validation before implementation | Focused package acceptance; no changed release verdict | WP-024 package result |
 
 | [WP-025](025-periodic-codex-updates/spec.md): background Codex preparation, qualified activation and optional immutable image refresh | Owner-selected WP-024 implementation baseline | Canonical reconciliation and full trusted validation | Focused acceptance; no changed release verdict | WP-025 package result |
-| [WP-026](026-kubernetes-hosting/quickstart.md): existing components hosted on Kubernetes with remote control | G10 and qualified reused behavior; G11 for enabled collaboration | Owner ratification of ADR-027 and interface activation; trusted full validation | Proposed G12, independent of G9 | WP-026 package result |
+| [WP-026](026-kubernetes-hosting/spec.md): existing components hosted on Kubernetes with remote control | G10 and qualified reused behavior; G11 for enabled collaboration | Owner ratification of ADR-027 and interface activation; trusted full validation | Proposed G12, independent of G9 | WP-026 package result |
 
 ### Composite TESTCASE ownership
 

@@ -1,10 +1,11 @@
 # WP-026 acceptance
 
 These are required assertions for the implementation. Each backend-kubernetes
-testcase lists the cases it requires. All K01–K35 run
-automatically under [the local qualification contract](automation.md), including
-the real-client actions. A missing required observable or automation path is
-BLOCKED; a contradictory result is FAIL. PASS requires every assertion in a cell.
+testcase lists the cases it requires. All K01–K35 run automatically on the local
+k3d cell described below, including the real-client actions. The plan names the
+storage and client automation choices that must close first. A missing required
+observable or automation path is BLOCKED; a contradictory result is FAIL. PASS
+requires every assertion in a cell.
 
 ## Fixture and evidence rules
 
@@ -18,11 +19,16 @@ disposable local k3d cluster with one server/two workers. K28 adds one temporary
 single-server target. Setup creates the namespaces and saves their identities.
 Keep an exact private inventory and foreign canaries. Faults and cleanup check
 UIDs before effects; never delete by labels alone. No fixture contains user work.
+Place system components on the server and use both workers for recovery. Review
+total CPU, memory and disk against the manifest limits before creation. No
+registry, telemetry stack or evidence store is required.
 
 The selected storage must support exclusive cross-node attachment, user namespaces,
 fsync/locks/atomic rename/SQLite WAL, environment deletion and shared live files.
-An unqualified fixture cannot yield PASS. Disable CNI NetworkPolicy enforcement
-for network cases so the product's own protection is exercised.
+An unqualified fixture cannot yield PASS. Storage infrastructure stays outside
+Controller authority. A local single-node volume cannot establish node recovery,
+and a large storage stack is not implicitly authorized. Disable CNI NetworkPolicy
+enforcement for network cases so the product's own protection is exercised.
 
 Use product commands with saved project/runtime selection. Pin every actual command
 and finite test deadline before the run; operation timeout remains pending/uncertain,
@@ -31,6 +37,13 @@ through the single spacesuit.list/v3 format and physical identity through its
 optional provider observation plus exact authenticated reads. Ready flags alone
 do not prove useful work. One app-server needs complete process inspection and a
 real authenticated session handshake bound to its current boot.
+
+Real-client cases drive the actual Desktop, VS Code, Slack and phone clients
+through supported automation. Headless execution cannot establish a GUI or managed
+app-server journey; a mock, bot echo, wrapper ID or direct protocol substitute
+does not satisfy a real-client assertion. The implementation supplies the automatic
+client actions and exact commands before T008. No partial subcheck can emit a
+complete-case or G12 PASS.
 
 Each useful-work claim requires a real changed file and independently executed
 test. Each continuation claim compares the actual upstream thread and a second
@@ -296,8 +309,10 @@ establishes node death and releases the old Pod/attachment. Without a human step
 the Controller observes those facts and resumes on the other worker with the same
 disk and thread, K07's package/markers, fresh closed boot and read-back admission.
 Spacesuit never declares death or force-deletes. Prove one writer throughout and
-close stale execution before rejoining the old worker. If k3d/storage cannot provide
-this automatic path, the case is BLOCKED; a manual taint cannot substitute.
+close stale execution before rejoining the old worker. The fixture records how the
+cluster established safe release and proves it with independent observations.
+If k3d/storage cannot provide this automatic path, the case is BLOCKED; a manual
+taint cannot substitute.
 
 <a id="k22"></a>
 

@@ -99,8 +99,9 @@ corruption, exhausted hardware, destructive administrator action, or loss of
 all copies of durable data. Reviewed Git publication and exports reduce recovery risk but
 are not a backup service unless the user stores and tests them appropriately.
 
-Default-deny networking, credential gating, and containment may intentionally
-stop work when enforcement is unhealthy. Availability is subordinate to an
+Default-deny networking, credential gating, and containment intentionally stop
+work when protection is observed to have drifted, and block new starts and
+credentials while it cannot be observed. Availability is subordinate to an
 honest denial claim.
 
 ## Unsupported environments
