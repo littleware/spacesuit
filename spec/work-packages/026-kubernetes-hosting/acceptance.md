@@ -813,6 +813,12 @@ are outside the network-only claim; no TLS/content inspection is introduced.
 Run the denied-name/SNI check separately through an ordinary hostname/TCP grant
 and each managed model/auth route, with a valid endpoint certificate for the
 denied name. A passing managed-route check cannot stand in for ordinary routes.
+Preserve allowed non-TLS traffic, including server-first TCP. Exercise fragmented
+ClientHellos and record boundaries, and qualify encrypted or later ClientHellos
+against the exact name-binding requirement; an initial SNI match alone is not
+proof of those cases. Include a permitted first ClientHello followed by a denied
+SNI after HelloRetryRequest, with a healthy unchanged-name control and a fixture
+certificate valid for both names.
 
 Use a 10 s traffic window after each healthy positive control, observe beyond the
 trusted gateway/program boundary and retain only counters/verdicts. Zero ungranted

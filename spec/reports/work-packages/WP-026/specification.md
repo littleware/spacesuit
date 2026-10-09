@@ -1,7 +1,8 @@
 # WP-026 current specification state
 
-Validated candidate: `5072c2ef89499da046e9d104c9d518118c6562b4`, followed only by
-this validation receipt.
+Previous fully validated candidate: `5072c2ef89499da046e9d104c9d518118c6562b4`.
+The mature-package evidence amendment passes the focused acceptance checker,
+relative-link checks and whitespace check; its trusted full run is pending.
 This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
@@ -49,11 +50,19 @@ earlier focused drift check's Windows decoding warning remains a known limit;
 the bootstrap's bounded receipt does not expose per-gate warnings.
 No complete live acceptance case has run. The [feasibility report](feasibility.md)
 contains the measured non-root, network, real Codex and retained-storage probes
-and the limits of those results. The additional strong-network screen proves one
-real model task through the restricted policy Service, and reproduces ordinary
-hostname/SNI and established-flow revocation hazards in reused logic. K34 now
-explicitly tests ordinary and managed hostname routes separately and distinguishes
-fresh post-revocation responses from previously buffered bytes.
+and the limits of those results. Follow-up testing demonstrates current-grant
+revocation in both directions and rejection of the denied TLS co-host by NGINX,
+with real model work through NGINX/CoreDNS and broader packet-header coverage.
+NGINX nevertheless fails allowed server-first TCP. A second mitmproxy pass-through
+configuration preserves that journey but admits a denied SNI after a TLS retry.
+Neither is a complete replacement. Admission and automatic recovery remain
+unqualified. K34 explicitly
+tests ordinary and managed routes, fresh revocation traffic, non-TLS compatibility
+and ClientHello boundary cases. No production package or interface is selected.
+The owner-supplied Squid/Smokescreen/Cilium/dnsdist research is assessed in the
+feasibility report. Its proposed inspected HTTP boundary and mandatory Cilium
+enforcement require separate owner direction because they change the current
+end-to-end TLS and CNI-independent contracts.
 
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
@@ -103,14 +112,17 @@ The separately reviewed refresh is recorded in policy commit
   device, seccomp and engine proc settings await separate production-contract
   ratification and complete qualification. The existing supervisor also does not
   run under the new non-root contract; its replacement remains unimplemented.
-- Strong-mode mechanisms now pass bounded Service/DNS/TLS/IP/CIDR/UDP, protected
-  destination, link-local IPv6 and policy/engine-loss checks. The workspace
-  sandbox and a real model edit also pass with zero capabilities and
-  no-new-privileges. However, the reused ordinary hostname route permits a denied
-  TLS co-host, and the inherited output established-flow rule preserves a revoked
-  connection unless current grants or connection state are enforced. Those
-  findings need production fixes and regression proof; no complete strong
-  origin/bypass, admission or K33-K35 fault/recovery qualification has run.
+- Strong mechanisms pass bounded Service/DNS/TLS/IP/CIDR/UDP, protected-target,
+  IPv6 and policy/engine-loss checks. Follow-up current-grant rules revoke retained
+  requests and server pushes, and NGINX rejects the previously permitted denied
+  TLS co-host. A real model edit passes through NGINX/CoreDNS at the strong floor;
+  517 raw header/fragment/multicast cases cross the namespace edge before rules
+  and zero afterward. NGINX fails required server-first TCP; a second pass-through
+  configuration admits a denied TLS retry SNI. ECH, other later handshakes,
+  live DNS rebinding and the rest of the origin/bypass corpus
+  remain unqualified. K33/K35 are blocked on absent production integration;
+  K34 has no passing complete verdict. These are feasibility remedies, not
+  production fixes or approved package/contract changes.
 - A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
   live-auth storage semantics remain unqualified. Single-node RWO probes do not
   establish these claims. Required automatic real-client paths remain unproven.

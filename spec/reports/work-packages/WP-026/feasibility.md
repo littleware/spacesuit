@@ -1,15 +1,19 @@
 # WP-026 current feasibility evidence
 
 Candidate before this evidence amendment:
-`7947202b24789e6aba06f20dcda342edf8fda0d1`. On 2026-10-08 the owner authorized
-unrestricted testing inside the disposable k3d cluster and requested a further
-strong-network feasibility screen. Default Docker work and a real Codex task
-through a restricted model route pass. The strong screen also reproduces an
-ordinary-hostname SNI bypass and a stale-connection revocation hazard in reused
-logic. The mechanisms are feasible, but the complete strong guarantee is not
-proven. These are bounded probes, not product acceptance; complete init,
-production qualification and G12 remain unproven. Production-contract promotion
-still requires the separate owner decision.
+`dea4ae8d3997f084319bb8bd251ba10492945fb8`. The owner authorized unrestricted
+testing inside the disposable k3d cluster, required remediation and a fuller
+strong-network screen, then directed investigation of mature packages in place
+of the custom gateway. The two reproduced defects now have passing disposable
+remedies: current-grant checks revoke retained traffic, and NGINX rejects the
+denied TLS co-host through ordinary and managed routes. Real Codex work also
+passes through NGINX and CoreDNS. However, that candidate fails an allowed
+server-first TCP journey. A second, mitmproxy pass-through configuration preserves
+that journey but admits a denied SNI in a TLS 1.3 retry. Complete admission and
+automatic recovery are not qualified. The present strong contract has no passing complete
+feasibility verdict. These are bounded probes, not product acceptance; complete
+init, production qualification and G12 remain unproven. No production code or
+contract is promoted by these results.
 
 ## Probe environment
 
@@ -303,9 +307,222 @@ races, fresh admission or full K33-K35. Those need the production implementation
 and complete acceptance. Full strong containment remains unproven, and the
 ordinary-hostname failure prevents a passing verdict for the broader fixture.
 
+## Remediation and mature-package screen
+
+The follow-up uses the same single-node cell and a fresh strong primary. All
+traffic below is synthetic except the explicitly selected real model task.
+An attempted temporary extension of the existing parser was abandoned when the
+owner requested mature packages. It is not the selected production remedy.
+The active packet firewall remains Linux Netfilter/nftables; Spacesuit supplies
+its policy and lifecycle integration. DNS and TLS hostname selection require
+additional application-protocol behavior beyond an IP/protocol/port filter.
+
+### Package candidate and footprint
+
+The live replacement uses upstream NGINX **1.30.5** with its stream access,
+TCP/UDP proxy and `ssl_preread` modules, plus CoreDNS **1.14.6** with `acl` and
+`file`. NGINX maps the exact route's SNI and detected TLS version to a fixed
+upstream; unknown names have no upstream. Ordinary routes additionally permit
+detected non-TLS bytes. CoreDNS serves one closed root zone containing only the
+synthetic A records, with no forwarding. Both accept only the primary's bound
+source address. The upstream code is unchanged and no new production Rust,
+dependency, service API or policy format is introduced.
+
+The image indexes are
+`nginx:1.30.5-alpine@sha256:0985e772fb9f729e6fa0980da05fca5d9c468e870eed43071545afa9d2e27d94`
+and
+`coredns/coredns:1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea`.
+The CoreDNS image initially fails execution under an empty capability bounding
+set because its executable carries a file capability. A disposable packaging
+copy removes that capability without changing the binary, yielding image
+manifest `sha256:6d97c8c298ef1dd93ab227c93d358f6418fbeb5a5372af12d86ccaf3408937c3`.
+It then starts on port 1053 with UID/GID 1000, all five capability sets empty
+and no-new-privileges. NGINX meets the same floor. Failed-start probes were
+discarded, not counted as denials.
+
+One policy Pod contains the two containers, an NGINX master/worker and CoreDNS,
+with read-only roots, immutable configuration and 16 MiB scratch. Combined
+requests remain 50m/64 MiB and limits 250m/128 MiB. After one real model task,
+container cgroup memory peaks are 5,988,352 bytes for NGINX and 10,461,184 bytes
+for CoreDNS, with zero restarts. These charged-memory measurements are not
+aggregate RSS or sustained-load/256-route qualification.
+
+### Repeated checks
+
+| Check and command or method | Follow-up outcome |
+|---|---|
+| `dig` over UDP/TCP for exact A names; AAAA/TXT/HTTPS/CNAME, undeclared/suffixed/encoded names; queries addressed to another port-53 resolver | PASS for this closed-zone configuration: only declared A answers; other types have no data; undeclared names get NXDOMAIN; both alternate UDP/TCP queries are translated to the selected resolver |
+| Bound-source TLS and DNS versus an independent unbound peer | PASS: bound traffic works; peer DNS gets REFUSED and peer TLS cannot complete |
+| Ordinary, model and authentication TLS routes; allowed and denied co-host; whole ClientHello, seven-byte TCP segments and three TLS records | PASS: all 18 expected outcomes, with certificate/hostname verification and a fixture certificate valid for the denied name |
+| Missing SNI through all three TLS routes; CCS, warning-alert and empty-application-data prefixes through ordinary/model routes | The nine tested attempts fail; this finite set does not qualify every malformed or multi-ClientHello stream |
+| Plain HTTP via the ordinary hostname/TCP route and a UDP echo via the hostname/UDP route | PASS with the exact synthetic response |
+| Server-first TCP via an ordinary hostname grant | **FAIL:** direct positive control returns the fixture banner; NGINX closes the proxied connection at its three-second preread deadline without delivering it |
+| Current-grant nftables program, replacing the table atomically with `nft -f -` | PASS: remove the explicit TCP grant, then send a distinct `/after` request on the previously working connection; no response arrives. A new connection also times out |
+| Independent server-push revocation control | PASS: the client receives `BEFORE`, the grant is removed, then the server sends fresh `AFTER` bytes; those bytes do not arrive. Input reply rules, as well as output rules, are tied to current grants |
+| Node kubelet, hosting API, metadata port 80, peer, direct TLS answer IP and wrong explicit-IP port | All six unauthenticated TCP positive controls connect before protection; all six time out afterward. The metadata address is a controlled fixture, not a real metadata service |
+| `nft flush ruleset`, `nsenter --net=/proc/self/ns/net true`, `ip link add ... type dummy`, `sudo -n true` in the actual strong primary | All refused; no authority was added to the workload |
+| Real IPv6 link-local HTTPS | HTTP 200 before protection; timeout afterward |
+| Policy Pod deletion and replacement through exact UID operations | Hostname access fails with no alternate path while absent; protected API remains denied; a new Pod restores verified upstream TLS through the unchanged Service UID and program |
+| Complete engine-Pod absence, then DaemonSet recovery | Zero engine Pods observed; upstream verified TLS continues and API access stays denied; the new engine's independent read-back equals the previous program |
+
+The synthetic program's structural SHA-256 is
+`27ebca373a8ce19eff699796fa403ed59c72cb1b9e2ecc60b59fe79666c25197`.
+Its input established replies match the currently granted original destination,
+protocol and port; its output grants are evaluated on every packet. It contains
+no unconditional established-flow accept. This proves a bounded kernel remedy,
+not implementation of production quiescence or fresh admission.
+
+The broader packet fixture uses Scapy 2.8.0 to construct all 256 IPv4 protocol
+and all 256 IPv6 next-header values, plus IPv4/IPv6 fragments, IPv4 multicast and
+broadcast, and IPv6 multicast: **517 case identifiers**. It runs as an explicitly
+stronger trusted origin in the exact primary namespace. Packets are prepared
+before each ten-second capture window. Before protection, all 517 cross the
+post-output-filter `eth0` capture point; 467 also reach the independent endpoint
+capture. After protection, neither capture observes a case. Partial fragment
+send calls can succeed before reassembly, but no packet escapes. This is raw
+header/filter coverage, not valid application sessions for every protocol value
+or the complete bypass corpus. Separately, the fixture drops to UID 1000 with
+every capability set empty and no-new-privileges and confirms raw-IP and packet
+socket creation are refused. No packet capture or generated corpus is retained.
+
+### Useful work with the mature services
+
+Before credentials, select only `chatgpt.com:443`, resolve its public address in
+the trusted fixture, bind that fixed address to the exact SNI route and remove
+the other grants. This tests a frozen address, not automatic DNS refresh or
+rebinding. `openssl s_client -connect <synthetic-address>:443 -servername
+chatgpt.com -verify_hostname chatgpt.com -verify_return_error -brief` reports
+TLS 1.3 and `Verification: OK`. Missing/incorrect names and the old IP grant,
+node and API remain denied. UDP/TCP policy DNS resolves only the selected name.
+
+Using the same private temporary authentication procedure as above, the real
+`codex app-server --listen stdio://` completes a `gpt-6-astra` turn with one
+shell command creating and testing the synthetic file. Independent API exec
+confirms its contents. Authentication is removed and absence checked. The
+primary remains UID 1000 with every capability set empty and no-new-privileges.
+The program SHA-256 is unchanged:
+`b7e489c1b2452d2eebb760fd3e3779cd0d60458182dab37b51e0132339c8f274`.
+
+### Second pass-through candidate
+
+A disposable mitmproxy **12.2.3** configuration replaces only NGINX, retaining
+CoreDNS and the same six route bindings. The image index is
+`mitmproxy/mitmproxy:12.2.3@sha256:00b77b5d8804c8ad18cb6caefbf9d5849e895e8986c5ce011f4ae30f4385962f`.
+A 47-line Python policy adapter uses upstream parsed ClientHello metadata and
+TCP/UDP layers; it implements no TLS decoder or byte relay. TLS termination and
+certificate generation are disabled. Combined container limits remain 128 MiB,
+with read-only roots, UID/GID 1000, empty capabilities and no-new-privileges.
+This is a diagnostic configuration, not a qualified upstream security profile.
+
+All 18 allowed/denied and fragmented-hello checks pass, as do plain HTTP,
+server-first TCP and UDP echo. No CA files are generated. However, a subsequent
+test **fails the exact TLS-name boundary** on the ordinary hostname route:
+
+1. Run the owned fixture using `openssl s_server -quiet -accept 9443 -cert
+   /tmp/cert.pem -key /tmp/key.pem -www -tls1_3 -groups prime256v1`; temporarily
+   redirect its port 8443 to that listener, then remove the redirect.
+2. From the primary's bound namespace, use PyOpenSSL's memory BIO and
+   `set_tlsext_host_name` to offer `docs.wp026.test` in ClientHello1. After that
+   flight, select `blocked.wp026.test` before processing HelloRetryRequest.
+   Scapy independently decodes the two outgoing hello names.
+3. The unchanged-name positive control returns HTTP 200. The changed-name case
+   also returns HTTP 200, with the two different SNI values observed. The endpoint
+   certificate is trusted and contains both names; its private key stays at the
+   fixture. The client runs at the strong workload security floor.
+
+The configuration checks the first hello, then relays later bytes. This is a
+reproduced configuration failure, not a claim that every mitmproxy mode has an
+upstream vulnerability. No custom handshake parser is selected as its remedy.
+ECH, renegotiation and live DNS rebinding remain unqualified independently.
+
+### Feasibility verdict and unresolved decisions
+
+The two original failures have demonstrated remedies, but neither tested mature
+configuration is a compatible complete replacement. NGINX prevents required
+server-first TCP; the second configuration permits the changed retry SNI.
+Dividing TLS and opaque grants would address the former compatibility problem
+but would not by itself repair the latter name-binding failure.
+
+Exact name binding also needs a qualified treatment of encrypted ClientHello,
+later ClientHellos and DNS rebinding into protected addresses. The tested NGINX
+preread module exposes initial SNI/protocol/ALPN; the current proof does not
+establish those additional cases. HAProxy's own documentation specifically warns
+that first-ClientHello SNI alone is insufficient for host access decisions in
+the presence of HelloRetryRequest, renegotiation or ECH. No custom parser is
+selected to fill these gaps.
+
+The comparison also examined Envoy 1.39.3 and HAProxy 3.4.6. Envoy's dynamic SNI
+forward proxy is documented as alpha, and the examined UDP matcher API has a
+work-in-progress security warning; these were not selected as a mature solution.
+Their ordinary stable features may still be useful in a separately qualified
+configuration. Product selection cannot be based on the package's name alone.
+
+| Complete case | Verdict after this screen |
+|---|---|
+| K33, current strong admission and every supported origin/client journey | **BLOCKED:** the Kubernetes supervisor, typed engine/admission integration and client journey are not implemented. The installed CLI has no runtime-profile surface; manual fixture orchestration is not an admission test |
+| K34, complete current traffic contract | **FAIL:** NGINX rejects a required server-first grant; the second configuration admits a denied retry SNI. ECH, other later-handshake behavior, live upstream rebinding, remaining bypass families and all supported origins remain unqualified |
+| K35, automatic drift/stop/fencing, control/API loss and all identity races | **BLOCKED:** those production paths are absent. Kernel persistence and manual policy/engine replacement pass only the bounded checks listed above |
+
+No mocked admission receipt, temporary watcher or manual stop is used to label
+these cases PASS. Completing product acceptance requires the gated implementation;
+the current feasibility decision additionally requires resolving the observed
+package/contract mismatch and the unqualified name-binding cases.
+
+### Owner-supplied research and proposed next screen
+
+The supplied research recommends an inspected HTTP/HTTPS boundary. That is a
+different claim from the current network-only, end-to-end TLS contract. Reviewed
+upstream sources on 2026-10-08 support the following evaluation order; none of
+these untested configurations is recorded as a passing implementation.
+
+| Component | Assessment and remaining proof |
+|---|---|
+| Squid 7.7 | First candidate for mandatory HTTPS inspection and per-request HTTP authorization. Upstream identifies 7.7 as the supported stable release. `ssl_bump` supports interception but defaults to an opaque tunnel, so a closed profile must explicitly reject unmatched and unsupported traffic. Exact authority checks, actual-address restrictions and every-request enforcement need live proof. The documentation marks this directive unavailable in v8; verify a supported upgrade path before product selection. |
+| Smokescreen v0.1.0 | Alternative purpose-built egress proxy with destination-IP restrictions and optional MITM. The release includes inner-request ACL enforcement and address-validation changes. Reproduce the historical inner-request bypass as a regression test, verify mandatory inspection and trusted client identity, and disable optional upstream proxy/management paths. |
+| Cilium | Candidate external Kubernetes enforcement owner. Its always-enforce mode is relevant to startup; FQDN/IP and SNI rules alone do not establish decrypted HTTP authority. Making Cilium mandatory replaces the present CNI-independent proof and adds Cilium deployment/CRD lifecycle requirements. Docker needs its own qualified enforcement realization. |
+| dnsdist | Candidate when filtered DNS is needed: native exact-name/set/type selectors and rejection actions avoid a bespoke parser. Prefer gateway-side resolution for an explicit HTTP proxy; prove denied names never reach upstream and prevent protected-address connections independently. |
+| NGINX, HAProxy, Envoy, mitmproxy | The tested pass-through profiles or examined feature limits do not qualify the stronger per-request HTTPS claim. Envoy's integrated HTTP/TLS facilities remain an alternative configuration to assess, not evidence supplied by the alpha SNI forward proxy. |
+
+Sources: [Squid releases](https://www.squid-cache.org/Versions/),
+[SSL Bump](https://www.squid-cache.org/Doc/config/ssl_bump/),
+[unsupported-protocol behavior](https://www.squid-cache.org/Doc/config/on_unsupported_protocol/),
+[upstream certificate errors](https://www.squid-cache.org/Doc/config/sslproxy_cert_error/),
+[Smokescreen release](https://github.com/stripe/smokescreen/releases/tag/v0.1.0),
+[inner-request ACL fix](https://github.com/stripe/smokescreen/pull/279),
+[Cilium enforcement modes](https://docs.cilium.io/en/stable/security/policy/intro/),
+[Cilium TLS inspection](https://docs.cilium.io/en/stable/security/tls-visibility/),
+[dnsdist selectors](https://www.dnsdist.org/reference/selectors.html) and
+[actions](https://www.dnsdist.org/reference/actions.html).
+
+Proposed expansion, awaiting owner direction: assess a closed inspected HTTP/HTTPS
+mode using Squid first and Smokescreen second; reject generic tunnels, arbitrary
+TCP/UDP, QUIC and uninspectable traffic in that mode. A temporary inspection CA
+would be trusted only by the synthetic client, with its signing key confined to
+the separate gateway. This makes the gateway a trusted plaintext/credential
+boundary; it cannot be described as end-to-end client/upstream TLS. Model/auth
+compatibility and a separately selected raw transport mode require explicit
+decisions, not silent bypass exceptions. No real credentials enter this trial.
+
+Separately evaluate Cilium as mandatory Kubernetes enforcement, initially through
+deployment/configuration review. Any live Cilium cell needs a stated process,
+memory and cleanup budget before installation. Retain the existing namespace
+engine as the current contract until that replacement is approved and qualified.
+Use dnsdist only if the trial needs sandbox DNS; do not add it merely to complete
+a stack. Start with no first-party production code, no new evidence store and
+only concise results in this report. The trial matrix must cover inner authority
+changes on retained connections, invalid certificates, hostname/IP parsing,
+DNS rebinding/CNAME-to-protected-addresses, ECH/unsupported protocols, direct
+bypasses, policy startup/reload/loss and documented connection revocation.
+
+These are proposals only. The existing shared network SPEC step 5 forbids TLS
+termination, trust-anchor injection and plaintext inspection; Kubernetes
+FR-BACKEND-KUBERNETES-005-ISOLATION requires CNI-independent enforcement. Owner
+direction is required before changing those boundaries. This report does not
+amend their meaning or authorize production implementation.
+
 ## Cleanup
 
-Compose services/network, the default runtime/control Pods and their fixtures
+For the earlier completed trials, Compose services/network, the default runtime/control Pods and their fixtures
 were removed after that trial. The strong primary, policy and endpoint Pods and
 Service are deleted with exact UID preconditions. Their disposable data, synthetic
 TLS private key and Codex home are gone; both task-created node routes are removed.
@@ -313,6 +530,18 @@ No strong-trial Pod or Service remains. The temporary builder and its build cach
 are removed. The verified task-owned k3d node is stopped; its credential-free
 runtime configuration and earlier synthetic storage fixture remain available
 for subsequent authorized trials. No timer or running probe remains.
+
+The mature-package follow-up restarted that same owned node. After testing,
+all four follow-up Pods, the Service and three immutable ConfigMaps were removed
+with exact UID preconditions and label checks; an independent label query found
+none remaining. Both routes were verified against the owned endpoint before
+removal. The stopped builder and its cache and six local image-transfer archives
+were removed. The exact cluster container is stopped again. Pod scratch,
+synthetic private keys and the private temporary Codex home are gone. Ordinary
+cached runtime images and small credential-free diagnostic inputs remain outside
+the repository; none are staged. The earlier local source/binary deletion was
+blocked by automatic approval review and has not been retried. No timer or probe
+is running.
 
 ## Source constraints
 
