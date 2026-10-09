@@ -22,21 +22,13 @@
     "git": { "$ref": "#/$defs/git" },
     "kubeconfig": { "$ref": "#/$defs/kubeconfig" },
     "network": { "$ref": "#/$defs/network" },
-    "radio": { "$ref": "#/$defs/radio" },
-    "runtime": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
-      "default": "docker",
-      "description": "Named runtime resolved through trusted machine-local settings at project registration. Omission preserves the local Docker default; cluster connection and namespace details are not project settings."
-    }
+    "radio": { "$ref": "#/$defs/radio" }
   },
   "$defs": {
     "storage": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Workspace and Codex-home retention. Both selections survive stop/start. Container storage follows the logical environment lifetime on Kubernetes, including Pod/node replacement; explicit volumes keep their independent retention.",
+      "description": "Storage for the managed workspace and environment Codex home. Container storage is deleted with the container; volumes survive its deletion. Both survive stop/start.",
       "properties": {
         "workspace": {
           "type": "string",

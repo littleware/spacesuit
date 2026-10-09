@@ -29,7 +29,9 @@ plugin is required. The Controller alone owns lifecycle and admission.
 Automatic setup installs one engine Pod per eligible node. The fixed normal engine
 runs as UID/GID 1000, drops ALL and adds only NET_ADMIN and SYS_ADMIN, with
 no-new-privileges, read-only root and a read-only runtime namespace-directory mount.
-It has no host PID/network/IPC, NET_RAW, SYS_PTRACE, runtime socket, API token,
+A non-root process holds those two capabilities only when its fixed executable is
+marked with them; qualification inspects the running process, never the Pod
+declaration alone. It has no host PID/network/IPC, NET_RAW, SYS_PTRACE, runtime socket, API token,
 kubeconfig, project data or network listener. Its namespace access is trusted node
 authority; a non-root UID is not kernel confinement to selected workloads.
 

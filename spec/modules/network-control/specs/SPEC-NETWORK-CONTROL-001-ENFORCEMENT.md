@@ -324,3 +324,11 @@ private/link-local/metadata/control and non-IP administration paths. Include pro
 DNS/VPN/proxy behavior, ordinary TLS-name mismatch, plain/server-first/UDP, mandatory
 managed TLS, and drop-all on streams already open. Missing or incorrect required
 behavior blocks qualification; test evidence is never a per-launch probe plan.
+
+Non-IP and enforcement-administration cases include Unix and abstract sockets,
+named pipes, inherited file descriptors or process handles, shared IPC, TCP
+engine/runtime endpoints, containerd/CRI and Podman endpoints, vsock or hypervisor
+sockets, namespace joins, TUN/TAP and other host devices, eBPF/netfilter
+administration, writable enforcement state and external-target control channels.
+Evidence comes from provider inspection and independently controlled sentinels,
+never the adversarial workload's self-report.

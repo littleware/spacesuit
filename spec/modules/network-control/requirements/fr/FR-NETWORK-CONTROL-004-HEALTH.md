@@ -92,6 +92,16 @@ And drift cases cut open streams and stop all origins
 And a live-dependent denial without independent protection follows quiescence on dependency loss
 ```
 
+### AC-8: Local retained restart under unchanged intent
+```gherkin
+Given a previously admitted owned restricted environment is stopped and its configuration and accepted intent are unchanged
+When local spacesuit launch re-observes the exact retained environment and network
+Then new report and backend-observation timestamps alone do not reject the retained resource identity
+And the workspace and Codex history are preserved
+And the old admission is never reused and work remains closed until fresh namespace-bound services helper removal and installed-state comparison pass
+And changed immutable intent crossed ownership or an unexpected network member fails before workload or credential admission
+```
+
 ## Data requirements
 
 Inputs bind the immutable plan, environment, boot/nonce, namespace, kernel program,
@@ -113,6 +123,9 @@ live file or route is ordinary use; a new source or projection is new delivery.
 - `NET_ENFORCEMENT_UNHEALTHY` distinguishes unavailable service from observed drift
   in its bounded facts; it never turns a missing response into proof of drift.
 - `NET_ADMISSION_BINDING_STALE` refuses unknown or replacement boot admission.
+- `NET_SETUP_HELPER_UNVERIFIABLE` keeps a new boot closed. `NET_PRODUCT_CONTROL_PUBLISHED`
+  on a running boot is authority drift. `NET_HOST_POLICY_SERVICE_UNHEALTHY` closes new
+  admission and makes that service's routes unavailable without stopping the admitted boot.
 - `NET_QUIESCE_UNPROVEN` keeps the critical condition and forbids resume.
 - A changed plan is new admission. No fallback route, credential or backend is allowed.
 

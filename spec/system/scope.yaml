@@ -193,7 +193,7 @@ items:
       CRD. A provider-native Kubernetes realization requires a separate
       owner-approved plan. WP-026 is the owner-requested complete draft for
       running the existing components on a cluster through one provider
-      adapter, with executable scenarios and proposed independent G12.
+      adapter, with 35 automatic acceptance cases and proposed independent G12.
       Production activation and support remain unclaimed until its T001
       decision and required qualification. Agent-operated external kubeconfig
       behavior remains in v1 under WP-012; SCOPE-021 stays deferred.

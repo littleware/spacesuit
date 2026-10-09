@@ -61,9 +61,8 @@ selected read/write binding, while copy refresh supplies selected new bytes.
 
 ## Owner selection and shared provider records
 
-`OwnerOperationRequest` pairs the existing `OperationRequest` with closed private
-`OwnerExecutionContext`. `projectSource` selects either a checkout/project file or
-a registered ProjectId. Project configuration names the runtime. Registration
+Owner commands keep their existing selection of a checkout/project file or a
+registered ProjectId. Project configuration names the runtime. Registration
 resolves it through trusted machine-local settings, checks the available image
 before effects and saves the binding. No lifecycle/exec/attachment command takes
 a runtime selector. Machine paths, context and namespace identities are not public

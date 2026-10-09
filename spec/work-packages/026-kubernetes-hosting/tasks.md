@@ -23,7 +23,7 @@ production entry; specification drafting does not open later tasks.
 - Steps:
   1. Close the plan’s entry decisions without weakening required persistence or sandbox behavior. Align requirements, designs, schemas/examples, threat model, diagrams, user documentation and all 35 acceptance cases. Establish the bare-Pod baseline and necessary startup costs. Run trusted full validation and obtain ratification before production implementation.
 - Definition of done:
-  - The contract is coherent, validated and ratified; every dependent mechanism and automation path is specified. Unresolved entry decisions remain visible and block dependent implementation.
+  - The contract is coherent, validated and ratified; every dependent mechanism and automation path is specified and each trial result is in the feasibility record. Unresolved entry decisions remain visible and block only the tasks the plan lists for them.
 
 ### T002 - Extract shared runtime and update Docker admission
 - Depends on: [T001]
@@ -32,9 +32,11 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-ACC-CONFIGURATION-POLICY-001, TC-CON-CONFIGURATION-POLICY-001, TC-SEC-PLATFORM-004, TC-CON-NETWORK-CONTROL-001, TC-ACC-NETWORK-CONTROL-001, TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Move the Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates into the shared boundary. Unify provider envelopes and inventory. Implement project runtime selection at registration. Remove run_network_probe_process, run_uncredentialed_network_probe and verify_probe_suite from launch admission; keep packet tests in compiler/inspector tests, setup and acceptance. Fix services.rs ordinary merge_route behavior so an opening TLS greeting is checked without delaying non-TLS/server-first traffic; keep managed Codex TLS mandatory. Implement ADR-013 continuation on both backends using existing components and records: admitted work and authenticated same-boot remote control survive observation loss; new authority is blocked; observed drift cuts traffic and halts compute. Measure the shared Docker start path and prove real chat, steer, interrupt, reconnect, restored transport and useful-work behavior under those faults.
+  1. Docker admission and gateway. Remove run_network_probe_process, run_uncredentialed_network_probe and verify_probe_suite from launch admission; admit on install, read-back and compare. Keep packet tests in compiler/inspector tests, setup and acceptance. Fix services.rs ordinary merge_route behavior so an opening TLS greeting is checked without delaying non-TLS/server-first traffic; keep managed Codex TLS mandatory. Measure the Docker start path before and after. Update docs/guides/network-control.md in the same change.
+  2. Shared loss policy. Implement ADR-013 continuation using existing components and records, on Docker and in the shared code Kubernetes will use: admitted work and authenticated same-boot remote control survive observation loss; new authority is blocked; observed drift cuts traffic and halts compute. Prove real chat, steer, interrupt, reconnect, restored transport and useful-work behavior under those faults.
+  3. Shared runtime. Move the Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates into the shared boundary. Unify provider envelopes and inventory. Implement project runtime selection at registration; add `runtime` to schemas/spacesuit.project.schema.json and update the CLI reference in that same change, never before the code reads the field.
 - Definition of done:
-  - One shared implementation passes Docker conformance, including no launch probes, exact rule read-back, hostname barrier, non-TLS/server-first/UDP compatibility, timing and real same-boot remote control during observation loss with no authority expansion. This result is independently reviewable before Kubernetes effects.
+  - One shared implementation passes Docker conformance, including no launch probes, exact rule read-back, hostname barrier, non-TLS/server-first/UDP compatibility, timing and real same-boot remote control during observation loss with no authority expansion. Each step is a separate reviewable result before Kubernetes effects; step 1 needs no later step and no open entry decision.
 
 ### T003 - Deliver installation and the physical provider
 - Depends on: [T002]
@@ -98,6 +100,6 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Freeze the candidate and reference-cell versions. Run K01-K35 automatically on local k3d, the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, timing against both limits and the goal, identity checks and ownership-proven cleanup. Request the bounded G12 verdict only after every required assertion passes.
+  1. Freeze the candidate and reference-cell versions. Run K01-K35 automatically on local k3d, the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, timing against both limits and the goal, identity checks and ownership-proven cleanup. Publish the user documentation with the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.

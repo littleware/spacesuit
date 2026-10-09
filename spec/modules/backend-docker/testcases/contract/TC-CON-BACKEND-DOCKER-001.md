@@ -68,8 +68,7 @@ compatibility data, but they have no positive runtime-realization cell.
 8. Regenerate typed bindings and compare schema fingerprints, committed fixtures, redaction behavior, and generated-contract drift.
    Compare all ten common envelope definitions with host-control and independently
    rehash both published fingerprints. Accept the shared Radio component and
-   reject unknown components or a mismatched fingerprint. WP-026's existing
-   `acceptance.py check` executes this bounded schema check; its K31 requires
+   reject unknown components or a mismatched fingerprint. WP-026 K31 requires
    working Radio journeys on both concrete providers after runtime extraction.
 
 ## Expected results

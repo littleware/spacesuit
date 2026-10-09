@@ -25,7 +25,8 @@ No user work or real credentials belong in fixtures or reports.
 
 ## Steps and expected results
 
-Validate the closed schema examples and provider invariants INV-1 through INV-12.
+Validate closed documents for both privilege modes against the schema and provider
+invariants INV-1 through INV-12.
 Use the single shared provider envelope and inventory format on both backends;
 check common definition fingerprints and current Radio-bearing requests. Exercise
 every RuntimeBackend mapping, one-environment engine operation and automatic

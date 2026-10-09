@@ -85,6 +85,7 @@ Failures expose the unsupported prerequisite without partial success or a fallba
 | Engine namespace | Network engine: one Pod per node. Its installation places the filter file |
 | Workload namespace, per environment | One Pod with one container from the project image, environment-owned storage, one SSH Service and small read-only configuration |
 | Strong mode adds, per environment | One policy Pod and one Service |
+| Workload namespace, shared | Storage for selected shared live inputs; its realization is an entry decision |
 | Transient | One one-shot helper Pod, only for an explicit file seed or refresh |
 
 Use ordinary StatefulSets, Services, claims, Secrets and immutable configuration.
@@ -138,8 +139,9 @@ The owner and cluster are trusted; this is not adversarial multi-owner tenancy.
 Every environment uses `hostUsers: false`. Default startup uses runtime UID/GID
 1000; sudo may become root inside that user namespace, mapped to an unprivileged
 node UID. Drop ALL and permit only the file/identity capabilities CHOWN,
-DAC_OVERRIDE, FOWNER, FSETID, SETUID, SETGID, SETFCAP and SYS_CHROOT required by the
-qualified administration path. Never grant NET_ADMIN or NET_RAW over the Pod
+DAC_OVERRIDE, FOWNER, FSETID, SETUID, SETGID, SETFCAP and SYS_CHROOT, the set the
+recorded sudo and package-install check used. The persistence decision confirms
+or amends it. Never grant NET_ADMIN or NET_RAW over the Pod
 network. Strong execution has no capabilities, sudo or privilege escalation.
 Registration refuses an incompatible strong request with its exact reason.
 Default-mode container-engine grants are ineffective and status reports unavailable.
@@ -179,7 +181,9 @@ Unexpected supervised child failure terminates that boot and returns to closed s
 
 The project image already contains its runtime. Do not recopy or reverify runtime,
 Codex or tooling on each start. Read-only image/configuration entrypoints protect
-the supervisor, SSH configuration and authorized keys. Default-mode Codex files
+the supervisor, SSH configuration and authorized keys. Nothing the agent writes to
+the persistent filesystem, including with sudo, runs or is read before admission on
+a later boot. Default-mode Codex files
 remain writable by the agent as on Docker. Newly staged packages are verified once.
 
 | Start-path work | Why it is necessary | Time accounting |

@@ -140,7 +140,7 @@ payloads.
   `failed` or `unverifiable` and blocks a containment-eligible plan.
   `validUntil` must be later than `completedAt`; an expired verdict or any
   changed bound identity is invalid immediately and cannot be replayed.
-- INV-16: Setup and automated qualification probe records name origin, address family, protocol class, bypass
+- INV-16: Setup and automated qualification probe records (`OriginProbeResult`) name origin, address family, protocol class, bypass
   path, expected and observed result, and an independent external evidence
   identity. Workload self-report is not proof. The required negative matrix
   covers raw and packet sockets, fragments and IPv6 extension headers, source

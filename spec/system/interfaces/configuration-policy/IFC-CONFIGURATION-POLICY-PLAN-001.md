@@ -61,7 +61,9 @@ Public `runtime` is an optional 1–128-character installation name, default `do
 Registration resolves it through trusted machine-local settings and saves the
 binding. Physical kubeconfig/context/namespace facts remain private and cannot be
 supplied by a Hub request. Registration checks image availability before effects
-and never builds. Later commands use the saved runtime without selectors.
+and never builds. Later commands use the saved runtime without selectors. The
+published project schema gains this field in the same change that implements it
+(WP-026 T002); until then the closed schema rejects it.
 
 `BackendConfiguration` is a closed Docker/Kubernetes union. The Kubernetes variant
 binds RuntimeId, exact namespace UIDs and deployment digest, without credentials,

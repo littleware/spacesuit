@@ -45,7 +45,7 @@ text, files, attachments and process output are untrusted.
 | Stale or forged control credentials | Automatic coherent renewal/revocation, chain/name/usage/validity checks and old-connection retirement | K22 |
 | Agent reaches infrastructure or modifies network rules | No hosting token/socket/metadata grant; Pod user namespace, fixed capabilities and external kernel program | K04, K14–K17 |
 | New node lacks sandbox protection | Automatic pinned unconditional profile and engine installation; closed startup until ready | K01, K33 |
-| Workload replaces control entrypoints | Protected supervisor/SSH configuration; boot-bound opening. Default Codex files remain agent-writable | K23, K33, K35 |
+| Workload replaces control entrypoints | Protected supervisor/SSH configuration; boot-bound opening; nothing the agent persists runs before admission. Default Codex files remain agent-writable | K11, K23, K33, K35 |
 | Update loses tools or silently replaces the Pod | Durable verified staging and observed-idle default activation inside the same Pod | K23 |
 | Peer reaches another environment's session/data | Exact private ingress, unique generation-bound credential and isolated storage | K15, K22 |
 | Source binding exposes another file/claim | Automatic declaration-bound exact UID/path/type/access; no parent fallback | K16–K17 |
@@ -75,8 +75,9 @@ virtual sites and encrypted content are not distinguished. There is no zero-pack
 claim between trusted rule removal and detection. Default Codex file writes are
 permitted; they do not confer rule or hosting authority.
 
-The environment filesystem, simple strong next-start update, bounded storage and
-real-client automation decisions must close under the package plan. A single-node
+The environment filesystem, simple strong next-start update, shared live-source
+storage, setup command, bounded storage fixture and real-client automation
+decisions must close under the package plan. A single-node
 volume does not prove automatic cross-node release or one-writer recovery. A taint,
 timeout or missing API object alone does not establish physical execution stopped.
 Snapshot bytes do not establish publisher authority or task completion.

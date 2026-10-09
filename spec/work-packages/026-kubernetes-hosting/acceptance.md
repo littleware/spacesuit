@@ -1,7 +1,7 @@
 # WP-026 acceptance
 
-These are required assertions for the implementation. The ordered
-[catalog](scenarios.json) maps every case to its owning testcase. All K01–K35 run
+These are required assertions for the implementation. Each backend-kubernetes
+testcase lists the cases it requires. All K01–K35 run
 automatically under [the local qualification contract](automation.md), including
 the real-client actions. A missing required observable or automation path is
 BLOCKED; a contradictory result is FAIL. PASS requires every assertion in a cell.
@@ -165,7 +165,8 @@ Pod using its UID. Observe a new closed Pod on the same environment disk, automa
 rule installation/read-back and one app-server. The package runs, all markers
 survive and the actual prior thread makes a second useful edit. Repeat in strong
 mode with writable home/workspace. Test failed filesystem preparation and full
-storage: no project code, sshd or Codex starts. An explicit new-image recreation
+storage: no project code, sshd or Codex starts. Replace service-start files on the
+persistent filesystem with sudo; the next boot still starts closed. An explicit new-image recreation
 starts a clean environment filesystem while selected volume scopes retain data.
 
 <a id="k12"></a>

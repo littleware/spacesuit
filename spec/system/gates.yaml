@@ -335,7 +335,7 @@ gates:
     direct_contributors: ["WP-026"]
     report_owner_work_package: "WP-026"
     acceptance:
-      - "T001 closes the package entry decisions and validated direct contract before production implementation. G12 is independent of G9 and changes no prior verdict."
+      - "T001 ratifies the validated direct contract before production implementation, and each package entry decision closes before the tasks that depend on it. G12 is independent of G9 and changes no prior verdict."
       - "All K01-K35 assertions run automatically and pass at one frozen candidate. The first cell is local k3d, Kubernetes 1.36, Linux amd64 and Windows native with real Slack, phone, Desktop and VS Code clients. Storage qualifies user namespaces, durability, shared live files and automatic exclusive cross-node release. Additional advertised cells need complete qualification."
       - "One command prepares namespaces, certificates and renewal, address facts, storage, engine and every eligible node profile. Project registration selects its configured runtime and checks the image before effects, never building. Later commands use the saved binding."
       - "One shared Controller lifecycle, setup, updates, envelopes, inventory, network compiler/inspector/resolver/gateway serves both backends. Only declared effects and transport differ. No operator, CRD, extra store or resident workstation bridge is introduced."

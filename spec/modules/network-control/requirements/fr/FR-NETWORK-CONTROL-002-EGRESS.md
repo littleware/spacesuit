@@ -176,6 +176,28 @@ TLS names, non-TLS/server-first/UDP and mandatory managed TLS. Hold streams open
 during drift/drop-all; change grants only across stop/fresh start. Shared-address
 virtual sites and encrypted application content are outside the guarantee.
 
+Automated qualification keeps these specific cases:
+
+1. An allowed resolver abused with high-entropy, oversized, fragmented or encoded
+   queries, record types, response channels or rebinding.
+2. IPv4 and compressed IPv6 literals, zero and full prefixes, malformed literals,
+   a 999 prefix and CIDR addresses whose host bits are nonzero.
+3. Missing model route, unnecessary or missing authentication route, duplicate or
+   contradictory route IDs, wildcard or suffix destination, non-TLS endpoint,
+   embedded credentials and an inexact dynamic provider endpoint.
+4. A backend that advertises enforcement only by installing a root certificate or
+   decrypting provider traffic.
+5. TCP, UDP, ICMP, ICMPv6, SCTP, DCCP, GRE, ESP, AH and IP-in-IP; carrier-grade NAT,
+   loopback, unspecified and provider-specific special ranges.
+6. Direct DNS over UDP/TCP, DoT, DoH, mDNS, LLMNR, NBNS and search domains.
+7. Gateway, resolver, controller, inspector or health-channel crash and restart
+   while an adversarial origin continuously sends forbidden packets.
+8. Docker embedded DNS at its provider address, host DNS proxies, system HTTP
+   proxies, VPN and split-DNS changes, Docker Desktop host-gateway aliases and
+   OrbStack host-transparent routes or names.
+9. An allowed hostname changes addresses; they stay reachable only through the
+   gateway and never become direct rules.
+
 ## Observability evidence
 
 Record plan/program and redacted routing-input digests, exact target/boot/listener

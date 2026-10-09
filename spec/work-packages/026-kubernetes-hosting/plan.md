@@ -17,7 +17,7 @@ rollout_strategy: registered-runtime
 
 ## Entry
 
-T001 closes the direct contract, examples, diagrams, threat model and acceptance
+T001 closes the direct contract, diagrams, threat model and acceptance
 intent, runs trusted full validation in the same checkout, and obtains ratification
 before production work. G10 and usable WP-024/WP-025 behavior are dependencies;
 G11 is required only for advertised collaboration. G12 is independent of G9.
@@ -27,8 +27,10 @@ The following implementation-entry decisions remain open:
 1. The minimal whole-filesystem persistence mechanism that preserves installed
    packages across Pod/node replacement, supports both privilege modes and Codex's
    sandbox, grants no authority over the Pod network, starts closed on failure or
-   full storage, and recreates cleanly for a new image. No home-only substitute is
-   authorized. Its resource and launch cost must be established before ratification.
+   full storage, and recreates cleanly for a new image. Nothing the agent writes to
+   that filesystem, including with sudo, may run before admission on a later boot.
+   Its trial confirms or amends the default-mode capability set. No home-only
+   substitute is authorized. Establish its resource and launch cost with the trial.
 2. A simple way to apply a staged Codex update before opening the next strong boot.
    Running strong environments defer. No large subsystem or automatic image-only
    fallback is authorized.
@@ -38,9 +40,25 @@ The following implementation-entry decisions remain open:
 4. The concrete supported automation paths for real Desktop, VS Code, Slack and
    phone journeys. A substitute protocol client cannot satisfy those cases.
 5. Ownership and exact public form of the single automatic cluster setup command.
+6. Storage for shared live sources: which claim holds a selected source, who
+   creates and removes it, how environments on different nodes share it and how
+   an explicit host seed reaches it. Binding stays automatic.
 
 Requirements for those areas remain mandatory. Open decisions are not permission
 to claim a complete implementation design or begin a dependent production task.
+
+| Decision | Blocks |
+|---|---|
+| 1 Persistence | T004 and later |
+| 2 Strong next-start update | T006 |
+| 3 Storage fixture | T007 and T008 |
+| 4 Client automation | T005 and later |
+| 5 Setup command | T003 and later |
+| 6 Shared live sources | T004 and later |
+
+T002 depends on none of them; the owner may ratify its scope first. The
+[feasibility record](../../reports/work-packages/WP-026/feasibility.md) holds the
+results this contract relies on and one line for each trial still to run.
 
 ## Footprint and ownership
 
@@ -80,10 +98,13 @@ The module's existing CODEOWNERS and trusted validation policy remain applicable
 
 1. T001: Close the design and entry decisions, align all direct artifacts, validate
    and ratify. Establish bare-Pod/start-path costs without promoting unproven mechanisms.
-2. T002: Extract shared runtime/admin/setup behavior and measure Docker first.
-   Replace probe-based admission with install/read-back/compare and fix the ordinary
-   hostname greeting barrier once in the shared gateway. Implement and qualify ADR-013
-   continuation and same-boot remote control on Docker before Kubernetes effects.
+2. T002, in three separately reviewable parts on Docker: first replace probe-based
+   admission with install/read-back/compare, add the ordinary hostname greeting
+   barrier once in the shared gateway and measure launch; then implement and qualify
+   ADR-013 continuation and same-boot remote control; then extract the shared
+   runtime/admin/setup behavior, one envelope and inventory, and runtime selection
+   at registration. The public project schema, network guide and CLI reference
+   change with the code that implements them, never before.
 3. T003: Deliver automatic installation, typed adapter/transport, certificate
    management, node profile preparation and the namespace engine.
 4. T004: Deliver useful default environments, approved persistence, automatic live

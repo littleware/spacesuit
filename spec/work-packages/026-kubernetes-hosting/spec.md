@@ -90,6 +90,7 @@ destinations. A hostname answer never becomes a direct workload address grant.
 | Remote launch, for example from Slack | Works with no user machine switched on | Works today and stays supported. The user's machine must be on, because admission runs there |
 | Remote restart of a stopped strong environment | Supported | Not supported yet |
 
+The user documentation publishes this table unchanged when the feature ships (T008).
 Registration rejects each incompatible strong-mode request with its exact reason.
 Grants remain immutable during a running environment; a change needs stop and a
 fresh start. On drift, drop-all cuts existing connections before normal stop.
@@ -102,11 +103,11 @@ Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KU
 [network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md),
 [provider contract](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md),
 [plan](plan.md) and [ordered tasks](tasks.md). The [architecture guide](architecture.md)
-shows placement. [Acceptance](acceptance.md), [catalog](scenarios.json) and
-[automation](automation.md) define all K01-K35 assertions.
+shows placement. [Acceptance](acceptance.md) and [automation](automation.md)
+define all K01-K35 assertions.
 
-T001 requires closed, coherent and validated contracts plus ratification of the
-entry decisions in the plan. G10 and usable WP-024/WP-025 behavior are dependencies;
+T001 requires coherent and validated contracts plus ratification. Each entry
+decision in the plan closes before the tasks that depend on it; T002 depends on none. G10 and usable WP-024/WP-025 behavior are dependencies;
 G11 is required only when collaboration is advertised. G12 is separate from G9.
 Specification delivery does not claim a qualified implementation.
 

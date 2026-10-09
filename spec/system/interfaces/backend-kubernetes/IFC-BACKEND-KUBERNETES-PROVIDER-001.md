@@ -8,11 +8,11 @@ module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
-version: 5.0.0
+version: 6.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: '4.x'
+breaking_change_from: '5.x'
 deprecation_date: null
 ---
 
@@ -22,9 +22,8 @@ deprecation_date: null
 
 `schema.json` defines the closed deployment, generated runtime connection, prepared source bindings,
 resource receipts, provider extensions and namespace-engine protocol.
-`examples.json` and `strong-example.json` are synthetic input and network examples;
-their digests are not runtime evidence. The shared operation, configuration,
-projection and network schemas own their respective types.
+The shared operation, configuration, projection and network schemas own their
+respective types.
 
 ## Contract definition
 
@@ -49,7 +48,7 @@ whose digests match `componentPlans`; arbitrary JSON is not an argument type.
 
 The common envelope has schema v2 and contract version `2.0.0`, with a closed
 `provider` discriminator. This provider requires `kubernetes` and provider contract
-`5.0.0`; Docker uses the same envelope definitions with its own provider contract.
+`6.0.0`; Docker uses the same envelope definitions with its own provider contract.
 IFC-HOST-CONTROL-OPERATIONS-001 owns the common conformance fingerprint. Validate
 the complete envelope/extension pair before effects; an extension alone conveys
 no authority.
@@ -239,7 +238,7 @@ report their bound listener identity through fixed API exec.
 | `K8S_FENCING_REQUIRED` | Old writer cannot be proven stopped; block replacement |
 | `K8S_STATE_INCOMPATIBLE` | Unsupported retained state/release; preserve it |
 
-API handshake deadline is 30 seconds; observation backoff is 1–30 seconds with
+API handshake deadline is 30 seconds; observation backoff is 1 to 30 seconds with
 jitter. Mutation timeout first reconciles the original identity. An expired
 native wait returns pending/uncertain, never a second operation. Namespace,
 request/response/plan, route/listener, target/engine and file-access equality are
@@ -248,7 +247,7 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-Provider v4 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
+Provider v6 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
 v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
 Update the adapter, automatic setup, shared runtime, registration, configuration,
 projection and network consumers together. Current Runtime Controller frames remain
