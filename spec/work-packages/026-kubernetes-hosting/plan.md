@@ -103,8 +103,8 @@ The module's existing CODEOWNERS and trusted validation policy remain applicable
    barrier once in the shared gateway and measure launch; then implement and qualify
    ADR-013 continuation and same-boot remote control; then extract the shared
    runtime/admin/setup behavior, one envelope and inventory, and runtime selection
-   at registration. The public project schema, network guide and CLI reference
-   change with the code that implements them, never before.
+   at registration. User documentation and the public project schema describe
+   the behavior as merged.
 3. T003: Deliver automatic installation, typed adapter/transport, certificate
    management, node profile preparation and the namespace engine.
 4. T004: Deliver useful default environments, approved persistence, automatic live

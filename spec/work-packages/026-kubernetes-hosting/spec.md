@@ -90,7 +90,7 @@ destinations. A hostname answer never becomes a direct workload address grant.
 | Remote launch, for example from Slack | Works with no user machine switched on | Works today and stays supported. The user's machine must be on, because admission runs there |
 | Remote restart of a stopped strong environment | Supported | Not supported yet |
 
-The user documentation publishes this table unchanged when the feature ships (T008).
+The [user documentation](../../../docs/concepts/kubernetes.md) carries this table unchanged.
 Registration rejects each incompatible strong-mode request with its exact reason.
 Grants remain immutable during a running environment; a change needs stop and a
 fresh start. On drift, drop-all cuts existing connections before normal stop.

@@ -18,8 +18,8 @@ owns enforcement and the precise server/port/protocol guarantee.
 The [provider contract](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
 and [schema](../../system/interfaces/backend-kubernetes/schema.json) define closed
 typed effects. The [plan](plan.md) identifies implementation entry and dependencies;
-[tasks](tasks.md) order the complete delivery. User documentation, the public
-project schema and the network guide change with the code that implements them.
+[tasks](tasks.md) order the complete delivery. [User documentation](../../../docs/concepts/kubernetes.md)
+contains the same strong-mode restrictions as the package.
 
 ## Validation and acceptance
 
