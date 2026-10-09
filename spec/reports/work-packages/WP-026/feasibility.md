@@ -183,6 +183,13 @@ Docker option, all origin/bypass cases, routed dual-stack networking, adversaria
 kernel isolation, durable storage, the revised supervisor or the complete real
 model/client/init journey. No production contract, interface or gate is promoted.
 
+The earlier zero-capability/no-new-privileges results prove the tested process
+restrictions, with baseline networking. No complete strong-mode policy path,
+hostname/IP/protocol enforcement corpus or K33-K35 fault/recovery case has run.
+The successful workspace sandbox probe here used the default primary's
+file/identity capability floor; it does not qualify that sandbox in the strong
+primary. Full strong-mode containment remains unproven.
+
 ## Cleanup
 
 Compose services/network, the runtime Pod, fresh RuntimeDefault control Pod,

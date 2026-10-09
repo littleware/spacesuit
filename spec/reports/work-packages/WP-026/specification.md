@@ -1,7 +1,7 @@
 # WP-026 current specification state
 
-Validated candidate: `ef8d7cc2f42bbde83e9fc3ac71461ccda23a8a36`, followed only by
-this evidence update and line-ending normalization of the bootstrap audit note.
+Validated candidate: `4f71b768aa815e922fa537452a707b56255aa9e5`, followed only by
+this validation receipt and clarification of the unproven strong-mode claims.
 This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
@@ -36,7 +36,7 @@ advertised cells require complete qualification.
 | Shared provider conformance in `acceptance.py check` | PASS: 10 equal definitions, independently recomputed fingerprints, Radio accepted by three readers, six unknown-component/fingerprint rejections |
 | Browser render of the three revised SVGs | PASS: no text outside canvas; native-size visual inspection, with corrected Remote origin and readable object/shared-component grids |
 | `python -I -B bin/spec-tools validate interfaces` | PASS after the revision commit and again at the candidate above |
-| Exact-base trusted bootstrap | PASS at the validated candidate: approved root verified, validator exit 0 after 350534 ms |
+| Exact-base trusted bootstrap | PASS at the validated candidate: approved root verified, validator exit 0 after 349544 ms |
 | Tooling unit tests in the full trusted run | PASS; the two explicit Kubernetes ownership rules resolve the previous CODEOWNERS failure |
 | `python -I -B bin/spec-tools validate codeowners --profile agent` | PASS after the approved two-line addition |
 | Focused `--profile agent` arbitrations, clarifications, code-linkage and sensitive-changes | PASS |
@@ -54,7 +54,7 @@ and the limits of those results.
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
 ```text
-python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit ef8d7cc2f42bbde83e9fc3ac71461ccda23a8a36
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit 4f71b768aa815e922fa537452a707b56255aa9e5
 ```
 
 Private machine paths are omitted. The external bootstrap is byte-identical to
@@ -99,6 +99,11 @@ The separately reviewed refresh is recorded in policy commit
   device, seccomp and engine proc settings await separate production-contract
   ratification and complete qualification. The existing supervisor also does not
   run under the new non-root contract; its replacement remains unimplemented.
+- Strong-mode end-to-end containment is unproven. The non-root, zero-capability,
+  no-new-privileges probes used baseline networking; they do not qualify the
+  strong policy path, full origin/bypass corpus or K33-K35 failure/recovery cases.
+  The successful workspace sandbox probe used the default primary's capability
+  floor, so that result also cannot be promoted to the strong primary.
 - A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
   live-auth storage semantics remain unqualified. Single-node RWO probes do not
   establish these claims. Required automatic real-client paths remain unproven.
