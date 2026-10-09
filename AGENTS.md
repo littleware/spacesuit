@@ -13,8 +13,9 @@ Spacesuit product.
   draft packages and concise evidence. specification tooling tooling is not part of this
   repository. Keep `spec-tools/`, `.skills/`, `bin/spec-tools`, `.github/spec-tools/`,
   and `.github/spec-tools-policy.yml` local and ignored; never stage or commit
-  them. Generated views, caches, credentials, and bulk raw evidence remain
-  untracked.
+  them. They are optional local files: a checkout without them has no specification tooling
+  tooling, and one that needs it copies them from a checkout that has them.
+  Generated views, caches, credentials, and bulk raw evidence remain untracked.
 - Validate the canonical specification in the same checkout as the code.
   Record the checkout revision and preserve local amendments. Do not fetch
   from a separate specification repository or introduce a spec revision pin.
