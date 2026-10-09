@@ -41,7 +41,8 @@ Both modes use the
 [namespace engine](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md):
 one externally installed namespace program, bounded private control, optional
 hostname policy services and current admission proof. The complete unedited-init
-journey is mandatory; private-engine feasibility and qualified storage remain
+journey is mandatory. The authorized private-engine trial passes its bounded
+mechanism checks; production runtime qualification and qualified storage remain
 visible entry blockers in the report.
 
 The architecture retains the existing Controller, Radio Hub, primary images,

@@ -89,12 +89,16 @@ The separately reviewed refresh is recorded in policy commit
 
 ## Remaining entry blockers and unproven claims
 
-- The default rootless engine still fails at its TAP device. The bounded
-  RuntimeClass/device/seccomp trial in feasibility.md awaits owner direction.
-  No privileged or absent-engine fallback is allowed; full init is not proven.
-- RuntimeDefault refuses the Codex workspace sandbox and the existing supervisor
-  does not run under the new non-root contract. The required profile and supervisor
-  changes need qualification before production implementation.
+- The owner-authorized runtime trial closes the TAP startup blocker: Docker
+  build/run/Compose/workspace mounts/localhost, sudo packages and the Codex
+  workspace sandbox pass with representative parent network rules installed.
+  Tested node/API/metadata/peer denials hold from four origins and the governing
+  program remains unchanged. These bounded results and the `--domainname`
+  limitation are recorded in feasibility.md; full init is not proven.
+- RuntimeDefault still refuses the workspace sandbox. The tested custom runtime,
+  device, seccomp and engine proc settings await separate production-contract
+  ratification and complete qualification. The existing supervisor also does not
+  run under the new non-root contract; its replacement remains unimplemented.
 - A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
   live-auth storage semantics remain unqualified. Single-node RWO probes do not
   establish these claims. Required automatic real-client paths remain unproven.

@@ -94,9 +94,10 @@ the prebuilt image, launch admits the environment, and a real Codex task must:
   node/API/runtime and metadata paths, including from nested containers.
 
 Every item is required together. Pod Ready, an engine parent process, handshake,
-or a launch that omits Docker access does not satisfy init. The bounded extra
-runtime/device mechanism remains a feasibility blocker until approved and proven;
-there is no privileged or absent-engine fallback.
+or a launch that omits Docker access does not satisfy init. The owner-authorized
+runtime/device trial now demonstrates the bounded Docker, sandbox and network
+checks in the feasibility report. Production promotion and complete init remain
+unproven; there is no privileged or absent-engine fallback.
 
 ## Capability boundary
 

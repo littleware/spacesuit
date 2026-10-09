@@ -104,9 +104,11 @@ client, model task, kernel program or storage guarantee.
 
 ## Feasibility and resource limits
 
-Default-mode engine/user-namespace/device/seccomp qualification and actual RWOP
-CSI/idmapped shared-input storage are unresolved until the named probes pass.
-The pending narrow RuntimeClass proposal is outside the production contract.
+The owner-authorized RuntimeClass/device/seccomp trial passes the bounded
+Docker, sandbox and parent-network checks in the feasibility report. Its runtime
+settings remain outside the production contract pending separate ratification
+and complete qualification. Actual RWOP CSI/idmapped shared-input storage and
+cross-node recovery remain unresolved.
 No privileged fallback or removal of Docker/build/Compose/localhost requirements
 is permitted. Do not replace the storage fixture with NFS or claim that one-node
 RWO local-path or the upstream single-node demo CSI proves cross-node fencing.
