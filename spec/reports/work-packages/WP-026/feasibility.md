@@ -1,8 +1,8 @@
 # WP-026 feasibility record
 
-Results the current contract relies on, and the trials that must run before the
-tasks that depend on them. These are bounded mechanism checks on a disposable
-cell, never product acceptance; no K case or G12 verdict is claimed. Checks of
+Results the current contract relies on, and the results of the trials run for the
+entry decisions. These are bounded mechanism checks on disposable cells, never
+product acceptance; no K case or G12 verdict is claimed. Checks of
 alternatives that were not adopted stay in the branch history.
 
 ## Cell
@@ -37,18 +37,28 @@ names, certificates and files were used.
 | Codex home on a claim | SQLite/WAL integrity check returns `ok` | Storage |
 | Graceful Pod replacement | New Pod, same claims, same files, same upstream thread resumed | Recovery |
 
-## Trials still to run
+## Trial results
 
-Record one result per line here. A failed or unverifiable trial is reported to
-the owner; it never selects a fallback by itself.
+Second disposable cell: local k3d 5.8.3 with one server and two workers, K3s
+1.36.0+k3s1, containerd 2.2.3-k3s1, Linux 6.18.40.1, amd64, the bundled local-path
+provisioner 0.0.35 in shared-filesystem mode over one volume mounted into every
+node, and the same development image. Stand-ins: a static start program for the
+closed supervisor and an older local Codex package (0.153.2) as "the update". No
+network rules were installed and no model credentials were used, so no real task
+or thread ran. Scripts and raw output are not retained.
 
-| Trial | Closes | Status |
-|---|---|---|
-| 1. Whole-filesystem persistence: package and files under `/usr`, `/etc`, home and `/workspace` survive Pod deletion; Codex sandbox and a real task work; neither identity can change the rules; files replaced with sudo do not run before admission on the next boot; clean start for a new image; closed start on failure or full storage; added start time; what the step needs inside the Pod | Entry decision 1 | Not run |
-| 2. In-place Codex update in default mode: installed tool present, same thread, same Pod | T004 | Not run |
-| 3. Smallest way to apply a staged update before a strong boot opens | Entry decision 2 | Not run |
-| 4. Bare Pod start time with the same image and storage and no product logic | Launch goal | Not run |
-| 5. `sudo` and a package install under the node filter, with the image's own package manager | Default capability set | Not run under the node filter |
-| 6. Policy Pod created at address assignment; time strong mode adds to launch | T006 | Not run |
-| 7. Node filter rendered without conditions under containerd, compared with what Docker allows | T003 | Not run |
-| 8. Ordinary hostname route with the greeting barrier: matching name works, another name closes, plain TCP, server-first and UDP still work, a protected answer is unreachable | T002 | Not run |
+| Trial | Result |
+|---|---|
+| 1. Whole-filesystem persistence | PASS for this mechanism: one claim per environment, seeded once from the image by a step running as root inside the user namespace with CHOWN, DAC_OVERRIDE, FOWNER, FSETID and SETFCAP, then mounted over `/etc`, `/home`, `/opt`, `/root`, `/usr`, `/var` and `/workspace`; read-only root; memory-backed `/tmp` and `/run`. A package installed with sudo and files in `/usr`, `/etc`, home and `/workspace` survived Pod deletion, stop/start and a move to another node. Sudo and the Codex sandbox work; `nft` and `ip` changes are refused. Removing the StatefulSet removed the claim and its data; a new environment started from the image again; a seed that ran out of space left the main container unstarted. Seeding about 630 MB took 1.1 s. Limits: new top-level directories cannot be created, and `/tmp` and `/run` do not persist |
+| 1. Files replaced with sudo | With a static start program held outside the disk, a replaced `tini`, supervisor path, `/etc/profile` and a planted `/etc/ld.so.preload` did not run before opening and did run after it. Dynamically linked programs read the planted preload file, so the closed supervisor must be static and outside the disk |
+| 2. In-place Codex update, default mode | PASS for the mechanics: in the same Pod, with no restart, the app-server stopped, the package switched and the app-server restarted from the new package; the installed tool and a Codex-home file were intact. Thread continuation was not exercised |
+| 3. Staged update before a strong boot opens | PASS for the mechanics: Pod as UID 1000 with no capabilities, no-new-privileges and a read-only root. The package was written to the disk while running; at the next start, before opening, its SHA-256 was checked and it was switched in 1.8 s (335 MB). Home and workspace data were kept, the Codex sandbox worked, and a modified package was refused |
+| 4. Bare Pod start | Median 1.02 s from start request to the first instruction (min 0.98, max 1.71, n=10). The whole-disk layout measured the same 1.02 s. A seed check run as an init container on every start measured 1.97 s, about 1.0 s more |
+| 5. Sudo and package install under the node filter | PASS with the eight default-mode capabilities and the image's own package manager |
+| 6. Policy Pod timing | Created when the environment address becomes visible in the API: the address appeared at 1.65 s, after the environment container (1.52 s), and the policy Pod ran at 2.95 s. Created together with the environment: environment 1.05 s, policy Pod 1.28 s |
+| 7. Node filter without conditions | Rendered for the default capability set: 20 rules, 374 allowed calls. The Pod starts under containerd and nine probes gave identical outcomes to Docker with its conditional definition and the same capabilities. containerd also loads Docker's file unrendered and then ignores its conditions |
+| 8. Greeting barrier on ordinary hostname routes | PASS as an experiment in the shared gateway, about 35 lines: a server-first banner is not delayed, plain client-first traffic passes at once, a TLS greeting naming the route is relayed unchanged, also when split across writes, and a greeting naming another host is closed before reaching the server. UDP uses its unchanged path; protected-answer refusal was not exercised |
+| Storage fixture | The bundled provisioner in shared-filesystem mode needs a storage class with the hostPath volume type; its default local type is refused without node affinity. It gave cross-node reattachment, idmapped user-namespace access, ReadWriteMany and deletion with the claim. It enforces no exclusivity at the storage level |
+| Shared live file | One ReadWriteMany claim. A non-root helper with no capabilities seeded one file through a sub-path. Three Pods on three nodes bound that file: an in-place write on one node was read on another, the read-only binding refused writes, replacement by rename was refused, and neighbouring sources were not visible |
+| Node loss | A stopped worker was reported not ready after 42 s. Kubernetes then left its Pod in place. Once the node object was removed, a replacement Pod ran on another node 50 s later, closed, with the same disk content. The rejoining worker carried no stale container |
+| Template change | With the rolling update strategy a template change replaces a running Pod; with the on-delete strategy it does not |

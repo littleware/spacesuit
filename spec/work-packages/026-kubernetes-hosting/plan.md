@@ -58,7 +58,7 @@ to claim a complete implementation design or begin a dependent production task.
 
 T002 depends on none of them; the owner may ratify its scope first. The
 [feasibility record](../../reports/work-packages/WP-026/feasibility.md) holds the
-results this contract relies on and one line for each trial still to run.
+results this contract relies on and the result of each trial.
 
 ## Footprint and ownership
 

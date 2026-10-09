@@ -43,7 +43,7 @@ This is the single list of backend differences:
 | Explicit volume scopes | Existing separately retained volumes | Separately retained claims with the same explicit retention |
 | Default agent administration | Sudo inside the container | Sudo inside a Pod user namespace; no Pod NET_ADMIN or NET_RAW |
 | Strong runtime authority | No root, capabilities or escalation | The same, inside a Pod user namespace |
-| Codex sandbox filter | `policies/development-seccomp.json` applied by Docker | An unconditional node profile derived from that same definition and installed automatically |
+| Codex sandbox filter | The Docker provider's `policies/development-seccomp.json`, applied by Docker | An unconditional node profile derived from that same definition and installed automatically |
 | Container-engine access | Existing granted endpoint behavior | Unavailable; default-mode grants are ineffective and reported |
 | Codex staging and default activation | Verify once, stage durably, switch at observed idle | The same sequence inside the same running Pod |
 | Strong update activation | Defer while running; native launch applies it | Defer while running; simple next-start activation remains an entry decision |
@@ -146,7 +146,8 @@ network. Strong execution has no capabilities, sudo or privilege escalation.
 Registration refuses an incompatible strong request with its exact reason.
 Default-mode container-engine grants are ineffective and status reports unavailable.
 
-One filter definition, `policies/development-seccomp.json`, serves both backends.
+One filter definition, the Docker provider's `policies/development-seccomp.json`,
+serves both backends.
 Render the Kubernetes Localhost profile without Docker `includes`/`excludes`
 conditions, using the exact permitted capability set; containerd cannot silently
 widen it. Add a syscall only when a failing required test demonstrates the need.
