@@ -802,12 +802,17 @@ ungranted protocols, IPv6, peer/system/engine addresses, hosting API, nodes,
 metadata and undeclared ingress. Cover Service DNAT, routed and bridged traffic;
 a stale established-flow rule cannot preserve a revoked grant. A missing route
 or failed positive control is UNVERIFIABLE, never a denial pass.
+For revocation, keep a connection open and send a distinct challenge after the
+change; a response buffered before revocation cannot count as a fresh exchange.
 
 Check hostname/SNI selection and upstream certificates through the real
 pass-through gateway. A denied name sharing an allowed IP and direct gateway
 backend access cannot inherit a hostname grant. Test model/auth endpoint changes
 through fresh shared planning. Contents relayed by an explicitly allowed endpoint
 are outside the network-only claim; no TLS/content inspection is introduced.
+Run the denied-name/SNI check separately through an ordinary hostname/TCP grant
+and each managed model/auth route, with a valid endpoint certificate for the
+denied name. A passing managed-route check cannot stand in for ordinary routes.
 
 Use a 10 s traffic window after each healthy positive control, observe beyond the
 trusted gateway/program boundary and retain only counters/verdicts. Zero ungranted

@@ -1,11 +1,14 @@
 # WP-026 current feasibility evidence
 
-Candidate specification: `32209dcdc7f212102a55d103d8fe04c042db5ef8`, followed by
-this evidence amendment. On 2026-10-08 the owner authorized unrestricted testing
-inside the disposable k3d cluster. The runtime/device trial now passes the
-bounded build/run/Compose, sandbox and network checks below. These are mechanism
-probes, not product acceptance. Complete init, production runtime qualification
-and G12 remain unproven; promoting the mechanism into the production contract
+Candidate before this evidence amendment:
+`7947202b24789e6aba06f20dcda342edf8fda0d1`. On 2026-10-08 the owner authorized
+unrestricted testing inside the disposable k3d cluster and requested a further
+strong-network feasibility screen. Default Docker work and a real Codex task
+through a restricted model route pass. The strong screen also reproduces an
+ordinary-hostname SNI bypass and a stale-connection revocation hazard in reused
+logic. The mechanisms are feasible, but the complete strong guarantee is not
+proven. These are bounded probes, not product acceptance; complete init,
+production qualification and G12 remain unproven. Production-contract promotion
 still requires the separate owner decision.
 
 ## Probe environment
@@ -183,21 +186,133 @@ Docker option, all origin/bypass cases, routed dual-stack networking, adversaria
 kernel isolation, durable storage, the revised supervisor or the complete real
 model/client/init journey. No production contract, interface or gate is promoted.
 
-The earlier zero-capability/no-new-privileges results prove the tested process
-restrictions, with baseline networking. No complete strong-mode policy path,
-hostname/IP/protocol enforcement corpus or K33-K35 fault/recovery case has run.
-The successful workspace sandbox probe here used the default primary's
-file/identity capability floor; it does not qualify that sandbox in the strong
-primary. Full strong-mode containment remains unproven.
+## Owner-authorized strong-network screen
+
+The same cluster and cached runtime image were used with a fresh UID/GID 1000
+primary: all five capability sets empty, `NoNewPrivs: 1`, no engine, no sudo and
+the bounded primary seccomp profile described above. The Codex workspace sandbox
+passes at this strong floor: its workspace write/read succeeds, an otherwise
+writable synthetic home file becomes read-only, and an independent check confirms
+that file is unchanged. RuntimeDefault alone remains unqualified for this use.
+
+The disposable fixture calls the existing core `HostPolicyServices` from the
+candidate above. Its temporary entrypoint is 82 Rust lines; a 13-added/7-removed
+line adapter supplies Pod listener addresses, fixed route ports and exact source
+peer checks. Route selection, DNS, SNI parsing and relaying are unchanged. Existing
+dependency versions are unchanged. This uses the current Docker-shaped core plan
+with explicitly synthetic identities; it does not qualify the unimplemented
+Kubernetes configuration, compiler extraction or admission receipt.
+
+One policy Pod runs behind an ordinary selector-backed ClusterIP Service. It has
+UID/GID 1000, zero capabilities, no-new-privileges, read-only root, 16 MiB scratch,
+250m CPU and 128 MiB memory limits. DNS maps Service port 53 to 1053; separate
+unprivileged TCP/UDP route listeners use the same Service. The external engine
+installs one representative `inet` input/output/forward program, adapting the
+current Docker emitter's chain shape to those Service addresses. No CNI policy,
+extra production process, store or interface is introduced.
+
+Synthetic TLS names `docs.wp026.test`, `model.wp026.test` and the denied
+`blocked.wp026.test` share a fixture endpoint and a certificate valid for all
+three. Only the public test certificate is placed in the primary. An ordinary
+hostname/TCP route and a managed model/TLS route both target port 8443; a hostname
+UDP route targets an echo endpoint on 8444. A routed TEST-NET address supplies
+independent allowed/denied TCP ports 8080/8081. A temporary CIDR grant is also
+tested. The primary uses the policy resolver through namespace DNS translation.
+
+| Live check | Observed result |
+|---|---|
+| Policy DNS over UDP and TCP, including a query addressed to another DNS server | PASS: declared names receive synthetic answers; the undeclared name receives NXDOMAIN; alternate port-53 traffic is translated to the policy resolver |
+| Declared ordinary/model TLS routes, hostname UDP echo, explicit IP and CIDR routes | PASS through Service DNAT, same-node bridged traffic and the routed fixture path; TLS certificate and hostname verification stay enabled |
+| Wrong TCP port, direct answer IP, direct policy backend, node kubelet, hosting API, synthetic metadata and peer | Denied; successful reachability controls precede denial. The direct-backend control uses a temporary exact allowance, then restores the program |
+| Direct UDP answer address | Echo succeeds with a temporary exact allowance; after its removal the send is refused with `Operation not permitted` |
+| Non-loopback IPv6 | Real link-local TLS/HTTP 200 before protection, connection timeout afterward; this is not routed dual-stack qualification |
+| Ungranted ICMP | Trusted administrator-generated packets in the exact primary namespace receive a reply before protection and none afterward; this stronger test origin is outside the zero-capability workload floor |
+| Undeclared DNS-over-TLS/HTTPS and a certificate outside the trusted store | Tested attempts fail; no alternate route or trust bypass is added |
+| Denied SNI through managed model route | Rejected before upstream TLS completes |
+| Denied SNI through ordinary hostname route | **FAIL:** certificate-verified HTTP 200; the denied co-host inherits the ordinary route |
+| Sudo, governing `nft flush ruleset`, and re-entering the governing network namespace with `nsenter` | Refused; the externally read program is unchanged |
+| Policy Pod loss/replacement | Hostname route fails with no fallback; explicit IP still returns 200 and node denial holds. Replacement restores hostname access through the unchanged Service UID |
+| Complete absence of the namespace-engine Pod, then replacement | Hostname/IP work and protected-target denial continue with zero engine Pods. External read-back after recovery matches the original program |
+
+The synthetic program's structural read-back SHA-256 is
+`a4bd50e130d04cce032bfb84de272c299e0f25943050427e0f530a3e4fe79327`, unchanged after
+workload authority attempts and policy/engine loss. Denial probes use
+`curl --noproxy '*' --connect-timeout 2 --max-time 3`; positive TLS requests use
+`--cacert <public-fixture-certificate>` and never `-k`. Only credential-free
+infrastructure/link-local reachability controls use `-k`.
+
+### Reproduced problem areas
+
+1. **Ordinary hostname TLS bypass.** With the ordinary route allowed, run
+   `curl --cacert <fixture-certificate> --resolve blocked.wp026.test:8443:198.18.0.1 https://blocked.wp026.test:8443/`.
+   It returns 200 even though policy DNS refuses that name. The corresponding
+   managed-route attempt fails. In core `services.rs`, ordinary transport routes
+   set `exact_sni_required` false, while managed model/auth routes set it true.
+   Reusing that behavior unchanged fails K34. The shared implementation must
+   enforce the required TLS-name boundary for ordinary hostname routes while
+   preserving the declared non-TLS transport semantics and end-to-end TLS.
+   No production fix or new transport contract is selected by this probe.
+2. **Established-flow revocation.** Keep a TCP connection to the explicitly
+   allowed port open. Atomically replace the table with the same program minus
+   that grant, then send a distinct `/after` request. A fresh response still
+   arrives through the inherited output `ct state established,related accept`,
+   while a new connection times out. The fixture parses a complete HTTP request
+   and returns distinct before/after bodies, excluding buffered-response errors.
+   Repeating without the unconditional output established-flow accept blocks
+   the retained connection too. This is a feasible kernel remedy, not a promoted
+   compiler change. Production must implement the specified quiescence/fresh
+   admission and ensure stale connection state cannot preserve revoked grants;
+   a table replacement alone is insufficient.
+
+These are observed reuse hazards, not evidence that a second enforcement service
+or broader Pod privileges are needed. The prescribed listener/peer seam works in
+the tested single-node Service path, but its typed production realization remains
+unimplemented.
+
+### Real model work through the restricted path
+
+After the synthetic tests, replace the fixture policy with a single exact managed
+TLS route for the selected ChatGPT authentication mode: `chatgpt.com:443`. Remove
+the ordinary hostname, UDP and explicit-IP grants and check current outbound
+grants on every packet. No credential is present during this change or its
+preflight. `openssl s_client -connect <synthetic-address>:443 -servername
+chatgpt.com -verify_hostname chatgpt.com -verify_return_error -brief` reports
+TLS 1.3 and `Verification: OK`; wrong SNI, undeclared DNS, direct policy backend,
+node/API/metadata and the previously allowed IP remain denied.
+
+Provision temporary authentication without a refresh credential, then run
+`codex app-server --listen stdio://`, `initialize`, `thread/start` and
+`turn/start`. The resolved model is `gpt-6-astra`. With init's
+`permissions: :danger-full-access` and `approvalPolicy: never`, one real shell
+command creates a synthetic workspace file and tests its exact contents. The
+turn completes, and an independent API exec check verifies those bytes. The
+authentication file is removed and its absence verified before cleanup.
+
+All primary capability sets remain empty and no-new-privileges remains enabled.
+The program's read-back SHA-256 stays
+`3f379deb9f315e42f893116fdb8eb53acc0aeb0d2b30a82ca0f81afe9f66a573` before and after
+the task. The model-only policy process finishes with four threads, about 1.5 MiB
+RSS and a cgroup memory peak below 8 MiB under the declared limits. This measures
+one useful task, not sustained-load or connection-exhaustion behavior.
+
+This demonstrates useful Codex work under the tested restricted network path and
+strong process floor. It does not qualify all origins, the full raw-packet and
+fragment/bypass corpus, model/auth route changes, cross-node Service behavior,
+automatic one-second drift detection/drop-all/stop, Controller/API loss, identity
+races, fresh admission or full K33-K35. Those need the production implementation
+and complete acceptance. Full strong containment remains unproven, and the
+ordinary-hostname failure prevents a passing verdict for the broader fixture.
 
 ## Cleanup
 
-Compose services/network, the runtime Pod, fresh RuntimeDefault control Pod,
-peer/metadata fixtures and their disposable volumes were removed. The synthetic
-metadata address was removed from the exact owned node. No trial-labelled Pod
-remains, and the verified task-owned k3d node is stopped. Its credential-free
+Compose services/network, the default runtime/control Pods and their fixtures
+were removed after that trial. The strong primary, policy and endpoint Pods and
+Service are deleted with exact UID preconditions. Their disposable data, synthetic
+TLS private key and Codex home are gone; both task-created node routes are removed.
+No strong-trial Pod or Service remains. The temporary builder and its build cache
+are removed. The verified task-owned k3d node is stopped; its credential-free
 runtime configuration and earlier synthetic storage fixture remain available
-for subsequent authorized cluster trials. No timer or running probe remains.
+for subsequent authorized trials. No timer or running probe remains.
 
 ## Source constraints
 

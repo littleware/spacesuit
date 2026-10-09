@@ -1,7 +1,7 @@
 # WP-026 current specification state
 
 Validated candidate: `4f71b768aa815e922fa537452a707b56255aa9e5`, followed only by
-this validation receipt and clarification of the unproven strong-mode claims.
+validation/evidence amendments and the focused K34 test clarification below.
 This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
@@ -49,7 +49,11 @@ earlier focused drift check's Windows decoding warning remains a known limit;
 the bootstrap's bounded receipt does not expose per-gate warnings.
 No complete live acceptance case has run. The [feasibility report](feasibility.md)
 contains the measured non-root, network, real Codex and retained-storage probes
-and the limits of those results.
+and the limits of those results. The additional strong-network screen proves one
+real model task through the restricted policy Service, and reproduces ordinary
+hostname/SNI and established-flow revocation hazards in reused logic. K34 now
+explicitly tests ordinary and managed hostname routes separately and distinguishes
+fresh post-revocation responses from previously buffered bytes.
 
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
@@ -99,11 +103,14 @@ The separately reviewed refresh is recorded in policy commit
   device, seccomp and engine proc settings await separate production-contract
   ratification and complete qualification. The existing supervisor also does not
   run under the new non-root contract; its replacement remains unimplemented.
-- Strong-mode end-to-end containment is unproven. The non-root, zero-capability,
-  no-new-privileges probes used baseline networking; they do not qualify the
-  strong policy path, full origin/bypass corpus or K33-K35 failure/recovery cases.
-  The successful workspace sandbox probe used the default primary's capability
-  floor, so that result also cannot be promoted to the strong primary.
+- Strong-mode mechanisms now pass bounded Service/DNS/TLS/IP/CIDR/UDP, protected
+  destination, link-local IPv6 and policy/engine-loss checks. The workspace
+  sandbox and a real model edit also pass with zero capabilities and
+  no-new-privileges. However, the reused ordinary hostname route permits a denied
+  TLS co-host, and the inherited output established-flow rule preserves a revoked
+  connection unless current grants or connection state are enforced. Those
+  findings need production fixes and regression proof; no complete strong
+  origin/bypass, admission or K33-K35 fault/recovery qualification has run.
 - A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
   live-auth storage semantics remain unqualified. Single-node RWO probes do not
   establish these claims. Required automatic real-client paths remain unproven.
