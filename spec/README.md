@@ -33,18 +33,17 @@ packages produce the evidence required to advance them.
 - `work-packages/`: one execution bundle per gated work package.
 - `reports/`: validation, traceability, and gate evidence.
 
-The imported authoring framework, framework schemas, skills, and validation
-tools live separately under their pinned local toolchain paths. There is no
-second authored or authoritative generated tree.
+The authoring framework, framework schemas, skills, and validation tools are
+not part of this repository. They live separately under local, ignored
+toolchain paths. There is no second authored or authoritative generated tree.
 
-On 2026-09-18, the owner superseded the temporary private-repository decision
-and selected the Spacesuit product repository for the complete specification
-and authoring tools. Track and review all authored `spec/` artifacts here,
-including draft packages and concise evidence reports. The later owner
-correction in PR #112 keeps `spec-tools/` local and ignored. `.skills/`,
-`bin/spec-tools`, and their policy files remain tracked at their separate paths.
-The framework is authoring and validation tooling, not a duplicate product
-contract or a product runtime dependency.
+The Spacesuit product repository tracks the complete specification and none
+of its tooling. Track and review all authored `spec/` artifacts here,
+including draft packages and concise evidence reports. Keep `spec-tools/`,
+`.skills/`, `bin/spec-tools`, `.github/spec-tools/`, and
+`.github/spec-tools-policy.yml` local and ignored. The framework is authoring
+and validation tooling, not a duplicate product contract or a product runtime
+dependency.
 
 Validation consumes the canonical files in the same checkout as the code.
 Record that checkout's revision and any local amendments with the result.

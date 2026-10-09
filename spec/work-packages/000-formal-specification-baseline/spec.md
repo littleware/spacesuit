@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-03'
+updated: '2026-10-09'
 modules_touched:
 - platform
 - configuration-policy
@@ -118,10 +118,11 @@ security_sensitive: true
 ## Owner-directed storage amendment (2026-09-18)
 
 The owner explicitly reversed the temporary private-repository decision.
-Track the complete authored `spec/` tree and existing separate authoring tools
-in the Spacesuit product repository. Validate the canonical files from the
-same checkout as the implementation, with no separate specification fetch or
-revision pin. ADR-001 and `spec/README.md` define the current storage policy.
+Track the complete authored `spec/` tree in the Spacesuit product repository;
+the separate authoring tools are not tracked there. Validate the canonical
+files from the same checkout as the implementation, with no separate
+specification fetch or revision pin. ADR-001 and `spec/README.md` define the
+current storage policy.
 Earlier local-only, undecided-storage, and private-migration sections below
 record their historical phases and do not govern the restored tracked tree.
 
@@ -257,8 +258,8 @@ implementation before the applicable gates pass.
 
 ## Dependencies and constraints
 
-- The tracked authoring toolchain remains separate from the product runtime;
-  its existing integrity checks protect tooling, not specification revisions.
+- The authoring toolchain is external to this repository and separate from the
+  product runtime.
 - Product use does not require the authoring toolchain.
 - README and visual work begin only after charter and v1-scope ratification;
   the README is the complete final-product narrative and contains no
@@ -419,7 +420,7 @@ implementation before the applicable gates pass.
 
 ## Acceptance evidence
 
-- Complete and focused validation is run through the pinned external/local
+- Complete and focused validation is run through the external/local
   authoring toolchain. Raw tool logs remain local; the independently authored,
   secret-free validation summary is recorded under
   `spec/reports/work-packages/WP-000/**`.
@@ -550,6 +551,8 @@ implementation before the applicable gates pass.
 - IFC-PLATFORM-PUBLIC-CONTENT-001 version 2.0.0 (brand identity amendment,
   2026-10-03): an asset export's format is an open lowercase name, and a path
   may contain `@`.
+- ADR-001: the product repository tracks the specification and no authoring
+  or validation tooling.
 
 ## REMOVED
 

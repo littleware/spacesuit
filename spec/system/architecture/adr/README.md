@@ -6,7 +6,7 @@ before G0 authorizes implementation.
 
 | Decision | Status | Constraint |
 |---|---|---|
-| [ADR-001](ADR-001.md) | Active | Track the complete canonical specifications and separate authoring tools in the product repository. |
+| [ADR-001](ADR-001.md) | Active | Track the complete canonical specifications in the product repository and keep authoring tools out of it. |
 | [ADR-003](ADR-003.md) | Active | Require complete official remote parity before accepting the Codex topology at G1. |
 | [ADR-004](ADR-004.md) | Active | Use one hierarchical, configuration-only capability tree with no capability presets or named security modes. |
 | [ADR-005](ADR-005.md) | Active | Treat executed workloads as adversarial outside their configured authority and bound every security claim. |
