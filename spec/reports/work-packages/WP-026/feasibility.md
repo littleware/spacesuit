@@ -1,7 +1,7 @@
 # WP-026 current feasibility evidence
 
 Candidate before this evidence amendment:
-`dea4ae8d3997f084319bb8bd251ba10492945fb8`. The owner authorized unrestricted
+`8d1a6aa1710549dbe8d63a01f9eec1bc94558f7a3`. The owner authorized unrestricted
 testing inside the disposable k3d cluster, required remediation and a fuller
 strong-network screen, then directed investigation of mature packages in place
 of the custom gateway. The two reproduced defects now have passing disposable
@@ -14,6 +14,14 @@ automatic recovery are not qualified. The present strong contract has no passing
 feasibility verdict. These are bounded probes, not product acceptance; complete
 init, production qualification and G12 remain unproven. No production code or
 contract is promoted by these results.
+
+The subsequently approved inspected HTTP/HTTPS trial passes its bounded Squid
+authority, certificate and protected-address checks. Cilium blocks direct
+bypasses in the tested cell, but policy revocation preserves server data on an
+established connection. Squid reload also preserves an existing response. Exact
+gateway termination closes that stream, and recovery restores allowed HTTPS.
+This is evidence for a different, provisional mode with disruptive revocation;
+it does not satisfy or replace the present pass-through contract.
 
 ## Probe environment
 
@@ -468,17 +476,18 @@ these cases PASS. Completing product acceptance requires the gated implementatio
 the current feasibility decision additionally requires resolving the observed
 package/contract mismatch and the unqualified name-binding cases.
 
-### Owner-supplied research and proposed next screen
+### Owner-supplied research and approved inspected screen
 
 The supplied research recommends an inspected HTTP/HTTPS boundary. That is a
 different claim from the current network-only, end-to-end TLS contract. Reviewed
-upstream sources on 2026-10-08 support the following evaluation order; none of
-these untested configurations is recorded as a passing implementation.
+upstream sources on 2026-10-08 support the following evaluation order. The owner
+then approved the provisional inspected HTTP/HTTPS and Cilium evaluation below;
+production adoption remains a separate decision.
 
 | Component | Assessment and remaining proof |
 |---|---|
-| Squid 7.7 | First candidate for mandatory HTTPS inspection and per-request HTTP authorization. Upstream identifies 7.7 as the supported stable release. `ssl_bump` supports interception but defaults to an opaque tunnel, so a closed profile must explicitly reject unmatched and unsupported traffic. Exact authority checks, actual-address restrictions and every-request enforcement need live proof. The documentation marks this directive unavailable in v8; verify a supported upgrade path before product selection. |
-| Smokescreen v0.1.0 | Alternative purpose-built egress proxy with destination-IP restrictions and optional MITM. The release includes inner-request ACL enforcement and address-validation changes. Reproduce the historical inner-request bypass as a regression test, verify mandatory inspection and trusted client identity, and disable optional upstream proxy/management paths. |
+| Squid 7.7 | First candidate for mandatory HTTPS inspection and per-request HTTP authorization. Upstream identifies 7.7 as the supported stable release. `ssl_bump` supports interception but defaults to an opaque tunnel, so a closed profile must explicitly reject unmatched and unsupported traffic. Qualify the pinned OpenSSL-enabled build, exact authority checks, actual-address restrictions and every-request enforcement. |
+| Smokescreen v0.1.0 | Alternative purpose-built egress proxy with destination-IP restrictions and optional MITM. The release includes inner-request ACL enforcement and address-validation changes. The inspected capability is exposed through `Config.MitmTLSConfig`; the pinned stock CLI/config-file loader does not expose that setup. No first-party Go adapter is added in this screen. Any later evaluation must reproduce the inner-request bypass as a regression test, verify mandatory inspection and trusted client identity, and disable optional upstream proxy/management paths. |
 | Cilium | Candidate external Kubernetes enforcement owner. Its always-enforce mode is relevant to startup; FQDN/IP and SNI rules alone do not establish decrypted HTTP authority. Making Cilium mandatory replaces the present CNI-independent proof and adds Cilium deployment/CRD lifecycle requirements. Docker needs its own qualified enforcement realization. |
 | dnsdist | Candidate when filtered DNS is needed: native exact-name/set/type selectors and rejection actions avoid a bespoke parser. Prefer gateway-side resolution for an explicit HTTP proxy; prove denied names never reach upstream and prevent protected-address connections independently. |
 | NGINX, HAProxy, Envoy, mitmproxy | The tested pass-through profiles or examined feature limits do not qualify the stronger per-request HTTPS claim. Envoy's integrated HTTP/TLS facilities remain an alternative configuration to assess, not evidence supplied by the alpha SNI forward proxy. |
@@ -489,23 +498,25 @@ Sources: [Squid releases](https://www.squid-cache.org/Versions/),
 [upstream certificate errors](https://www.squid-cache.org/Doc/config/sslproxy_cert_error/),
 [Smokescreen release](https://github.com/stripe/smokescreen/releases/tag/v0.1.0),
 [inner-request ACL fix](https://github.com/stripe/smokescreen/pull/279),
+[pinned CLI](https://github.com/stripe/smokescreen/blob/v0.1.0/cmd/smokescreen.go),
+[configuration loader](https://github.com/stripe/smokescreen/blob/v0.1.0/pkg/smokescreen/config_loader.go),
 [Cilium enforcement modes](https://docs.cilium.io/en/stable/security/policy/intro/),
 [Cilium TLS inspection](https://docs.cilium.io/en/stable/security/tls-visibility/),
 [dnsdist selectors](https://www.dnsdist.org/reference/selectors.html) and
 [actions](https://www.dnsdist.org/reference/actions.html).
 
-Proposed expansion, awaiting owner direction: assess a closed inspected HTTP/HTTPS
-mode using Squid first and Smokescreen second; reject generic tunnels, arbitrary
+Approved provisional expansion: assess a closed inspected HTTP/HTTPS
+mode using Squid first and Smokescreen as an alternative; reject generic tunnels, arbitrary
 TCP/UDP, QUIC and uninspectable traffic in that mode. A temporary inspection CA
-would be trusted only by the synthetic client, with its signing key confined to
+is trusted only by the synthetic client, with its signing key confined to
 the separate gateway. This makes the gateway a trusted plaintext/credential
 boundary; it cannot be described as end-to-end client/upstream TLS. Model/auth
 compatibility and a separately selected raw transport mode require explicit
 decisions, not silent bypass exceptions. No real credentials enter this trial.
 
-Separately evaluate Cilium as mandatory Kubernetes enforcement, initially through
-deployment/configuration review. Any live Cilium cell needs a stated process,
-memory and cleanup budget before installation. Retain the existing namespace
+The owner also approved evaluating Cilium as mandatory Kubernetes enforcement.
+The live cell's process, memory and cleanup budget was stated before installation.
+Retain the existing namespace
 engine as the current contract until that replacement is approved and qualified.
 Use dnsdist only if the trial needs sandbox DNS; do not add it merely to complete
 a stack. Start with no first-party production code, no new evidence store and
@@ -514,11 +525,146 @@ changes on retained connections, invalid certificates, hostname/IP parsing,
 DNS rebinding/CNAME-to-protected-addresses, ECH/unsupported protocols, direct
 bypasses, policy startup/reload/loss and documented connection revocation.
 
-These are proposals only. The existing shared network SPEC step 5 forbids TLS
+This approval covers the feasibility trial only. The existing shared network SPEC step 5 forbids TLS
 termination, trust-anchor injection and plaintext inspection; Kubernetes
 FR-BACKEND-KUBERNETES-005-ISOLATION requires CNI-independent enforcement. Owner
-direction is required before changing those boundaries. This report does not
+ratification is required before changing those production boundaries. This report does not
 amend their meaning or authorize production implementation.
+
+### Cilium 1.20.2 trial
+
+A second isolated K3s 1.36.0 cell replaces Flannel with the pinned official Cilium
+1.20.2 Helm chart. The earlier cell is stopped. The node remains limited to four
+CPUs and 4 GiB, with a private cgroup namespace. Cilium uses Kubernetes IPAM,
+IPv4, kube-proxy and `policyEnforcementMode: always`; the L7 proxy, standalone
+Envoy, Hubble and socket load balancer are disabled. Agent limits are 1500m/1 GiB;
+one operator has 250m/256 MiB. Trusted system and health policies are explicit.
+This is a node-privileged CNI installation, not the existing non-root namespace
+engine's authority boundary.
+
+The Python primary has UID/GID 1000, every capability set empty,
+no-new-privileges, read-only root, no API token, 250m/128 MiB limits and 16 MiB
+scratch. A separate owned external fixture answers synthetic HTTP/TLS traffic;
+its public documentation-range and metadata addresses are routed only within
+this cell. No real metadata service or user endpoint is probed.
+
+| Observation | Result |
+|---|---|
+| Fresh primary before any workload allow rule | No TCP connection to the external fixture, metadata fixture, node API, API Service, peer Pod or DNS Service |
+| Positive controls followed by a valid closed policy | All six targets connect under the temporary allow rule, then all six are denied |
+| Raw workload authority | IPv4 raw and packet sockets return permission errors; all five capability sets are zero and the API token is absent |
+| Invalid empty CNP update | Kubernetes accepts the object, but Cilium reports `Valid=False` and retains the previous allow policy. A successful apply is insufficient admission evidence |
+| Established client request after revocation | A distinct new HTTP request on the retained connection receives no response and does not increment the external fixture counter |
+| Unsolicited server data after revocation | **FAIL for immediate complete revocation:** the fixture's later 17-byte challenge arrives despite ingress/egress deny-all, a newer realized policy revision and denial of a fresh connection. The healthy no-revocation control also receives that challenge |
+| Paused Cilium agent | Existing allowed HTTP completes and metadata/API remain denied. A newly created Pod stays Pending; resuming the agent restores provisioning and preserves the traffic controls |
+| New Pod after agent restoration | External fixture/API connections remain denied before any grant |
+| UDP on the external fixture's TLS/QUIC-numbered port | Exact-byte echo positive control passes. After restoring the proxy-only policy, 40 datagrams over ten seconds produce no reply and no external receive-counter increment |
+
+Commands use the exact trial kubeconfig: `kubectl apply -f <bounded-CNP>`,
+`kubectl exec <primary> -- python -B <stdlib-client>`, and
+`kubectl -n kube-system exec ds/cilium -- cilium-dbg endpoint get <endpoint-id>`.
+The server-push test first reads a six-byte prefix, installs the closed policy,
+checks the new realized revision and failed fresh connection, then triggers the
+fixture's distinct remaining bytes. It does not reuse data buffered before
+revocation. Agent-loss testing pauses/resumes the exact Pod-UID-verified
+containerd task with `ctr -n k8s.io tasks pause|resume <container-id>` and always
+resumes it in cleanup.
+
+This behavior is consistent with Cilium's documented
+[stateful reply handling](https://docs.cilium.io/en/stable/security/network/policyenforcement/).
+The trial does not establish that a Cilium policy update alone fences every byte
+of an established connection. The inspected mode still needs qualified gateway
+connection termination at revocation. No global conntrack flush, custom BPF code
+or weaker revocation claim is introduced.
+
+### Squid 7.7 inspected HTTP/HTTPS trial
+
+Build the unchanged official `squid-7.7.tar.xz`, SHA-256
+`e3bd613b91b1c498ec2992276063342a85cd6edddd5521294e04f44bc055da9b`,
+with OpenSSL and the upstream certificate helper. The temporary builder has
+two CPUs and 2 GiB. Its first build stops on a compiler warning treated as an
+error in the disk-cache unlink helper. The final configuration uses the upstream
+`--disable-unlinkd` option because this profile has no disk cache; no source
+patch or disabled compiler warning is used. The executable reports Squid 7.7
+and OpenSSL 3.5.9. The local image configuration digest is
+`sha256:c48142d135a2177d416f0e8f8b4d61370e7e814e6f818ba5ed2428e8d87cc4fb`.
+This source build is trial packaging, not a qualified release artifact.
+
+One separate gateway Pod runs Squid and one `security_file_certgen` helper.
+It has UID/GID 1000, all capabilities empty, no-new-privileges, no API token,
+read-only root, 250m/128 MiB limits and 16 MiB scratch. The final gateway's
+measured cgroup memory peak is 19,513,344 bytes and scratch use is 28 KiB.
+Sample working sets are about 14 MiB for Squid, 277 MiB for Cilium and 35 MiB
+for its operator; these are bounded-trial observations, not capacity guarantees.
+The temporary CA key exists only in gateway scratch. The client receives its
+public CA, and the gateway receives only the upstream fixture's public trust
+certificate. The upstream certificate is an ordinary server certificate with
+CA=false, serverAuth and key usage extensions. No real credentials are used.
+
+The primary can connect only to the gateway's TCP 3128 endpoint. Cilium restricts
+gateway egress to the selected TCP ports outside protected CIDRs and the existing
+cluster DNS endpoint. Squid uses a source-IP ACL, exact `dstdomain -n` names,
+protected-address and port ACLs, per-request `http_access`, mandatory `ssl_bump`
+with an explicit terminate fallback, certificate-error denial, unsupported-
+protocol rejection and no protocol upgrades. No splice rule or parent proxy is
+configured. Cache and access logging are disabled. The existing CoreDNS instance
+supplies the synthetic zone; no additional DNS gateway is installed.
+
+| Observation | Result |
+|---|---|
+| Allowed HTTP and inspected HTTPS | HTTP 200 with the expected fixture content; the client verifies the gateway-issued certificate |
+| Denied HTTP authority, inner HTTPS authority, absolute HTTPS URI and authority change on retained HTTP/HTTPS connections | Denied; no denied authority appears in the independent upstream counters |
+| Wrong initial SNI/CONNECT name, nested CONNECT including an allowed name, protocol upgrade, wrong port and eight hostname/IP spellings | Denied in the tested forms |
+| Conflicting or duplicate Host with an allowed absolute request URI | HTTP 200, with Host rewritten to the allowed URI authority. Strict rejection is **not** established; the denied header value does not reach the fixture. A native Host ACL does not change this behavior and is not retained as a purported fix |
+| Upstream untrusted certificate and hostname mismatch | The verifying client fails TLS. With verification deliberately disabled in the adversarial client, Squid independently returns 503; a denied CONNECT returns 403 |
+| CNAME to the synthetic metadata address | HTTP 403, with a healthy fixture and no protected-address request delivered |
+| Live DNS rebinding | Allowed-name HTTP 200 before the answer change, HTTP 403 after its observed answer changes to the synthetic metadata address, then HTTP 200 after restoration |
+| TLS fragmentation | Both seven-byte TCP fragmentation and three-record ClientHello fragmentation preserve allowed HTTPS and deny the wrong name |
+| Plaintext inside CONNECT, raw protocol inside inspected TLS and an HTTP/2 preface | Rejected/closed rather than tunneled. This does not qualify HTTP/2 support |
+| Changed TLS 1.3 retry SNI | Both outgoing hello names are observed. The unchanged-name control completes verified HTTP 200. The changed-name handshake completes, but the denied HTTP authority returns 403. This proves the inspected HTTP check, not the old exact-SNI pass-through claim |
+| Wrong client and forged forwarding header | Cilium denies the peer. Temporarily admitting only that peer's connection for the independent proxy test still yields Squid 403 with a forged primary `X-Forwarded-For` |
+| Continuous denied HTTPS authority | 300 attempts over ten seconds, with successful allowed controls before/after; zero successes and zero denied-authority upstream deliveries |
+| Squid policy reload | New requests receive 403, but a response already in progress still delivers the later server challenge. Reload alone is **not** complete revocation |
+| Exact gateway termination | After denying new requests and observing the exact Pod-UID-bound container exit, the later server challenge does not arrive. A recreated gateway and refreshed synthetic client trust restore verified HTTP 200 |
+| Gateway absent | 25 attempts each to the external fixture, metadata fixture, node API, API Service and DNS Service over ten seconds; zero direct connections and no fallback route |
+
+The HTTP client contains 29 assertions, including the two explicit
+canonicalization observations. Four fragmented-hello and three unsupported-
+protocol checks pass separately. The retry test uses the upstream PyOpenSSL
+client already present in the pinned mitmproxy 12.2.3 image, solely as a test
+library; no mitmproxy gateway or policy adapter runs. Temporarily configuring
+Squid's `http_port` with `tls-dh=prime256v1:` forces HelloRetryRequest. The client
+changes `set_tlsext_host_name` between flights, verifies the temporary CA and
+observes both synthetic names in the outgoing flights. The curve override is
+removed after the test. The workload security floor is rechecked after the
+client-image change.
+
+DNS tests update only the owned synthetic CoreDNS zone, observe the new answer
+and restore it. For stream revocation, read the fixture's six-byte prefix,
+apply/reload the deny rule and prove a new request denied, then trigger a distinct
+17-byte suffix. Compare reload with exact gateway deletion and
+`crictl inspect <owned-container>` reporting `CONTAINER_EXITED`. The suffix is
+sent only after that observation. Neither a successful reload command nor a
+Pod deletion request alone is counted as connection termination.
+
+### Decision supported by the inspected trial
+
+The tested HTTP/1.1 mechanisms are feasible with mature upstream packages and
+configuration. Immediate revocation needs an observed gateway retirement step;
+updating Cilium or reloading Squid alone is insufficient. Retiring the gateway
+interrupts all of that environment's active proxy connections. This is a
+provisional lifecycle choice requiring owner approval before production contract
+changes, not a new background inspector or first-party packet engine.
+
+The full new mode remains **UNQUALIFIED**: actual ECH, broader HTTP ambiguity and
+request-smuggling coverage, real model/auth compatibility and CA delivery,
+every execution origin, restart/address-reuse races, automatic admission/fencing,
+Docker parity, deployment/support and release security qualification remain
+unproven. The available test client's exposed TLS API has no ECH interface; the
+trial does not turn that missing control into a denial pass. HTTP/2, HTTP/3,
+WebSocket, arbitrary TCP/UDP and server-first protocols have no qualified support
+in this profile and receive no opaque-tunnel exception. No full K33-K35 or G12
+verdict is inferred from these component tests.
 
 ## Cleanup
 
@@ -542,6 +688,22 @@ cached runtime images and small credential-free diagnostic inputs remain outside
 the repository; none are staged. The earlier local source/binary deletion was
 blocked by automatic approval review and has not been retried. No timer or probe
 is running.
+
+The inspected-mode runtime is also removed. Before cleanup, exact container IDs
+and task labels, the network's two members and the image-volume ownership are
+checked. The external fixture and both stopped build containers are removed.
+The named task-owned k3d cluster, network and image volume are deleted;
+independent queries confirm absence. Both task-built Squid images are removed.
+The CA signing key and fixture private keys disappear with their scratch volumes.
+The earlier cell remains stopped; no timer or running probe is left.
+
+Automatic approval review rejects the native PowerShell deletion of the local
+trial archives, downloaded packages and private kubeconfig with only
+`blocked by policy` as its reason. Those files remain outside the repository,
+along with the small diagnostic inputs and compact verdicts. The removed cluster
+is no longer reachable through that kubeconfig. No alternate deletion method is
+attempted. Manual local-file cleanup remains outstanding, as does the earlier
+blocked diagnostic-source cleanup.
 
 ## Source constraints
 

@@ -1,8 +1,10 @@
 # WP-026 current specification state
 
-Previous fully validated candidate: `5072c2ef89499da046e9d104c9d518118c6562b4`.
-The mature-package evidence amendment passes the focused acceptance checker,
-relative-link checks and whitespace check; its trusted full run is pending.
+Previous fully validated candidate: `8d1a6aa1710549dbe8d63a01f9eec1bc94558f7a3`.
+The inspected-mode evidence amendment has focused acceptance, relative-link and
+whitespace checks. Its final whole-branch trusted run follows the frozen evidence
+commit; the exact head and outcome are recorded with
+[PR 176](https://github.com/littleware/spacesuit/pull/176).
 This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
@@ -37,7 +39,7 @@ advertised cells require complete qualification.
 | Shared provider conformance in `acceptance.py check` | PASS: 10 equal definitions, independently recomputed fingerprints, Radio accepted by three readers, six unknown-component/fingerprint rejections |
 | Browser render of the three revised SVGs | PASS: no text outside canvas; native-size visual inspection, with corrected Remote origin and readable object/shared-component grids |
 | `python -I -B bin/spec-tools validate interfaces` | PASS after the revision commit and again at the candidate above |
-| Exact-base trusted bootstrap | PASS at the validated candidate: approved root verified, validator exit 0 after 349214 ms |
+| Exact-base trusted bootstrap | PASS at the previous validated candidate above: approved root verified, validator exit 0 after 356433 ms |
 | Tooling unit tests in the full trusted run | PASS; the two explicit Kubernetes ownership rules resolve the previous CODEOWNERS failure |
 | `python -I -B bin/spec-tools validate codeowners --profile agent` | PASS after the approved two-line addition |
 | Focused `--profile agent` arbitrations, clarifications, code-linkage and sensitive-changes | PASS |
@@ -59,15 +61,24 @@ Neither is a complete replacement. Admission and automatic recovery remain
 unqualified. K34 explicitly
 tests ordinary and managed routes, fresh revocation traffic, non-TLS compatibility
 and ClientHello boundary cases. No production package or interface is selected.
-The owner-supplied Squid/Smokescreen/Cilium/dnsdist research is assessed in the
-feasibility report. Its proposed inspected HTTP boundary and mandatory Cilium
-enforcement require separate owner direction because they change the current
-end-to-end TLS and CNI-independent contracts.
+The owner approved the provisional inspected HTTP/HTTPS and Cilium trial after
+reviewing the supplied research. Squid passes the bounded HTTP authority,
+certificate, fragmentation, retry-hello and protected-address tests. Two ambiguous
+Host cases are normalized to the permitted URI authority, rather than rejected.
+Cilium blocks the tested direct paths, but its policy revocation preserves later
+server data on an established connection. Squid reload likewise preserves an
+existing response. Exact gateway termination blocks that later data; recovery
+restores verified HTTPS. The report records all controls and limits, including
+unqualified ECH, real model/auth and production lifecycle behavior.
+The provisional acceptance intent now records these tests separately from K01-K35.
+Production adoption still requires owner ratification because inspection,
+mandatory Cilium and gateway retirement alter the current end-to-end TLS,
+CNI-independent and revocation contracts. No production interface is amended.
 
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
 ```text
-python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit 5072c2ef89499da046e9d104c9d518118c6562b4
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit 8d1a6aa1710549dbe8d63a01f9eec1bc94558f7a3
 ```
 
 Private machine paths are omitted. The external bootstrap is byte-identical to
@@ -120,9 +131,15 @@ The separately reviewed refresh is recorded in policy commit
   and zero afterward. NGINX fails required server-first TCP; a second pass-through
   configuration admits a denied TLS retry SNI. ECH, other later handshakes,
   live DNS rebinding and the rest of the origin/bypass corpus
-  remain unqualified. K33/K35 are blocked on absent production integration;
+  remain unqualified for the current pass-through contract. K33/K35 are blocked on absent production integration;
   K34 has no passing complete verdict. These are feasibility remedies, not
   production fixes or approved package/contract changes.
+- The owner-approved inspected trial is a different provisional mode. Its
+  bounded Squid HTTP tests pass, and Cilium provides the tested external
+  enforcement. Complete revocation requires gateway retirement, not policy
+  reload alone. ECH, real model/auth and CA delivery, all origins, lifecycle
+  integration, Docker parity and release qualification remain unproven.
+  Production inspection/Cilium adoption is not approved by this trial.
 - A bounded RWOP/idmapped CSI fixture, cross-node fencing/reattachment and shared
   live-auth storage semantics remain unqualified. Single-node RWO probes do not
   establish these claims. Required automatic real-client paths remain unproven.

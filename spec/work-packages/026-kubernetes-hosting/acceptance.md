@@ -13,6 +13,42 @@ owner administration. Follow [the local k3d automation contract](automation.md).
 A missing automated path is BLOCKED, never a manual fallback or a substituted
 client result.
 
+## Provisional inspected-mode feasibility screen
+
+The owner approved a bounded T001 investigation of mandatory HTTP/HTTPS
+inspection using Squid, with Smokescreen as an alternative, and Cilium as a
+possible Kubernetes enforcement owner. This screen does not amend the current
+K01-K35 contract, replace its end-to-end TLS/CNI-independent tests, or authorize
+production implementation. Record results in the
+[feasibility report](../../reports/work-packages/WP-026/feasibility.md).
+
+Use only synthetic traffic and a temporary CA whose signing key stays in the
+separate gateway. Keep the workload non-root, without capabilities, escalation
+or an API token. State process, memory, scratch and cleanup bounds before
+installation. Exercise upstream packages and configuration; add no first-party
+proxy, DNS parser or packet engine.
+
+Prove allowed HTTP/HTTPS with returned fixture content, then denied authority
+changes on retained connections, fragmented TLS, the changed retry ClientHello,
+invalid upstream certificates even with client verification disabled, hostname/IP
+normalization, CNAME and live rebinding to protected addresses. Record HTTP
+canonicalization separately from strict rejection. Test unsupported/raw traffic,
+direct bypasses and wrong-peer/forged-header identity. Keep healthy positive
+controls and independent counters; unavailable controls are UNVERIFIABLE.
+
+Test startup closure, invalid policy updates, agent and gateway loss, and
+revocation in both directions. A fresh request alone is insufficient: hold a
+response open and trigger new server bytes after the accepted policy revision.
+If policy reload preserves an existing stream, record that result and separately
+test exact gateway termination, observed container exit and recovery. A manual
+mechanism probe does not qualify automatic product fencing or admission.
+
+ECH, HTTP/2 and other protocol claims require their own successful controls;
+unsupported traffic must never obtain an opaque-tunnel exception. Model/auth
+compatibility, CA delivery, Docker realization and production lifecycle remain
+separate proof obligations. Remove only exact owned trial resources and retain
+concise results, not a generated evidence corpus.
+
 ## Fixtures, commands and verdicts
 
 Freeze the candidate commit, signed image digests, Codex/client versions,
