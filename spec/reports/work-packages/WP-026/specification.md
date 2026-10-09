@@ -1,7 +1,7 @@
 # WP-026 current specification state
 
-Validated candidate: `4f71b768aa815e922fa537452a707b56255aa9e5`, followed only by
-validation/evidence amendments and the focused K34 test clarification below.
+Validated candidate: `5072c2ef89499da046e9d104c9d518118c6562b4`, followed only by
+this validation receipt.
 This is a specification and bounded feasibility change. No production
 Rust, image implementation, dependency or hosted CI change is included. T001 is
 incomplete and G12 is unaccepted.
@@ -36,7 +36,7 @@ advertised cells require complete qualification.
 | Shared provider conformance in `acceptance.py check` | PASS: 10 equal definitions, independently recomputed fingerprints, Radio accepted by three readers, six unknown-component/fingerprint rejections |
 | Browser render of the three revised SVGs | PASS: no text outside canvas; native-size visual inspection, with corrected Remote origin and readable object/shared-component grids |
 | `python -I -B bin/spec-tools validate interfaces` | PASS after the revision commit and again at the candidate above |
-| Exact-base trusted bootstrap | PASS at the validated candidate: approved root verified, validator exit 0 after 349544 ms |
+| Exact-base trusted bootstrap | PASS at the validated candidate: approved root verified, validator exit 0 after 349214 ms |
 | Tooling unit tests in the full trusted run | PASS; the two explicit Kubernetes ownership rules resolve the previous CODEOWNERS failure |
 | `python -I -B bin/spec-tools validate codeowners --profile agent` | PASS after the approved two-line addition |
 | Focused `--profile agent` arbitrations, clarifications, code-linkage and sensitive-changes | PASS |
@@ -58,7 +58,7 @@ fresh post-revocation responses from previously buffered bytes.
 The trusted invocation used `GITHUB_BASE_REF=main` and:
 
 ```text
-python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit 4f71b768aa815e922fa537452a707b56255aa9e5
+python -I -B <base-extracted-bootstrap> --repo-root <candidate-checkout> --git-executable <trusted-physical-git> --base-commit 0491cfdb509d3b24b910e1fdd3508a94b7b319ac --head-commit 5072c2ef89499da046e9d104c9d518118c6562b4
 ```
 
 Private machine paths are omitted. The external bootstrap is byte-identical to
