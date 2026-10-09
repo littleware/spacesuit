@@ -117,10 +117,11 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    I/O. If a remote ref is omitted, resolve the remote's advertised default
    and record the concrete result before calling the workspace component.
    Derive the environment Codex baseline release from verified image metadata.
-   During public-project expansion, fill only missing root keys in
+   During public-project expansion, fill only missing keys in
    `agents.codex.configuration`: `approval_policy` defaults to `never` and
-   `sandbox_mode` defaults to `danger-full-access`. Apply both defaults when
-   any enclosing optional object is omitted. Preserve every explicitly
+   `sandbox_mode` defaults to `danger-full-access`;
+   `features.default_mode_request_user_input` defaults to true. Apply these
+   defaults when any enclosing optional object is omitted. Preserve every explicitly
    configured value and unrelated upstream key; native Codex remains the
    validator of upstream values. These defaults do not grant authority beyond
    the outer environment or rewrite an existing thread's permission choices.

@@ -10,7 +10,7 @@ Spacesuit-hosted cloud service.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-radio-vertical.svg">
-    <img src="../assets/spacesuit-radio.svg" width="1200" alt="Spacesuit Radio topology: the installation-scoped Hub opens outbound WSS and HTTPS connections to Slack and reaches registered project environments through private authenticated sessions">
+    <img src="../assets/spacesuit-radio.svg" width="1200" alt="Spacesuit Radio topology: the installation-scoped Hub opens outbound WSS and HTTPS connections to Slack and reaches registered project environments through private authenticated sessions; Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms">
   </picture>
 </div>
 

@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-06'
+updated: '2026-10-07'
 level: acceptance
 verifies:
 - FR-RADIO-001-BINDING
@@ -66,8 +66,9 @@ automated_by: []
    session health remains separately labeled. Steer a live turn, interrupt it,
    cancel one exact Radio job, and resolve one native inner approval through
    Hub-authored Block Kit.
-    When the exact pinned capability is G8R-qualified, answer one
-    `requestUserInput` modal.
+   Qualify and answer a real native `requestUserInput` in Default mode, including
+   descriptions and an allowed custom answer. Prove useful same-task continuation
+   under default YOLO and preservation of explicit approval/permission settings.
    Verify the normal transcript contains no successful acceptance,
    acquisition, queue-stage, or opaque-job-ID diagnostics. On one active turn,
    use the Hub-authored Steer modal; on another, use the
@@ -127,9 +128,10 @@ automated_by: []
 7. Forge, copy, and replay approval/question action IDs from ordinary text,
    model output, the wrong owner, an expired presentation, a prior fence, and a
    changed plan. Attempt an inner approval that would widen outer authority.
-   Require visible rejection and zero upstream response. When
-   `requestUserInput` is not G8R-qualified, require visible unsupported
-   termination without a hang or auto-answer.
+   Require visible rejection and zero upstream response. An unqualified or
+   malformed `requestUserInput` must terminate visibly without a hang or
+   auto-answer. This negative case cannot substitute for the real successful
+   Default-mode question journey or close issue 180.
 8. Disconnect Slack, stop and restart the Hub, replace the exact environment
    compute over retained state, reconnect its authenticated session, revoke
    credentials, and reconcile or visibly reject retained, expired, uncertain,

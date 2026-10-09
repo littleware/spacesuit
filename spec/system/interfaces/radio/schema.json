@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:radio-provider:6.0.0",
+  "$id": "urn:spacesuit:interface:radio-provider:9.0.0",
   "title": "Spacesuit Radio messaging-provider contract",
   "oneOf": [
     {
@@ -26,6 +26,19 @@
     }
   ],
   "$defs": {
+    "QuestionChoiceDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "allowOther", "optionDescriptions"],
+      "properties": {
+        "version": { "const": 1 },
+        "allowOther": { "type": "boolean" },
+        "optionDescriptions": {
+          "type": "array", "minItems": 1, "maxItems": 20,
+          "items": { "anyOf": [{ "$ref": "#/$defs/BoundedText" }, { "type": "null" }] }
+        }
+      }
+    },
     "Id": {
       "type": "string",
       "minLength": 1,
@@ -409,6 +422,7 @@
         "responseMode"
       ],
       "properties": {
+        "choiceDetails": { "$ref": "#/$defs/QuestionChoiceDetails" },
         "questionId": {
           "$ref": "#/$defs/Id"
         },
@@ -453,9 +467,7 @@
           },
           "else": {
             "not": {
-              "required": [
-                "options"
-              ]
+              "anyOf": [{ "required": ["options"] }, { "required": ["choiceDetails"] }]
             }
           }
         }

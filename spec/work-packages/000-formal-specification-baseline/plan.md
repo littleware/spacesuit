@@ -158,6 +158,71 @@ every logo file with its digest.
   banner stay as delivered for now. They are not the closed identity strings of
   INV-2a; the owner will revise those strings with the coming README and
   documentation changes.
+- Owner decision, 2026-10-07: the nine mockups of the logo in use from the
+  delivered package also ship, in `docs/assets/logo/mockups/`. The visual
+  brief, the provenance index, and the manifest describe them, and
+  `contentRevision` is recomputed.
+- Owner decision, 2026-10-07: the six diagrams return to their original
+  deep-space color scheme and geometry instead of the redraw in approach step
+  4, keeping that redraw's label moves. The palette is nudged toward the logo:
+  Tether Yellow replaces the lime accent, the navy fields, slate lines, light
+  field, and coral move slightly toward the logo's colors, and yellow on light
+  fields carries a Deep space outline. The visual brief's diagram section, the
+  provenance index, and the manifest digests describe the result, and
+  `contentRevision` is recomputed.
+- Owner decision, 2026-10-07: Periwinkle is the diagrams' default connection
+  theme, replacing the original cyan. Connection lines, light card outlines,
+  and coral text use deeper shades on light fields. The visual brief's diagram
+  section becomes the diagram design system: the themes with Periwinkle as the
+  default and Nebula violet, Signal blue, Oxygen cyan, and Mint as documented
+  alternatives, the shared tokens, element rules, and the steps for making or
+  changing a diagram. The provenance index and the manifest digests describe
+  the result, and `contentRevision` is recomputed.
+- Owner decision, 2026-10-07, corrected 2026-10-08: the wide and narrow
+  Mission Control and architecture diagrams show the Codex CLI, Codex Desktop,
+  and a phone paired through Codex Remote as clients beside VS Code and Slack.
+  The CLI uses the host-loopback tunnel, and Desktop uses its key-authenticated
+  SSH path or Codex Remote. Codex Remote clients reach OpenAI's relay, which the
+  environment's app-server dials out to through the host egress allowlist, as
+  the 2026-09-04 Remote amendment in `SPEC-RADIO-003` describes. Dashed
+  planned elements in the connection color show intended support for other
+  agent harnesses. That support stays outside the first version, as
+  `docs/project/product-scope.md` records, and the diagrams label it as
+  planned. The visual brief adds the planned element and the relay drawing
+  rule, and the page alt text, manifest records, provenance index, and
+  `contentRevision` are updated.
+- Owner decision, 2026-10-08: each agent harness has its own set of direct
+  clients, and Slack Radio is the only client that works with any harness, so
+  Spacesuit does not maintain harness-specific clients that would have to
+  follow frequent harness releases. The planned Claude harness is built on the
+  Claude Agent SDK; Claude Code and Claude Desktop are its direct clients, not
+  harnesses. A planned Pi harness likewise has its own Pi clients. The diagrams
+  show an agent harness group in the environment, with the official Codex
+  app-server as the current harness and planned Claude Agent SDK and Pi harness
+  cards, and group the client side by harness, with planned direct-client cards
+  and Slack Radio labeled for any harness. This records the Claude Agent SDK
+  choice from the owner's message of the same day; no earlier repository record
+  existed. The visual brief adds the harness group and the client grouping
+  rule, and the page alt text, manifest records, provenance index, and
+  `contentRevision` are updated.
+- Owner decision, 2026-10-08: Radio reaches the owner through a chat provider.
+  Slack is the current provider, and Discord, Matrix, Telegram, Teams, and
+  similar providers are planned. Each is its own service with its own app,
+  credentials, connection, and privacy, and none of them uses Slack. They stay
+  outside the first version, as the "other Radio transports" line in
+  `docs/project/product-scope.md` records. Only the two Radio diagrams show
+  them, as separate planned cards in a Planned providers lane below the Slack
+  path; the Mission Control and architecture diagrams keep Slack as Radio's
+  only provider. Each card names the provider's connection and encryption
+  facts from its own documentation: a Discord bot uses the Gateway WebSocket
+  and HTTP API, and Discord text is not end-to-end encrypted; a Matrix bot
+  uses the Client-Server API with a chosen homeserver, and Matrix supports
+  end-to-end encrypted rooms; a Telegram bot uses the Bot API with long polling
+  or a webhook, and bot chats are not end-to-end encrypted; a Teams bot uses
+  the Bot Framework, which requires a publicly accessible HTTPS endpoint, and
+  Teams chat is not end-to-end encrypted. The visual brief adds the provider
+  rule, and the Radio page alt text, manifest records, provenance index, and
+  `contentRevision` are updated.
 
 
 ## Summary of approach

@@ -1,96 +1,137 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1160" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1530" role="img" aria-labelledby="title desc">
   <title id="title">Vertical Mission Control view of one governed Spacesuit environment</title>
-  <desc id="desc">The owner uses official Codex Remote locally or optional Slack Radio from anywhere. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio, connecting both routes to the same official Codex app-server and thread inside one primary project environment behind explicit authority gates.</desc>
-
-  <defs>
-    <path id="gate" d="M-8.32 -14.82L-2.59 -16.76C-1.88 -17.00 -1.10 -16.61 -0.86 -15.90L9.79 15.57C9.92 15.97 9.79 16.42 9.47 16.69C9.14 16.96 8.68 17.00 8.31 16.79C-2.34 10.74 -9.19 -0.31 -9.87 -12.54C-9.92 -13.56 -9.29 -14.49 -8.32 -14.82Z" fill="#FFC72C" stroke="#1F2022" stroke-width="2" stroke-linejoin="round"/>
-  </defs>
+  <desc id="desc">The owner uses clients that belong to one agent harness, or Slack Radio, the only client that works with any harness. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and standard input and output with no listener for Radio. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
 
   <style>
-    .lane{font:700 20px system-ui,sans-serif;letter-spacing:2.5px;fill:#1F2022;fill-opacity:.72}
-    .heading{font:700 28px system-ui,sans-serif;fill:#1F2022}
-    .label{font:650 22px system-ui,sans-serif;fill:#1F2022}
-    .small{font:20px system-ui,sans-serif;fill:#1F2022;fill-opacity:.72}
-    .caption{font:700 20px system-ui,sans-serif;letter-spacing:1.6px;fill:#1F2022;fill-opacity:.72;paint-order:stroke;stroke:#F4F1EA;stroke-width:6px;stroke-linejoin:round}
-    .card{fill:#F4F1EA;stroke:#1F2022;stroke-width:3}
-    .rule{fill:none;stroke:#1F2022;stroke-opacity:.3;stroke-width:3}
-    .tether{fill:none;stroke:#1F2022;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
+    .lane{font:700 20px system-ui,sans-serif;letter-spacing:2.5px;fill:#98A3B3}
+    .heading{font:700 28px system-ui,sans-serif;fill:#F5F6F6}
+    .label{font:650 22px system-ui,sans-serif;fill:#F5F6F6}
+    .small{font:20px system-ui,sans-serif;fill:#98A3B3}
+    .caption{font:700 20px system-ui,sans-serif;letter-spacing:1.6px;fill:#98A3B3}
+    .card{fill:#0C111A;stroke:#98A3B3;stroke-width:3}
+    .client{fill:#0C111A;stroke:#A1B8FF;stroke-width:3}
+    .planned{fill:none;stroke:#A1B8FF;stroke-width:3;stroke-dasharray:8 7}
+    .planned-caption{fill:#A1B8FF}
+    .group{fill:none;stroke:#98A3B3;stroke-width:3}
+    .rule{fill:none;stroke:#475261;stroke-width:3}
+    .tether{fill:none;stroke:#A1B8FF;stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
+    .gate{fill:#0C111A;stroke:#FFC72C;stroke-width:5}
   </style>
 
-  <rect width="640" height="1160" rx="30" fill="#F4F1EA"/>
+  <rect width="640" height="1530" rx="30" fill="#0C111A"/>
 
   <g aria-label="Mission Control owner interfaces">
     <text class="lane" x="40" y="54">MISSION CONTROL</text>
-    <rect x="40" y="78" width="560" height="248" rx="28" fill="#F4F1EA" stroke="#1F2022" stroke-width="4"/>
+    <rect x="40" y="78" width="560" height="380" rx="28" fill="#151D29" stroke="#98A3B3" stroke-width="4"/>
 
-    <rect class="card" x="64" y="108" width="238" height="188" rx="20"/>
-    <text class="caption" x="88" y="143">LOCAL</text>
-    <text class="label" x="88" y="181">Codex Remote</text>
-    <text x="88" y="220" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="22" fill="#1F2022">&gt; codex --remote</text>
-    <path d="M88 254h22l9 9-9 9H88" fill="none" stroke="#1F2022" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="132" y="258" width="90" height="10" rx="5" fill="#1F2022" opacity=".3"/>
+    <text class="caption planned-caption" x="64" y="126">PLANNED · DIRECT CLIENTS</text>
 
-    <rect class="card" x="328" y="108" width="248" height="188" rx="20"/>
-    <text class="caption" x="352" y="143">ANYWHERE</text>
-    <text class="label" x="352" y="181">Slack · Radio</text>
-    <text class="small" x="352" y="219">phone · tablet</text>
-    <text class="small" x="352" y="253">steer · interrupt</text>
-    <text x="352" y="280" font-family="system-ui,sans-serif" font-size="20" font-weight="700" fill="#1F2022">OPTIONAL</text>
+    <rect class="planned" x="64" y="146" width="272" height="84" rx="18"/>
+    <text class="label" x="84" y="180">Claude Code</text>
+    <text class="small" x="84" y="210">Claude Desktop</text>
+
+    <rect class="planned" x="348" y="146" width="228" height="84" rx="18"/>
+    <text class="label" x="368" y="196">Pi clients</text>
+
+    <text class="caption" x="64" y="274">CODEX · DIRECT CLIENTS</text>
+    <text class="caption" x="576" y="274" text-anchor="end">ANY HARNESS</text>
+
+    <rect class="client" x="64" y="294" width="92" height="124" rx="18"/>
+    <circle cx="88" cy="324" r="8" fill="#FFC72C"/>
+    <text class="label" x="80" y="364">Phone</text>
+    <text class="small" x="80" y="396">paired</text>
+
+    <rect class="client" x="168" y="294" width="132" height="124" rx="18"/>
+    <circle cx="192" cy="324" r="8" fill="#FFC72C"/>
+    <text class="label" x="188" y="364">Desktop</text>
+    <text class="small" x="188" y="396">SSH · relay</text>
+
+    <rect class="client" x="312" y="294" width="132" height="124" rx="18"/>
+    <circle cx="336" cy="324" r="8" fill="#FFC72C"/>
+    <text class="label" x="332" y="364">CLI</text>
+    <text class="small" x="332" y="396">TUI</text>
+
+    <rect class="client" x="456" y="294" width="120" height="124" rx="18"/>
+    <circle cx="480" cy="324" r="8" fill="#FFC72C"/>
+    <text class="label" x="476" y="364">Slack</text>
+    <text class="small" x="476" y="396">Radio</text>
   </g>
 
   <g aria-label="Trusted host session paths">
-    <path d="M183 326v54M452 326v54" class="tether"/>
+    <path d="M110 418v94M196 418v94M280 418v94M400 418v94M516 418v94" class="tether"/>
+    <rect x="262" y="490" width="36" height="40" rx="10" class="gate"/>
+    <rect x="382" y="490" width="36" height="40" rx="10" class="gate"/>
+    <rect x="498" y="490" width="36" height="40" rx="10" class="gate"/>
 
-    <rect x="40" y="380" width="560" height="190" rx="28" fill="#F4F1EA" stroke="#1F2022" stroke-width="4"/>
-    <text class="lane" x="70" y="422">TRUSTED HOST</text>
+    <rect x="40" y="512" width="560" height="182" rx="28" fill="#151D29" stroke="#98A3B3" stroke-width="4"/>
+    <text class="lane" x="70" y="558">TRUSTED HOST</text>
 
-    <rect class="card" x="70" y="446" width="230" height="92" rx="17"/>
-    <circle cx="100" cy="476" r="8" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
-    <text class="label" x="120" y="483">Remote tunnel</text>
-    <text class="small" x="100" y="518">host loopback</text>
+    <rect class="card" x="64" y="578" width="150" height="92" rx="17"/>
+    <circle cx="88" cy="608" r="8" fill="#FFC72C"/>
+    <text class="label" x="106" y="615">Remote</text>
+    <text class="small" x="84" y="650">OpenAI relay</text>
 
-    <rect class="card" x="324" y="446" width="246" height="92" rx="17"/>
-    <path d="M354 470h23v23h-23zM359 464h13" fill="none" stroke="#1F2022" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="390" y="483">Radio</text>
-    <text class="small" x="354" y="518">Rust · stdio</text>
+    <rect class="card" x="226" y="578" width="108" height="92" rx="17"/>
+    <circle cx="250" cy="608" r="8" fill="#FFC72C"/>
+    <text class="label" x="268" y="615">SSH</text>
+    <text class="small" x="246" y="650">key auth</text>
 
-    <path d="M183 570v64M452 570v64" class="tether"/>
+    <rect class="card" x="346" y="578" width="108" height="92" rx="17"/>
+    <circle cx="370" cy="608" r="8" fill="#FFC72C"/>
+    <text class="label" x="388" y="615">CLI</text>
+    <text class="small" x="366" y="650">tunnel</text>
+
+    <rect class="card" x="466" y="578" width="110" height="92" rx="17"/>
+    <path d="M482 598h20v20h-20zM487 592h10" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
+    <text class="label" x="508" y="615">Radio</text>
+    <text class="small" x="486" y="650">stdio</text>
+
+    <path d="M139 694v64M280 694v64M400 694v64M521 694v64" class="tether"/>
+    <rect x="121" y="736" width="36" height="40" rx="10" class="gate"/>
+    <rect x="262" y="736" width="36" height="40" rx="10" class="gate"/>
+    <rect x="382" y="736" width="36" height="40" rx="10" class="gate"/>
+    <rect x="503" y="736" width="36" height="40" rx="10" class="gate"/>
   </g>
 
   <g aria-label="One project environment">
-    <rect x="40" y="632" width="560" height="390" rx="48" fill="#F4F1EA" stroke="#1F2022" stroke-width="7"/>
-    <rect x="62" y="654" width="516" height="346" rx="35" fill="none" stroke="#1F2022" stroke-width="4"/>
-    <text class="heading" x="92" y="705">Primary environment</text>
-    <text class="small" x="92" y="739">one container · one app-server</text>
-    <path d="M92 762h456" class="rule"/>
+    <rect x="40" y="758" width="560" height="634" rx="48" fill="#1A2331" stroke="#98A3B3" stroke-width="7"/>
+    <rect x="62" y="780" width="516" height="590" rx="35" fill="none" stroke="#A1B8FF" stroke-width="4"/>
+    <text class="heading" x="92" y="831">Primary environment</text>
+    <text class="small" x="92" y="865">one container · one agent harness</text>
+    <path d="M92 888h456" class="rule"/>
 
-    <rect class="card" x="92" y="786" width="456" height="82" rx="16" stroke="#1F2022"/>
-    <circle cx="122" cy="827" r="9" fill="#FFC72C" stroke="#1F2022" stroke-width="2"/>
-    <text class="label" x="143" y="824">Official Codex app-server</text>
-    <text class="small" x="122" y="858">runtime · one thread · agent tools</text>
+    <rect class="group" x="82" y="908" width="476" height="342" rx="20"/>
+    <text class="caption" x="106" y="942">AGENT HARNESS</text>
 
-    <rect class="card" x="92" y="892" width="456" height="78" rx="16"/>
-    <path d="M122 916h27v26h-27zM127 910h13" fill="none" stroke="#1F2022" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="164" y="927">Managed workspace</text>
-    <text class="small" x="164" y="957">tools · services · tests</text>
+    <rect class="card" x="102" y="960" width="436" height="82" rx="16" stroke="#A1B8FF"/>
+    <circle cx="130" cy="991" r="9" fill="#FFC72C"/>
+    <text class="label" x="151" y="998">Official Codex app-server</text>
+    <text class="small" x="130" y="1028">today · for Codex clients</text>
+
+    <rect class="planned" x="102" y="1056" width="436" height="82" rx="16"/>
+    <text class="label" x="130" y="1090">Claude Agent SDK</text>
+    <text class="caption planned-caption" x="514" y="1088" text-anchor="end">PLANNED</text>
+    <text class="small" x="130" y="1122">for Claude Code · Claude Desktop</text>
+
+    <rect class="planned" x="102" y="1152" width="436" height="82" rx="16"/>
+    <text class="label" x="130" y="1186">Pi harness</text>
+    <text class="caption planned-caption" x="514" y="1184" text-anchor="end">PLANNED</text>
+    <text class="small" x="130" y="1218">for Pi clients</text>
+
+    <rect class="card" x="82" y="1268" width="476" height="78" rx="16"/>
+    <path d="M112 1292h27v26h-27zM117 1286h13" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
+    <text class="label" x="154" y="1303">Managed workspace</text>
+    <text class="small" x="154" y="1333">tools · services · tests</text>
   </g>
 
   <g aria-label="Explicit authority gates">
-    <path d="M134 1022v42M320 1022v42" stroke="#1F2022" stroke-width="6"/>
-    <path d="M506 1022v42" fill="none" stroke="#D83A2E" stroke-width="6" stroke-dasharray="7 6"/>
-    <text class="caption" x="134" y="1121" text-anchor="middle">HOST</text>
-    <text class="caption" x="320" y="1121" text-anchor="middle">NETWORK</text>
-    <text class="caption" x="506" y="1110" text-anchor="middle">ENGINE / TARGET</text>
-    <text x="506" y="1138" text-anchor="middle" font-family="system-ui,sans-serif" font-size="20" font-weight="700" fill="#1F2022">REVIEW AUTHORITY</text>
-    <path d="M410 1146h192" fill="none" stroke="#D83A2E" stroke-width="3" stroke-dasharray="7 5"/>
-  </g>
-  <g aria-label="Gates">
-    <g transform="translate(183 378) rotate(90)"><rect x="-8" y="-6" width="16" height="12" fill="#F4F1EA"/><use href="#gate" transform="scale(1.18)"/></g>
-    <g transform="translate(452 378) rotate(90)"><rect x="-8" y="-6" width="16" height="12" fill="#F4F1EA"/><use href="#gate" transform="scale(1.18)"/></g>
-    <g transform="translate(183 632) rotate(90)"><rect x="-8" y="-6" width="16" height="12" fill="#F4F1EA"/><use href="#gate" transform="scale(1.18)"/></g>
-    <g transform="translate(452 632) rotate(90)"><rect x="-8" y="-6" width="16" height="12" fill="#F4F1EA"/><use href="#gate" transform="scale(1.18)"/></g>
-    <g transform="translate(134 1063) rotate(90)"><rect x="-8" y="-6" width="16" height="12" fill="#F4F1EA"/><use href="#gate" transform="scale(1.24)"/></g>
-    <g transform="translate(320 1063) rotate(90)"><rect x="-8" y="-6" width="16" height="12" fill="#F4F1EA"/><use href="#gate" transform="scale(1.24)"/></g>
-    <g transform="translate(506 1063) rotate(90)"><rect x="-3" y="-21" width="6" height="42" rx="3" fill="#D83A2E"/></g>
+    <path d="M134 1392v42M320 1392v42M506 1392v42" stroke="#98A3B3" stroke-width="7"/>
+    <rect x="116" y="1412" width="36" height="42" rx="10" class="gate"/>
+    <rect x="302" y="1412" width="36" height="42" rx="10" class="gate"/>
+    <rect x="488" y="1412" width="36" height="42" rx="10" fill="#0C111A" stroke="#F26456" stroke-width="5"/>
+    <text class="caption" x="134" y="1491" text-anchor="middle">HOST</text>
+    <text class="caption" x="320" y="1491" text-anchor="middle">NETWORK</text>
+    <text class="caption" x="506" y="1480" text-anchor="middle">ENGINE / TARGET</text>
+    <text x="506" y="1508" text-anchor="middle" font-family="system-ui,sans-serif" font-size="20" font-weight="700" fill="#F26456">REVIEW AUTHORITY</text>
   </g>
 </svg>

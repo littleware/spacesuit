@@ -7,12 +7,12 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-03'
-version: 7.0.0
+updated: '2026-10-07'
+version: 8.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 6.x
+breaking_change_from: 7.x
 deprecation_date: null
 ---
 
@@ -127,6 +127,22 @@ are not members of this normalized contract.
 | `RAD_DRIVER_TERMINAL` | Official turn ended with typed failure/interruption. | New owner turn where valid |
 
 ## Compatibility notes
+
+Version 8 adds optional `choiceDetails` to normalized interactive questions.
+The shared schema keeps its existing bundle identifier; its route, thread and
+turn definitions and normalized envelope version 5 remain unchanged. The IFC
+revision and the nested detail version identify this bounded additive change.
+Its closed version-1 record contains `version: 1`, boolean `allowOther`, and
+`optionDescriptions`, a position-aligned array of nullable bounded text. Its
+length equals the options length; `allowOther` is valid only for single choice.
+Details are absent for free text. Unknown versions, mismatched lengths and
+invalid modes fail closed. Labels remain the exact upstream answer values.
+Descriptions and allocated vector storage count toward existing display limits.
+The ordinary envelope record versions remain unchanged. Missing details retain
+existing semantics and serialization, including saved envelopes and digests.
+Deploy the driver, Hub and provider consumer together. Verify retained current
+state before enabling new records; unsupported details fail without overwriting
+or replaying state. No historical format converter or new store is introduced.
 
 Version 7 replaces the optional collaboration auxiliary API with record contract
 `2.0.0`. It exposes `NativeToolReadiness`, `NativeCommandCompletion`,

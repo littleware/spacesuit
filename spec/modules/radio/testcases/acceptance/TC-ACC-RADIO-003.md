@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-29'
+updated: '2026-10-07'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -263,9 +263,16 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    Verify the bounded summary,
    progressive disclosure, controls, and response flow remain usable without
    raw diffs, logs, debug lifecycle messages, or hidden reasoning.
-   From Home, open Answer for an eligible question and verify the actual
-   normalized question text/options in the native form; submit an answer and
-   prove the selected app-server request receives that normalized response.
+   In Slack Web and on a physical phone, produce a real native Default-mode
+   question through ordinary registration, then open Answer from its task thread
+   and Home. Verify actual text, labels, descriptions and permitted alternative
+   text. Opening/dismissing sends no response. Submit an explicit answer and
+   prove the exact pending request receives it once and consumes it in useful
+   same-task continuation. Test both attention-enabled policies for owner mention
+   and Off for actionable controls without deliberate mention. Record provider
+   publication, visible mention and observed browser/device push separately with
+   notification settings; unobserved physical interaction or push is incomplete.
+   Repeat after retained-task reload without changing its saved permissions.
    Open Review for an eligible inner approval, inspect its supplied request
    text, then exercise explicit Approve and Deny. Include reason-only and
    command-only normalized text and verify neither is falsely advertised as a

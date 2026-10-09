@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:be30108cbcbb70435d2f6493a510426e28965f45143128f09e9f7584f5c4e0d8"
+contentRevision: "sha256:f817910e65b764112dbb36c000c9b5c217d05226a2cd5d9542aca1e24c6e6233"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -723,6 +723,168 @@ assets:
     renderContexts: ["light"]
     toolMetadata: "Rendered document with embedded subsets of open-licensed fonts. The editable source, an HTML file printed to PDF, is kept with the delivered logo package outside this repository."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-BROWSER-TAB"
+    purpose: "Mockup of the favicon in light and dark browser tabs, with the 16 and 32 px icons at actual size."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-browser-tab.png"
+    sourceDigest: "sha256:edef974cc716127ed4acb749283421ca4c050492db4a53e79e0aea00f8d9166d"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit favicon in light and dark browser tabs"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-browser-tab.png"
+        format: "png"
+        width: 1400
+        height: 440
+        digest: "sha256:edef974cc716127ed4acb749283421ca4c050492db4a53e79e0aea00f8d9166d"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-CHAT-APP-ICON"
+    purpose: "Mockup of the Radio app icon in a chat conversation, with the 1024 px icon as the chat app rounds it."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-chat-app-icon.png"
+    sourceDigest: "sha256:9220fb6a030a99a5602d5303638efa9fc2ef1357e6a12232d43fb3758d2d8fe1"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Radio app icon in a chat conversation"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-chat-app-icon.png"
+        format: "png"
+        width: 1400
+        height: 820
+        digest: "sha256:9220fb6a030a99a5602d5303638efa9fc2ef1357e6a12232d43fb3758d2d8fe1"
+    renderContexts: ["light"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-DOCK-TASKBAR"
+    purpose: "Mockup of the app icon in the macOS dock and the Windows taskbar."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-dock-taskbar.png"
+    sourceDigest: "sha256:c9d411973d0285d476262b22c0d079dd107a122696845fb8abbc1cf9cf8bfaf2"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit app icon in the macOS dock and the Windows taskbar"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-dock-taskbar.png"
+        format: "png"
+        width: 1400
+        height: 660
+        digest: "sha256:c9d411973d0285d476262b22c0d079dd107a122696845fb8abbc1cf9cf8bfaf2"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-README-DARK"
+    purpose: "Mockup of the README header with the reversed horizontal lockup on a dark repository page."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-readme-dark.png"
+    sourceDigest: "sha256:8883af25f3d81d6470318dd0ce135f609dd2f5b515e97c9e39320dffdcfcbe56"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit README header on a dark repository page"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-readme-dark.png"
+        format: "png"
+        width: 1400
+        height: 840
+        digest: "sha256:8883af25f3d81d6470318dd0ce135f609dd2f5b515e97c9e39320dffdcfcbe56"
+    renderContexts: ["dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-README-LIGHT"
+    purpose: "Mockup of the README header with the horizontal lockup on a light repository page."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-readme-light.png"
+    sourceDigest: "sha256:01311d07c98a8dab0fb35994d1f1ad15bc3512570f7a8c1e75d22821ef855737"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit README header on a light repository page"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-readme-light.png"
+        format: "png"
+        width: 1400
+        height: 840
+        digest: "sha256:01311d07c98a8dab0fb35994d1f1ad15bc3512570f7a8c1e75d22821ef855737"
+    renderContexts: ["light"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-SOCIAL-CARD"
+    purpose: "Mockup of the Open Graph link-preview card, 1200 by 630; the same image as the Open Graph card in logo/social/."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-social-card-1200x630.png"
+    sourceDigest: "sha256:f770cf331ea786c843651106836ed57b60594e5a10c8833d8078bbecb783f327"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit. Equip your agents. Set the rules. Pick up anywhere. Change your interface, not your workspace."
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-social-card-1200x630.png"
+        format: "png"
+        width: 1200
+        height: 630
+        digest: "sha256:f770cf331ea786c843651106836ed57b60594e5a10c8833d8078bbecb783f327"
+    renderContexts: ["social"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-STICKERS"
+    purpose: "Mockup of die-cut stickers: the app icon, the symbol, and the stacked lockup."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-stickers.png"
+    sourceDigest: "sha256:e076c652dbee1ed753006ae35997ac85ab07b2cbb6e594b3cd91bf4e3965e0ec"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit stickers: app icon, symbol, and stacked lockup"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-stickers.png"
+        format: "png"
+        width: 1400
+        height: 900
+        digest: "sha256:e076c652dbee1ed753006ae35997ac85ab07b2cbb6e594b3cd91bf4e3965e0ec"
+    renderContexts: ["dark"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-TITLE-SLIDE"
+    purpose: "Mockup of a presentation title slide with the horizontal lockup, 1920 by 1080."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-title-slide.png"
+    sourceDigest: "sha256:a6543c5f67afd97304f5861ca494f228eeeae8a3e61814248e968dd7187d344f"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit title slide. Equip your agents. Set the rules. Pick up anywhere."
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-title-slide.png"
+        format: "png"
+        width: 1920
+        height: 1080
+        digest: "sha256:a6543c5f67afd97304f5861ca494f228eeeae8a3e61814248e968dd7187d344f"
+    renderContexts: ["dark", "wide"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
+  - assetId: "ASSET-MOCKUP-TSHIRT"
+    purpose: "Mockup of the stacked lockup on a charcoal T-shirt printed in two inks, Pantone 123 C and white."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/logo/mockups/spacesuit-mockup-tshirt.png"
+    sourceDigest: "sha256:8ea06fa38c4b79c0755c04bc2b67dedacabc1f0e0f0c08084c34ca378b6f02a2"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Spacesuit stacked lockup on a charcoal T-shirt"
+    exports:
+      - path: "docs/assets/logo/mockups/spacesuit-mockup-tshirt.png"
+        format: "png"
+        width: 1400
+        height: 1000
+        digest: "sha256:8ea06fa38c4b79c0755c04bc2b67dedacabc1f0e0f0c08084c34ca378b6f02a2"
+    renderContexts: ["light"]
+    toolMetadata: "Rendered mockup of the logo in use, built from the same geometry, with placeholder interface text set in open-licensed fonts. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
   - assetId: "ASSET-SOCIAL-AVATAR"
     purpose: "Profile avatar with the mark kept inside a circular-crop safe area."
     ownerWorkPackage: "WP-000"
@@ -2350,104 +2512,104 @@ assets:
     renderContexts: ["light", "dark"]
     toolMetadata: "Block-character text art generated in code from a rendering of the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-VERTICAL"
-    purpose: "Narrow architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
+    purpose: "Narrow architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, Radio as the one client for any harness, and policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture-vertical.svg"
-    sourceDigest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
+    sourceDigest: "sha256:20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit architecture: Codex Remote uses an authenticated host-loopback tunnel and Slack Radio uses standard input and output to reach the same official app-server in one primary environment; the native Rust controller compiles spacesuit.yaml into an enforced plan with explicit authority gates"
+      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles spacesuit.yaml into a plan enforced by explicit authority gates"
     exports:
       - path: "docs/assets/spacesuit-architecture-vertical.svg"
         format: "svg"
         width: 640
-        height: 1640
-        digest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
+        height: 2080
+        digest: "sha256:20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-WIDE"
-    purpose: "Wide architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
+    purpose: "Wide architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, Radio as the one client for any harness, and policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture.svg"
-    sourceDigest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
+    sourceDigest: "sha256:50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit architecture: Codex Remote uses an authenticated host-loopback tunnel and Slack Radio uses standard input and output to reach the same official app-server in one primary environment; the native Rust controller compiles spacesuit.yaml into an enforced plan with explicit authority gates"
+      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles spacesuit.yaml into a plan enforced by explicit authority gates"
     exports:
       - path: "docs/assets/spacesuit-architecture.svg"
         format: "svg"
         width: 1280
-        height: 700
-        digest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
+        height: 938
+        digest: "sha256:50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-VERTICAL"
-    purpose: "Narrow Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
+    purpose: "Narrow Mission Control illustration showing the Codex direct clients, Slack Radio as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero-vertical.svg"
-    sourceDigest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
+    sourceDigest: "sha256:e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit gives the owner Codex Remote or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates"
+      altText: "Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
     exports:
       - path: "docs/assets/spacesuit-hero-vertical.svg"
         format: "svg"
         width: 640
-        height: 1160
-        digest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
+        height: 1530
+        digest: "sha256:e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-WIDE"
-    purpose: "Wide Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
+    purpose: "Wide Mission Control illustration showing the Codex direct clients, Slack Radio as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero.svg"
-    sourceDigest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
+    sourceDigest: "sha256:c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit gives the owner Codex Remote or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates"
+      altText: "Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
     exports:
       - path: "docs/assets/spacesuit-hero.svg"
         format: "svg"
         width: 1280
-        height: 560
-        digest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
+        height: 760
+        digest: "sha256:c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-VERTICAL"
-    purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
+    purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio-vertical.svg"
-    sourceDigest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
+    sourceDigest: "sha256:d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener"
+      altText: "Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener. Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms"
     exports:
       - path: "docs/assets/spacesuit-radio-vertical.svg"
         format: "svg"
         width: 640
-        height: 1170
-        digest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
+        height: 1988
+        digest: "sha256:d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4"
     renderContexts: ["light", "dark", "narrow"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-WIDE"
-    purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
+    purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio.svg"
-    sourceDigest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
+    sourceDigest: "sha256:d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener"
+      altText: "Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener. Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms"
     exports:
       - path: "docs/assets/spacesuit-radio.svg"
         format: "svg"
         width: 1200
-        height: 460
-        digest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
+        height: 724
+        digest: "sha256:d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a"
     renderContexts: ["light", "dark", "wide"]
-    toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
+    toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."

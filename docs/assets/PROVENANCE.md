@@ -35,10 +35,12 @@ titles inside the PDF and EPS exports use a plain hyphen.
 | `logo/social/` | Repository social preview, Open Graph card, avatar | Rendered; the cards' headline text is set in Big Shoulders Bold and Inter | Rendered text only | Apache-2.0 with the repository | Mark kept inside the avatar's circular safe area |
 | `logo/terminal/` | Command-line banner | Block-character text art generated in code from a rendering of the small-size symbol | None | Apache-2.0 with the repository | Plain-text and ANSI versions |
 | `logo/guidelines/spacesuit-logo-guidelines.pdf` | Illustrated usage guidelines | Rendered document | Embedded subsets of open-licensed fonts | Apache-2.0 with the repository | Text document |
+| `logo/mockups/` | The logo in use: README header on light and dark, browser tab, dock and taskbar, chat app icon, social card, stickers, title slide, T-shirt | Rendered from the same geometry; placeholder interface text set in Inter and JetBrains Mono, headlines in Big Shoulders Bold | Rendered text only | Apache-2.0 with the repository | Illustrations of use; meaningful alt text in the content manifest |
 
 The SVG masters are the editable source of record. The construction code that
-generated them, and the editable sources of the social cards and the
-guidelines, are kept with the delivered logo package outside this repository.
+generated them, and the editable sources of the social cards, the guidelines,
+and the mockups, are kept with the delivered logo package outside this
+repository.
 The construction code reproduces the SVG masters byte for byte.
 
 ## Diagrams
@@ -53,25 +55,49 @@ The construction code reproduces the SVG masters byte for byte.
 | `spacesuit-radio.svg` | Wide Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited inside the
-Spacesuit repository. On 2026-10-03 the six diagrams were redrawn in the
-visual brief's diagram treatment. The layout and wording were kept, apart from
-a few labels moved clear of lines and card edges; the colors, line styles,
-arrowheads, and gate markers changed. The gate marker is the gleam path of the
-logo symbol, and follows the revised gleam of the same day. Raster previews of
-each diagram at its native width were produced only for visual review. No
-image generator, traced artwork, embedded raster payload, or external design
-asset was used.
+Spacesuit repository. On 2026-10-07, by owner decision, the six diagrams
+returned to their original geometry, line styles, arrowheads, and port gates,
+replacing the 2026-10-03 redraw. The redraw's label moves that cleared lines and
+card edges were kept. The original colors were then nudged toward the logo: the
+lime accent became Tether Yellow, the navy fields and slate lines lost some
+saturation, the light field moved slightly toward Chalk, and Warning coral moved
+slightly toward red. On light fields the yellow gates and lights gained a Deep
+space outline and the yellow lines a Deep space casing. After comparing five
+candidate themes, the owner chose Periwinkle as the default connection color,
+replacing the original cyan. On light fields the connection lines, light card
+outlines, and coral text use deeper shades for contrast, and the arrowhead
+markers were renamed by role so that a theme change is a pure color swap. The
+themes and rules are recorded in the visual brief. Later on 2026-10-07, also
+by owner decision, the Mission Control and architecture diagrams gained Codex
+Desktop and the Codex CLI as clients, with the Desktop SSH path, and a dashed
+planned card for other models and agent harnesses. On 2026-10-08, by owner
+correction, Codex Remote became OpenAI's relay: a paired phone and Codex Desktop
+in remote mode connect to it, the environment dials out to it through the host
+egress allowlist, only the Codex CLI keeps the host-loopback tunnel, and the
+planned card takes the connection color. Later on 2026-10-08, by owner
+decision, the planned card split by side: the client side groups clients by
+harness, with planned Claude Code, Claude Desktop, and Pi clients and Slack
+Radio as the only client for any harness, and the environment gains an agent
+harness group with the Codex app-server today and planned Claude Agent SDK and
+Pi harness cards. Later on 2026-10-08, also by owner decision, the two Radio
+diagrams gained a Planned providers lane below the Slack path, with separate
+planned cards for Discord, Matrix, Telegram, and Teams that each name the
+provider's own connection and encryption facts; the other four diagrams keep
+Slack as Radio's only provider. Raster previews of each
+diagram at its native width were produced only for visual review. No image
+generator, traced artwork, embedded raster payload, or external design asset
+was used.
 
 ## Canonical sources
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d` |
-| `spacesuit-architecture-vertical.svg` | `91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2` |
-| `spacesuit-hero.svg` | `ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6` |
-| `spacesuit-hero-vertical.svg` | `07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b` |
-| `spacesuit-radio.svg` | `2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7` |
-| `spacesuit-radio-vertical.svg` | `f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761` |
+| `spacesuit-architecture.svg` | `50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff` |
+| `spacesuit-architecture-vertical.svg` | `20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07` |
+| `spacesuit-hero.svg` | `c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf` |
+| `spacesuit-hero-vertical.svg` | `e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff` |
+| `spacesuit-radio.svg` | `d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a` |
+| `spacesuit-radio-vertical.svg` | `d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc` |

@@ -100,6 +100,7 @@ their standard web names so they can be dropped into a site unchanged.
 | `logo/social/` | Repository social preview 1280 by 640, Open Graph 1200 by 630, and avatar 400 by 400 (PNG and SVG) with a circular-crop safe area. |
 | `logo/terminal/` | `banner.txt` (plain text) and `banner.ansi` (with color codes) for command-line banners. |
 | `logo/guidelines/` | The illustrated logo guidelines (PDF, 15 pages). |
+| `logo/mockups/` | The logo in use (PNG): README header on light and dark, browser tab, dock and taskbar, chat app icon, social card, stickers, title slide, and T-shirt. For reference; make production artwork from the files above. |
 
 `favicon.svg` is the mark on its Graphite tag, which reads on light and dark
 tabs alike. For the bare mark that follows the browser's theme instead, link
@@ -163,8 +164,8 @@ is the shell and the field for big moments. Graphite is the visor: the tag, the
 app icon, and text on light. Glint White is only ever the gleam. Chalk is text
 on dark. Never use yellow text or yellow line art on white.
 
-One supporting color sits outside the logo: Stop red `#D83A2E`, used in
-diagrams only, for a denied transition.
+The diagrams keep their own deep-space palette, described under
+[Diagrams](#diagrams), and share Tether Yellow with the logo.
 
 CMYK values are ICC conversions from sRGB to FOGRA39 (ISO Coated v2), relative
 colorimetric with black-point compensation. Pantone references are the nearest
@@ -196,44 +197,163 @@ the sole metaphor, exaggerated armor, or claims of invulnerability.
 
 ## Diagrams
 
+This section is the diagram design system: the themes, tokens, elements, and
+rules for drawing and changing the documentation diagrams. The diagrams use a
+deep-space palette that sits beside the logo: near-neutral navy fields, one
+connection color, and Tether Yellow for ready lights and open gates.
+
+### Themes
+
+A theme sets only the connection color. Each theme has three values: a bright
+shade for dark fields, a deep shade for light fields, and a pale tint for
+focused areas on light fields. Every other token is shared by all themes.
+
+| Theme | Bright, on dark fields | Deep, on light fields | Tint | Character |
+| --- | --- | --- | --- | --- |
+| **Periwinkle (current default)** | `#A1B8FF` | `#586ABD` | `#EFF3FF` | Twilight blue-violet, close to the complement of Tether Yellow. Calm and spacious. |
+| Nebula violet | `#B794FC` | `#805DC0` | `#F5F1FF` | The violet of nebula photographs. The most space-like theme and the strongest contrast with the yellow gates. |
+| Signal blue | `#7DC2FF` | `#2F74BB` | `#EBF5FF` | Same family as the navy fields. Technical, closer to sky or instrument panels than to space. |
+| Oxygen cyan | `#4CD7E8` | `#0098A7` | `#EAF9FC` | The original diagram color. Bright on dark, teal on light. |
+| Mint | `#64D6AF` | `#008764` | `#E9F8F1` | Fresh on dark, but beside yellow gates and coral warnings it reads as a traffic light. Avoid it in diagrams that show gates. |
+
+All six diagrams use the same theme. To change it, replace the current theme's
+three values with the new theme's three values in every diagram, then record
+the new digests (see [Making or changing a diagram](#making-or-changing-a-diagram)).
+Nothing else changes, because marker IDs and class names do not name a color.
+
+### Shared tokens
+
+| Token | HEX | Use |
+| --- | --- | --- |
+| Deep space | `#0C111A` | Dark field and its cards; primary text on light fields; the outline around yellow on light fields |
+| Panel | `#1A2331` | Trusted host, environment, and terminal surfaces |
+| Raised panel | `#151D29` | Grouping panels on the dark field |
+| Tether Yellow | `#FFC72C` | Ready lights, open port gates, and accent lines |
+| Warning coral | `#F26456` | Risk and review on dark fields: review gates and warning text |
+| Deep coral | `#C64034` | Warning text on light fields |
+| Cloud | `#F5F6F6` | Light field; primary text on dark fields |
+| White | `#FFFFFF` | Cards and provider boundaries on light fields |
+| Slate | `#98A3B3` | Card outlines, plain links, and secondary text on dark fields |
+| Deep slate outline | `#7C8796` | Card and boundary outlines on light fields |
+| Deep slate | `#475261` | Secondary text and plain flow lines on light fields; rules on dark fields |
+| Rule | `#DBE0E6` | Dividers on light fields |
+
+### Fields
+
+Every diagram starts with one opaque field: a rounded rectangle that fills the
+canvas, with a corner radius of 28 to 30. The field keeps the diagram the same
+on light and dark pages.
+
+- **Dark field**, for the Mission Control overviews (`spacesuit-hero*.svg`):
+  Deep space. Text is Cloud, secondary text is Slate, connections use the
+  bright shade, cards are Deep space with a Slate outline, and grouping panels
+  are Raised panel.
+- **Light field**, for the architecture and Radio diagrams: Cloud. Text is Deep
+  space, secondary text is Deep slate, connections use the deep shade, cards are
+  White with a Deep slate outline, and focused cards and the environment panel
+  use the tint with a deep-shade outline.
+- **Dark islands** on a light field (the trusted host and the project
+  configuration) are Panel. Inside an island, follow the dark-field rules: the
+  cards there are Deep space with a bright-shade outline.
+
+### Elements
+
+Sizes are given for wide diagrams, then narrow ones.
+
 | Element | Treatment |
 | --- | --- |
-| Panel | Chalk `#F4F1EA` fill with a Graphite `#1F2022` outline |
-| Connection | Graphite `#1F2022` line |
-| Allowed opening | The brand gate: a small Tether Yellow `#FFC72C` gleam outlined in Graphite, set into a break in the line like the carabiner's gate |
-| Denied transition | Stop red `#D83A2E`, dashed |
-| Closed or reviewed gate | A Stop red bar across a Stop red dashed line, in place of the gleam |
-| Verified or ready light | Tether Yellow dot outlined in Graphite |
-| Policy flow | Graphite dotted line |
-| Provider boundary | Panel with a dashed Graphite outline |
-| Label | Graphite `#1F2022` text; secondary text is Graphite at 72% opacity |
-| Warning label | Graphite text with a Stop red dashed underline |
+| Connection | Theme line, 4 or 5 px, round caps and joins, with the `arrow-connection` marker; a two-way connection has the marker at both ends |
+| Policy step across lanes | Theme line, 3 px, dashed `7 6`, with the `arrow-connection` marker |
+| Plain flow | Deep slate line on light fields and Slate on dark fields, 4 or 5 px, with the `arrow-flow` marker where it has a direction |
+| Open port gate | A rounded rectangle across the line, 28 by 34 to 36 with radius 8 to 9, or 36 by 40 to 42 with radius 10. On dark fields: Deep space fill and a Tether Yellow outline of 4 or 5 px. On light fields: Tether Yellow fill and a Deep space outline of 2.5 or 3 px |
+| Review gate | The open port gate with a Warning coral outline, on dark fields |
+| Ready light | Tether Yellow circle, radius 7, or 8 to 9; on light fields it adds a 2 px Deep space outline |
+| Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
+| Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
+| Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in the theme's deep shade on light fields and its bright shade on dark fields. It has a `PLANNED` caption in the same color, a primary-color title, secondary-color detail, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
+| Harness group | A panel with no fill and a 2 to 3 px solid outline, Deep slate outline on light fields and Slate on dark fields, with an `AGENT HARNESS` caption. It holds the current harness card and the planned harness cards; a line from a client that works with any harness lands on the group, not on one card |
+| Warning label | Warning coral text on dark fields, Deep coral text on light fields |
+| Container icon | An outlined square with a short lid line above it, in the connection color |
 
-Every diagram sits on an opaque Chalk field, so it reads the same on light and
-dark pages. Graphite on Chalk is 14.45:1 and secondary text is 6.03:1. Stop red
-on Chalk is 4.08:1, enough for a line but not for small text, which is why a
-warning label stays Graphite and carries the red as an underline. Tether Yellow
-on Chalk is 1.38:1, so yellow never appears without its Graphite outline.
-Dashes mean denial and dots mean policy, so line style carries the meaning
-without color.
+Markers use `viewBox="0 0 12 12"` with the path `M1 1l10 5-10 5z`, sized 8 on
+wide diagrams and 5 to 6 on narrow ones.
+
+### Type and spacing
+
+| Role | Wide | Narrow | Weight and tracking |
+| --- | --- | --- | --- |
+| Lane label, capitals | 14 to 15 px | 20 to 22 px | 700, 2.2 to 2.5 px |
+| Heading | 19 to 24 px | 28 px | 700 |
+| Label | 16 to 18 px | 22 to 24 px | 650 |
+| Secondary text | 14 to 15 px | 20 to 22 px | 400 |
+| Caption, capitals | 12 to 13 px | 20 to 22 px | 700, 1.1 to 1.6 px |
+
+Text uses the `system-ui, sans-serif` stack, and commands and configuration use
+the `ui-monospace` stack. Wide diagrams are 1200 to 1280 px and narrow ones
+640 px, set by `viewBox` alone. Keep a margin of 38 to 40 px from the field
+edge, round cards to 14 to 17 and panels to 20 to 34, and keep labels clear of
+lines and card edges.
+
+### Contrast
+
+Contrast is WCAG 2. The targets are 3:1 for lines, outlines, and gates and
+4.5:1 for text.
+
+- Dark field: Cloud 17.46:1, Slate 7.40:1, Tether Yellow 12.12:1, Warning coral
+  6.06:1. Periwinkle bright is 9.74:1; the other bright shades are 7.79:1 to
+  10.98:1.
+- Light field: Deep space 17.46:1, Deep slate 7.33:1, Deep slate outline
+  3.37:1, Deep coral 4.64:1 (5.02:1 on White). Periwinkle deep is 4.61:1; the
+  other deep shades are 3.21:1 to 4.57:1.
+- Tether Yellow is 1.44:1 on Cloud, so on light fields it appears only inside a
+  Deep space outline or casing.
+
+### Making or changing a diagram
+
+1. Start from the closest existing diagram, and keep a wide and a narrow
+   companion for each subject.
+2. Choose the field from its role: an overview uses the dark field, a mechanism
+   uses the light field.
+3. Use only the shared tokens and the current theme. Do not add colors,
+   gradients, filters, shadows, glows, or opacity effects.
+4. Give the SVG a `title` and `desc` that explain the relationships, use system
+   font stacks, and embed no external resource, raster image, font, or script.
+   Use plain punctuation with no em dashes.
+5. Show meaning with shape, line style, and labels as well as color: arrowheads
+   for direction, gates for openings, dashes for policy steps, provider
+   boundaries, and planned elements.
+6. Render at native width and check that no label touches a line or card edge.
+7. Record the SHA-256 of each changed file in `PROVENANCE.md` and in the public
+   content manifest, then recompute `contentRevision` with the algorithm in
+   `IFC-PLATFORM-PUBLIC-CONTENT-001`.
 
 The mark never appears inside explanatory diagrams; their shared palette,
 connection geometry, and boundary shapes carry the identity instead.
 
-- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control,
-  the local official Codex path, Slack-first Radio, and the equipped Spacesuit
-  environment.
+### Diagram files
+
+- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
+  the Codex direct clients and their CLI, Desktop, and Codex Remote paths,
+  Slack-first Radio as the one client for any harness, planned Claude and Pi
+  direct clients, and the equipped Spacesuit environment with its agent
+  harness group.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
-  diagram for native interfaces, environment-side work, policy compilation,
-  runtime enforcement, external-target adapters, and explicit access.
+  diagram for native interfaces grouped by harness (a phone on Codex Remote,
+  Codex Desktop, and the Codex CLI for Codex; planned Claude Code, Claude
+  Desktop, and Pi clients; Slack for any harness; and VS Code), the OpenAI
+  relay and Slack cloud provider boundaries, the agent harness group,
+  environment-side work, policy compilation, runtime enforcement,
+  external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
   native Rust controller drives the official app-server inside the selected
-  environment. The Radio-only path uses backend exec/attach and standard input
-  and output with no listener; an optional official Codex Remote path uses an
-  authenticated controller-owned backend raw tunnel to expose the WebSocket
-  only on host loopback, with no container port publication or general
-  forwarding path, and continues the same app-server thread.
+  environment. A Planned providers lane below the Slack path shows Discord,
+  Matrix, Telegram, and Teams. The Radio-only path uses backend exec/attach and
+  standard input and output with no listener; the optional Codex CLI path
+  (`codex --remote`)
+  uses an authenticated controller-owned backend raw tunnel to expose the
+  WebSocket only on host loopback, with no container port publication or
+  general forwarding path, and continues the same app-server thread.
 - `spacesuit-hero.svg`, `spacesuit-architecture.svg`, and
   `spacesuit-radio.svg`: wide companions for focused documentation and site
   layouts that can support their horizontal detail.
@@ -243,9 +363,40 @@ departed setup-instance marker shows that namespace-scoped kernel
 policy was installed and proved before workload admission. Policy DNS and the
 pass-through gateway belong to the native host controller, with hostname routes
 through the gateway and direct arrows only for explicit IP or CIDR grants.
-Slack is a provider projection, not canonical storage. Slack and optional
-official Codex Remote attach without a required prior disconnect and continue
-the same canonical thread; simultaneous presence is not guaranteed.
+Slack is a provider projection, not canonical storage. Codex Desktop uses
+key-authenticated SSH that terminates in the primary environment and the
+official app-server proxy, or Codex Remote. Codex Remote is the app-server's
+remote control through OpenAI's relay: a paired phone and Desktop in remote
+mode connect to the relay, and the environment dials out to it through the
+host egress allowlist, so nothing listens for them on the host. Draw the relay
+as a provider boundary and the environment's outbound line in Tether Yellow.
+The Codex CLI uses the authenticated host-loopback tunnel. Every client,
+including Slack, attaches
+without a required prior disconnect and continues the same canonical thread;
+simultaneous presence is not guaranteed.
+
+Each environment runs one agent harness, and each harness has its own set of
+direct clients: today the official Codex app-server, with the phone, Codex
+Desktop, and the Codex CLI. Planned harness cards mark a Claude harness built
+on the Claude Agent SDK, whose direct clients are Claude Code and Claude
+Desktop, and a Pi harness with its own Pi clients; both stay outside the first
+version. Claude Code and Claude Desktop are clients, not harnesses, so they
+appear only on the client side. Slack Radio is the only client that works with
+any harness, because Spacesuit does not maintain harness-specific clients that
+would have to follow every harness release. Group the client side by harness,
+with each planned harness card naming its direct clients, and label the Slack
+client and its landing point as any harness.
+
+Radio reaches the owner through a chat provider. Slack is the current provider
+and the only one the Mission Control and architecture diagrams show. Discord,
+Matrix, Telegram, and Teams are planned and appear only in the Radio diagrams,
+in their own Planned providers lane below the Slack path: one planned card per
+provider, never inside or attached to the Slack provider boundary, because each
+has its own app, credentials, connection, and privacy. Each card names the
+provider's own connection and its disclosure: Discord, Telegram, and Teams can
+read bot conversations, and Matrix supports end-to-end encrypted rooms. Keep
+Slack-only claims, such as no inbound listener, in the Slack lane, since a
+Teams bot needs a public HTTPS endpoint.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.

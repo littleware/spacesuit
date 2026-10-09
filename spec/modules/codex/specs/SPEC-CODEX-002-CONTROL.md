@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-02'
+updated: '2026-10-07'
 implements: [FR-CODEX-006-CONTROL, FR-RADIO-004-AGENT-DRIVER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 interfaces:
   provides: [IFC-RADIO-AGENT-DRIVER-001]
@@ -121,14 +121,22 @@ fail that optional path visibly while supported native clients remain usable.
     authority beyond the frozen plan; otherwise return a visible denial. Model
     text, model-authored UI, ordinary Slack text, stale/replayed interactions,
     and unbound principals cannot answer a server request.
-11. Normalize experimental `requestUserInput` only when the exact pinned
-    app-server advertises it and the G8R corpus qualifies its request, response,
-    reconnect, and failure behavior. The Hub then renders a Hub-authored signed
-    modal and returns only the exact route owner's
-    normalized answers. When not accepted, end the exact turn visibly with
-    `RAD_DRIVER_UNSUPPORTED`; never hang or auto-answer. A pending request is
+11. Qualify native `item/tool/requestUserInput` in Default collaboration mode,
+    including its request/response schema, actual feature availability, reconnect
+    and failure behavior. Use the managed configuration's default-enabled
+    `features.default_mode_request_user_input`, preserving explicit values.
+    Already-loaded upstream threads may require ordinary environment relaunch
+    to adopt changed configuration; do not force client eviction or report an
+    ignored override as effective. Preserve text, labels, descriptions and
+    `isOther` through the versioned question details. Reject malformed and secret
+    questions. The Hub renders a signed modal and returns only the exact owner's
+    validated answer to the still-pending request once. Opening or dismissing
+    the form sends no response. An unqualified request ends the exact turn with
+    `RAD_DRIVER_UNSUPPORTED`, without an empty answer. That failure is a safety
+    disposition, not successful question qualification. A pending request is
     answerable only through its exact current route; client presence does not
-    transfer request ownership.
+    transfer request ownership. New tasks honor effective configured approvals
+    and permissions, defaulting to YOLO; resume preserves the task's own choices.
 12. Preserve stable command/idempotency identity, project/environment/session/
     app-server identities and generations, expected thread generation, Radio
     fence, and exact terminal outcome across retries. Reconcile uncertain

@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-09-06'
+updated: '2026-10-07'
 derived_from: [HLR-PLATFORM-008]
 depends_on: [FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
@@ -49,6 +49,13 @@ response control. Slack mentions or direct messages make the event eligible
 for the owner's native notifications, but actual push, quiet-hours, workspace,
 and OS delivery behavior SHALL remain explicitly upstream-owned and
 unmeasured as a Spacesuit guarantee.
+
+A real pending structured question SHALL retain native Answer controls in its
+exact task thread and App Home under all three policies. Both attention-enabled
+policies SHALL include the registered owner mention; Off suppresses that
+deliberate mention without hiding or answering the question. Qualification
+SHALL distinguish provider publication, visible mention and observed browser or
+physical-device notification delivery; an unobserved push remains incomplete.
 
 Mission Control SHALL present a bounded task report containing objective,
 authoritative state, current step, blocker or required decision, latest
