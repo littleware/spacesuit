@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 version: 4.0.0
 provided_by:
   module: backend-kubernetes
@@ -20,7 +20,7 @@ deprecation_date: null
 
 ## Associated contract files
 
-`schema.json` defines the closed deployment, owner profile, private input bindings,
+`schema.json` defines the closed deployment, generated runtime connection, prepared source bindings,
 resource receipts, provider extensions and namespace-engine protocol.
 `examples.json` and `strong-example.json` are synthetic input and network examples;
 their digests are not runtime evidence. The shared operation, configuration,
@@ -38,7 +38,7 @@ No Kubernetes lifecycle service, second journal or alternate effect vocabulary i
 introduced. No shared module imports kube-rs, generated API objects or Docker SDK
 types.
 
-`ProviderRequest` pairs the shared `KubernetesProviderRequestEnvelope` with the
+`ProviderRequest` pairs the shared `ProviderRequestEnvelope` with the
 closed `ProviderRequestExtension`. `ProviderResponse` pairs the corresponding
 response envelope and extension. The envelope alone owns operation kind,
 ProjectId, EnvironmentId, plan fingerprint, idempotency and destructive authorization.
@@ -47,11 +47,12 @@ original creation identity, and prior resource handles. Image/source bindings oc
 only on `create`/`reconcile`. Immutable component plans are direct typed arguments
 whose digests match `componentPlans`; arbitrary JSON is not an argument type.
 
-The shared envelope has schema v2, contract version `2.0.0`, provider `kubernetes`
-and provider contract `4.0.0`. Its fingerprint is defined by
-IFC-HOST-CONTROL-OPERATIONS-001. Docker continues to use its v1 envelope. The
-provider validates the complete pair before an effect; validating an isolated
-extension does not authorize an operation.
+The common envelope has schema v2 and contract version `2.0.0`, with a closed
+`provider` discriminator. This provider requires `kubernetes` and provider contract
+`4.0.0`; Docker uses the same envelope definitions with its own provider contract.
+IFC-HOST-CONTROL-OPERATIONS-001 owns the common conformance fingerprint. Validate
+the complete envelope/extension pair before effects; an extension alone conveys
+no authority.
 
 ### Existing lifecycle mapping
 
@@ -68,7 +69,7 @@ No backend receives handles directly from a Hub request.
 | `requires_native_delete(profile, recorded)` | Shared authorization/qualification decision using current observations | `bool`; qualified Controller-owned Kubernetes cleanup is false, uncertainty is an error |
 | `remove(profile, recorded, request, selection)` | `remove`, with existing `DestructivePreview` and journal authorization | `Option<RuntimeEnvironmentRecord>` plus per-handle deletion outcomes; retain unfinished facts |
 | `remove_creation(request, instance, attempts)` | `remove` of original admitted `CreateFreshRequest` attempts from the journal | Confirmed cleanup or typed failure; no invented ready generation |
-| `stop_retained(profile, recorded, request)` | `stop`: scale compute to zero and observe termination/fencing | Updated observation; both selected data claims retained |
+| `stop_retained(profile, recorded, request)` | `stop`: scale compute to zero and observe termination/fencing | Updated observation; environment disk and separately retained scopes preserved |
 | `start(profile, recorded, request)` | `start`: same claims, new closed boot and fresh admission | Ready observation only after current physical/process/session checks |
 | `restart(profile, recorded, request)` | Shared stop-then-start sequence with its existing fence | Same result/uncertainty contract; not a new provider operation kind |
 | `maintain(profile, recorded, request, prepared_input_digest)` | Shared plan/setup/update decisions call `inspect`, `reconcile`, `verify`, and orderly stop/start when needed | Current observation; no duplicate adapter setup state machine |
@@ -99,81 +100,79 @@ uncertainty conversions. The following inputs/results are the complete seam:
 | `open_transport` | Exact owned set, existing connection identity and SSH/session transport kind | Cancellable opaque stream; fixed primary port 2222 for Kubernetes SSH |
 | `inspect_primary` | Exact owned set and current boot identity | `PrimaryProcessObservation`; no caller PID, path or argv |
 | `prepare_runtime_package` | Exact owned set, existing verified Codex release/architecture/digest/archive request | Prepared artifact identity; never an update decision or activation |
-| `activate_runtime_package` | Exact owned set, prepared identity and shared observed-idle fence | Current process/runtime identity; Kubernetes uses orderly compute replacement |
+| `activate_runtime_package` | Exact owned set, prepared identity and shared observed-idle fence | Current process/runtime identity; default Kubernetes activation occurs inside the same running Pod |
 | `materialize` / `collect` | Exact owned set and existing projection/Radio typed plan, bounded bytes or derived file IDs | Existing materialization/result receipt and bounded bytes |
 | `install_network` / `inspect_network` / `remove_network` | Exact namespace binding and shared typed network plan or quiescence proof | Shared network receipt/observation or confirmed absence |
 
-The neutral prepared project/launch/admin and inventory-summary types are extracted
-from the existing Docker-prefixed types, preserving their bounded fields and
-meaning. Keep Docker list/v2 output and use the closed host-control list/v3 shape
-for Kubernetes physical observations. Replace only
-their physical target/image/resource-set variants. Do not add an adapter method
-that accepts an entire lifecycle command and independently runs setup. `exec`
-does not accept a Pod spec, kubectl command, API URL or arbitrary API operation.
-Trusted bootstrap/file/update commands are fixed implementation entrypoints;
-owner argv remains governed by the existing owner exec contract.
+The neutral prepared project/launch/admin and inventory-summary types preserve
+the existing logical fields. Both providers use one `spacesuit.list/v3` output
+with an optional provider observation. Replace only physical target/image/resource
+variants; an adapter cannot accept a whole lifecycle command and run its own setup.
+Exec accepts the current typed owner argv/stdio intent, never a Pod spec, kubectl
+command, arbitrary API URL or operation. Trusted bootstrap/file/update effects
+use fixed implementation entrypoints.
 
 ## Deployment, selection and sources
 
-Deployment v3 is the sole manifest input. It names RuntimeId, three distinct
-administrator-provisioned namespace identities, verified images, storage class
-and sizes, explicit service accounts/image-pull-secret references, network facts,
-resource bounds, runtime qualification and quotas. `networkEngine` is mandatory
-for both modes. `defaultRuntime` binds measured user-namespace/seccomp/runtime
-facts to qualification; a declared value does not prove feasibility. The pending
-device proposal is not an approved runtime recipe.
+Automatic setup generates the closed Deployment v3 record and its manifests/
+mounted configuration. It records RuntimeId, three discovered namespace UIDs,
+verified images, storage and reclaim policy, service identities, network facts,
+resource limits, qualification and quotas. Users author none of those cluster
+identities. `networkEngine` is mandatory in both modes. `defaultRuntime` binds the
+automatically installed unconditional sandbox profile and user-namespace/storage
+facts. Both privilege modes use `hostUsers: false`.
 
-`radioEnabled=true` means provisioned: require the Hub image/resources/claim and
-control TLS even when Hub replicas are zero. False forbids those fields. Ordinary
-Hub stop/start does not change Controller listening or restart the Controller.
-The closed document generates both manifests and their mounted configuration.
+`radioEnabled=true` requires Hub image/resources/claim and control TLS even when
+the Hub is stopped. False forbids those fields. Hub stop/start neither changes
+Controller listening nor restarts it. Setup creates trust and automatic maintenance
+renews the two fixed TLS Secrets and retires revoked connections.
 
-The owner profile remains v1: `kind=kubernetes`, RuntimeId, trusted absolute
-kubeconfig path, context, system namespace and workload namespace. It has no
-credential bytes or capability grant. Explicit owner context selects the profile;
-project files, Hub requests and ambient current-context cannot select hosting
-authority. The engine namespace is read from the pinned deployment. Init creates
-files without reading a runtime profile or contacting a backend.
+`RuntimeConnection` v1 is generated machine-local data: runtime name/identity,
+trusted absolute kubeconfig path and context. Namespace UIDs come from the bound
+installation. The project file names the runtime; registration resolves that name
+and freezes its binding. Subsequent commands use the saved binding. The connection
+is not a per-command profile, project capability or Hub-selected authority.
 
-`ClusterInputDocument` is a bounded private `--cluster-inputs FILE` intake for
-project registration and explicit input refresh. Each enabled declaration's
-`sourceId` maps to one `ClusterInputBinding`; it cannot add a grant. The binding
-names the exact workload namespace/claim UID, safe relative path, file/directory
-type, accepted target and RO/RW access. Reject conflicting targets, changed
-mechanisms, missing/duplicate declarations, traversal, symlinks, wrong types and
-incompatible storage. No binding file is accepted by remote Hub control.
+Registration checks the selected image before effects and never builds. Unavailable
+images fail with their identity. Host image building/delivery belongs to a separate
+package. No build runs in the cluster.
 
-Logical IDs keep the shared `Id` grammar and length 1–128. `Session` keeps the
-existing lowercase portable 1–64-character grammar, including its accepted final
-punctuation. Kubernetes name/label encoding never narrows a logical identity.
+`PreparedSourceBindings` v1 is internally produced during registration or explicit
+source refresh. Every enabled source declaration maps automatically to an exact
+`ClusterInputBinding`: namespace/claim UID, safe relative path, file/directory type,
+target and access. It cannot add a grant or change mode/target/access. Reject
+missing/duplicate declarations, conflicts, traversal, symlinks, wrong type and
+incompatible storage. Remote Hub requests never supply source mappings.
+
+Logical IDs preserve the shared 1–128-character grammar. Sessions preserve the
+existing lowercase portable 1–64-character grammar, including accepted final
+punctuation. Physical names/labels never narrow those logical identities.
 
 ## Owned resources and physical observations
 
-Every `ResourceHandle` records RuntimeId, namespace UID, API group/kind/name/UID,
+Each `ResourceHandle` records RuntimeId, namespace UID, API group/kind/name/UID,
 resourceVersion, logical owner, generation or original creation identity, scope
-and intent digest. The schema closes every scope/kind/group pair. Workspace and
-Codex-home handles are distinct PVCs; compute is Pod/StatefulSet; session/policy
-services are Services; bootstrap/policy configuration is immutable ConfigMap;
-policy compute is Pod; optional outer policy is NetworkPolicy. EndpointSlices,
-the engine DaemonSet, source claims and installation resources are not environment
-cleanup handles.
+and intent digest. The schema closes each scope/kind/group pair. The environment
+disk is an environment-lifetime PVC. Explicit workspace/Codex-home volume scopes
+are separate retained PVCs. Compute is Pod/StatefulSet; session/policy endpoints
+are Services; small bootstrap/policy data is immutable configuration; policy
+compute is a Pod. EndpointSlices, engine installation, source claims and system
+resources do not become environment cleanup handles.
 
-`PhysicalObservation` contains current Pod/container/node/restart identities,
-image/runtime digests, environment and app-server generations, exact session,
-primary inspection, both storage observations, network state, realized Docker
-endpoint and termination state. Unknown observation need not invent physical
-facts. `applicationReady=true` requires complete current evidence: one managed
-app-server, both bound exclusive claims, installed/read-back network protection,
-and a ready requested engine. A real session handshake remains a semantic check.
-`DeletionObservation` reports each exact handle as absent, deleted, pending,
-conflicting or unverifiable. Timeout/Forbidden is not absence.
+Only environment removal deletes its StatefulSet. Claim retention is
+`whenDeleted: Delete`, `whenScaled: Retain`; setup chooses Delete reclaim behavior.
+Pod loss, stop and node movement retain the environment disk indefinitely. Changes
+throughout the filesystem and installed packages persist; the plan identifies the
+whole-filesystem realization that must be settled before implementation.
 
-`EngineRealization` reports which logical grant selected the actual endpoint:
-none, selected-backend host grant or explicit private grant. The physical endpoint
-is environment-private/rootless when present. The default host/raw grant does
-not silently enable the separate private capability, and neither grants the
-node runtime. Distinct simultaneous engines or unqualified durability fail
-before effects; requested/effective authority remains truthful.
+`PhysicalObservation` contains Pod/container/node/restart identities, image/runtime
+digests, logical generations, exact session, complete primary process inspection,
+environment and selected separate storage observations, network and termination
+facts. Unknown observations invent no facts. `applicationReady=true` requires one
+managed app-server, all selected bound exclusive claims and matching current
+network protection. A real session handshake is an additional semantic check.
+`DeletionObservation` reports absent/deleted/pending/conflicting/unverifiable for
+each exact selected handle; Forbidden or timeout never means absence.
 
 ## Namespace-engine protocol
 
@@ -182,21 +181,22 @@ connects to the engine's private Pod-local socket. `NetworkEngineHello` binds th
 API-selected Pod/container, node, executable and fresh process incarnation.
 Validate it before a request. No network control listener or API token exists.
 
-`apply` carries the complete bounded desired set on that node. Each entry binds
-the exact target, shared `NetworkPlan` and expected program digest. `inspect`
-carries exact targets only; `remove` carries exact quiesced targets and their
-termination/fencing evidence. The schema forbids mixing these inputs. Omission
-from `apply` changes a running target to drop-all/pending-quiescence; it never
-removes protection. Replies echo the engine/request binding and return every
-target result. Lost replies reconcile the same desired state.
+Each request concerns one environment and one exact namespace. `apply` carries
+one desired target, shared `NetworkPlan` and expected program digest; `inspect`
+carries one target; `remove` carries one target plus positive quiescence evidence.
+The target role is environment or policy. Calls never alter another environment's
+desired state. The closed union forbids mixed inputs. Replies echo the request/
+engine binding and one result. Lost replies reconcile that same target and digest.
 
-Frames are strict JSON, at most 1 MiB/depth 32, at most 64 targets and 256 routes
-per target; eight queued requests and two active jobs. No shell, host path, PID,
-raw nft rules or arbitrary policy extension is accepted. The engine validates
-namespace inventory and API-bound target facts, holds the namespace descriptor
-through installation/read-back and rejects ambiguity or stale identity. One
-program in that namespace serves both modes. Network observation is the shared
-`KubernetesNetworkObservation`; it is not authority to start project work.
+Strict JSON frames have a 1 MiB/depth-32 bound and at most 256 routes. Allow eight
+queued requests and two active jobs. Reject oversize input before effects; never
+truncate. No shell, host path, PID, raw rules or arbitrary extension is accepted.
+The engine validates API-bound target identity against the actual namespace
+inventory and holds its descriptor through install/read-back. Early installation
+uses sandbox/Pod/address identity; opening additionally requires current container/
+boot identity. Ambiguity remains closed. The same engine protects policy Pods.
+`KubernetesNetworkObservation` is a physical observation, never permission to start
+project work. Admission installs, reads back and compares; launch has no probes.
 
 The non-root protected supervisor's fixed `inspect-primary` reports only current
 Pod/container/boot identity, executable identity and app-server PID/start-time/
@@ -218,7 +218,7 @@ report their bound listener identity through fixed API exec.
 - INV-6: Failed observation is uncertainty; only authenticated exact absence is absence.
 - INV-7: At most one admitted writer; uncertain old execution requires fencing.
 - INV-8: Image, process, network and session admission precedes selected credentials/project code.
-- INV-9: Realize the accepted request exactly, including the unedited init defaults.
+- INV-9: Realize accepted authority and storage exactly; report ineffective default engine grants and reject incompatible strong requests.
 - INV-10: Transport reaches only the selected process and grants no lifecycle authority.
 - INV-11: Preserve upstream history; never replay uncertain task input automatically.
 - INV-12: Report bounded redacted outcomes; API object acceptance is not useful readiness.
@@ -248,11 +248,11 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-Version 4 changes the draft provider/deployment/network physical contract;
-Deployment is v3, profile is v1, namespace-engine protocol is v1. Update the
-provider, deployment renderer, shared runtime, native selectors, configuration,
-projections and network consumers together. Their schema revisions are authored
-in this amendment; there is no later contract-activation placeholder.
+Provider v4 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
+v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
+Update the adapter, automatic setup, shared runtime, registration, configuration,
+projection and network consumers together. Current Runtime Controller frames remain
+v5 and Radio session frames v3; transport adds no alternate operation vocabulary.
 
 ## Known consumers
 
@@ -262,7 +262,7 @@ SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH,
 SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-PROJECTIONS-001-MATERIALIZATION and
 SPEC-NETWORK-CONTROL-001-ENFORCEMENT. Existing Docker realization/serialization,
 Runtime Controller operation frames and Radio session wire v3 retain their
-existing meaning.
+existing shape.
 
 ## Migration guidance
 
@@ -273,4 +273,4 @@ are updated together before implementation, under the work-package entry gate.
 
 Breaking identity, authority, method, path, retention or outcome semantics require
 a major version; optional non-authority metadata may be minor. Qualification and
-the unresolved feasibility requirements still govern implementation entry.
+the package plan's open decisions govern implementation entry.

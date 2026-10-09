@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-10-09'
 level: security
 verifies: [CTRL-SEC-002, FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-005-REFRESH, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
 spec_refs: [SPEC-PROJECTIONS-001-MATERIALIZATION]
@@ -23,7 +23,7 @@ automated_by: []
   byte sentinel and adjacent configuration, history, session, log, and cache
   files with different sentinels.
 - The selected environment begins without credentials, and all network and
-  host-access negative probes can be forced to pass or fail.
+  host-access installed-state comparisons can be forced to pass or fail.
 - Controller outputs, process arguments, image layers, storage, exports, and
   network observations are capturable without exposing real credentials.
 
@@ -31,13 +31,13 @@ automated_by: []
 
 ### Scenario 1: Credential gate fails closed
 
-1. Force one required uncredentialed denial probe to fail.
+1. Force required installed-state comparison to mismatch before credential delivery.
 2. Create, start, reconnect, and explicitly refresh authentication.
 3. Inspect environment secret state and attempted Codex processes.
 
 ### Scenario 2: Narrow one-way synchronization
 
-4. Allow all readiness and negative probes to pass.
+4. Allow readiness and exact installed-state comparison to pass.
 5. Select copy mode and synchronize the host authentication file.
 6. Search the environment for every adjacent-file sentinel.
 7. Modify the environment copy and verify the host file byte-for-byte.
@@ -64,7 +64,7 @@ writes are denied. This small file check requires no cloud login or token renewa
 
 ## Expected results
 
-- A failed policy probe blocks delivery, refresh, Codex attachment, and every
+- An installed-policy mismatch blocks delivery, refresh, Codex attachment, and every
   credential-bearing workload origin.
 - Only the authentication-file sentinel reaches restrictive owned secret
   storage; every adjacent host Codex sentinel remains absent.

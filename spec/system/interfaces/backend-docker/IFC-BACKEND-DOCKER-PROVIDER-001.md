@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 version: 5.0.0
 provided_by:
   module: backend-docker
@@ -121,8 +121,9 @@ sources. Native input/image preparation does not require a resident launcher.
   receipt; provider handles alone never authorize cleanup.
 - INV-6: macOS and Windows path intent is preserved until typed realization;
   unrepresentable paths fail instead of being rewritten silently.
-- INV-7: Enforcement receipts and negative probes cover services, builds,
-  private-engine workloads, and registry clients as applicable.
+- INV-7: Enforcement receipts cover every governed origin. Installation read-back
+  and comparison gate admission; packet behavior is tested at setup and in automated
+  compiler/inspector and acceptance tests, never by launch probes.
 - INV-8: A broad socket, privilege, device, route, or host grant is reported as
   expanded authority and never labeled contained.
 - INV-9: Every request names an exact typed `DockerTarget`; the target
@@ -143,7 +144,7 @@ sources. Native input/image preparation does not require a resident launcher.
   The same provider/environment/idempotency key cannot identify different
   request bytes.
 - INV-13: The copied common definitions rehash to
-  `sha256:35faa7d01665df025eb8a92de42b1210d9df17e22dc5417b1cb17f22a5b8f844`.
+  `sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4`.
   The shared component vocabulary includes `radio`, matching the existing
   configuration plan. Contract checks compare all ten common definitions and
   recompute their fingerprint against host-control; any drift is
@@ -205,16 +206,22 @@ sources. Native input/image preparation does not require a resident launcher.
 
 ## Compatibility notes
 
-Version 5 aligns the stale Docker component-plan copy with the existing shared
-Radio component and corrects both published fingerprints. The v1 envelope shape
-stays intact, but an old fingerprint is rejected explicitly. Update the shared
-host-control and Docker schema consumers together before using these envelopes.
-The current Rust provider port uses typed generic requests, not this JSON wire
-envelope; the correction changes no running Docker behavior or stored state.
+Provider v5 consumes the same v2 request/response envelope and conformance
+fingerprint as Kubernetes. The discriminator and paired extension select Docker.
+The common component vocabulary includes Radio. Update both schema copies and
+their typed consumers together; mismatched versions/fingerprints fail explicitly.
+One common list/v3 format preserves logical fields with optional physical provider
+observations. Existing Docker resource and authority semantics stay provider-owned.
 
-Version 4 makes Controller ownership and live/copy realization explicit. Current
-physical storage, resource ownership and strong-enforcement guarantees remain.
-No old-state decoder, orphan adoption or storage migration is required.
+Admission installs, reads back and compares the shared compiled program. Setup and
+automated tests establish packet behavior; no packet probes run at launch/recovery.
+The common gateway applies the initial ordinary hostname TLS-name barrier while
+preserving plain TCP, server-first and UDP. ADR-013 applies equally to Docker and
+Kubernetes: observation-channel loss does not expire an admitted boot. Preserve
+installed rules, work and authenticated same-boot chat/steer/interrupt/reconnect;
+block new boots, credential delivery and authority changes. Observed protection
+drift cuts existing traffic and halts every origin. Qualify real remote control
+and independent protection before claiming this behavior.
 
 ## Known consumers
 
@@ -231,12 +238,10 @@ No old-state decoder, orphan adoption or storage migration is required.
 
 ## Migration guidance
 
-Adopt the corrected common-definition fingerprint in host-control and Docker
-envelope consumers together; do not accept a mismatched fingerprint or silently
-drop Radio from a plan. Existing Rust configuration already includes all seven
-components, and current provider execution needs no code or data migration.
-The WP-026 contract checker verifies definition parity, both fingerprints and
-acceptance of a Radio-bearing binding before shared-runtime extraction.
+Update the common envelope, inventory, shared runtime/admission and gateway
+consumers together in WP-026 T002. Verify ten-definition parity, their fingerprint,
+Radio-bearing plans and actual Docker conformance. No historical output adapter
+or stored-state migration is introduced.
 
 ## Versioning policy
 

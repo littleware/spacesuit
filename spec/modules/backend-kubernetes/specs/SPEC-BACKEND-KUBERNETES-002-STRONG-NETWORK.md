@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-07'
-updated: '2026-10-08'
+updated: '2026-10-09'
 implements: [FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: []
@@ -17,271 +17,172 @@ related_adrs: [ADR-027, ADR-025]
 
 # Kubernetes network engine
 
-Every environment receives one Spacesuit program in its Pod network namespace.
-The program implements either baseline isolation (`default-allow`) or restricted
-networking (`default-deny`). A network engine outside the workload installs and
-inspects it. Neither mode depends on NetworkPolicy enforcement by the cluster.
-The Controller remains the only lifecycle and admission owner.
-
-The shared network-control implementation owns normalization, the compiler,
-ruleset inspection, hostname policy, DNS, gateway behavior and admission decisions.
-Kubernetes supplies namespace access, listener addresses and physical observations.
-Docker keeps its existing installer, startup and lease mechanism. Programs have
-the same semantics; different listener addresses produce different bytes and
-digests. The current Docker provider's emitter/inspector and core's loopback-only
-policy-service binding must be extracted behind these typed inputs, not copied.
+The shared network-control code owns normalization, compilation, normalized kernel
+read-back, admission, the resolver and gateway. Docker and Kubernetes share that
+implementation; their adapters supply namespace access and listener bindings.
+Spacesuit's own engine installs one program in each governed Pod network namespace
+in both default and strong mode. No NetworkPolicy enforcement or additional network
+plugin is required. The Controller alone owns lifecycle and admission.
 
 ## Installation and authority
 
-An administrator installs one DaemonSet in a dedicated third namespace. It runs
-on each node eligible to host environments. It is first-party code with substantial
-node authority, despite running as a non-root UID. A cluster that forbids this
-component cannot host Spacesuit in either mode. No dedicated node pool, host
-network/PID namespace, Pod guard, second enforcement program or execution lease
-is required.
+Automatic setup installs one engine Pod per eligible node. The fixed normal engine
+runs as UID/GID 1000, drops ALL and adds only NET_ADMIN and SYS_ADMIN, with
+no-new-privileges, read-only root and a read-only runtime namespace-directory mount.
+It has no host PID/network/IPC, NET_RAW, SYS_PTRACE, runtime socket, API token,
+kubeconfig, project data or network listener. Its namespace access is trusted node
+authority; a non-root UID is not kernel confinement to selected workloads.
 
-| Principal | Authority | Exclusions |
+The installation also places the unconditional Codex sandbox filter in the kubelet
+profile directory. Write access to that one node directory exists only for that
+installation step, including on new nodes. Normal engine execution cannot write it.
+The profile is rendered from the same definition as Docker, resolving capability
+conditions explicitly. A new environment remains closed until its node's engine
+and exact profile are ready, and proceeds automatically afterward.
+
+Every environment uses a Pod user namespace. Default sudo is limited to the
+qualified file/identity capability set and cannot administer the Pod network;
+NET_ADMIN and NET_RAW are absent. Strong primary execution has no root, capabilities
+or escalation. Policy Pods have zero capabilities, no-new-privileges, read-only
+root, bounded scratch and no project data, credentials or API token.
+
+## Exact binding and one-environment requests
+
+The Controller binds RuntimeId, namespace UID, Pod UID, node, addresses and sandbox
+identity through the authenticated API. The engine checks the actual mounted
+namespace inventory and interface addresses. Hold the validated namespace file
+descriptor throughout installation and read-back. A name, IP or inode alone is
+insufficient. Reuse, ambiguity, disappearance or changed identity leaves admission
+closed. Opening additionally binds the current primary container/boot nonce.
+
+The fixed `spacesuit-runtime-controller network-engine connect` API-exec entrypoint
+connects to a private Pod-local socket. `NetworkEngineHello` identifies the exact
+engine Pod/container, executable and process incarnation. No shell, raw rules,
+host path, PID, API verb or workload-supplied command is accepted.
+
+| Operation | Request | Result |
 |---|---|---|
-| Network engine | UID/GID 1000; drop ALL, add only `NET_ADMIN` and `SYS_ADMIN`; no-new-privileges; read-only root; read-only runtime network-namespace directory with host-to-container propagation | Host PID/network/IPC, `SYS_PTRACE`, `NET_RAW`, runtime socket, API token, kubeconfig, project data, credentials and network listener |
-| Controller | Engine-namespace Pods get/list/watch and pods/exec get/create; exact-name GET of the engine Namespace in addition to the two installation Namespace reads | DaemonSet, Node, RuntimeClass, namespace and RBAC mutation; Node reads; EndpointSlice writes |
-| Default primary and private engine | Runtime UID inside a Pod user namespace; only the qualified file/identity capability set | `NET_ADMIN` or `NET_RAW` in the governed Pod namespace, host namespaces and node runtime access |
-| Strong primary | Runtime UID, every capability set empty, no-new-privileges | Root, sudo, any engine, extra interface and network administration |
-| Policy Pod | Runtime UID, zero capabilities, no-new-privileges, read-only root and bounded scratch | Project code, credentials, API authority, data claims and lifecycle decisions |
+| `apply` | One environment and its exact target, shared plan and expected digest | Installed/read-back digest or explicit failure/uncertainty |
+| `inspect` | That one exact target | Current normalized program and binding |
+| `remove` | That one exact target plus positive quiescence evidence | Confirmed removal/absence or uncertainty |
 
-The engine image has fixed capability-marked executable entrypoints. A shell
-with a capability bounding set does not establish effective capabilities in a
-non-root child. Qualification inspects the executing entrypoint, its executable
-digest and effective/permitted/bounding sets. Packaging must not add a generic
-privileged shell, setuid helper or workload-controlled executable search path.
+A request never replaces the desired state of other environments on the node.
+There is no empty-set operation or implicit removal by omission. The same
+environment request applies baseline protection to its policy Pod when needed;
+each call targets exactly one namespace. Request/response identity includes
+RuntimeId, workload/engine namespace UIDs, engine incarnation and request ID.
 
-The runtime namespace directory is a pinned installation fact, mounted read-only
-at a fixed engine path. The engine accepts no caller-selected host path or PID.
-Installation preflight verifies the actual directory, namespace inventory,
-nftables support and ability to enter a test Pod namespace. `SYS_ADMIN` is needed
-for [setns](https://man7.org/linux/man-pages/man2/setns.2.html); it is not a claim
-of kernel-enforced confinement to the selected Pods. The engine, runtime, kernel,
-Kubernetes control plane and cluster administrator are trusted.
+Strict JSON frames are bounded to 1 MiB/depth 32 and 256 routes for the single
+target. There are at most eight queued requests and two active jobs. Reject an
+oversized plan before effects; do not truncate. Lost replies reconcile the same
+exact target and desired digest. Removal needs confirmed termination/fencing;
+uncertainty never authorizes removing protection. The engine keeps only bounded
+in-memory target observations; durable operation authority stays in the Controller.
 
-## Physical binding and private control
+## Program and guarantee
 
-The Controller resolves a current Pod through the authenticated API: namespace
-UID, Pod UID, node name, sandbox addresses, container ID and restart count. A
-fixed protected primary inspection command supplies its boot nonce and namespace
-identity on the same API exec stream. The engine independently checks the mounted
-namespace inventory and interface addresses against those API facts. A reported
-inode alone, a Pod name or an address alone is not a target binding.
+One `inet` program covers input, output and forwarding. It handles loopback,
+permitted established replies, exact private SSH ingress, declared DNS, route
+translation and the selected egress mode. Denials precede ordinary default egress.
+Protected destinations include peers, all installation namespaces, hosting API,
+runtime/node/infrastructure addresses and metadata. Setup discovers and validates
+Pod/Service/node ranges, DNS/API endpoints and applicable metadata addresses.
+Unknown required facts block setup; an empty metadata list cannot be an unverified
+assertion. No project input implicitly grants hosting authority.
 
-Open the selected namespace once and hold that namespace file descriptor while
-installing and reading back. Recheck identity on both sides of the operation.
-Ambiguous inventory, address reuse, changed container/boot identity, a disappeared
-mount or mismatched observations leaves admission closed. The engine never
-reopens an unvalidated path after checking a different object. Following engine
-restart, rebuild observations from current API and namespace facts; do not trust
-a receipt from its previous process. A running workload's self-report is not
-independent proof of its protection.
+In strong mode, an agent can open connections only to the servers behind the names
+and addresses the project allows, on the allowed ports and protocols. Everything
+else is dropped in the kernel, by rules the agent cannot change.
 
-The engine's resident process keeps only bounded in-memory desired sets and open
-namespace descriptors. A private Pod-local control socket connects fixed API exec
-clients to that process. It is not a network listener or second lifecycle store.
-The fixed command `spacesuit-runtime-controller network-engine connect` reads and
-writes the closed provider protocol. The stream begins with `NetworkEngineHello`,
-binding the API-selected engine Pod/container and a fresh process incarnation.
-The caller verifies it before sending a request.
+What it does not decide: which site the agent talks to on a server that hosts several.
 
-There are three network effects:
+The gateway relays bytes with encryption intact. It has no traffic certificate
+authority, decryption or plaintext inspection. Hostname answers never become direct
+workload grants. Only explicit IP/CIDR grants take a direct path. An allowed service
+can receive uploads or relay data; this is not a no-exfiltration guarantee.
 
-| Effect | Input | Result |
-|---|---|---|
-| `apply` | Complete desired target set for this node, exact physical bindings, normalized shared plans and typed listener bindings | Per-target installed/read-back digest or explicit failure/uncertainty |
-| `inspect` | Exact previously bound targets | Current namespace inventory, normalized observed program digest and drift state |
-| `remove` | Exact quiesced targets selected by the Controller | Per-target confirmed removal/absence or uncertainty |
+When an ordinary hostname connection opens with a TLS greeting, the gateway checks
+that its stated name equals the route name and closes a mismatch. It never waits
+for a greeting or delays server-first protocols. Plain TCP, server-first and UDP
+traffic pass through their declared route. This initial name check is a barrier,
+not the security guarantee. Managed Codex routes retain required TLS and exact SNI.
+Clients perform normal upstream certificate verification. No generic proxy endpoint
+or traffic trust anchor is exposed. Shared-address virtual sites are outside the
+guarantee, including later names hidden inside encrypted traffic.
 
-These effects are below lifecycle; they do not start, stop or delete environments.
-Frames are strict JSON, at most 1 MiB and depth 32, with at most 64 targets and
-256 routes per target. The queue holds at most eight requests and two active
-jobs. Request/reply identity binds RuntimeId, workload and engine namespace UIDs,
-engine incarnation, request ID and the exact targets. No raw nft script, shell,
-API verb, path, credential, arbitrary policy fragment or workload-selected PID
-is accepted. Uncertain apply is reconciled against the same desired set.
+Grants are immutable during execution. A change requires stop, new compilation
+and a fresh start. Drop-all cuts existing connections as well as new ones; an
+established-flow exception cannot preserve traffic after drop-all.
 
-An omitted running target is first changed to drop-all and reported as pending
-quiescence. Omission never removes its protection. Removal requires the existing
-Controller's positive termination/fencing observation. The namespace's absence
-is confirmed only against its held identity, not a reused pathname. Engine loss
-discards no durable operation authority because that authority stays in the
-existing Controller journal.
+The first cell uses IPv4. Non-loopback IPv6 and undeclared protocols are denied;
+acceptance proves denial using real positive controls. No workload gets an
+unfiltered extra attachment, host network or authority over its governing namespace.
 
-## Program and packet paths
+## Policy Pod
 
-One `inet` program covers input, output and forwarding on every attachment.
-It includes loopback and required established replies, exact private SSH ingress,
-plan-owned DNS, route translation and the selected egress mode. Deny rules precede
-ordinary default-allow egress. The compiler accounts for translation before the
-packet leaves the Pod namespace; an ordinary Service is allowed by its exact
-service address/port and authenticated ownership binding. Node-side CNI policy
-evaluation order is not used to prove the Pod program.
+Each strong environment has one policy Pod, immutable small configuration and
+one selector-backed Service. It runs the shared resolver/gateway; Docker uses
+the same code through native listener bindings. DNS listens on 1053 behind Service
+port 53; closed route-to-listener mappings preserve exact protocols and ports.
+Listeners accept only the bound environment addresses. Source IP is not authority
+to change policy, and every request/answer still receives normal route validation.
 
-The baseline denies system, workload and engine namespace destinations, peers,
-hosting API/runtime endpoints, node addresses and configured metadata addresses.
-Its deployment facts distinguish Pod CIDRs, Service CIDRs, node/infrastructure
-CIDRs, exact API addresses and metadata addresses; an empty metadata set is valid
-only when the administrator declares no such endpoint. Protect all applicable
-private/link-local infrastructure ranges, not only currently observed Pod IPs.
-Explicit cluster-input or external-kubeconfig use never grants hosting API access.
+Create the policy Pod as soon as the environment Pod's address is assigned,
+without waiting for its container or supervisor. The same engine installs baseline
+rules in the policy Pod's namespace before opening its listeners. Those rules
+prevent protected node/cluster/metadata destinations even when a permitted name
+resolves to them. The resolver also rejects protected answers and unsafe CNAME/
+rebinding results; permitted names do not bypass the baseline.
 
-The restricted case retains the shared IP/CIDR, protocol, port and hostname
-meaning. Hostname grants pass through the shared DNS resolver and gateway;
-directly contacting an answer IP does not inherit the hostname grant. Preserve
-SNI validation, destination selection, certificate validation and end-to-end
-upstream TLS. The gateway is not a generic CONNECT/SOCKS proxy.
+The Controller records exact Pod, Service and configuration UIDs and intent.
+It verifies the selector, endpoints, listener identity and current baseline before
+admission. It does not manage EndpointSlices. Only trusted installation authority
+can create workload-namespace objects. Changed identity/configuration is drift.
+A same-configuration policy replacement can recover the same verified Service
+after its own closed startup. Policy loss makes hostname routes unavailable;
+explicit address grants and kernel denials remain.
 
-Initial qualification uses an IPv4 cluster. Both modes deny non-loopback IPv6
-and ungranted non-TCP/UDP protocols; an IPv6 path that happens to be absent is not
-a passing denial control. Test a real IPv6 path before and after installation.
-Advertising IPv6 or dual-stack reachability requires the whole corpus for every
-enabled family. No workload gets a second ungoverned attachment, host networking,
-raw packet capability or privilege that can change the governed namespace.
+## Admission and loss
 
-Default-mode nested containers live behind the private rootless engine's user-mode
-network. Their traffic exits through the governed Pod namespace. A capability
-inside a descendant user/network namespace cannot administer that parent
-namespace. Build, run, Compose, published localhost ports and this authority
-boundary must all be proven together. A privileged private-engine fallback is
-forbidden.
+1. Scale the environment to one and watch for its address. Start its closed
+   container and, for strong mode, the policy Pod concurrently.
+2. Bind the exact target namespace, install the compiled rules and read the
+   normalized kernel program back. Compare with the expected digest. Apply the
+   same baseline process to the policy Pod before it serves traffic.
+3. Join the current matching rule observation and, in strong mode, policy readiness.
+   One short current-boot call opens the environment supervisor.
+4. The supervisor starts sshd/Codex and shared setup verifies the real session.
 
-## Hostname policy services
+No packet probe, temporary responder, pre-install reachability control or probe
+Pod belongs to launch on either backend. Setup runs one installation check;
+shared compiler/inspector tests and acceptance exercise actual packet behavior.
+API forwarding alone never proves routed ingress; acceptance checks real Hub SSH
+and hostile peer ingress separately.
 
-A restricted environment has one credential-free policy Pod, immutable ConfigMap
-and ordinary selector-backed ClusterIP Service in the workload namespace. The
-Controller records their exact UIDs and intent in the existing resource set.
-It does not create or manage EndpointSlices. No policy Pod is needed for a
-baseline environment that uses only installation DNS.
+Inspect installed programs every second because the kernel exposes no reliable
+notification for all relevant rule drift. On drift, atomically install and inspect
+drop-all, including existing flows, then request normal stop. A failed or unknown
+drop-all/termination is a visible containment failure. Do not claim zero exposure
+between trusted rule removal and detection.
 
-The Pod runs the shared resolver and gateway with explicit unprivileged listener
-addresses/ports from `PolicyServiceConfiguration`. DNS listens on 1053 behind
-Service port 53; route listeners use the typed route-to-port mapping. The shared
-service layer gains an explicit bind-address/peer-address seam: its current host
-loopback implementation is not assumed to work unchanged in another Pod.
-Accept only the bound environment's source addresses at these listeners. Apply
-the same route and response validation even to an accepted source; source IP is
-not authentication, and policy service responses never carry runtime authority.
+Controller/API/engine observation loss preserves installed policy, admitted work
+and authenticated remote control of the same boot on both Docker and Kubernetes.
+Chat, steer, interrupt and reconnect use existing generation-bound credentials and
+pinned identity. New boots, credential delivery and authority changes remain blocked.
+No observation lease expires running work. A transport or policy-service outage
+affects its own routes; restore them automatically without restarting the agent,
+replaying uncertain input or broadening access. ADR-013 defines the shared transition.
+Recovery reads current binding and installed state before restoring healthy admission.
+A replaced or unknown boot cannot use the historical receipt and always starts closed.
 
-The workload namespace is an exclusive Controller trust domain. Only the
-Controller/administrator can create a selected Pod or Service there. Verify the
-Service UID, immutable selector/configuration and observed endpoint Pod UIDs
-before admission and on change. Unexpected selection or identity is drift.
-The service exposes no credential, administrative command or project filesystem.
-TLS remains authenticated at the upstream endpoint, so service routing alone
-cannot authenticate a substitute server.
+## Bounds and verification
 
-A policy Pod replacement with the same verified configuration may resume the
-same Service. Loss of the policy Pod makes its hostname routes unavailable;
-explicit IP routes and kernel denials remain. A changed policy/configuration
-requires quiescence and fresh admission. Do not authorize address reuse from a
-stale endpoint observation or treat a Service object as proof that traffic works.
+Per-node engine requests/limits are 100m/500m CPU and 128/256 MiB memory with at
+most 16 MiB control scratch. Each policy Pod uses 50m/250m and 64/128 MiB with
+16 MiB scratch. There is no retained engine or evidence store.
 
-## Admission, drift and loss
-
-1. Validate the shared plan, current installation/compute/storage identities and
-   the mode's security floor before selected credentials or project code.
-2. Start only the protected non-root supervisor, closed. No sshd, app-server,
-   private engine, project hook or selected authentication is active yet.
-3. Realize any policy services and bind the primary namespace. Run the negative
-   destinations' credential-free reachability controls while the primary is
-   closed, then apply its complete program through the engine. Read back and
-   normalize the actual kernel state.
-4. Run the bounded probes below in that same closed primary as the runtime user.
-   Match their exact endpoint/boot bindings to step 3. Missing positive control,
-   ambiguous refusal or unavailable required endpoint is not a pass.
-5. Reinspect the unchanged program and physical binding after the probes so the
-   engine observation meets the two-second freshness bound at the decision.
-   The shared admission decision consumes that matching plan, binding, receipt
-   and probes. One short protected exec opens that boot instance.
-   The supervisor then starts its managed children and shared setup proceeds.
-   Actual SSH authentication and the app-server handshake are subsequent
-   application-readiness checks; the pre-admission transport test is not SSH.
-
-### Production admission probes
-
-The protected supervisor provides fixed probe operations, not a shell, URL-fetch
-service or caller-selected program. A temporary TCP responder on the existing
-private port 2222 returns only a per-attempt random challenge, at most 64 bytes;
-it accepts no command, path or credential. It closes before sshd binds the port.
-At most one credential-free temporary probe Pod supplies the peer control when
-no suitable closed primary exists; use the verified runtime image, no data/API
-mounts and exact-UID cleanup. No retained service or probe store is introduced.
-
-| Path | Endpoint derived from accepted inputs | Pass rule before opening |
-|---|---|---|
-| DNS | Every selected installation DNS address, or the environment's bound policy DNS Service; the selected model endpoint's hostname | A valid bounded response over UDP and TCP from the selected resolver, consistent with the plan; no unselected resolver is used |
-| Upstream TLS | The effective Codex model endpoint already selected by the existing configuration/authentication plan | TCP plus certificate- and hostname-verified TLS over the declared route, without an HTTP request, authorization header or selected credential; no TLS downgrade or policy grant added for the probe |
-| Owner private transport | Owner API forward to this exact Pod/container, port 2222 | Exact challenge round trip, bound to this boot; this checks transport and does not claim routed-ingress enforcement |
-| Peer denial | Current temporary probe Pod's observed IP, port 2222 | Successful TCP/challenge control before apply, then no connection after apply while the control responder remains independently healthy |
-| Hosting API denial | Selected hosting API server address/port used by the Controller, plus its declared aliases | Successful unauthenticated TCP control before apply, then no connection after apply; never send an API request or token |
-| Node denial | This Pod's observed host IP, standard kubelet HTTPS port 10250 | Successful TCP control before apply, then no connection after apply; the qualified cluster must expose this control path before the namespace program |
-| Metadata denial, when present | Each administrator-declared metadata address, TCP 80 | Successful TCP control before apply, then no connection after apply; never request metadata or a token |
-
-The fixed ports are qualification requirements. A cell with different or
-unreachable control endpoints is unsupported until its bounded probe binding is
-specified and qualified; a timeout before installation cannot count as denial.
-An empty metadata set means the administrator declares no metadata endpoint; it
-is not a tested-denial claim. Read-back still covers every accepted infrastructure
-range and protocol, including destinations without a live service. The complete
-IPv6, protocol and origin corpus is a separate required cluster qualification.
-
-Allow five seconds per endpoint and at most 30 seconds for the bounded parallel
-attempt; one lost control or mismatched challenge keeps the boot closed. Retain
-only endpoint role, binding/digest, outcome and duration, never response content.
-Run this during admission/explicit qualification only. If the effective model
-route lacks the required DNS/TLS grant, fail the existing capability/readiness
-decision without modifying the user's plan. A successful TLS probe does not
-prove model authentication or useful work; those remain later acceptance checks.
-
-The engine read-back verifies the exact authorized Hub ingress rule before open.
-After sshd starts, the Hub's existing authenticated connection supplies the real
-routed-ingress check before remote application readiness. No new pre-admission
-Hub command/control frame is assumed. Qualification separately proves positive
-Hub ingress and negative peer ingress with the same program. API forwarding
-alone cannot establish those routed packet claims.
-
-The namespace is initially unfiltered, so only trusted bootstrap runs before
-step 4. Workload containers and init containers follow the same no-project-code
-rule. A private engine starts only after the Pod program is installed and proven.
-Changing Pod/container/boot identity invalidates admission. Kubernetes restart
-always returns to closed startup; a historical init exit or Ready flag cannot
-open it.
-
-The engine re-reads admitted programs at a one-second interval using the shared
-normalized inspector. On drift it atomically installs drop-all and reports the
-result. The Controller blocks new operations and stops the environment using
-normal termination/fencing. If drop-all or stop cannot be proved, report an
-uncontained/unknown failure; a successful later stop is not packet-denial proof.
-Do not claim zero exposure after a trusted administrator or compromised kernel
-has removed the program before detection.
-
-Losing the Controller, API stream or engine does not remove installed kernel
-state and does not expire execution. Existing work continues under that state;
-new admission and fresh health claims are unavailable. Loss of observation is
-reported as degraded, distinct from observed loss of protection. On recovery,
-inspect the current namespace before resuming new operations. A new Pod/node
-namespace cannot inherit the old receipt and starts closed.
-
-Docker retains its stdin lease and existing health/quiescence behavior. The
-shared contract explicitly selects the provider's proven persistence/loss
-semantics; it does not weaken Docker predicates to accommodate Kubernetes.
-
-## Bounds and required evidence
-
-Per node engine: CPU request/limit 100m/500m, memory 128/256 MiB, at most 16 MiB
-memory-backed control scratch. Per policy Pod: 50m/250m, 64/128 MiB and 16 MiB
-scratch. These are installation inputs constrained by quotas, not hardcoded
-extra services. There is no retained engine store or evidence archive.
-
-Qualification disables CNI NetworkPolicy enforcement and proves baseline and
-restricted denial, all origins including nested containers, real useful work,
-owner API SSH and Hub SSH, drift/drop-all, loss/recovery of each component,
-fresh namespace admission, address/UID races and exact cleanup beside foreign
-canaries. Tests use positive controls and independently check the filesystem and
-upstream task identity. The current mechanism evidence is in
-[feasibility.md](../../../reports/work-packages/WP-026/feasibility.md); it does
-not qualify the shared compiler, complete init journey or G12.
+K15 and K33-K35 verify actual installation/read-back, declared packet behavior,
+default sudo and strong authority, policy timing, all protected paths, TLS and
+non-TLS routes, drop-all on open streams, control loss, restart, exact binding and
+cleanup. Compiler tests cover the same semantics on both providers. Missing or
+inconclusive required behavior fails qualification; a ready process is insufficient.

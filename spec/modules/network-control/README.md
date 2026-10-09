@@ -13,7 +13,7 @@ realization receipts, health state, and verification results. It never creates a
 absent from the resolved plan. Where a denial is claimed, the same effective
 policy covers every applicable runtime, Codex app-server, hook,
 service, build, private-engine workload, registry client, and owned
-external-target probe. Credential delivery waits for required negative probes,
+external-target probe. Initial credential delivery waits for installed-state comparison,
 and an unenforceable request fails rather than broadening access. Destination
 control is not process isolation or data-loss prevention.
 

@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 category: operability
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -18,42 +18,35 @@ compliance: []
 
 # Requirement statement
 
-On the frozen local k3d reference cell with cached images, healthy storage,
-API RTT at most 50 ms, one server and two schedulable agent containers sharing
-a recorded 8-vCPU/16-GiB local engine allocation, the system SHALL meet:
-installation operational within 300 seconds; existing-environment status p95
-at most 5 seconds; warm attachment p95 at most 10 seconds; stopped-to-useful
-start p95 at most 90 seconds; API-outage diagnostic within 30 seconds.
-Use 20 samples for each p95 claim. Model/provider latency, first image pull and
-repository acquisition are measured separately, never subtracted invisibly.
+The launch goal is 2 to 3 seconds for an existing environment whose image is on
+the node. This is a goal, not a pass/fail limit. Measure stopped-to-useful start,
+warm attachment and status independently. Report first image pull, first volume
+provisioning and the storage system's own attach time separately; never hide them
+inside an unexplained allowance or subtraction.
 
-Both modes SHALL use only the specified namespace engine per eligible node.
-Default mode adds only its requested private rootless engine; strong mode adds
-only its per-environment policy service,
-within the declared limits of SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. With
-two idle environments, combined Hub/Controller RSS SHALL remain at most 1 GiB with idle
-CPU p95 at most 0.25 core over 10 minutes. Default requests/limits are explicit.
-No unbounded request queue, input history, API event archive or evidence store
-is permitted. Existing Hub/journal retention bounds apply.
+Every launch step states its necessity and measured time. Run only essential work
+on that path, reuse verified image contents, and verify a staged update once.
+Prefer API watches and process events. A bounded wait or fallback poll needs a
+specific reliability reason and must remain short. Measure the shared sequence
+on Docker first in T002 and compare Kubernetes overhead with a bare equivalent Pod.
+Warm p95 limits SHALL match Docker: start 15 seconds, attach 6 seconds and
+status 1 second. The 2 to 3 second goal is reported separately from those limits.
 
-## Applicability and scope
+With two idle environments, combined Hub/Controller RSS SHALL remain at most
+1 GiB and idle CPU p95 at most 0.25 core over ten minutes. Use only one Controller,
+one optional Hub, one network-engine Pod per node, one container per environment
+and, for strong mode, one policy Pod. A source helper exists only for an explicit
+file seed or refresh. Queues, buffers, scratch storage and retained state are bounded.
 
-New hosting cells only. All cases execute automatically; local containerized
-node fencing does not claim physical power fencing or production availability. Existing local latency obligations remain unchanged.
-Quotas are explicit admission limits, not an availability claim. Required client,
-runtime/CNI/CSI and first-reference cell are frozen before qualification.
+## Applicability and measurement
 
-## Verification approach
+Use the frozen local k3d cell, cached images, healthy storage, API RTT at most
+50 ms, one server and two schedulable agents sharing a recorded 8-vCPU/16-GiB
+allocation. Record exact versions and resources. K25 records 20 status, attachment
+and start samples after one warm-up, their p50/p95/max and the ten-minute idle window.
+Missing samples block a claim. API-outage diagnostics appear within 30 seconds.
 
-K01, K18-K21, K24-K32 and K35 exercise documented installation, classified failure,
-package update, rolling back the installation, quiesced backup/restore, cleanup
-and distribution. K25 measures 20 identical read/attach/start trials after one
-unmeasured warm-up and a ten-minute idle resource window. Use a lowered fixture
-quota for capacity failure. Ordinary kubectl/process observations suffice;
-no new monitoring service is required.
-
-## Evidence
-
-Candidate/matrix, exact commands, p50/p95/max and all 20 timing samples, bounded
-resource summary, cleanup counts and classified failures. Provider/cluster
-limits are separate from product regressions. Missing samples are BLOCKED.
+Setup, recovery, updates, cleanup and all real-client acceptance actions are
+automatic. Quotas enforce admission and do not imply availability. Tests use
+ordinary process/API observations and the existing harness, with no monitoring
+service or retained event archive.

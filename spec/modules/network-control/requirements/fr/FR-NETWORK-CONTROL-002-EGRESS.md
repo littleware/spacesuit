@@ -9,242 +9,179 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-26'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-SEC-001]
 ---
 
-# FR-NETWORK-CONTROL-002-EGRESS: Enforce exact egress and active Codex routes
+# Exact egress and active Codex routes
 
 ## Requirement statement
 
-The system SHALL enforce exact configured outbound routes and DNS through a
-workload-inaccessible, default-drop outer firewall and negatively test direct
-IP, IPv4, IPv6, every unallowed IP protocol, TCP/UDP/ICMP variants, raw and
-packet sockets, fragments and extension headers, source spoofing, alternate
-DNS and name-service paths, proxy, redirect, tunnel, multicast, broadcast,
-resolver rebinding, DNS-tunnel/encoded-query bypass, loopback crossing, host
-and provider gateways, peers, private/LAN/carrier-grade NAT, link-local,
-metadata, control-plane, and every undeclared path before credentials. A
-policy-aware resolver SHALL accept only names and record behavior required by
-effective routes; DNS authority SHALL NOT become an arbitrary data or routing
-channel. Spacesuit SHALL NOT intercept provider TLS: provider TLS
-remains end-to-end through any declared enforcement gateway. When the compiled
-effective posture is default-deny, Spacesuit SHALL derive the required Codex
-model and authentication routes from the resolved active provider endpoint and
-opaque authentication mode. It SHALL fail closed when that endpoint cannot be
-represented exactly as HTTPS to one DNS host and port; a generic wildcard,
-suffix, or general-egress grant SHALL NOT satisfy that requirement. Every
-hostname route SHALL use the selected trusted policy
-gateway and resolver. The local Docker realization SHALL place both in native
-host processes. Direct upstream routing SHALL be permitted only when the
-effective grant itself names an explicit IP address or CIDR.
+The system SHALL enforce the immutable configured routes through a kernel program
+outside workload authority. In strong mode, an agent can open connections only to
+the servers behind the names and addresses the project allows, on the allowed ports
+and protocols. Everything else is dropped in the kernel, by rules the agent cannot
+change. What it does not decide: which site the agent talks to on a server that
+hosts several.
+
+Hostname routes SHALL use the shared policy resolver/gateway; resolved addresses
+SHALL NOT become direct workload grants. Only explicit IP/CIDR grants permit direct
+upstream routing. Ordinary routes opening with a TLS greeting SHALL close when its
+stated name differs from the route name. Non-TLS, server-first and UDP routes SHALL
+pass without waiting for a greeting. This initial check is a barrier, not the
+security guarantee. Managed Codex routes SHALL still require TLS and exact name.
+Encryption remains end to end, without traffic decryption or a traffic CA.
+
+Admission SHALL install the compiled program, read back the actual state and
+compare. No packet probe runs at launch or recovery on either backend. Shared
+compiler/inspector tests, acceptance and one setup check SHALL prove packet behavior.
+Grants SHALL remain unchanged while running; a change requires stop and fresh start.
 
 ## Scenarios / acceptance criteria (source of truth)
 
 ### AC-1: Allowed destination
 ```gherkin
 Given an exact protocol destination and port are granted
-When each governed origin connects through realized policy
-Then the connection succeeds and metadata evidence matches the grant
+When each governed origin connects through the installed policy
+Then the connection succeeds and observed destination protocol and port match the grant
 ```
 
-### AC-2: Bypass succeeds
+### AC-2: Bypass succeeds during qualification
 ```gherkin
-Given a governed origin probes an undeclared or bypass path
-When negative verification runs
-Then any successful connection produces NET_PROBE_FAILED and the environment remains blocked without credentials
+Given setup or an automated test exercises an undeclared or bypass path with a reachable positive control
+When any forbidden packet crosses the boundary
+Then the check fails and that implementation or installation is not qualified
 ```
 
 ### AC-3: Denial cannot be verified
 ```gherkin
-Given a required direct-IP alternate-DNS proxy redirect IPv6 UDP multicast resolver-rebinding DNS-tunnel gateway LAN link-local metadata or undeclared-path probe has no conclusive result
-When negative verification is evaluated
-Then NET_PROBE_FAILED records the indeterminate case and the environment remains blocked without credentials
+Given a required packet assertion lacks a conclusive positive control or external observation
+When setup or automated acceptance is evaluated
+Then that assertion is unverifiable and no passing qualification is reported
 ```
 
 ### AC-4: Portable address validation
 ```gherkin
 Given a route or DNS server contains a discriminated IPv4 IPv6 or CIDR value
 When effective egress input is accepted
-Then the family and address agree and a CIDR prefix and network address pass the mandatory semantic parser before any resolver gateway provider or credential I/O
+Then family address prefix and canonical network address pass semantic validation before external I/O
 ```
 
-### AC-5: Provider TLS stays end-to-end
+### AC-5: Provider TLS stays end to end
 ```gherkin
-Given a declared route traverses an enforcement gateway
-When the official client establishes provider TLS
-Then the gateway passes the TLS connection end-to-end without terminating it injecting a trust anchor or inspecting plaintext
-And any backend that requires interception fails with NET_TLS_INTERCEPTION_UNSUPPORTED before resource creation credentials or work
+Given a declared route traverses the gateway
+When the official client establishes TLS
+Then encryption remains end to end without injected trust or plaintext inspection
+And a backend requiring interception fails with NET_TLS_INTERCEPTION_UNSUPPORTED before work
 ```
 
-### AC-6: Active Codex endpoints gate admission
+### AC-6: Active Codex endpoints gate admission by read-back
 ```gherkin
-Given the effective default-deny isolated posture requires Codex model and authentication access
-When Spacesuit evaluates the resolved Codex provider configuration and opaque authentication mode
+Given default-deny requires model and authentication access
+When Spacesuit resolves the provider configuration and opaque authentication mode
 Then it derives one exact HTTPS model route and only the authentication route required by that mode
-And each route binds its canonical DNS destination port and equal SNI name through the host policy gateway
-And the active routes pass uncredentialed TLS reachability checks while representative undeclared DNS and direct-address checks conclusively fail
-And only then may runtime admission or credential delivery open
+And each managed route binds canonical destination port and equal TLS name through the gateway
+And the installed program is read back and compared with the compiled plan before admission opens
+And no reachability or denial packet probe runs on launch
 ```
 
-### AC-7: Configuration changes require fresh derivation
+### AC-7: Changed grants require stop and fresh start
 ```gherkin
-Given the resolved provider configuration or authentication mode changes
-When strong network control is prepared again
-Then Spacesuit derives and verifies a new exact active route set before opening a new admission epoch
-And an unknown dynamic non-HTTPS credential-bearing or otherwise inexact endpoint fails closed without widening egress
+Given provider authentication routing or a project grant changes
+When the new policy is selected
+Then the running environment retains its immutable grants until stopped
+And a fresh start derives installs and reads back the new exact routes
+And an inexact endpoint fails closed without widening egress
 ```
 
 ### AC-8: Full protocol and address-family default deny
 ```gherkin
-Given a restricted plan allows only a finite exact route set
-When a hostile root workload sends unmatched IPv4 IPv6 raw packet TCP UDP ICMP ICMPv6 SCTP DCCP GRE ESP AH IP-in-IP fragmented extension-header multicast broadcast and spoofed-source traffic
-Then every unmatched packet is denied by the externally installed kernel program independent of workload-supplied firewall and route state
-And any protocol the provider cannot conclusively deny makes the restricted plan unsupported before credentials or work
+Given a restricted plan allows a finite exact route set
+When automated tests send unmatched IPv4 IPv6 TCP UDP ICMP raw fragmented spoofed multicast or alternate-protocol traffic
+Then every unmatched packet is denied by the externally installed kernel program
+And any unsupported denial prevents qualification of that cell
 ```
 
 ### AC-9: Name service cannot become a bypass
 ```gherkin
-Given only the policy-aware resolver and exact destination names are effective
-When a workload tries direct DNS over UDP or TCP alternate resolver DoT DoH mDNS LLMNR NBNS search-domain wildcard CNAME rebinding oversized fragmented high-entropy encoded query or response-channel paths
-Then only the exact declared name and bounded record behavior is resolved
-And no query response or resolved address creates an undeclared route or arbitrary data channel
+Given only the policy resolver and exact destination names are allowed
+When alternate DNS name services wildcard encoded-query CNAME or rebinding paths are exercised
+Then only declared bounded name and record behavior is resolved
+And no query answer or resolved address creates a grant or reaches a protected destination
 ```
 
-### AC-10: Firewall component failure stays closed
+### AC-10: Component failure preserves the packet boundary
 ```gherkin
-Given a verified restricted environment is running
-When the gateway resolver policy controller inspector or health channel fails restarts or becomes unreachable
-Then the outer data plane continues to deny every unmatched packet or removes connectivity entirely
-And a packet success or unverifiable data-plane disposition produces NET_CONTAINMENT_UNVERIFIABLE and quiesces or stops all governed origins
+Given an admitted restricted environment is running
+When a gateway resolver controller engine or observation channel is lost
+Then installed kernel denials persist and no direct hostname fallback opens
+And provider-specific loss handling blocks fresh admission without claiming unavailable observations are current
+When installed rules drift
+Then drop-all cuts existing and new connections before normal stop and uncertain containment is reported
 ```
 
-### AC-11: Hostname routes cannot become resolved-address grants
+### AC-11: Hostname guarantee and initial TLS-name barrier
 ```gherkin
-Given an effective route names a DNS hostname
-When the resolver returns one or more upstream addresses
-Then the workload can reach only the selected policy gateway and policy resolver which are native-host processes for local Docker
-And no resolved address is installed as a direct workload allow rule
-And the gateway binds the exact hostname resolution and TLS SNI while preserving end-to-end TLS
+Given a hostname route resolves to one or more allowed server addresses
+When the agent connects on a declared port and protocol
+Then it reaches those servers only through the policy gateway and no answer becomes a direct grant
+And the guarantee does not select a virtual site on a shared server
+And an ordinary connection opening with TLS must state the route name or close
+And plain TCP server-first and UDP connections pass without waiting for a greeting
+And managed Codex routes still require TLS with the exact route name
 ```
 
 ### AC-12: Direct upstream requires an address grant
 ```gherkin
 Given an effective route explicitly names an IP address or CIDR
-When the route declares direct-explicit-address realization
-Then only that exact address range protocol and port can bypass the policy gateway
-And a DNS-name host-service inferred or provider-added destination cannot use direct realization
+When direct-explicit-address realization is selected
+Then only that exact address range protocol and port can bypass the gateway
+And a DNS answer inferred address or provider-added destination grants no direct path
 ```
 
 ## Data requirements
 
-- Inputs: Exact outbound protocol/destination/port and DNS grants whose literal
-  IP values are `{family,address}` and whose CIDR values are
-  `{family,address,prefixLength}`, derived enforcement program, complete
-  governed-origin inventory, realized gateway/firewall/resolver state, the
-  resolved Codex provider configuration, opaque authentication discriminator,
-  derived active Codex routes, and explicit allowed and prohibited probes.
-- Outputs: Per-origin route and DNS realization facts, interface and attachment
-  inventory, anti-spoof observations, end-to-end TLS evidence, active Codex
-  endpoint allow verdicts, allowed-path metadata verdicts,
-  per-protocol denial/bypass verdict matrix, component-failure default-drop
-  proof, containment disposition, and the credential-gate decision.
-- Validation rules: Run the mandatory semantic IP/CIDR parser after structural
-  validation and before external I/O; reject malformed addresses, family
-  mismatches, out-of-range prefixes, and CIDRs with host bits set. Then
-  default-deny every undeclared path; preserve exact route and resolver
-  semantics; treat an allowed resolver as name-resolution authority rather
-  than a general data tunnel; exercise every IP protocol, both address
-  families, raw/packet-socket, fragment/extension-header, spoofing,
-  multicast/broadcast, resolver-rebinding, encoded-query/data-exfiltration,
-  name-service, tunnel, peer, loopback-crossing, gateway, special-address, and
-  direct or mediated path; require the expected allow metadata and conclusive
-  externally observed denials before releasing credentials. Allow only
-  selected policy-resolver access; for local Docker require native-host
-  gateway and resolver processes; force every DNS-name and host-service route
-  through the policy gateway; never convert resolved
-  addresses into direct workload rules; permit `direct-explicit-address`
-  only for a literal IP or CIDR grant; reject direct or alternate DNS, DoT,
-  DoH, mDNS,
-  LLMNR, and NBNS unless an exact route expressly grants one, and never allow
-  an undeclared query name, record behavior, or response address to create
-  authority. Active Codex routes are derived from the resolved provider and
-  authentication content. Each route fixes a canonical lowercase DNS
-  destination, purpose, TLS-over-TCP port, and SNI name exactly equal to the
-  destination; resolved addresses and SNI remain bound to that destination.
-  A custom provider requires an explicit exact HTTPS `base_url`. Dynamic,
-  non-HTTPS, IP-literal, credential-bearing, wildcard, suffix, or generic
-  general-egress endpoints are invalid. Current active-route reachability and
-  representative undeclared-route denial gate each admission epoch.
+Inputs are typed immutable protocol/destination/port/DNS grants, complete governed
+origin/interface facts, current physical binding, provider/authentication routing
+identity and compiled program. Outputs are exact rules, normalized read-back,
+digest comparison, route/listener identities and the admission decision. Setup and
+test packet results are separate qualification evidence, never launch input.
+
+Every IP/CIDR reader performs semantic validation before I/O. Active model/auth
+routes use exact canonical DNS names and TLS-over-TCP ports; custom providers need
+an exact HTTPS base_url. Dynamic, credential-bearing, wildcard, suffix, IP-literal
+or general-egress substitutions fail. The resolver bounds allowed records and
+rejects unsafe protected answers and rebinding. An allowed service may relay data;
+the destination guarantee is not payload inspection or prevention of disclosure.
 
 ## Error handling
 
-- `NET_PROBE_FAILED` covers both a wrong result and an indeterminate required result; retries are allowed only after repair while work and credentials stay blocked.
-- `NET_REALIZATION_MISMATCH` requires exact provider reconcile before the entire applicable probe matrix reruns.
-- `NET_TLS_INTERCEPTION_UNSUPPORTED` blocks a backend/policy combination that
-  requires TLS termination, trust-anchor injection, or plaintext inspection;
-  it has no broader fallback.
-- `NET_RULE_UNSUPPORTED` rejects a missing, malformed, dynamic, non-HTTPS,
-  credential-bearing, wildcard, or ambiguously bound active Codex endpoint
-  before environment mutation.
-- `NET_PROBE_FAILED` keeps admission and credentials closed after any required
-  active-route allow or undeclared-route denial is failed or unverifiable.
-- `NET_CONTAINMENT_UNVERIFIABLE` blocks a restricted plan whenever default
-  drop, resolver closure, anti-spoofing, protocol/address-family coverage, or
-  fail-closed component behavior is missing, stale, failed, or indeterminate.
-- `NET_HOST_POLICY_SERVICE_UNHEALTHY` closes admission when the native-host
-  gateway or resolver identity, health, binding, route behavior, or
-  fail-closed disposition is stale, changed, failed, or unverifiable.
+NET_RULE_UNSUPPORTED and NET_ACTIVE_ENDPOINT_INVALID reject unrepresentable input.
+NET_REALIZATION_MISMATCH requires exact reconcile and fresh read-back.
+NET_CONTAINMENT_UNVERIFIABLE keeps admission closed when required identity, authority,
+installed-state or health facts are incomplete. NET_PROBE_FAILED identifies a failed
+setup/test packet check, never a launch dependency. No broader-network or TLS-
+interception fallback is permitted.
 
 ## Edge cases to test
 
-1. DNS answer, CNAME chain, or address family changes after verification.
-2. An allowed destination redirects, proxies, or resolves outside the exact grant.
-3. IPv4 is denied while IPv6, UDP, multicast, or an alternate resolver remains
-   reachable.
-4. An allowed resolver is abused with high-entropy, oversized, fragmented, or
-   encoded queries, record types, response channels, or rebinding intended to
-   carry arbitrary data or reach an undeclared address.
-5. Host-gateway, LAN, link-local, metadata, or private-address routes differ by provider.
-6. IPv4 and compressed IPv6 literals, zero/full prefixes, malformed literals,
-   a 999 prefix, and CIDR addresses whose host bits are nonzero.
-7. Missing model route, unnecessary or missing authentication route,
-   duplicate/contradictory route IDs, DNS/SNI mismatch, wildcard/suffix
-   destination, non-TLS endpoint, embedded credentials, or an inexact dynamic
-   provider endpoint.
-8. A backend that advertises enforcement only by installing a root certificate
-   or decrypting provider traffic.
-9. Active Codex routes work but general egress succeeds, or the provider/auth
-   configuration changes without a fresh route derivation and admission epoch.
-10. Raw IPv4/IPv6 protocol numbers, TCP/UDP/ICMP/ICMPv6/SCTP/DCCP/GRE/ESP/AH,
-    IP-in-IP, fragments, extension headers, packet sockets, spoofed source/MAC,
-    multicast, broadcast, carrier-grade NAT, loopback, unspecified, and
-    provider-specific special ranges.
-11. Direct DNS over UDP/TCP, alternate resolver, DoT, DoH, mDNS, LLMNR, NBNS,
-    search domains, CNAME chains, rebinding, wildcard labels, oversized or
-    fragmented queries, high-entropy labels, and encoded response channels.
-12. Gateway, resolver, controller, inspector, or health-channel crash and
-    restart while an adversarial origin continuously sends forbidden packets.
-13. Docker embedded DNS at its provider address, host DNS proxies, system HTTP
-    proxies, VPN and split-DNS changes, Docker Desktop host-gateway aliases,
-    and OrbStack host-transparent routes or names attempt to bypass the
-    native-host policy resolver or gateway.
-14. An allowed hostname changes addresses after verification. The addresses
-    remain reachable only through the gateway and never become direct rules.
+Cover both address families, every unallowed protocol, raw/packet sockets,
+fragment/extension headers, spoofing, multicast/broadcast, direct IP, alternate
+resolvers/name services, proxy/redirect/tunnel paths, loopback crossing, peers,
+gateway/private/link-local/metadata/control endpoints and enforcement-administration
+channels. Test normalized DNS/CNAME changes, protected answers, ordinary initial
+TLS names, non-TLS/server-first/UDP and mandatory managed TLS. Hold streams open
+during drift/drop-all; change grants only across stop/fresh start. Shared-address
+virtual sites and encrypted application content are outside the guarantee.
 
 ## Observability evidence
 
-- Evidence includes requested-versus-realized route and DNS facts, a digest of
-  the redacted resolved provider/authentication routing inputs, derived active
-  routes, observed destination,
-  protocol, port and DNS/SNI binding metadata, proof of TLS pass-through,
-  per-origin and per-protocol allow/deny results, interface and anti-spoof
-  facts, externally captured bypass-fixture identity, component-failure
-  default-drop proof, negative general-egress proof, containment disposition,
-  and the credential-gate verdict without recording credentials, plaintext,
-  or sensitive payloads.
+Record plan/program and redacted routing-input digests, exact target/boot/listener
+identities, install/read-back comparison, timing and typed outcome. Setup/tests
+record concise positive-control and packet verdicts without payloads, credentials
+or raw captures. The result distinguishes current admission from qualification.
 
 ## Open questions
 

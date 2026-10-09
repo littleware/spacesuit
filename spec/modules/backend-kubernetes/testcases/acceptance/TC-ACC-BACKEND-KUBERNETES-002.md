@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-OPS-005, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -19,40 +19,25 @@ automated_by: []
 
 ## Preconditions
 
-Use the exact pinned candidate, approved fixture runtime/namespaces and matrix
-defined in [the acceptance runbook](../../../../work-packages/026-kubernetes-hosting/acceptance.md).
-The runtime is disposable, explicitly selected, and contains no user work.
-Obtain operator/owner credentials privately; never store them in fixtures.
+Use the frozen bounded fixture and automatic real-client paths in the
+[qualification contract](../../../../work-packages/026-kubernetes-hosting/automation.md).
+No user work or real credentials belong in fixtures or reports.
 
 ## Steps and expected results
 
-Automatically execute the runbook's administration procedures for install, quota/resource errors,
-credential rotation, existing Codex updates, compatible upgrade/rollback,
-quiesced backup/restore into original retained claims, retained reinstall and
-explicit purge. Preserve foreign canaries and namespace UIDs.
-Measure 20 samples for each latency p95 and the ten-minute idle resource window
-under the fixed reference conditions. Verify signed immutable artifacts,
-documentation commands, image SBOMs/licenses and affected Docker regression.
-Report actual budget failures and unavailable matrix cells without weakening
-thresholds or claiming production availability from a local smoke cluster.
+Verify automatic setup/TLS, in-place default Codex updates with preserved tools,
+strong deferred updates, compatible upgrade/rollback, coordinated restore,
+retained reinstall and exact environment removal. Measure the common performance
+limits and warm-start goal with separately reported infrastructure costs. Review
+one shared implementation and real Docker conformance. Verify signed artifacts,
+dependencies and trusted full validation before a G12 claim.
 
-Required cases: K01, K02, K03, K18, K20, K22, K23, K24, K25, K26, K27, K30, K31, K32, K35. Each numbered runbook case has concrete
-setup/actions, observable assertions, deadline and cleanup. PASS requires every
-listed mandatory assertion; a missing implementation/credential/platform or
-unverified observation is BLOCKED, not a skipped success.
+Required cases: [K01](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k01), [K02](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k02), [K03](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k03), [K18](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k18), [K20](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k20), [K22](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k22), [K23](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k23), [K24](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k24), [K25](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k25), [K26](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k26), [K27](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k27), [K30](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k30), [K31](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k31), [K32](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k32), [K35](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k35).
 
-## Test data and evidence
+## Evidence and verdict
 
-A small synthetic Git repository, fsynced canary text and synthetic private
-inputs. Keep exact commands, versions, logical fixture identity comparisons,
-digests/counts, bounded timings and cleanup outcomes only. Do not retain native
-transcripts, copied Codex state, API dumps, real secrets or private paths.
-
-## Automation status
-
-These are complete test intents with executable automatic command/client/administration procedures.
-All acceptance runs locally on k3d under automation.md. The checker implements
-only the identified partial command checks and specification contract vectors;
-missing live automation is BLOCKED, with no manual acceptance tier. Product
-Rust tests and live acceptance are not yet implemented or executed; no
-`automated_by` link or passing runtime claim is fabricated.
+Retain exact commands, concise assertions, versions, identity comparisons and
+timings. Keep secrets, private paths, raw transcripts and bulk output private.
+PASS requires every required assertion; missing behavior or automation is
+BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim.
+Implementation adds the actual automation links when those tests exist.

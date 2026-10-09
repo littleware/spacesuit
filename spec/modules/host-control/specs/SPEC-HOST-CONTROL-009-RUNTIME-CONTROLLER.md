@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-08'
+updated: '2026-10-09'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -131,12 +131,14 @@ RuntimeBackend operation to the shared provider envelope and typed effects.
 Qualified Kubernetes hosting uses `launchMode: runtime` in both network modes.
 Its non-root supervisor starts closed; the namespace engine installs/inspects
 the shared program and the shared admission decision verifies current physical
-identity, actual security, storage, read-back and packet probes before a short
+identity, actual security, storage and matching read-back before a short
 open command. A Hub request cannot supply engine configuration or wider grants.
 
 Controller/API/engine observation loss preserves previously installed kernel
-protection and admitted work while blocking new admission and fresh proof claims.
+protection, admitted work and authenticated same-boot chat/steer/interrupt/reconnect
+on both backends, while blocking new boots, credentials, authority changes and
+fresh proof claims. ADR-013 defines continuation and transport recovery.
 Observed drift causes drop-all then normal stop/fencing. A changed workload boot
 requires fresh admission; old receipts cannot open it. Use
 IFC-HOST-CONTROL-RUNTIME-002 and SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.
-Docker retains its existing native installer and execution lease.
+Docker retains its existing native installer and shares the continuation policy.

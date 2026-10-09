@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1290" role="img" aria-labelledby="title desc">
 <title id="title">Spacesuit on Kubernetes: one shared runtime, three namespaces</title>
-<desc id="desc">Native owner clients use authenticated Kubernetes API streams. The optional Radio Hub connects outward to Slack, calls the shared Controller through private mutual TLS and reaches the exact environment through restricted SSH. The official Codex app-server connects outward to OpenAI Remote for paired phone and Desktop clients. The system namespace contains independent Controller and optional Hub state. Each workload is one Pod with a runtime-user primary, retained workspace and Codex home; default mode adds a private rootless Docker engine in the same Pod user namespace. An administrator-installed non-root engine in a third namespace enters each Pod network namespace and installs one shared program for both modes. Default mode permits sandbox sudo; strong mode has no root or engine and adds a separate hostname policy Pod. Its resolver and pass-through gateway allow only declared hostname routes, while explicit address grants keep their direct route. Kernel rules survive control loss. This is draft architecture; complete init and runtime qualification remain blocked.</desc>
+<desc id="desc">One automatic setup command prepares the cluster. Native clients use authenticated API streams; the optional Hub connects outward to Slack and privately to the Controller and environment. Official Remote uses the app-server relay. Each environment has one project-image container and durable environment storage. Both modes use user namespaces and the same sandbox filter; default has sudo without network administration and strong has no root or capabilities. One engine per node installs and reads back rules. Strong policy startup begins at address assignment and has its own baseline protection. Default Codex updates activate in the same Pod. The package plan governs remaining implementation-entry decisions.</desc>
 <defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#586ABD"/></marker><marker id="out" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A"/></marker></defs>
 <style>.title{font:700 24px system-ui,sans-serif;fill:#0C111A}.label{font:650 17px system-ui,sans-serif;fill:#0C111A}.small{font:14px system-ui,sans-serif;fill:#475261}.lane{font:700 14px system-ui,sans-serif;letter-spacing:2.2px;fill:#475261}.warning{font:14px system-ui,sans-serif;fill:#C64034}.card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}.focus{fill:#EFF3FF;stroke:#586ABD;stroke-width:2.5}.provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}.group{fill:none;stroke:#7C8796;stroke-width:2}.flow{fill:none;stroke:#586ABD;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arrow)}.step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow)}.outbase{fill:none;stroke:#0C111A;stroke-width:7;stroke-linejoin:round}.out{fill:none;stroke:#FFC72C;stroke-width:4;stroke-linejoin:round;marker-end:url(#out)}.rule{stroke:#DBE0E6;stroke-width:1.5}</style>
 <rect width="1280" height="1290" rx="28" fill="#F5F6F6"/>
@@ -49,12 +49,12 @@
 <text class="small" x="80" y="776">Closed supervisor → sshd + app-server</text>
 <text class="small" x="80" y="798">One canonical task and workspace</text>
 <rect class="card" x="440" y="718" width="380" height="108" rx="16"/>
-<text class="label" x="460" y="750">Private Docker engine: default mode</text>
-<text class="small" x="460" y="776">Rootless; same Pod and user namespace</text>
-<text class="small" x="460" y="798">Build · run · Compose · localhost ports</text>
-<text class="small" x="64" y="860">Retained workspace claim + complete Codex-home claim; protected runtime mounts are read-only.</text>
+<text class="label" x="460" y="750">Environment-owned storage</text>
+<text class="small" x="460" y="776">Installed tools and filesystem changes</text>
+<text class="small" x="460" y="798">Kept through stop and Pod/node movement</text>
+<text class="small" x="64" y="860">Environment disk ends on removal; explicit volume scopes have separate retention.</text>
 <path class="step" d="M330 524 V609"/>
-<text class="small" x="64" y="599">proof, then open</text>
+<text class="small" x="64" y="599">read-back, then open</text>
 <path class="flow" d="M750 395 V549 H390 V609"/>
 <text class="small" x="536" y="536">exact environment SSH</text>
 <text class="lane" x="890" y="561">ENGINE NAMESPACE</text>
@@ -63,22 +63,22 @@
 <text class="small" x="910" y="638">One per eligible node, both modes</text>
 <text class="small" x="910" y="660">Non-root + NET_ADMIN / SYS_ADMIN</text>
 <text class="small" x="910" y="682">Read-only network-namespace mount</text>
-<text class="small" x="910" y="704">No project data or API credential</text>
+<text class="small" x="910" y="704">Automatic node sandbox profile</text>
 <path class="step" d="M890 649 H820"/>
 <text class="small" x="905" y="789">Fixed API exec: apply / inspect / remove</text>
 <path class="outbase" d="M350 718 V700 H862 V391 H1038 V359"/>
 <path class="out" d="M350 718 V700 H862 V391 H1038 V359"/>
 <text class="small" x="914" y="417">outbound Remote</text>
 <rect class="card" x="40" y="935" width="530" height="124" rx="16"/>
-<text class="label" x="60" y="967">Default: complete init workflow</text>
+<text class="label" x="60" y="967">Default: ordinary development</text>
 <text class="small" x="60" y="993">Agent sudo is root only inside its Pod user namespace.</text>
-<text class="small" x="60" y="1015">Private-engine feasibility remains an entry blocker.</text>
+<text class="small" x="60" y="1015">Codex updates activate inside the same running Pod.</text>
 <text class="small" x="60" y="1037">Node engine access and Pod NET_ADMIN / NET_RAW are absent.</text>
 <rect class="card" x="600" y="935" width="640" height="124" rx="16"/>
-<text class="label" x="620" y="967">Strong: no root and no engine</text>
+<text class="label" x="620" y="967">Strong: no root or capabilities</text>
 <text class="small" x="620" y="993">Zero capabilities and no-new-privileges in every workload context.</text>
-<text class="small" x="620" y="1015">Hostname routes use one non-root policy Pod and ordinary Service.</text>
-<text class="small" x="620" y="1037">Engine/controller loss preserves rules; observed drift triggers drop-all.</text>
+<text class="small" x="620" y="1015">Policy starts at address assignment, under its own baseline rules.</text>
+<text class="small" x="620" y="1037">Observation loss preserves work and control; drift cuts traffic.</text>
 <text class="lane" x="40" y="1095">STRONG HOSTNAME ROUTE</text>
 <rect class="card" x="40" y="1120" width="310" height="90" rx="16"/>
 <text class="label" x="60" y="1152">Workload namespace program</text>
@@ -88,9 +88,9 @@
 <text class="small" x="435" y="1178">Shared DNS + pass-through gateway</text>
 <rect class="card" x="905" y="1120" width="335" height="90" rx="16"/>
 <text class="label" x="925" y="1152">Declared upstream endpoint</text>
-<text class="small" x="925" y="1178">Exact name / port; end-to-end TLS</text>
+<text class="small" x="925" y="1178">Allowed servers / ports / protocols</text>
 <path class="flow" d="M350 1165 H415"/>
 <path class="flow" d="M840 1165 H905"/>
 <text class="small" x="40" y="1237">An explicit IP/CIDR grant keeps its direct address path. All other strong traffic is denied.</text>
-<text class="warning" x="40" y="1266">Draft contract. No public product listener, CNI-enforcement dependency, operator or second lifecycle owner.</text>
+<text class="warning" x="40" y="1266">One setup command · one saved runtime · install, read back, compare · no launch probes.</text>
 </svg>

@@ -7,68 +7,69 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
 applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 ---
 
-# Realize the existing Controller lifecycle on Pods and claims
+# Shared lifecycle on Kubernetes
 
 ## Requirement statement
 
-The system SHALL use the existing Controller admission, inventory, journal,
-quotas and operation identity for both CLI and Hub. The Kubernetes adapter
-realizes selected effects; it cannot make lifecycle decisions or keep a second
-checkpoint. Each environment has one primary and two independently retained
-workspace/Codex claims, with at most one live writer.
+The system SHALL use one Controller service and executable, private admin protocol,
+registration, prepared launch, Fresh completion, journal, inventory, quotas, setup,
+recreation and Codex-update implementation on Docker and Kubernetes. Core owns
+neutral types and `RuntimeBackend`; adapters supply physical effects and transport.
+The common CLI validates and formats results through the shared administration API.
 
-Docker and Kubernetes SHALL use one implementation of the Controller service
-and executable, private admin protocol, registration, prepared launch and Fresh
-completion, setup sequencing, recreation and Codex update orchestration. The
-CLI SHALL share command semantics, validation and result formatting through
-the backend-neutral admin API. Hub and environment-session behavior remain
-shared. Backends implement infrastructure effects and transport; they SHALL
-NOT duplicate these shared decisions or sequences. Shared contracts remain in
-core and concrete adapter selection occurs at the executable boundary.
+Registration reads the runtime from the project configuration and checks that the
+selected image is available and verified before any effect. It never builds.
+Subsequent launch, exec, codex, status, stop and remove resolve the saved runtime;
+they take no runtime selector. Registration creates no environment.
 
-An unedited init project SHALL complete a real task, agent sudo package install,
-Docker build/run/Compose and localhost publication through the qualified private
-rootless endpoint. Default container storage has logical environment lifetime on
-the two claims; stop and physical Pod replacement preserve it. No absent-engine
-or privileged fallback satisfies this requirement.
+Each environment has one Pod with one container from its project image. Default
+mode provides passwordless sudo inside a Pod user namespace, with no NET_ADMIN
+or NET_RAW over the Pod network. Strong mode has no sudo, capabilities or privilege
+escalation. Codex cannot start unless its own sandbox works under the node filter.
 
-Register creates no environment. Launch creates or reuses; Fresh retains
-create-only session occupancy. Stop leaves replicas zero and preserves claims;
-start reuses them. Recreate changes compute and fences old routes. Full removal
-proves exact selected absence without deleting project registration or external
-inputs. Partial creation is removable with its existing creation key.
-A timeout, Forbidden or failed inspection is never absence. Lost replies and
-retries reconcile exact owned resources before effects.
+Installed operating-system packages and changes anywhere in the environment
+filesystem SHALL survive Pod restart, retained stop/start and a move to another
+node. Environment-lifetime storage remains owned by the environment while its
+Pod is absent, for any duration. Removal deletes that storage through claim
+ownership with `whenDeleted: Delete` and `whenScaled: Retain`; setup selects
+storage that deletes the underlying disk when the claim is deleted. The Controller
+deletes an environment StatefulSet only for environment removal. Explicit
+`storage: volume` scopes retain their separate claims and existing explicit retention.
+
+Launch reuses healthy work. Fresh remains create-only. Stop holds replicas at zero.
+Removal uses exact owned identities, including partial creations, and preserves
+registration and unselected external inputs. Lost replies reconcile the same
+operation; timeout, Forbidden and failed inspection never establish absence.
 
 ## Acceptance criteria
 
 ```gherkin
-Given a saved project and an admitted environment operation
-When the API reply is lost and the Controller restarts
-Then replay of the same operation settles the same selected environment
-And no additional Pod identity or claim is allocated for that retry
-And a new conflicting Fresh request has no effect
+Given a registered project and an admitted environment operation
+When its API reply is lost and the Controller restarts
+Then replay settles the same operation and owned resources
+And a conflicting Fresh request has no effect
 
-Given the same supported lifecycle case and injected failure at the shared boundary
-When the shared Controller and service execute it with each backend
-Then operation selection, conflicts, retention and uncertainty have the same meaning
-And Fresh creation and update recovery pass the same behavioral assertions
-And structural review finds one implementation of the shared responsibilities
+Given an installed package and durable files under /usr /etc home and /workspace
+When the Pod restarts or moves to another node
+Then the package runs and all files remain in the same environment
+And at most one writer owns its storage
+
+Given the same lifecycle case and injected failure at the shared boundary
+When the shared service runs with each backend
+Then selection conflicts retention and uncertainty have the same meaning
+And there is one implementation of each shared sequence
 ```
 
-## Data, errors and evidence
+## Data, errors and verification
 
-Validate K04-K07, K11-K13, K18-K21, K27, K30 and K31. K31 includes shared-code
-conformance in addition to Docker regression. Evidence compares RuntimeId,
-project/environment IDs, generations, Kubernetes UIDs, claim UIDs and synthetic data digests.
-Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
-Individual I/O is bounded; retry does not authorize another target, broaden
-policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the
-exact operational rules and WP-026 acceptance.md supplies executable procedures.
+K04-K07, K11-K13, K18-K21, K27, K30 and K31 verify real work, package persistence,
+exact identity, safe recovery and shared ownership. The hosting design and provider
+interface define effects; the package plan identifies unresolved implementation-entry
+decisions. A storage limitation cannot weaken the persistence requirement.

@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 version: 10.0.0
 provided_by:
   module: configuration-policy
@@ -44,50 +44,49 @@ stale-grant-removal, and independent
   Codex settings, optional Spacesuit-owned commit attribution, connection
   update policy, ordered Spacesuit context
   sources, projections, authentication, kubeconfig, network, storage, container
-  engine/GPU settings, and Radio. Compose owns image selection; backend choice, tool
+  engine/GPU settings, Radio and a runtime name. Compose owns image selection; tool
   inventories, hooks, services, lifecycle,
   concurrency, provider state, and evidence remain internal. It has no provider-fragment map,
 free-form `children` field, recursive managed-environment node, or generated
-resource identity. Kubernetes selection is private owner/runtime context;
+resource identity. The public runtime name resolves through machine-local settings;
 cluster, workload, PVC, RBAC, policy and scheduling fields remain invalid in
 the public project document. Kubeconfig projection is not a capability grant or component plan. A resolved plan is
 immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
 
-## Internal Kubernetes binding
+## Runtime selection and internal Kubernetes binding
 
-`BackendConfiguration` is a closed Docker/Kubernetes union. The Kubernetes
-variant binds RuntimeId, exact namespace identities and deployment digest;
-it contains no kubeconfig, credential, Pod fragment or grant. `OperationalSelector`
-may carry the host-control `OwnerExecutionContext`. A registered project selects
-saved inputs; a checkout selects native preparation. Backend capability input
-has an explicit provider variant and current runtime/namespace/qualification
-binding. Stale or mismatched observations never grant capability.
+Public `runtime` is an optional 1–128-character installation name, default `docker`.
+Registration resolves it through trusted machine-local settings and saves the
+binding. Physical kubeconfig/context/namespace facts remain private and cannot be
+supplied by a Hub request. Registration checks image availability before effects
+and never builds. Later commands use the saved runtime without selectors.
 
-`ResolvedPlan` preserves Docker's v1 form and adds `KubernetesResolvedPlan` v2,
-with required `providerBinding`: backend identity, qualification digest, physical
-engine realization and selected-source-binding digest. This binding is distinct
-from the unchanged public project fingerprint. Plans remain immutable and
-redacted; all selected physical inputs participate in their applicable plan and
-provider request digests.
+`BackendConfiguration` is a closed Docker/Kubernetes union. The Kubernetes variant
+binds RuntimeId, exact namespace UIDs and deployment digest, without credentials,
+Pod fragments or grants. Capability observations bind current runtime/qualification
+facts; stale or mismatched observations confer no authority.
 
-In default Kubernetes mode, `host: raw` with endpoint `selected-backend` selects
-one environment-private rootless Docker endpoint. Requested access remains raw;
-effective access remains raw, with effective endpoint kind
-`environment-private-rootless` and the exact environment target digest. This
-does not grant node administration or enable the independent private capability.
-Host deny plus private allow selects that one engine through the private grant,
-with its accepted replaceable/ephemeral cache lifetime. Both grants allowed at
-once would require distinct endpoints and are unsupported in this first cell;
-durable private-engine cache is also unqualified. Never suppress one requested
-grant and report success. Strong mode rejects raw/private engine requests.
+`ResolvedPlan` has Docker's v1 and Kubernetes v2 physical variants. The Kubernetes
+`providerBinding` includes backend identity, qualification and automatically prepared
+source-binding digest. Public configuration identity includes the runtime name but
+no machine-specific facts. Physical bindings enter the applicable plan/request
+digests. Plans remain immutable and redacted.
 
-Kubernetes public `container` workspace/Codex-home storage maps to retained claims
-with logical environment lifetime. Stop, Pod replacement and package activation
-retain them; explicit environment deletion applies that lifetime. Public `volume`
-retains the independent explicit storage-selection semantics. No physical Pod
-replacement silently changes the selected storage meaning.
+Default Kubernetes engine requests are retained as requested authority but resolve
+to effective deny, no effective endpoint and not-applicable engine durability.
+Status reports engine unavailability. Strong registration rejects every incompatible
+request with the exact reason, including engine/elevation requests. No private
+endpoint realization or suppressed-grant success claim exists.
+
+Kubernetes `container` storage belongs to the environment. Pod loss, stop, updates
+and node movement preserve the environment filesystem and installed packages;
+environment removal deletes its disk through claim ownership with no timer.
+Explicit `volume` scopes retain their separately selected lifetime. Default sudo
+stays within a Pod user namespace without NET_ADMIN/NET_RAW. Both modes require
+the automatically installed common sandbox profile; strong has no capabilities,
+sudo or privilege escalation.
 
 ## Optional collaboration configuration
 
@@ -136,7 +135,7 @@ on an absent native host. Running environments keep their applied inputs.
   optional `workspace` and `codex_home` fields, each exactly `container` or
   `volume` and defaulting to `container`. They cover all of `/workspace` and
   the environment `~/.codex`, respectively. Worktrees follow their containing
-  scope; other paths, including `/tmp`, remain container-local. Expansion
+  scope; other paths, including `/tmp`, belong to the environment filesystem. Expansion
   retains `lifecycle.workspaceStorage` and `lifecycle.codexHomeStorage` in the
   immutable plan, separate from logical durability. Current normalized documents
   carry both choices explicitly; no historical default or conversion applies.
@@ -152,9 +151,9 @@ on an absent native host. Running environments keep their applied inputs.
   overrides are the only sources of project choices. Precedence is direct flag,
   invocation overlay, project file, then safe default. Overrides are ephemeral
   and cannot bypass the public schema or secret redaction.
-- INV-1a: Backend product/context and distribution image defaults are native
-  host installation observations, never project choices or project
-  fingerprint inputs. `container` is optional; it may name one prebuilt image
+- INV-1a: A project may name its runtime. Physical backend product/context and
+  distribution image defaults are installation observations, never public
+  machine-specific settings or configuration-fingerprint inputs. `container` is optional; it may name one prebuilt image
   plus optional resources, engine, and GPU settings. `build` and `user` are
   invalid. Omission selects the installation's documented default image alias.
 - INV-2: A disabled capability ancestor suppresses its entire descendant tree;
@@ -174,7 +173,9 @@ on an absent native host. Running environments keep their applied inputs.
   engine requires `not-applicable`. Neither engine decision implies the
   other, and an incompatible disposition is invalid. Runtime realization binds
   any raw or denied request to the selected provider without inserting that
-  provider identity into project configuration or its fingerprint.
+  machine-specific provider identity into project configuration or its fingerprint.
+  Default Kubernetes requests resolve to effective deny and report unavailability;
+  strong Kubernetes rejects incompatible requests before effects.
 - INV-4: Authored capability objects are closed. Unknown family names,
   unknown child fields, and recursive managed-environment fields are invalid.
   Omitted named subtrees other than the generated ordinary host-engine baseline resolve
@@ -364,10 +365,8 @@ on an absent native host. Running environments keep their applied inputs.
   require validate-enroll-then-start child admission. A generic AuthZ plugin or
   transparent socket proxy cannot satisfy that record. Requested and effective
   identities remain identical whenever Docker access is non-denied.
-  Kubernetes selected-backend raw access has the
-  explicit environment-private realization above; its endpoint-kind change is
-  reported and is not a mediation or host-denial claim. Any other unexplained
-  identity change is invalid. A managed proxy or generic AuthZ plugin cannot
+  Default Kubernetes engine access resolves to deny with no effective endpoint.
+  Any non-denied unexplained endpoint-identity change is invalid. A managed proxy or generic AuthZ plugin cannot
   establish a stronger containment claim.
 - INV-24: Controller-journal durability remains host-owned and cannot enter a
   provider resource or provider destructive-authorization scope.
@@ -425,10 +424,10 @@ on an absent native host. Running environments keep their applied inputs.
 
 ## Compatibility notes
 
-Version 10 adds the closed internal hosting variants and explicit selected-backend
-endpoint/storage interpretation. Update the shared compiler, runtime, native
-selection, projection/provider consumers and reports together. Public project
-serialization and Docker's v1 resolved-plan meaning stay unchanged. Old internal
+Version 10 includes the public runtime name, closed internal hosting variants and
+explicit requested/effective engine and storage semantics. Update the shared compiler,
+registration, runtime, projection/provider consumers and reports together. Docker's
+v1 resolved-plan physical meaning remains intact. Old internal
 readers reject the Kubernetes v2 plan; no compatibility decoder or state migration
 is introduced for this new provider.
 

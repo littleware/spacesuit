@@ -3,10 +3,10 @@
   "$id": "urn:spacesuit:interface:backend-kubernetes-provider:4.0.0",
   "title": "Closed Kubernetes hosting deployment and provider inputs",
   "oneOf": [
-    {"$ref": "#/$defs/RuntimeProfile"},
+    {"$ref": "#/$defs/RuntimeConnection"},
     {"$ref": "#/$defs/Deployment"},
     {"$ref": "#/$defs/ClusterInputBinding"},
-    {"$ref": "#/$defs/ClusterInputDocument"},
+    {"$ref": "#/$defs/PreparedSourceBindings"},
     {"$ref": "#/$defs/ResourceHandle"},
     {"$ref": "#/$defs/ProviderRequestExtension"},
     {"$ref": "#/$defs/ProviderResponseExtension"},
@@ -36,33 +36,6 @@
       "minLength": 1,
       "maxLength": 512,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
-    },
-    "RuntimeProfile": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "schemaVersion",
-        "kind",
-        "runtimeId",
-        "kubeconfigFile",
-        "context",
-        "systemNamespace",
-        "workloadNamespace"
-      ],
-      "properties": {
-        "schemaVersion": {"const": "spacesuit.runtime-profile/v1"},
-        "kind": {"const": "kubernetes"},
-        "runtimeId": {"$ref": "#/$defs/Id"},
-        "kubeconfigFile": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "pattern": "^(?:[A-Za-z]:[\\\\/]|/)[^\\r\\n]+$"
-        },
-        "context": {"type": "string", "minLength": 1, "maxLength": 253},
-        "systemNamespace": {"$ref": "#/$defs/Namespace"},
-        "workloadNamespace": {"$ref": "#/$defs/Namespace"}
-      }
     },
     "Resources": {
       "type": "object",
@@ -105,7 +78,7 @@
         "images": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["controller", "runtimeBootstrap", "privateEngine"],
+          "required": ["controller"],
           "properties": {
             "controller": {
               "type": "string",
@@ -118,15 +91,13 @@
               "minLength": 1,
               "maxLength": 512,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
-            },
-            "runtimeBootstrap": {"$ref": "#/$defs/ImageDigest"},
-            "privateEngine": {"$ref": "#/$defs/ImageDigest"}
+            }
           }
         },
         "storage": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["className", "controllerGiB", "workspaceGiB", "codexHomeGiB"],
+          "required": ["className", "controllerGiB", "environmentGiB", "reclaimPolicy"],
           "properties": {
             "className": {
               "type": "string",
@@ -136,8 +107,14 @@
             },
             "controllerGiB": {"type": "integer", "minimum": 1, "maximum": 2147483647},
             "hubGiB": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-            "workspaceGiB": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-            "codexHomeGiB": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+            "environmentGiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "reclaimPolicy": {
+              "const": "Delete"
+            }
           }
         },
         "network": {
@@ -231,12 +208,11 @@
         "resources": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["controller", "environment", "privateEngine"],
+          "required": ["controller", "environment"],
           "properties": {
             "hub": {"$ref": "#/$defs/Resources"},
             "controller": {"$ref": "#/$defs/Resources"},
-            "environment": {"$ref": "#/$defs/Resources"},
-            "privateEngine": {"$ref": "#/$defs/Resources"}
+            "environment": {"$ref": "#/$defs/Resources"}
           }
         },
         "quotas": {
@@ -315,7 +291,8 @@
             }
           }
         }
-      ]
+      ],
+      "description": "Generated installation record: namespaces, storage, discovered addresses and node settings are maintained automatically."
     },
     "ClusterInputBinding": {
       "type": "object",
@@ -369,17 +346,17 @@
       "properties": {
         "runtimeId": {"$ref": "#/$defs/Id"},
         "namespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-        "kind": {"enum": ["Pod", "StatefulSet", "PersistentVolumeClaim", "Service", "ConfigMap", "NetworkPolicy"]},
+        "kind": {"enum": ["Pod", "StatefulSet", "PersistentVolumeClaim", "Service", "ConfigMap"]},
         "name": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"},
         "uid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
         "resourceVersion": {"type": "string", "minLength": 1, "maxLength": 128},
         "scope": {
           "enum": [
+            "environment",
             "workspace",
             "codex-home",
             "compute",
             "session-service",
-            "network-policy",
             "bootstrap",
             "policy-pod",
             "policy-service",
@@ -387,12 +364,12 @@
           ]
         },
         "intentDigest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-        "apiGroup": {"enum": ["", "apps", "networking.k8s.io"]},
+        "apiGroup": {"enum": ["", "apps"]},
         "owner": {"$ref": "#/$defs/ResourceOwner"}
       },
       "allOf": [
         {
-          "if": {"required": ["scope"], "properties": {"scope": {"enum": ["workspace", "codex-home"]}}},
+          "if": {"required": ["scope"], "properties": {"scope": {"enum": ["environment", "workspace", "codex-home"]}}},
           "then": {"properties": {"kind": {"enum": ["PersistentVolumeClaim"]}, "apiGroup": {"const": ""}}}
         },
         {
@@ -412,16 +389,18 @@
           "then": {"properties": {"kind": {"enum": ["Pod"]}, "apiGroup": {"const": ""}}}
         },
         {
-          "if": {"required": ["scope"], "properties": {"scope": {"enum": ["network-policy"]}}},
-          "then": {"properties": {"kind": {"enum": ["NetworkPolicy"]}, "apiGroup": {"const": "networking.k8s.io"}}}
-        },
-        {
-          "if": {"required": ["kind"], "properties": {"kind": {"enum": ["StatefulSet"]}}},
+          "if": {"required": ["kind"], "properties": {"kind": {
+                "enum": [
+                  "StatefulSet"
+                ]
+              }}},
           "then": {"properties": {"apiGroup": {"const": "apps"}}},
           "else": {
-            "if": {"required": ["kind"], "properties": {"kind": {"enum": ["NetworkPolicy"]}}},
-            "then": {"properties": {"apiGroup": {"const": "networking.k8s.io"}}},
-            "else": {"properties": {"apiGroup": {"const": ""}}}
+            "properties": {
+              "apiGroup": {
+                "const": ""
+              }
+            }
           }
         }
       ]
@@ -499,7 +478,6 @@
                   "network": {
                     "properties": {"programState": {"const": "matched"}, "programDisposition": {"const": "installed"}}
                   },
-                  "engine": {"properties": {"state": {"enum": ["ready", "absent"]}}},
                   "storage": {
                     "items": {
                       "properties": {
@@ -631,33 +609,35 @@
     "DefaultRuntimeQualification": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["qualificationDigest", "hostUsers", "userNamespaceIdsPerPod", "seccomp"],
+      "required": ["qualificationDigest", "hostUsers", "seccomp"],
       "properties": {
         "qualificationDigest": {"$ref": "#/$defs/Digest"},
         "hostUsers": {"const": false},
-        "userNamespaceIdsPerPod": {"type": "integer", "minimum": 65536, "maximum": 16777216, "multipleOf": 65536},
         "seccomp": {
-          "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type"],
-              "properties": {"type": {"const": "RuntimeDefault"}}
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "profileName",
+            "profileDigest"
+          ],
+          "properties": {
+            "type": {
+              "const": "Localhost"
             },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "profileName", "profileDigest"],
-              "properties": {
-                "type": {"const": "Localhost"},
-                "profileName": {"type": "string", "minLength": 1, "maxLength": 253},
-                "profileDigest": {"$ref": "#/$defs/Digest"}
-              }
+            "profileName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "const": "spacesuit/codex.json"
+            },
+            "profileDigest": {
+              "$ref": "#/$defs/Digest"
             }
-          ]
-        },
-        "runtimeClassName": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"}
-      }
+          }
+        }
+      },
+      "description": "Both modes use a Pod user namespace and the automatically installed unconditional Codex profile."
     },
     "NetworkEngineDeployment": {
       "type": "object",
@@ -671,7 +651,8 @@
         "policyResources",
         "inspectionIntervalMilliseconds",
         "imagePullSecretNames",
-        "serviceAccountName"
+        "serviceAccountName",
+        "profileDirectory"
       ],
       "properties": {
         "namespace": {"$ref": "#/$defs/Namespace"},
@@ -693,7 +674,14 @@
           "maxItems": 16,
           "uniqueItems": true
         },
-        "serviceAccountName": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"}
+        "serviceAccountName": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"},
+        "profileDirectory": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4096,
+          "pattern": "^/[^\\r\\n]+$",
+          "description": "Discovered kubelet seccomp directory; writable only during node-profile installation."
+        }
       }
     },
     "ResourceOwner": {
@@ -717,7 +705,7 @@
       "required": ["envelope", "extension"],
       "properties": {
         "envelope": {
-          "$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/KubernetesProviderRequestEnvelope"
+          "$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/ProviderRequestEnvelope"
         },
         "extension": {"$ref": "#/$defs/ProviderRequestExtension"}
       },
@@ -751,7 +739,7 @@
         "writerState"
       ],
       "properties": {
-        "scope": {"enum": ["workspace", "codex-home"]},
+        "scope": {"enum": ["environment", "workspace", "codex-home"]},
         "claimUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
         "volumeUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
         "state": {"enum": ["bound", "pending", "unverifiable"]},
@@ -760,39 +748,6 @@
         "idmappedMount": {"type": "boolean"},
         "writerState": {"enum": ["exclusive", "quiesced", "unknown"]}
       }
-    },
-    "EngineRealization": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["grant", "endpointKind", "state", "workspaceShared", "cacheDurability"],
-      "properties": {
-        "grant": {"enum": ["none", "host-selected-backend", "private"]},
-        "endpointKind": {"enum": ["absent", "environment-private-rootless"]},
-        "state": {"enum": ["absent", "ready", "pending", "unverifiable"]},
-        "workspaceShared": {"type": "boolean"},
-        "cacheDurability": {"enum": ["not-applicable", "replaceable", "ephemeral"]}
-      },
-      "allOf": [
-        {
-          "if": {"required": ["grant"], "properties": {"grant": {"enum": ["none"]}}},
-          "then": {
-            "properties": {
-              "endpointKind": {"const": "absent"},
-              "state": {"const": "absent"},
-              "workspaceShared": {"const": false},
-              "cacheDurability": {"const": "not-applicable"}
-            }
-          },
-          "else": {
-            "properties": {
-              "endpointKind": {"const": "environment-private-rootless"},
-              "state": {"enum": ["ready", "pending", "unverifiable"]},
-              "workspaceShared": {"const": true},
-              "cacheDurability": {"enum": ["replaceable", "ephemeral"]}
-            }
-          }
-        }
-      ]
     },
     "PhysicalObservation": {
       "type": "object",
@@ -810,7 +765,6 @@
         "primary",
         "storage",
         "network",
-        "engine",
         "termination",
         "observedAt",
         "security"
@@ -829,14 +783,13 @@
         "storage": {
           "type": "array",
           "items": {"$ref": "#/$defs/StorageObservation"},
-          "minItems": 2,
-          "maxItems": 2,
+          "minItems": 1,
+          "maxItems": 3,
           "uniqueItems": true
         },
         "network": {
           "$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesNetworkObservation"
         },
-        "engine": {"$ref": "#/$defs/EngineRealization"},
         "termination": {"enum": ["running", "terminating", "confirmed", "fenced", "unknown"]},
         "observedAt": {"type": "string", "format": "date-time"},
         "security": {"$ref": "#/$defs/PrimarySecurityObservation"}
@@ -847,12 +800,9 @@
             "storage": {
               "allOf": [
                 {
-                  "contains": {"properties": {"scope": {"const": "workspace"}}},
-                  "minContains": 1,
-                  "maxContains": 1
-                },
-                {
-                  "contains": {"properties": {"scope": {"const": "codex-home"}}},
+                  "contains": {"required": [
+                      "scope"
+                    ], "properties": {"scope": {"const": "environment"}}},
                   "minContains": 1,
                   "maxContains": 1
                 }
@@ -864,7 +814,6 @@
           "if": {"properties": {"security": {"properties": {"mode": {"const": "strong"}}}}},
           "then": {
             "properties": {
-              "engine": {"properties": {"grant": {"const": "none"}}},
               "network": {"properties": {"binding": {"required": ["policy"]}}}
             }
           }
@@ -887,7 +836,7 @@
       "required": ["envelope", "extension"],
       "properties": {
         "envelope": {
-          "$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/KubernetesProviderResponseEnvelope"
+          "$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/ProviderResponseEnvelope"
         },
         "extension": {"$ref": "#/$defs/ProviderResponseExtension"}
       }
@@ -937,27 +886,13 @@
         "engine": {"$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesEngineBinding"},
         "operation": {"enum": ["apply", "inspect", "remove"]},
         "desired": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/NetworkDesiredTarget"},
-          "minItems": 0,
-          "maxItems": 64,
-          "uniqueItems": true
-        },
-        "targets": {
-          "type": "array",
-          "items": {
-            "$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesNetworkTarget"
-          },
-          "minItems": 1,
-          "maxItems": 64,
-          "uniqueItems": true
+          "$ref": "#/$defs/NetworkDesiredTarget"
         },
         "quiesced": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/QuiescedNetworkTarget"},
-          "minItems": 1,
-          "maxItems": 64,
-          "uniqueItems": true
+          "$ref": "#/$defs/QuiescedNetworkTarget"
+        },
+        "target": {
+          "$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesNetworkTarget"
         }
       },
       "allOf": [
@@ -965,13 +900,13 @@
           "if": {"required": ["operation"], "properties": {"operation": {"enum": ["apply"]}}},
           "then": {
             "required": ["desired"],
-            "not": {"anyOf": [{"required": ["targets"]}, {"required": ["quiesced"]}]}
+            "not": {"anyOf": [{"required": ["target"]}, {"required": ["quiesced"]}]}
           }
         },
         {
           "if": {"required": ["operation"], "properties": {"operation": {"enum": ["inspect"]}}},
           "then": {
-            "required": ["targets"],
+            "required": ["target"],
             "not": {"anyOf": [{"required": ["desired"]}, {"required": ["quiesced"]}]}
           }
         },
@@ -979,7 +914,7 @@
           "if": {"required": ["operation"], "properties": {"operation": {"enum": ["remove"]}}},
           "then": {
             "required": ["quiesced"],
-            "not": {"anyOf": [{"required": ["desired"]}, {"required": ["targets"]}]}
+            "not": {"anyOf": [{"required": ["desired"]}, {"required": ["target"]}]}
           }
         }
       ]
@@ -1036,7 +971,7 @@
         "workloadNamespaceUid",
         "engine",
         "operation",
-        "results",
+        "result",
         "observedAt"
       ],
       "properties": {
@@ -1047,35 +982,9 @@
         "workloadNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
         "engine": {"$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesEngineBinding"},
         "operation": {"enum": ["apply", "inspect", "remove"]},
-        "results": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/NetworkEngineResult"},
-          "minItems": 0,
-          "maxItems": 64,
-          "uniqueItems": true
-        },
-        "observedAt": {"type": "string", "format": "date-time"}
-      }
-    },
-    "ClusterInputDocument": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schemaVersion", "runtimeId", "workloadNamespaceUid", "bindings"],
-      "properties": {
-        "schemaVersion": {"const": "spacesuit.cluster-inputs/v1"},
-        "runtimeId": {"$ref": "#/$defs/Id"},
-        "workloadNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-        "bindings": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["sourceId", "binding"],
-            "properties": {"sourceId": {"$ref": "#/$defs/Id"}, "binding": {"$ref": "#/$defs/ClusterInputBinding"}}
-          },
-          "minItems": 0,
-          "maxItems": 64,
-          "uniqueItems": true
+        "observedAt": {"type": "string", "format": "date-time"},
+        "result": {
+          "$ref": "#/$defs/NetworkEngineResult"
         }
       }
     },
@@ -1092,14 +1001,14 @@
         "effectiveCapabilities",
         "permittedCapabilities",
         "boundingCapabilities",
-        "runtimeArtifactsReadOnly",
-        "qualificationDigest"
+        "qualificationDigest",
+        "sandboxProfileDigest"
       ],
       "properties": {
         "mode": {"enum": ["default", "strong"]},
         "uid": {"const": 1000},
         "gid": {"const": 1000},
-        "hostUsers": {"type": "boolean"},
+        "hostUsers": {"const": false},
         "agentElevation": {"type": "boolean"},
         "noNewPrivileges": {"type": "boolean"},
         "effectiveCapabilities": {
@@ -1129,8 +1038,10 @@
           "maxItems": 8,
           "uniqueItems": true
         },
-        "runtimeArtifactsReadOnly": {"const": true},
-        "qualificationDigest": {"$ref": "#/$defs/Digest"}
+        "qualificationDigest": {"$ref": "#/$defs/Digest"},
+        "sandboxProfileDigest": {
+          "$ref": "#/$defs/Digest"
+        }
       },
       "allOf": [
         {
@@ -1165,6 +1076,85 @@
           }
         }
       ]
+    },
+    "RuntimeConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "runtimeId",
+        "kubeconfigFile",
+        "context"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "spacesuit.runtime-connection/v1"
+        },
+        "kind": {
+          "const": "kubernetes"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "kubeconfigFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?:[A-Za-z]:[\\\\/]|/)[^\\r\\n]+$"
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "description": "Machine-local connection recorded by automatic setup or trusted installation connection; not a per-command file selector."
+    },
+    "PreparedSourceBindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "runtimeId",
+        "workloadNamespaceUid",
+        "bindings"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "spacesuit.prepared-source-bindings/v1"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "workloadNamespaceUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sourceId",
+              "binding"
+            ],
+            "properties": {
+              "sourceId": {
+                "$ref": "#/$defs/Id"
+              },
+              "binding": {
+                "$ref": "#/$defs/ClusterInputBinding"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        }
+      },
+      "description": "Internal automatic mapping of enabled source declarations, produced by registration and explicit refresh."
     }
   }
 }

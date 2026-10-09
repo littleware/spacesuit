@@ -7,80 +7,80 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001]
 data_assets: [runtime-authority, provider-credentials, selected-project-credentials, workspace, codex-home, operation-journal, hub-delivery-state]
 ---
 
 # Trust and scope
 
-The trusted base includes the owner/cluster administrator, API, node kernel/runtime,
-qualified storage/routing, verified images, Controller and namespace engine. The
-engine's non-root UID does not remove its substantial SYS_ADMIN/NET_ADMIN authority.
-Its read-only namespace mount is not kernel confinement to selected Pods. A
-compromised kernel, administrator or Controller can reach workload state; this
-is not adversarial multi-owner tenancy.
+The owner and cluster are trusted. The base includes API, nodes/kernel/runtime,
+qualified storage/routing, verified images, Controller and network engine. The
+engine's non-root UID does not confine its SYS_ADMIN/NET_ADMIN authority to selected
+Pods. A compromised trusted component can reach workload state; this is not hostile
+multi-owner tenancy.
 
-Three namespaces separate system, workload and engine resources. Hub/Controller
-have independent stores and mutual TLS. Controller writes only workload objects
-and uses the fixed engine API-exec channel; exact-name Namespace reads cover all
-three identities. No Node reads, RBAC mutation, engine runtime socket or host
-PID/network is required. Pod-create authority implies broad access to workload-
-namespace Secrets/claims, so that namespace is an exclusive Controller trust
-domain. A native owner with system-create/exec authority is already trusted.
+Three private namespaces separate system, environment and engine resources.
+Controller/Hub have independent stores and automatically managed mutual TLS.
+Controller access covers declared workload effects, fixed engine exec, exact-name
+GET of the three Namespaces and renewal of two fixed TLS Secrets. It cannot create/
+exec system Pods, access Hub state, enumerate arbitrary Secrets, read Nodes or
+mutate RBAC. Workload Pod-create authority makes that namespace an exclusive trust
+domain. Environment, policy, helper, Hub and engine have no hosting API token.
 
-Default agents may sudo inside an isolated Pod user namespace, with no governing
-network capabilities. The private engine's descendant namespace root maps to its
-runtime user in the Pod. All Spacesuit machinery stays non-root there, including
-mapping helpers. Strong primary execution has zero capabilities/no-new-privileges.
-Project code, model output, attachments, filenames and provider text are untrusted.
+Both environment modes use a Pod user namespace. Default agents have sudo inside
+it, without NET_ADMIN/NET_RAW over the governing network namespace. Strong agents
+have no root, capabilities or privilege escalation. The same unconditional sandbox
+profile is installed automatically on every eligible node. Project/model/provider
+text, files, attachments and process output are untrusted.
 
 ## Threats and mitigations
 
 | Threat | Required mitigation | Verification |
 |---|---|---|
-| Ambient context or replaced namespace targets another installation | Explicit profile/RuntimeId and all three pinned Namespace UIDs at startup/admission; no adoption | K02, K14 |
-| Foreign object shares name/labels | Journal intent, full owner/UID/spec comparison, resourceVersion and delete UID preconditions | K06, K13, K30 |
-| Hub gains runtime or admin authority | No API token/shared admin/data mount; mutual TLS and unchanged closed control frames | K14, K22 |
-| Controller mounts Hub secrets | No system Pod create/exec or Hub Secret/PVC grant; unrelated resources outside workload namespace | K14 |
-| Peer impersonates control endpoint | Exact chain/name/usage/validity checks; no plaintext or admin protocol on the TLS listener | K22 |
-| Renewal mistaken for revocation | Deliberately remove old trust, prove old connections/processes ended and old credentials fail | K22 |
-| Workload gains infrastructure credentials/access | No API token, node socket, metadata grant or pull-secret volume; exact input boundaries and namespace protection | K14-K17 |
-| Agent sudo/nested engine changes governing network | Isolated Pod user namespace, no parent NET_ADMIN/RAW, qualified descendant networking/device behavior, fixed read-only runtime artifacts | K04, K15, K17 |
-| Strong probes hide runtime root/capabilities | Inspect actual runtime UID/effective/permitted/bounding sets and no-new-privileges; probes retain that same floor | K33-K34 |
-| Workload swaps supervisor or runtime package | Non-root digest verification into a read-only consumer volume; protected fixed entrypoints; activation requires orderly new boot | K23, K33, K35 |
-| Peer reaches another project's SSH/session/data | Exact private-control ingress, unique restricted key, generation handshake and separate claims | K15, K22 |
-| Source binding exposes parent or another claim | Exact runtime/namespace/claim UID and safe relative path; direct file/type/target/access checks; no missing-file directory substitution | K16-K17 |
-| Mutable Radio file masquerades as trusted evidence | Bound opened-file reads, digest/count/length/escape/race checks; bytes and display names remain untrusted snapshots | K10, K16, K22 |
-| Lost reply becomes success or absence | Existing journal identity and exact reconciliation; failed read remains unknown | K13, K18-K19 |
-| Partition creates two writers | Qualified RWOP storage plus positive old-execution/storage fencing; never timeout or force deletion | K11, K21 |
-| False Ready masks failed services | Real app-server/session/private-engine functionality and independent file/task observation | K04, K08-K11 |
-| Dependency outage creates restart storm | Local liveness, bounded backoff and degraded installed-policy persistence; no control lease expiring work | K12, K18-K20, K35 |
-| Policy/CNI object accepted as packet proof | External namespace read-back and full origin/bypass corpus with CNI enforcement disabled | K15, K33-K35 |
-| Namespace target or engine hello is stale/forged | API Pod/container/boot binding plus independent namespace inventory; held descriptor and before/after checks; exact engine incarnation | K33, K35 |
-| Engine exec channel becomes remote shell | Fixed bounded apply/inspect/remove protocol; no caller path/PID/raw rules or network listener; current target bindings | K17, K33, K35 |
-| Observed program drift permits further work | Atomic drop-all then normal stop/fencing; unknown protection/termination is critical, never proof of denial | K15, K35 |
-| Control/engine/policy loss opens denied routes | Kernel state persists; policy loss blocks hostname routes; no fresh admission until inspection; new namespace starts closed | K35 |
-| Service/address reuse redirects policy traffic | Exclusive namespace authority; ordinary Service UID/config/selector and actual endpoint Pod identities verified; end-to-end upstream TLS; identity drift blocks admission | K34-K35 |
-| Partial backup or unsafe rollback loses/duplicates state | Quiesce all writers, coordinated claims/secret-subtree backup, compatibility check and no duplicate RuntimeId | K24, K26 |
-| Diagnostics/evidence expose secrets or task content | Bounded typed reasons and synthetic redaction canaries; no raw API error/transcript retention | K22, K25, K32 |
+| Wrong installation or replaced namespace | Saved runtime binding and all three exact Namespace UIDs; no adoption | K02, K14 |
+| Foreign object shares names/labels | Journal intent, full owner/UID comparison and UID/resourceVersion preconditions | K06, K13, K30 |
+| Hub gains hosting or private admin authority | No API token/admin mount; exact mutual TLS identity and closed control frames | K14, K22 |
+| Controller reaches Hub state or unrelated resources | Exact roles and namespaces; no system Pod create/exec or broad Secret access | K14 |
+| Stale or forged control credentials | Automatic coherent renewal/revocation, chain/name/usage/validity checks and old-connection retirement | K22 |
+| Agent reaches infrastructure or modifies network rules | No hosting token/socket/metadata grant; Pod user namespace, fixed capabilities and external kernel program | K04, K14–K17 |
+| New node lacks sandbox protection | Automatic pinned unconditional profile and engine installation; closed startup until ready | K01, K33 |
+| Workload replaces control entrypoints | Protected supervisor/SSH configuration; boot-bound opening. Default Codex files remain agent-writable | K23, K33, K35 |
+| Update loses tools or silently replaces the Pod | Durable verified staging and observed-idle default activation inside the same Pod | K23 |
+| Peer reaches another environment's session/data | Exact private ingress, unique generation-bound credential and isolated storage | K15, K22 |
+| Source binding exposes another file/claim | Automatic declaration-bound exact UID/path/type/access; no parent fallback | K16–K17 |
+| Reconnect overwrites newer live data | Upload only on explicit refresh; update the same live file in place; uncertain write is not replayed | K16 |
+| Radio file masquerades as authority | Bounded direct-file snapshots and digest/race/escape checks; contents remain untrusted | K10, K16, K22 |
+| Lost reply invents success or absence | Existing journal identity and exact reconciliation; failed reads remain unknown | K13, K18–K19 |
+| Partition creates two writers | Cluster-established node death and safe storage release; no product death decision or force deletion | K11, K21 |
+| Lost Pod loses installed tools | Environment-lifetime storage survives replacement/stop; separately retained scopes remain distinct | K07, K11, K21 |
+| Cleanup leaks environment disks or deletes other data | StatefulSet claim ownership on removal, Delete reclaim, exact selection and positive quiescence | K27, K30 |
+| Ready state hides unusable services | Complete process identity plus actual session, useful file edit and independent test | K04, K08–K11 |
+| Object acceptance masquerades as enforcement | Actual program install/read-back/compare; setup and automated packet tests with CNI policy disabled | K15, K33–K35 |
+| Allowed name resolves to protected infrastructure | Resolver answer validation plus policy Pod baseline through the same engine | K34 |
+| Hostname overclaims virtual-site isolation | Explicit server/port/protocol guarantee; initial TLS-name barrier with encryption intact | K34 |
+| Stale target or forged engine process | API-bound Pod/sandbox/address identity, held namespace descriptor and exact engine incarnation | K33, K35 |
+| Engine channel becomes a remote shell or bulk deletion API | One environment/one namespace per bounded typed request; no raw rules/PID/path | K17, K35 |
+| Drift leaves established connections open | Atomic read-back drop-all cuts old/new flows before normal stop; uncertainty remains a failure | K35 |
+| Control or policy loss widens traffic | Persistent kernel denial, no direct hostname fallback, current verification before fresh admission | K12, K35 |
+| Service/address reuse redirects a route | Exact Service/configuration/selector/endpoint identity, protected listeners and upstream TLS | K34–K35 |
+| Partial backup/rollback duplicates or loses state | Coordinated quiescence, compatible state and one RuntimeId writer | K24, K26 |
+| Diagnostics disclose secrets/content | Bounded typed metadata and synthetic redaction checks; no raw transcript/API dump | K22, K25, K32 |
 
 ## Residual risks and review
 
-The engine is trusted node authority; compromise is not contained by its UID.
-Controller object creation is broad within its namespace. Kernel/runtime/storage
-and registry compromise are trusted-base failures. Allowed destinations can relay
-data; destination control is not DLP. No guarantee covers zero packets between a
-trusted administrator deleting rules and the one-second drift inspection.
+Trusted owner, node/runtime, storage, Controller, engine or registry compromise is
+outside the workload guarantee. Allowed servers can relay data; shared-address
+virtual sites and encrypted content are not distinguished. There is no zero-packet
+claim between trusted rule removal and detection. Default Codex file writes are
+permitted; they do not confer rule or hosting authority.
 
-User-namespace engine/device/seccomp and CSI/shared-input qualification remain
-entry blockers. A short NFS/one-node RWO test cannot establish required storage
-guarantees. No NetworkPolicy, lease, taint or object deletion proves a partitioned
-node stopped. A runtime-user file can change after a verified snapshot; no immutable
-publisher or task-completion proof follows from its bytes.
+The environment filesystem, simple strong next-start update, bounded storage and
+real-client automation decisions must close under the package plan. A single-node
+volume does not prove automatic cross-node release or one-writer recovery. A taint,
+timeout or missing API object alone does not establish physical execution stopped.
+Snapshot bytes do not establish publisher authority or task completion.
 
-Review exact implemented manifests, executable capabilities, runtime prerequisites,
-RBAC, mounts, bootstrap/admission, fencing and backup before credentials. Real
-client/provider dependencies and unavailable automation remain visible blockers.
-Zero unresolved high/critical findings and all required behavior are necessary
-for G12; this document is not a security acceptance verdict.
+Review actual manifests, roles, mounts, capabilities, entrypoints, installed rules,
+read-back and storage recovery. Qualification needs zero unresolved high/critical
+findings and all required behavior; this threat model is not an acceptance verdict.

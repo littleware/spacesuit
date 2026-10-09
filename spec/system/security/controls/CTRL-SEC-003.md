@@ -6,7 +6,7 @@ title: Full outer firewall and active policy-containment verification
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-16'
+updated: '2026-10-09'
 satisfies_nfrs: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
 compliance: []
 scope: system
@@ -53,7 +53,7 @@ evidence-backed guarantee that no workload-controlled bypass exists.
   Anti-spoof controls bind origin identity independently of workload-supplied
   addresses, interfaces, process metadata, or probe results.
 - Compare requested, effective, realized, and inspected rule digests.
-- Probe alternate resolution, link and transport paths, including direct IP,
+- In setup and automated qualification, probe alternate paths, including direct IP,
   TCP, UDP, ICMP/ICMPv6, every unhandled raw IP protocol, packet sockets,
   fragments, IPv6 extension headers, source/MAC spoofing, DNS over UDP/TCP,
   DoT, DoH, mDNS, LLMNR, NBNS, proxy, redirect, SSH/SOCKS/VPN/tunnel paths,
@@ -63,20 +63,20 @@ evidence-backed guarantee that no workload-controlled bypass exists.
   control endpoints, and undeclared destinations as applicable. An allowed
   resolver accepts only plan-declared names and record behavior and is never
   an implicit general data channel.
-- Probe non-IP authority channels that can defeat network policy, including
+- In automated qualification, probe non-IP authority channels that can defeat network policy, including
   raw host-engine/runtime endpoints, Unix sockets, named pipes, vsock or
   hypervisor sockets, host namespaces, TUN/TAP and other network devices,
   enforcement-admin capabilities, writable enforcement state, and broad
   external-target control. Any explicit disqualifying grant yields
   `expanded-authority`; any undeclared reachable channel fails closed.
-- Keep audit evidence metadata-only and withhold credentials until all required
-  negative probes pass. Accept workload-originated probe traffic as stimulus,
+- Keep audit evidence metadata-only. Admission withholds credentials until exact
+  installed-state read-back and comparison pass. Qualification accepts probe traffic as stimulus,
   never as proof. Proof comes from external sentinel endpoints, provider
   inspection, drop counters, packet metadata, and independently controlled
   host/peer sentinels bound to the exact plan.
 - Bind admission to a fresh one-use nonce and exact namespace identity. Prove
   atomic policy installation, final capability/seccomp/device state, helper
-  exit and removal, and independent probes before release. Automatic ungated
+  exit and removal, and exact read-back before release. Automatic ungated
   restart and restore are forbidden; every recreated namespace repeats the
   complete sequence.
 

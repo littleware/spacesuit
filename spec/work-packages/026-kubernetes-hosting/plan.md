@@ -5,132 +5,124 @@ title: Kubernetes hosting delivery and qualification
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
-requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
+requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 risk_level: high
-rollout_strategy: explicit-runtime-profile
+rollout_strategy: registered-runtime
 ---
 
 # Delivery plan
 
-## Entry and baseline
+## Entry
 
-Baseline is merged main `bd319daa553f6fbd47fc657f3cdf11dbc23304c7`. Existing
-Hub/runtime-owned launch/session/collaboration/update qualification remains
-independent. T001 delivers and reconciles this specification and its executable
-procedures. Production work needs owner ratification, resolved feasibility,
-trusted full validation, accepted G10 and a usable WP-024/WP-025 baseline.
-G11 is required only when collaboration is advertised; G12 adds no G9 dependency.
+T001 closes the direct contract, examples, diagrams, threat model and acceptance
+intent, runs trusted full validation in the same checkout, and obtains ratification
+before production work. G10 and usable WP-024/WP-025 behavior are dependencies;
+G11 is required only for advertised collaboration. G12 is independent of G9.
 
-## Shared ownership and footprint
+The following implementation-entry decisions remain open:
 
-| Area | Required change and bound |
+1. The minimal whole-filesystem persistence mechanism that preserves installed
+   packages across Pod/node replacement, supports both privilege modes and Codex's
+   sandbox, grants no authority over the Pod network, starts closed on failure or
+   full storage, and recreates cleanly for a new image. No home-only substitute is
+   authorized. Its resource and launch cost must be established before ratification.
+2. A simple way to apply a staged Codex update before opening the next strong boot.
+   Running strong environments defer. No large subsystem or automatic image-only
+   fallback is authorized.
+3. The bounded local storage fixture for exclusive cross-node reattachment,
+   idmapped access, SQLite durability and shared live files. It is qualification
+   infrastructure, never a product component.
+4. The concrete supported automation paths for real Desktop, VS Code, Slack and
+   phone journeys. A substitute protocol client cannot satisfy those cases.
+5. Ownership and exact public form of the single automatic cluster setup command.
+
+Requirements for those areas remain mandatory. Open decisions are not permission
+to claim a complete implementation design or begin a dependent production task.
+
+## Footprint and ownership
+
+| Area | Bound |
 |---|---|
-| Shared code | One runtime crate owns Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates; common CLI uses its neutral API |
-| Core | Existing `RuntimeBackend`, typed plans, authority, ownership and effect contracts; no Kubernetes SDK dependency |
-| Providers | Docker keeps physical engine effects; one Rust Kubernetes adapter supplies API objects, exact observations and transport |
-| Resident processes | Existing Hub/Controller/primary; one namespace engine per eligible node; default private engine per requested environment; one policy Pod per restricted environment |
-| Stores | Existing Hub/Controller stores and two environment data scopes; no second journal, database, broker or enforcement store |
-| Disposable storage | Bounded runtime/scratch volumes and 2-GiB private-engine cache; selected input claims remain external |
-| Images/startup | Existing Rust supervisor gains non-root closed startup and child supervision; verified runtime/Codex/Docker tooling is read-only in consumers |
-| Deployment | Single closed document renders manifests and mounted config; three namespaces, exact RBAC, no operator/CRD/webhook |
-| Native transport | Transient API exec/forward to existing private admin/SSH paths; no resident workstation process |
-| Tests | Existing checker, synthetic files and tiny repository; two projects/at most three environments except bounded failure fixtures; no evidence service or corpus |
+| Shared runtime | One Controller service/executable and admin/preparation types; one registration, launch/Fresh, setup, recreation and update sequence |
+| Core | Existing neutral RuntimeBackend, plans, authority and effects; no Kubernetes SDK |
+| Provider | One Rust Kubernetes adapter with exact objects, observations and private transport |
+| Resident processes | Existing Controller, optional Hub and environment; one network-engine Pod per node; one policy Pod per strong environment |
+| Durable state | Existing Controller/Hub stores, environment-owned storage, explicitly retained volume scopes and selected shared sources |
+| Startup | One project-image container with closed supervision; reuse verified image runtime and verify updates once |
+| Installation | Automatic namespaces, certificates, storage and node settings; generated closed deployment; no administrator-maintained manifest/profile |
+| Native access | Transient authenticated API exec/forward; no resident workstation bridge |
+| File transfer | One helper only during an explicit seed/refresh, removed by exact UID |
+| Qualification | Local k3d, two projects and at most three environments, tiny synthetic data and concise results |
 
-The [provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md)
-maps every lifecycle method and defines the complete physical effect seam.
-Move/rename `DockerRuntimeControllerService`, `DockerControllerAdminRequest`,
-`DockerControllerAdminResponse`, `DockerPreparedProject`, `DockerPreparedLaunch`
-and neutral readiness/registration types. The executable selects adapters;
-provider crates depend on core, not orchestration or CLI. Hub/session behavior
-stays shared. A Kubernetes copy of the service/setup sequence fails K31.
+The hosting design's section 1 is the sole seam table. Before nontrivial code,
+state expected files, first-party code, processes, retained storage and cleanup.
+Any material expansion beyond this contract needs owner direction. Pin/review
+the minimal Kubernetes dependency graph and retain Rust 1.94 and rustls/ring.
 
-Before introducing kube-rs 4.2.0, k8s-openapi 0.28.0 and Tokio, pin/review the
-actual minimal feature/license/MSRV graph. Preserve Rust 1.94 and rustls/ring.
-One continuing executor per Kubernetes-selected process has initially two I/O
-workers and at most four blocking workers. Bound queues, stream buffers,
-cancellation and watch recovery; measure binary/startup/thread/memory costs.
-Docker and Hub start no Kubernetes executor. No resident kubectl/custom SDK.
+## Interfaces
 
-## Current interface revisions
+One provider request/response envelope carries the provider discriminator. One
+inventory format has an optional provider observation. Docker and Kubernetes share
+both. The current Runtime Controller wire stays version 5; its transport changes
+without a new frame version. Kubernetes owns generated deployment/connection/source
+bindings and single-environment engine requests. Configuration owns the project
+runtime name and records zero effective engine authority for default Kubernetes
+requests. Network admission owns matching compiled/observed rules, never probe results.
 
-| Interface | Authored change |
-|---|---|
-| Provider v4 | Deployment v3, exact ownership/physical facts, namespace-engine v1 protocol, default runtime/engine realization |
-| Docker provider v5 | Align the copied component vocabulary with shared Radio, correct the common fingerprint and verify parity; no runtime/data migration |
-| Host-control operations v7 | Private owner selection, strict Kubernetes provider envelope v2, closed list/v3 inventory, physical status and degraded enforcement variant; Docker list/v2 unchanged |
-| Configuration-plan v10 | Internal backend/capability union, Kubernetes resolved plan v2 and explicit selected-backend endpoint/storage interpretation |
-| Projections v4 | Exact cluster source variant, file binding/manual refresh and runtime-user content trust |
-| Runtime Controller v7 | Same operation frames; mutual TLS and provider-specific strong admission/loss behavior |
-| Network v5 | Baseline/restricted cases, one external namespace program, current binding/listener/health observations |
-| Radio session revision 5 / wire 3 | Same wire and bounded operations; explicit untrusted runtime-user file snapshots |
+Update the shared type consumers and their contract tests together. Do not retain
+an obsolete envelope, profile flag or alternate list format as a compatibility layer.
+The module's existing CODEOWNERS and trusted validation policy remain applicable.
 
-Schemas and native selection are authored together; implementation does not invent
-missing interface meaning. Docker serialization/mechanisms remain covered by the
-existing regression suite. Current validation limitations, including any accepted-
-base conflict, are explicit in the specification report.
+## Ordered delivery
 
-The required CODEOWNERS rules are `/spec/modules/backend-kubernetes/ @emyhrer`
-and `/spec/system/interfaces/backend-kubernetes/ @emyhrer`. They require the
-separately reviewed integrity refresh in `.github/spec-tools/README.md`. Prepare
-the exact two-line diff, reproduce the old root and identify the new root; never
-replace the accepted anchor merely to obtain a passing validator.
+1. T001: Close the design and entry decisions, align all direct artifacts, validate
+   and ratify. Establish bare-Pod/start-path costs without promoting unproven mechanisms.
+2. T002: Extract shared runtime/admin/setup behavior and measure Docker first.
+   Replace probe-based admission with install/read-back/compare and fix the ordinary
+   hostname greeting barrier once in the shared gateway. Implement and qualify ADR-013
+   continuation and same-boot remote control on Docker before Kubernetes effects.
+3. T003: Deliver automatic installation, typed adapter/transport, certificate
+   management, node profile preparation and the namespace engine.
+4. T004: Deliver useful default environments, approved persistence, automatic live
+   source binding and in-place Codex updates.
+5. T005: Connect every required real client to the same environment/task using saved
+   runtime selection and transient transport.
+6. T006: Complete strong mode, concurrent policy startup, policy baseline protection
+   and the ratified next-start update mechanism.
+7. T007: Qualify faults, drift/open-stream cutoff, automatic node recovery, upgrades,
+   backup and exact cleanup.
+8. T008: Run all K01-K35 automatically at one frozen candidate and record G12.
 
-## Ordered delivery and verification
+Each stage is a separate reviewable result with focused verification. T002 is
+independently mergeable before Kubernetes effects. Shared conformance must find
+one implementation, not merely passing provider-local tests.
 
-1. T001: Finish contracts and bounded feasibility; resolve default private-engine,
-   storage and real-client automation prerequisites before claiming a complete design.
-2. T002: Extract shared runtime/admin/setup code and prove Docker regression first.
-   This is independently reviewable/mergeable after entry, before Kubernetes effects.
-3. T003: Add installation, typed provider transport and the namespace engine.
-4. T004: Prove the entire unedited default init journey and retained data/input behavior.
-5. T005: Connect every required real client to the same environment/task.
-6. T006: Deliver shared hostname policy services and complete strong-mode proof.
-7. T007: Qualify faults, security, fencing, upgrades, backup and exact cleanup.
-8. T008: Run the entire frozen acceptance suite and publish the bounded G12 verdict.
+## Performance and rollout
 
-Each stage has its own focused checks; do not combine all milestones into one
-implementation/review batch. The same generic Controller conformance cases run
-with both adapters and a structural check verifies single shared ownership.
+Measure shared launch on Docker in T002. The warm start goal is 2–3 seconds;
+Kubernetes p95 limits match Docker: start 15 s, attach 6 s, status 1 s. Record each
+necessary step, parallel overlap and total time. Report first pull/provisioning
+and storage attach separately. Use event-driven readiness and short justified
+failure-recovery waits; never recopy or reverify the image runtime on every start.
 
-All qualification is automatic and local k3d, with one first reference cell:
-Kubernetes 1.36/Linux amd64/Windows native. Additional minors/architectures/native
-platforms are separate full qualification cells, not implied support. Real CLI,
-Desktop, Slack, phone and VS Code behavior remains required; an unavailable
-automation surface blocks its case and G12. Mock protocols never prove a real
-client, model task, kernel program or storage guarantee.
+Registration freezes the named runtime and available image. Compatible Codex
+updates activate in the running default Pod at observed idle. Running strong
+environments defer. A required image change uses the separate host build/delivery
+workflow and an explicit clean recreation, respecting selected volume retention.
+No automatic local-volume or cross-cluster history migration occurs.
 
-## Feasibility and resource limits
+System upgrade, rollback and restore require compatible state or a coordinated
+quiesced backup. Never run duplicate writers. Environment removal deletes its disk
+through claim ownership; Pod replacement and stop preserve it indefinitely.
 
-The owner-authorized RuntimeClass/device/seccomp trial passes the bounded
-Docker, sandbox and parent-network checks in the feasibility report. Its runtime
-settings remain outside the production contract pending separate ratification
-and complete qualification. Actual RWOP CSI/idmapped shared-input storage and
-cross-node recovery remain unresolved.
-No privileged fallback or removal of Docker/build/Compose/localhost requirements
-is permitted. Do not replace the storage fixture with NFS or claim that one-node
-RWO local-path or the upstream single-node demo CSI proves cross-node fencing.
-Any additional storage/runtime service footprint needs owner direction first.
+## Verification
 
-Strong mode keeps zero capabilities/no-new-privileges in the primary. The external
-engine's NET_ADMIN/SYS_ADMIN are substantial trusted authority; its read-only
-namespace mount is not kernel confinement to selected workloads. Control loss
-preserves installed rules; observed drift triggers drop-all then stop/fencing.
-
-## Rollout, retention and evidence
-
-Selection is explicit through an owner runtime profile. Init project files stay
-unchanged. No local volume adoption or automatic history migration occurs.
-Use one signed compatible release set and OnDelete system/environment workloads.
-Prepare verified packages as non-root; activate only at the shared observed-idle
-boundary through orderly Pod replacement. Republish/re-register project images
-when their embedded image contract changes; a system upgrade alone is not a
-reason to replace every environment.
-
-Upgrade/rollback needs declared state compatibility and a coordinated quiesced
-backup; otherwise restore that backup before restart. Never run two copies of
-one RuntimeId. Retention and deletion always use exact owned identities.
-Record commands, concise outcomes/timings and cleanup. Keep secrets, raw API
-errors, user content, transcripts and generated bulk artifacts out of evidence.
+Use focused schema, trace, semantic and direct acceptance checks while authoring;
+run the repository's trusted full validation before review or implementation.
+T008 runs all 35 cases automatically on local k3d and the required Docker regression
+suite. Missing storage/client automation or any required observable is BLOCKED.
+Keep results concise and outside the product contract; retain no raw transcript,
+credential, user content or generated evidence corpus.

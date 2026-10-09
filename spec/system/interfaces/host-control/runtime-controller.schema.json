@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:runtime-controller:7.0.0",
+  "$id": "urn:spacesuit:runtime-controller:5.0.0",
   "title": "Bounded Runtime Controller contract",
   "oneOf": [
     {

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-09'
 level: contract
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -137,20 +137,22 @@ automated_by: []
    plan-bearing, environment/global-scoped, overwrite-permitting, or backend/
    credential-bearing init variants.
 4. Exercise each exact enforcement tuple. Healthy requires open gates, no
-   unverified origin, a current negative-probe denial proof, and a passed
+   unverified origin, a current installed-state inspection proof, and a passed
    unchanged-plan aggregate. Quiescing requires closed gates and an in-progress
    running, pausing, or unverified origin. Critical-uncontained requires closed
    gates and a running or unverified origin. Quiesced accepts only
    independently proven paused/stopped origins. Recovery-verification accepts
    only proven paused/stopped origins, closed gates, and one internally
    consistent typed aggregate containing stabilized-health,
-   realized-state-inspection, and full-required-negative-probe checks.
+   and realized-state-inspection checks. Degraded on either backend has historical
+   admission, blocked starts/credentials and attachments limited to the authenticated
+   same boot; its binding cannot authorize a replacement or change of authority.
 5. Accept a no-proof unverified observation. Reject one carrying a proof or
    evidence; healthy with an unverified origin or no current denial proof;
    quiescing/recovery with an open gate; critical-uncontained containing only
    proven paused/stopped origins; quiesced with running, pausing, or unverified
-   origins; recovery with runnable origins, a changed-plan binding, partial
-   probe coverage, substituted check kinds, or inconsistent aggregate verdict;
+   origins; recovery with runnable origins, a changed-plan binding, missing inspection,
+   substituted check kinds, or inconsistent aggregate verdict;
    and healthy before the aggregate passes.
 6. Run old-reader/new-writer and new-reader/old-writer fixtures for every supported compatibility pair.
 7. Regenerate typed bindings and compare schema fingerprints, committed fixtures, redaction behavior, and generated-contract drift.

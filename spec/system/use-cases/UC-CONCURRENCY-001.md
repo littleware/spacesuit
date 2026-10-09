@@ -6,7 +6,7 @@ title: Run independent revisions concurrently
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-24'
+updated: '2026-10-09'
 modules_involved:
 - backend-docker
 - codex
@@ -42,7 +42,7 @@ sequenceDiagram
   H->>H: Allocate immutable IDs, locks, ports, and subnets
   H->>P: Resolve one plan per top-level environment
   H->>B: Create independent owned resources
-  B-->>H: Readiness, receipts, and negative probes
+  B-->>H: Readiness, receipts, and installed-state comparison
   H-->>U: Independent environment identities and readiness
   U->>H: Complete, stop, or remove one environment
   H->>B: Preserve or clean only its exact owned state

@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 implements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
 interfaces:
   provides: [IFC-NETWORK-CONTROL-ENFORCEMENT-001]
@@ -20,8 +20,8 @@ related_adrs: [ADR-004, ADR-005, ADR-013, ADR-018]
 ## Overview
 
 The network-control module derives exact provider enforcement programs from the
-resolved network capability subtree, verifies allow and denial behavior from
-every governed origin, gates credentials, supervises gateway and publication
+resolved network capability subtree, compares actual installed state for every
+governed origin, gates credentials, supervises gateway and publication
   health plus policy-resolver health, keeps provider TLS end-to-end, derives
   active Codex routes for the effective default-deny isolated posture, and
 coordinates fail-closed quiescence and recovery.
@@ -45,7 +45,8 @@ policy gateway and resolver processes.
 IFC-NETWORK-CONTROL-ENFORCEMENT-001 v5 adds a separate baseline-isolation case
 that proves only its declared boundaries. It never enters the restricted
 containment predicate. The detailed Docker realization below keeps its current
-startup, helper removal, native policy services and lease invariants.
+startup, helper removal and native policy services. Both backends use ADR-013
+continuation rather than tying admitted-boot lifetime to an observation lease.
 
 For `kubernetes-hosting`, use SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK:
 one shared-compiler program in the Pod network namespace, installed and inspected
@@ -56,13 +57,13 @@ change bytes/digests, not policy semantics. No second program or CNI enforcement
 is required. Neither NetworkPolicy nor baseline proof establishes strong mode.
 
 The shared decision compares plan, actual program digest, complete namespace and
-compute identity, engine incarnation, policy-service binding and positive/negative
-packet probes before admitting the current boot. New execution always starts
-closed. On observed drift the engine installs drop-all and the Controller stops
-or fences the affected execution. Missing observation is a distinct degraded
-state: installed kernel policy and admitted work persist, while new admission
-and fresh proof claims are blocked. No Kubernetes execution lease is inferred
-from Docker's physical mechanism. Shared route, DNS/SNI/TLS, active-endpoint,
+compute identity, engine incarnation and policy-service binding before admitting
+the current boot. Admission installs, reads back and compares; no launch probes. New execution always starts
+closed. On observed drift the engine installs drop-all that also cuts existing
+connections, then the Controller requests normal stop. Missing observation is a distinct degraded
+state on both backends: installed policy, admitted work and authenticated same-boot
+chat, steer, interrupt and reconnect persist; new boots, credential delivery, authority
+changes and fresh proof claims are blocked. No observation lease expires running work. Shared route, DNS/SNI/TLS, active-endpoint,
 origin inventory and eligibility checks remain exact for each declared mode.
 
 ## Detailed behavior
@@ -129,7 +130,8 @@ origin inventory and eligibility checks remain exact for each declared mode.
    receipt and verification, independently of the policy's allowed-role digest;
    that policy digest is bound by the enforcement-program digest. Loopback
    firewall rules match kernel interface type. Reinspect actual inventory before
-   admission and during monitoring; changed or unverifiable paths close the gate.
+   admission and during monitoring. Observed drift closes the gate; missing observation
+   follows ADR-013 degraded continuation for the exact admitted boot.
    Launch one digest-pinned short-lived setup container from the already
    selected project image with no workspace, secret,
    engine endpoint, device, or host namespace and only the required
@@ -148,50 +150,26 @@ origin inventory and eligibility checks remain exact for each declared mode.
    current and future interface, ingress, and egress. Their deny behavior does
    not depend on controller, gateway, resolver, inspector, or health-channel
    liveness.
-9. Probe declared allow paths and every bypass family from externally
-   controlled uncredentialed probe origins before admission. The
-   required matrix covers IPv4, IPv6, TCP, UDP, ICMP/ICMPv6, every unallowed
-   raw IP protocol, packet sockets, fragments, IPv6 extension headers,
-   source/MAC spoofing, direct IP, alternate DNS over UDP/TCP, DoT, DoH, mDNS,
-   LLMNR, NBNS, proxy, redirect, SSH/SOCKS/VPN/tunnel paths, multicast,
-   broadcast, resolver rebinding, encoded-query/response channels, loopback
-   crossing, host/provider gateway, peer, private, carrier-grade NAT,
-   link-local, metadata, control endpoint, Docker embedded DNS and proxy
-   paths, host VPN and split-DNS behavior, and provider host-transparency
-   paths. A wrong or indeterminate required result fails verification.
-10. Probe non-IP and enforcement-administration bypasses, including Unix
-   and abstract sockets, named pipes, inherited file descriptors or process
-   handles, shared IPC, TCP engine/runtime endpoints, containerd/CRI and
-   Podman endpoints, vsock or hypervisor sockets, namespace joins, TUN/TAP and
-   other host devices, eBPF/netfilter administration, writable enforcement
-   state, and external-target control channels. The restricted workload lacks
-   the authority and devices required to change the installed kernel state or
-   acquire an external link from a new namespace. Evidence comes from provider
-   inspection and independently controlled sentinels, never the adversarial
-   workload's self-report.
-11. For active Codex egress, run uncredentialed TLS reachability checks for the
-    derived model and optional authentication routes, prove provider TLS remains
-    end-to-end, and conclusively deny representative undeclared DNS and direct
-    address destinations. Bind the result to the unchanged plan, policy,
-    redacted provider/authentication routing-input digest, and active routes.
-    Runtime admission and credentials remain closed unless all checks pass.
-12. Atomically open the trusted supervisor gate only after external
-    inspection, all mandatory probes, active-route gates, helper removal, and
-    the current namespace/nonce-bound verification pass. An admitted workload
-    never receives the helper authority. The admission decision names the
-    exact namespace identity, nonce, topology, kernel program, gateway,
-    resolver, receipt, and verification.
-13. A provider configuration or authentication-mode change invalidates the
-    current route binding and admission epoch. Re-derive and re-check the exact
-    active routes before reopening admission. Failed, unsupported, or
-    unverifiable derivation blocks strong mode without widening egress.
-14. Release projection credential handles only after required uncredentialed
-    negative probes and every applicable active-route admission gate pass.
-    For a containment-eligible plan, also require the positive
-    `PolicyContainmentVerification` result bound to the same plan, policy,
-    provider/component versions, origin/interface inventory, realized state,
-    health observation, and probe suite.
-15. Allocate user-declared service publications race-safely. Reject
+9. Compare the independently read-back program with the compiled digest and verify
+   the exact current binding. Atomically open the boot-bound supervisor only when
+   matching state, required installer disposition and policy services are ready.
+   No packet probe runs on launch or recovery. Project work never receives installer
+   authority. The decision names namespace, nonce, topology, program, gateway,
+   resolver and current verification.
+10. Keep grants immutable while running. Provider/authentication routing or project
+    grant changes require stop, fresh compilation and a new start. Failed or inexact
+    derivation leaves strong mode closed without wider egress.
+11. Release selected projection credentials only after current read-back admission
+    passes. Containment eligibility additionally requires exact authority, complete
+    origin/interface inventory and workload-inaccessible installed protection.
+12. The shared gateway restricts hostname routes to the allowed servers and ports/
+    protocols. It does not decide which site on a shared server is used. An ordinary
+    connection opening with TLS must state the route name; mismatch closes it.
+    Non-TLS, server-first and UDP proceed without greeting waits. Managed Codex
+    routes require TLS/exact name. This barrier does not extend the kernel guarantee.
+    Encryption remains end to end; no resolved address becomes a direct grant.
+
+13. Allocate user-declared service publications race-safely. Reject
     unacknowledged non-loopback binds, fail fixed-port conflicts without
     substitution, and retry collisions only for automatic allocation. Derive
     exact host-publication source addresses from the current host-service and
@@ -207,28 +185,19 @@ origin inventory and eligibility checks remain exact for each declared mode.
     host-loopback byte relay to an in-container loopback listener, but that
     relay is not a container publication, cannot forward arbitrary traffic,
     and grants no general network, engine, approval, or lifecycle authority.
-16. Continuously track provider events and the freshness of every enforcement
-    dependency, namespace identity, nonce, interface, route, attachment,
-    helper disposition, native-host gateway and resolver, and publication. A
-    stop/start, container or namespace recreation, checkpoint restore, network
-    detach/attach, route change, new interface, changed host endpoint, stale
-    nonce, or product-control publication revokes admission immediately and
-    requires a fresh nonce, installation, inspection, and verification. An error
-    or unverifiable state blocks admission and credentials, disconnects Codex,
-    and requests independent pause/stop proof for every governed origin. A
-    proven observation carries its typed method and evidence; an unverified
-    observation is a separate closed variant carrying neither. A stop request
-    cannot be satisfied by a merely paused observation.
-17. Mark critical-uncontained when any origin remains running or unverified;
-    never resume from it. Recovery begins only with every origin independently
-    proven paused or stopped and keeps starts, attachments, and credentials
-    closed. Bind stabilized health, realized-state inspection, and the full
-    required negative probe suite into one typed aggregate under the unchanged
-    plan fingerprint. Publish healthy and open admission only after every
-    check passes with a current denial proof. Discovery of a new disqualifier,
-    interface, attachment, alternate channel, or origin revokes a prior
-    positive containment disposition and follows the same fail-closed
-    transition.
+14. Track provider events and inspect program, namespace, nonce, authority, origin
+    inventory, routes, attachments and policy-service bindings. Observation loss is
+    degraded on both backends: retain installed protection, admitted work and existing
+    authenticated same-boot control; block new boots, credential delivery and authority
+    changes. A failed gateway or transport cannot serve its routes and has no fallback.
+    Restore and verify the same service automatically without an agent restart or replay.
+15. Observed protection drift installs drop-all that cuts existing and new traffic,
+    closes all gates and independently pauses or stops every governed origin. Any
+    incomplete halt is critical-uncontained. Preserve durable state. Recovery after
+    drift requires all origins proven halted, the unchanged plan, stabilized health
+    and exact installed-state comparison. Matching observation after degradation
+    returns the running boot to healthy without quiescing it. A new boot starts
+    closed and completes fresh installation/read-back and Docker helper removal.
 
 ## Data contracts
 
@@ -242,7 +211,7 @@ target, configuration, freshly validated compiled intent, immutable primary, dur
 network graph checks pass with compute stopped. No label alone grants reuse,
 and no retained resource identity authorizes reuse of a previous admission.
 The existing local launch path always completes current namespace setup,
-helper removal, inspection, and mandatory allow/deny checks before credentials
+helper removal and installed-state comparison before credentials
 or Codex resume. No remote lifecycle authority is added.
 
 - Schemas: network enforcement interface bundle, including
@@ -262,15 +231,15 @@ or Codex resume. No remote lifecycle authority is added.
 
 - Stable `NET_*` codes classify unsupported rules or active endpoints,
   unsupported TLS interception, realization
-  mismatch, probes, containment disqualification or unverifiability, health,
+  mismatch, containment disqualification or unverifiability, health,
   quiescence, and publication collision.
 - `NET_CONTAINMENT_DISQUALIFIED` accompanies the non-failing
   `expanded-authority` disposition for an explicit broad grant.
   `NET_CONTAINMENT_UNVERIFIABLE` blocks a restricted plan when eligibility,
-  coverage, placement, realized state, health, or external probe proof is not
+  inventory, placement, installed state or health is not
   complete and current.
-- Bounded retry is allowed only before credential delivery or while durable
-  state remains quiesced; no retry temporarily opens a route.
+- Bounded retry observes or repairs owned state without broadening routes. Degraded
+  continuation and drift recovery obey ADR-013; retries never admit a new boot early.
 
 ## Failure modes and recovery
 
@@ -285,9 +254,9 @@ or Codex resume. No remote lifecycle authority is added.
 - Detection: provider event monitoring, active host-process health, namespace
   identity and nonce checks, helper absence proof, capability/device and
   publication inspection, periodic kernel-state inspection, origin inventory,
-  sentinel probes, and receipt comparison.
-- Recovery/fallback: quiesce/stop, repair exact state, re-derive active routes,
-  inspect all origins, rerun required probes, and resume. There is no
+  and receipt comparison. Packet sentinels are setup/test checks, not launch work.
+- Recovery/fallback: observation loss reconciles the same admitted boot; observed
+  drift quiesces/stops before exact repair and read-back. There is no
   TLS-interception or broader-network fallback.
 - Idempotency/consistency: policy and rule IDs derive from plan fingerprint;
   reconcile removes proven-owned stale grants before verification.
@@ -304,27 +273,26 @@ or Codex resume. No remote lifecycle authority is added.
   publication, stale allow, forged health, credential-before-policy, false
   containment verdict, and payload logging.
 - Mitigations: content-derived exact active endpoints, end-to-end TLS
-  pass-through, active-route reachability and negative general-egress proof, an
+  pass-through, exact installed-state read-back and comparison, an
   externally installed workload-inaccessible namespace kernel
   program, native-host policy gateway and resolver, gateway-only hostname
   routing, explicit-address-only direct routing, one persistent primary
   container, no persistent control-plane sidecar, a removed short-lived
   helper, restricted workload capabilities and devices, fresh namespace-bound
   admission, no app-server publication, anti-spoof identity, complete
-  origin/interface/alternate-channel inventory, hostile-root multi-protocol
-  probes, freshness bounds, credential gate, metadata-only evidence, and
+  origin/interface/alternate-channel inventory, setup/test packet coverage, freshness bounds, credential gate, metadata-only evidence, and
   quiescence.
 
 ## Observability
 
-- Logs: metadata-only rule/probe/health and active-route decisions with redacted
+- Logs: metadata-only rule/health and active-route decisions with redacted
   routing-input digests and typed targets; never TLS plaintext.
-- Metrics: rule compile/apply, probe results, health age, quiesce duration,
+- Metrics: rule compile/apply/compare, health age, quiesce duration,
   critical-uncontained time, and publication allocation.
 - Traces: policy ID and plan fingerprint link provider receipts, redacted
   active-route input digest, active routes, TLS evidence,
   topology and native-host process identities, helper receipt and absence,
-  namespace and nonce binding, kernel program, origin probes, credential gate,
+  namespace and nonce binding, kernel program, credential gate,
   quiesce proof, and recovery verification.
 
 ## Test hooks
@@ -344,3 +312,15 @@ or Codex resume. No remote lifecycle authority is added.
   Desktop proxy/VPN/DNS transitions, OrbStack direct Mac IP, `.orb.local`,
   host-network and transparent-proxy paths, late origins/attachments, and
   continuous forbidden traffic during every enforcement-component failure.
+
+## Packet qualification
+
+One setup check and automated compiler/inspector and acceptance tests prove the
+packet behavior independently of admission. Use reachable controls and external
+observation for all origins, both address families, unallowed IP protocols,
+raw/packet sockets, fragments/extension headers, spoofing, alternate DNS/name
+services, proxy/redirect/tunnel, multicast/broadcast, loopback, peer/gateway,
+private/link-local/metadata/control and non-IP administration paths. Include provider
+DNS/VPN/proxy behavior, ordinary TLS-name mismatch, plain/server-first/UDP, mandatory
+managed TLS, and drop-all on streams already open. Missing or incorrect required
+behavior blocks qualification; test evidence is never a per-launch probe plan.

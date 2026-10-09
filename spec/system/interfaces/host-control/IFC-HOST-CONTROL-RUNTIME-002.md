@@ -7,12 +7,12 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-08'
-version: 7.0.0
+updated: '2026-10-09'
+version: 5.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
-breaking_change_from: '6.x'
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -223,8 +223,11 @@ Existing service recovery may restore missing app-server/SSH services only in
 freshly inspected, owned, running default-allow compute. It never starts stopped
 compute, creates absent compute, changes configuration/auth or replays tasks.
 Healthy default-allow attachment does not depend on Controller availability.
-Docker strong compute retains its live enforcement lease. Kubernetes uses
-its qualified persistent namespace program and provider-specific degraded state.
+Both backends use ADR-013 degraded continuation: existing independently protected
+work and authenticated same-boot chat, steer, interrupt and reconnect remain
+available through reachable transports. New boots, credentials and authority changes
+are blocked. Restored observation verifies current state without restarting the agent
+or replaying uncertain work. Observed protection drift cuts traffic and halts compute.
 
 ## Behavioral contract
 
@@ -296,28 +299,16 @@ fixed identities and maintenance procedure are in hosting design section 3.
 
 ## Compatibility notes
 
-Version 7 makes strong-admission ownership provider-specific for WP-026. The
-closed remote operations, JSON shapes, existing `contractVersion: 5.0.0`
-frames, `launchMode` values and session wire remain unchanged. `runtime`
-means Controller-owned realization, now also including qualified Kubernetes
-strong mode; `native-strong` remains the Docker native-worker path. A remote
-caller cannot choose or change this server-advertised mode. Upgrade the shared
-Controller, native CLI, Hub capability consumer and provider together using
-the pinned release set. Old Kubernetes support is not inferred from a v6
-capability; no deployed Kubernetes strong state exists to migrate. The
-mutual-TLS transport binding and Docker behavior are preserved.
+The current closed remote operations, `contractVersion: 5.0.0` frames, launch-mode
+values and session wire are shared by both providers. `runtime` means Controller-
+owned realization, including qualified Kubernetes strong mode; `native-strong`
+selects Docker's native enforcement path. A remote caller cannot override this
+server-advertised capability. The same bounded control frames use native Unix
+transport or the installation's automatically managed private mutual TLS.
 
-
-Version 5 replaces native-only ordinary lifecycle, historical wire versions and
-separate Fresh retry/cancel semantics. All affected consumers use this one current
-contract together. No old-version decoder or persisted-state conversion is owned
-by WP-024.
-
-## Migration guidance
-
-Not applicable: this unreleased replacement has no migration, adoption,
-backward-compatibility or rollback implementation. Existing owner environments
-are outside this work package's fixtures and are not modified.
+Update shared Controller, native CLI, Hub capability consumer and provider together.
+Provider capability is observed, never inferred from a wire version or previous
+receipt. No alternate frame family or stored-state migration is introduced.
 
 ## Versioning policy
 

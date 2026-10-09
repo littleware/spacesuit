@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-001]
@@ -87,10 +87,11 @@ And reused or legacy declarations with unknown ownership and all retained runtim
 ```gherkin
 Given a qualified Kubernetes environment with container or volume storage selection
 When its Pod is stopped restarted drained or replaced through supported lifecycle recovery
-Then independent workspace and complete Codex-home claims retain their exact identities and acknowledged state
-And no Pod or StatefulSet garbage collection owns those claims
-And explicit logical environment or data-scope removal applies the selected disposal only after positive stop or fencing proof
-And deleting compute alone never authorizes deleting either retained data scope
+Then the environment disk preserves installed packages and acknowledged filesystem changes without a timer
+And stop and Pod replacement preserve its StatefulSet and disk
+And only environment removal deletes that StatefulSet with whenDeleted Delete and whenScaled Retain claim ownership
+And the storage reclaim policy deletes its underlying disk
+And explicitly retained volume scopes remain separate and follow their selected disposal after positive quiescence
 ```
 
 ADR-024 defines this Kubernetes physical mapping. It preserves logical container

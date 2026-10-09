@@ -7,50 +7,55 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
 applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 ---
 
-# Install existing components in an explicit cluster
+# Automatic installation
 
 ## Requirement statement
 
-The system SHALL install the existing Controller and optional provisioned Hub
-with independent images/stores and standard versioned resources. One closed
-deployment document generates manifests and mounted configuration. Three
-administrator-provisioned namespaces separate system, workload and namespace-
-engine authority. RuntimeId, explicit owner context and all three namespace UIDs
-bind startup and operation admission, including work with native clients offline.
+The system SHALL set up an existing cluster with one command. It creates the
+system, workload and network-engine namespaces, installs the existing Controller
+and optional Hub with independent state, creates and renews their certificates,
+discovers cluster address facts, sets up suitable storage and installs the network
+engine and required node settings. The owner needs no Kubernetes knowledge or
+manual namespace, manifest, certificate, storage or node operation.
 
-Wrong identity, unavailable required reads, unsupported runtime/storage,
-missing permission or unverified image blocks new effects without adopting a
-replacement namespace or falling back to another backend. Doctor inspection is
-read-only; active mechanism proof belongs to explicit qualification/admission.
+The resulting closed deployment record binds RuntimeId, all three Namespace UIDs,
+verified images, resource bounds, storage and discovered network facts. Startup
+and background admission check those identities with native clients offline.
+Missing authority, image, runtime or storage support fails with an exact reason;
+the system never adopts a replacement namespace or selects another backend.
 
-Radio disabled omits its images, resources, claim, provider activity and control
-TLS inputs. Provisioned Radio can stop/start independently; Controller control
-listening remains configured while Hub replicas are zero. Exact pull-secret and
-service-account inputs are administrator-owned and never projected to workloads.
-Spacesuit provisions no cluster, CNI, CSI, registry, operator, CRD or extra store.
+The engine installation places the Codex sandbox filter on every eligible node,
+including new nodes. An environment scheduled before node preparation finishes
+waits closed and recovers automatically when preparation completes. Setup runs
+the installation packet checks once; launch admission uses installed-rule read-back.
+
+The Hub is optional. Once provisioned, it can stop and start independently while
+the Controller and environments continue. Radio-disabled installations create
+no Hub resources or provider connections. Installation repeats reconcile the same
+owned resources and preserve registrations and state. Inspection is read-only.
 
 ## Acceptance criteria
 
 ```gherkin
-Given an explicit qualified cell and three pre-provisioned namespaces
-When the verified deployment is rendered and applied
-Then the existing Controller optional Hub and namespace engine become operational
-And repeating installation preserves RuntimeId registrations and retained state
-And startup and background admission verify all three namespace UIDs
-And identity failure blocks new effects without namespace adoption
-And a provisioned Hub can stop and restart without restarting the Controller
+Given an owner with access to a supported existing cluster
+When the owner runs the automatic setup command
+Then the Controller optional Hub and network engine become operational
+And namespaces certificates storage network facts and node settings need no manual work
+And repeating setup preserves RuntimeId registrations and state
+And a newly added node becomes usable without owner intervention
+And a stopped Hub can restart without restarting the Controller
 ```
 
-## Data errors and evidence
+## Data, errors and verification
 
-Validate K01-K03, K14, K17 and K32 against the closed provider deployment/profile.
-Record exact installation identities and bounded diagnostics, not credentials.
-SPEC-BACKEND-KUBERNETES-001-HOSTING and IFC-BACKEND-KUBERNETES-PROVIDER-001
-define realization and error semantics.
+K01-K03, K14, K17, K22 and K32 verify installation, identity, least authority,
+automatic certificate management and recovery. The provider interface defines
+the closed generated records and typed errors. Never expose credentials in
+configuration examples, diagnostics or results.

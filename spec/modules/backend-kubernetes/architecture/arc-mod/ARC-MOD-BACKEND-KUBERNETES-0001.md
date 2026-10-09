@@ -36,23 +36,31 @@ informer store, custom SDK or runtime started by Docker/Hub selection.
 
 ## Compute storage and network realization
 
-Hub and Controller have separate system Pods/stores and private mutual TLS control.
-Each environment has one primary, two RWOP claims, a private SSH Service and
-verified runtime artifacts. The non-root supervisor starts closed, then manages
-sshd and one official app-server. Default user-namespace Pods may include the
-qualified private rootless engine; strong Pods retain the zero-capability floor.
+One command installs the three namespaces, discovers their identities, prepares
+storage/node profiles, creates/renews certificates and deploys the existing system
+components. Runtime selection comes from project registration. Hub and Controller
+have separate Pods/stores and private mutual TLS. Each environment has one project-
+image container, environment-owned storage, a private SSH Service and small protected
+configuration. The supervisor starts closed, then opens sshd and one app-server.
 
-Both modes use the same namespace engine in a dedicated third namespace. It has
-no hosting credential/data and installs one program into the API/inventory-bound
-primary namespace. Restricted policy uses one separate non-root resolver/gateway
-Pod and ordinary Service. No node program, Pod guard or execution lease is added.
-Installed rules persist through control loss; drift triggers drop-all and stop.
+Both modes use user namespaces and the common sandbox filter. Default sudo has no
+network-administration permissions; strong has no root/capabilities/escalation.
+Default updates activate in the same Pod at observed idle. Filesystem changes and
+installed tools persist across replacement; the package plan governs the remaining
+realization decisions. Removal alone deletes the environment StatefulSet/disk;
+explicit volume scopes retain independent ownership and retention.
 
-Existing Controller receipts/journal own intended and observed object identities.
-Kubernetes objects hold realized resources. Namespace engine state is bounded
-in-memory desired state/open descriptors, not a new durable authority. Workspace,
-complete Codex home and system stores use qualified independent claims. Source
-claims are external and never adopted or cleaned up as owned data.
+One engine Pod per eligible node installs/read-backs the common program in each
+exact governed namespace. Strong mode adds one resolver/gateway Pod and Service,
+created at address assignment and protected by the same engine's baseline. Launch
+has no packet probes. Kernel rules persist through control loss; observed drift
+cuts old/new connections and stops work. The hosting design's section 1 owns the
+complete backend seam table.
+
+Controller receipts/journal retain intended and observed object identity. Kubernetes
+objects hold realized resources. Engine observations are bounded memory, never a
+new durable authority. Automatically selected source claims are never adopted or
+removed as environment-owned data.
 
 ## Failure modes and contracts
 
@@ -63,5 +71,5 @@ Fresh namespaces/boots cannot reuse prior network or session receipts.
 
 The owned interface is IFC-BACKEND-KUBERNETES-PROVIDER-001. ADR-027 and both
 hosting/network designs govern realization; shared interfaces retain policy,
-projection, runtime and Radio semantics. Feasibility, trusted validation and
+projection, runtime and Radio semantics. The package plan, trusted validation and
 owner ratification govern production entry.

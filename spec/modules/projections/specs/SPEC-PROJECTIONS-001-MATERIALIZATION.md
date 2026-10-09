@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -58,14 +58,14 @@ secrets are owner-consented host operations, never project execution.
 ## Qualified cluster source and file realization
 
 The v4 materialization interface adds exact cluster-PVC and live-auth source
-variants selected only through private owner bindings. Shared code still decides
+variants derived automatically from enabled declarations and trusted source selection. Shared code still decides
 disabled/copy/live mode, targets, access, credential gates and refresh outcomes.
 The provider resolves source claim UID/subpath/idmapped access and performs only
 the bounded mount/file effects. A live laptop path cannot become a copied input
 or broad parent mount. Default user-namespace inputs require qualified idmapped
 storage; NFS is unsupported there, and Codex-home SQLite/WAL has its own checks.
 
-Manual refresh stages a complete bounded value, then updates the selected live
+Explicit host refresh stages a complete bounded value, then updates the selected live
 file in place. Atomic pathname replacement would leave existing bind mounts on
 the old object and is not claimed. Interrupted/uncertain writes report their
 actual outcome without replaying stale bytes over later changes. Non-root helper
@@ -74,8 +74,9 @@ Pods have only the exact selected source mount and no API credential.
 Kubernetes Radio inbox/outbox use `fileTrust: runtime-user-untrusted`: stage,
 inspect, digest and transfer a bounded snapshot, but never treat those bytes as
 publisher authority or immutable against the agent. Docker keeps its protected
-publisher roots. Fixed runtime/configuration artifacts are verified into mounts
-that consumers cannot write, including default-mode sudo root. The environment
+publisher roots. Supervisor and control configuration remain protected read-only
+image/configuration entrypoints. Default agents may write Codex files; staged
+updates are verified once and retained durably. The environment
 session wire stays v3; file trust is a backend observation, not a new wire grant.
 
 ## Detailed behavior
@@ -159,7 +160,7 @@ session wire stays v3; file trust is a backend observation, not a new wire grant
    visibly without copying or exposing adjacent files. Spacesuit does not parse
    token freshness or renew upstream tokens. Cleanup preserves the host source.
 
-7. Gate credential delivery on provider readiness and required negative probes;
+7. Gate new credential delivery on readiness and exact installed-state comparison;
    credential configuration never adds a route or backend identity.
 8. Before resolving opaque secret bytes, require a `runtime-secret-file`
    target to declare exactly `0400` or `0600`; reject omitted or broader modes.

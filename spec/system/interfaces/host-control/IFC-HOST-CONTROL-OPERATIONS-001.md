@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 version: 7.0.0
 provided_by:
   module: host-control
@@ -59,65 +59,44 @@ enrollment without creating an environment. Registration survives removal.
 Codex update and auth refresh are direct maintenance requests; live auth keeps its
 selected read/write binding, while copy refresh supplies selected new bytes.
 
-## Owner execution context and Kubernetes envelopes
+## Owner selection and shared provider records
 
-`OwnerOperationRequest` pairs the unchanged shared `OperationRequest` with a
-closed private `OwnerExecutionContext`. Its optional `runtimeProfileFile` is an
-absolute owner-selected file, and `projectSource` is exactly a checkout/project
-file or a registered ProjectId. Neither is a project capability, Hub request
-field or credential. Native parsing resolves these selectors before the shared
-command layer. Init is filesystem-only and does not read a runtime profile.
+`OwnerOperationRequest` pairs the existing `OperationRequest` with closed private
+`OwnerExecutionContext`. `projectSource` selects either a checkout/project file or
+a registered ProjectId. Project configuration names the runtime. Registration
+resolves it through trusted machine-local settings, checks the available image
+before effects and saves the binding. No lifecycle/exec/attachment command takes
+a runtime selector. Machine paths, context and namespace identities are not public
+project settings or Hub-request fields. `spacesuit init` remains unchanged.
 
-| Command family | Selection with Kubernetes |
+| Command family | Selection |
 |---|---|
-| `init` | Existing project path/source selectors; unchanged generated files |
-| `project register` | Existing `--project PATH`, plus explicit `--runtime-profile FILE`; optional private `--cluster-inputs FILE` |
-| `launch`, `exec`, `codex`, `recreate`, `auth`, `remote` | Explicit runtime profile; existing checkout selection or `--registered-project ID`, exclusively |
-| `status`, `stop`, `remove` | Explicit runtime profile and existing `--project ID` name selector; do not add a second spelling |
-| `list`, project inventory, Radio system administration | Explicit runtime profile; existing operation/scope selectors |
-| `ssh-proxy` | Profile, exact registered project/session identity; byte stream to primary port 2222 |
+| `project register` | Existing project source; runtime name from configuration and machine-local installation settings |
+| `launch`, `exec`, `codex`, `recreate`, `auth`, `remote` | Existing checkout or `--registered-project ID`, exclusively; saved runtime |
+| `status`, `stop`, `remove` | Existing `--project ID` and environment/session selection; saved runtime |
+| `list`, project inventory, Radio administration | Existing scope/registered installation selection |
+| `ssh-proxy` | Exact registered project/session; saved runtime and primary port 2222 |
 
-No-checkout clients select saved inputs and perform no native credential capture.
-An explicit refresh may supply `--cluster-inputs FILE` through private owner
-administration; ordinary attach/reconnect/start never uploads a stale source.
-Unknown/mixed selectors fail before backend I/O. These are WP-026 target forms,
-not claims that the current binary implements them.
+No-checkout clients use saved prepared inputs and capture no native credential.
+Automatic registration/source preparation derives private exact source bindings.
+Only explicit host refresh uploads selected current bytes; ordinary start/attach/
+reconnect does not. Mixed/unknown selectors fail before backend I/O.
 
-The schema retains the v1 `ProviderRequestEnvelope` and `ProviderResponseEnvelope`
-for Docker. It adds strict `KubernetesProviderRequestEnvelope` and
-`KubernetesProviderResponseEnvelope`: schema v2, contract `2.0.0`, provider
-`kubernetes`, provider contract `4.0.0`, with the same operation-kind vocabulary.
-Kubernetes extensions pair with those types through
-IFC-BACKEND-KUBERNETES-PROVIDER-001. Old readers reject the new schema/provider.
+One `ProviderRequestEnvelope`/`ProviderResponseEnvelope` pair serves both providers:
+schema v2, contract `2.0.0`, closed `provider: docker|kubernetes` and the selected
+provider contract version. Each pairs with that provider's closed typed extension.
+Shared operation/identity/digest/authorization semantics and INV-12's fingerprint
+apply equally. The current Rust port carries typed requests; JSON envelopes do not
+create another runtime protocol.
 
-The Kubernetes conformance fingerprint is
-`sha256:58851de544976284d5188e5ddcd8b2ad5212f094ebd12c4ca3dda7a6e0863fe1`.
-Hash the same named definition projection as INV-12, substituting the two
-Kubernetes envelope definitions under the request/response keys. Exclude the
-fingerprint constant itself. Native owner context is outside that projection.
-The Docker envelope keeps its v1 shape. Its common component vocabulary includes
-Radio, as the existing shared configuration plan does. The synchronized Docker
-v5 bundle and this revision correct its conformance fingerprint together; old
-fingerprints are rejected. This is a contract correction, not an environment
-or stored-state migration. The current Rust provider port uses typed generic
-requests rather than this JSON envelope as a runtime wire protocol.
-
-Kubernetes status/compatibility output adds the closed `providerObservation`
-defined by the provider's `PhysicalObservation`: exact compute, image, process,
-storage, network and engine facts. Kubernetes inventory uses `KubernetesListReport`
-with `schema: spacesuit.list/v3`, provider/runtime identity, the existing scope
-and project grouping, and `KubernetesEnvironmentSummary`. The logical capability
-and `environmentGeneration`/`appServerProcessGeneration` retain their current
-Controller schema and meaning. The summary's required nullable `providerObservation`
-reports unknown as null; it never invents healthy physical facts. Unfinished
-creation uses the existing Fresh receipt, session and optional removal request,
-without a ready generation. Project filtering changes neither authority nor state.
-
-Docker keeps its existing `spacesuit.list/v2` serialization. Extract
-`DockerEnvironmentSummary` and `DockerUnfinishedEnvironment` into neutral shared
-types with a provider-associated observation, preserving all existing Docker
-fields. The Kubernetes v3 output is separate so a closed v2 reader rejects it
-explicitly. No reader is expected to accept new physical fields silently.
+Both providers use one `ListReport` with `schema: spacesuit.list/v3`, existing scope
+and project grouping, and neutral `EnvironmentSummary`/`UnfinishedEnvironmentSummary`.
+The logical capability and environment/app-server generations retain their meaning.
+Optional nullable `providerObservation` supplies typed physical facts when available;
+missing/unknown observations cannot imply health. Unfinished creation uses its
+existing Fresh receipt/session/optional removal request, without inventing readiness.
+Project filtering changes no authority. Extract the neutral admin/preparation/
+inventory types once and update consumers together; no parallel output format.
 
 ## Behavioral contract
 
@@ -280,29 +259,23 @@ explicitly. No reader is expected to accept new physical fields silently.
   and intent. Monotonic fencing tokens reject stale holders after expiry or
   recovery; leases remain separately bounded and recoverable, and allocation
   is race-safe.
-- INV-7: `EnforcementState` is an exact phase tuple. Strong Kubernetes additionally
-  has the closed `degraded` variant for lost Controller/API/engine observation
-  or policy-service availability: new starts, attachments and credentials are
-  closed, previously admitted work continues under its installed kernel policy,
-  and the last verified observation is explicitly historical. It carries no
-  current-denial or fresh-recovery claim. Observed program drift instead enters
-  drop-all/quiescence; recovery re-inspects before reopening. Docker retains
-  its existing failure/quiescence rules. This strong-enforcement tuple does not
-  override existing default-allow attachment to a freshly inspected, already
-  admitted boot during Controller loss. Baseline provider observation still
-  reports uncertainty and cannot authorize new compute or credential changes.
-  Healthy opens admission
-  only with no unverified origin, a current plan-bound denial proof, and a
-  passed same-plan verification aggregate. Quiescing closes start, attachment,
-  and credential gates while at least one origin remains running, pausing, or
-  unverified. Critical-uncontained also keeps those gates closed and requires
-  at least one running or unverified origin. Quiesced permits only
-  independently proven paused or stopped origins. Recovery-verification keeps
-  every origin proven paused or stopped and every gate closed while one typed
-  aggregate, bound to the enclosing unchanged plan fingerprint, records
-  stabilized health, realized-state inspection, and the full required negative
-  probe suite. Only an internally consistent passed aggregate can transition
-  to healthy.
+- INV-7: `EnforcementState` is an exact phase tuple. Both backends use `degraded`
+  for observation loss under independently persistent policy. Its last verified
+  admission is historical. New starts and credential delivery are closed; attachments
+  are limited to an authenticated exact admitted boot using existing control authority.
+  Chat, steer, interrupt and reconnect remain available when their transport is up.
+  Compare environment, immutable plan, namespace, supervisor/nonce and pinned control
+  identity; a cached address or receipt cannot authorize a changed or unknown boot.
+  New authority is blocked. Matching live read-back returns to healthy without a
+  restart or replay. Observed protection drift installs drop-all and enters quiescing.
+  Quiescing and critical-uncontained close every gate; critical-uncontained has at
+  least one running or unverified origin. Quiesced and recovery-verification require
+  complete independent pause/stop proof. Healthy requires a current plan-bound
+  inspection proof and passed unchanged-plan aggregate. Recovery compares stabilized
+  health and installed state with the exact compiled program; it runs no packet probes.
+  ADR-013 also governs default-mode continuation and the limited availability of
+  routes whose gateway or transport is itself down.
+
 - INV-7a: For a restricted local environment, healthy may open project
   entrypoint, hook, attach/exec, credential, Codex, or Radio gates only when a
   current `NetworkNamespaceAdmissionBinding` and open
@@ -354,7 +327,7 @@ explicitly. No reader is expected to accept new physical fields silently.
   response fingerprint omitted. The same provider/environment/idempotency key
   cannot map to a different request fingerprint.
 - INV-12: The shared envelope conformance fingerprint is
-  `sha256:35faa7d01665df025eb8a92de42b1210d9df17e22dc5417b1cb17f22a5b8f844`.
+  `sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4`.
   It is SHA-256 over RFC 8785 canonical JSON for the `Id`, `Digest`,
   `Timestamp`, `Semver`, `OwnershipProof`, `ResourceReceipt`,
   `ProviderComponentPlanBinding`, `ProviderError`,

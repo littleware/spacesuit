@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-08'
+updated: '2026-10-09'
 verifies: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -87,7 +87,8 @@ Run the same registered Fresh/start/restart/recreate, replay, occupancy/quota,
 partial-failure and lost-response assertions with the qualified Kubernetes
 provider in both modes and no native worker. The server reports
 `launchMode: runtime`; each new execution binds current namespace-program,
-security and packet-probe evidence before credentials or project code. A Hub
+security and matching installed-state read-back before credentials or project code.
+Launch performs no packet probes on either backend. A Hub
 request cannot override mode or carry engine/network/deployment inputs.
 
 Controller restart reconciles the original operation and never resubmits an

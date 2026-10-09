@@ -7,50 +7,57 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
 applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 ---
 
-# Recover upgrade and remove the installation safely
+# Recovery, updates and removal
 
 ## Requirement statement
 
-The system SHALL expose bounded redacted readiness, lifecycle reasons,
-resource/quota failures and operation correlation using existing diagnostics.
-Pod Ready alone is insufficient: verify trusted bootstrap, intended image,
-claim identity, current admission, SSH and the exact app-server/session.
+The system SHALL expose bounded, redacted readiness, lifecycle, quota, storage and
+operation diagnostics. Useful readiness requires the exact admitted boot, selected
+storage, SSH and one official app-server/session; Pod Ready alone is insufficient.
 
-Graceful Pod replacement preserves data and advances the correct generation.
-A partitioned node is not assumed dead; no replacement writer starts without
-positive old-execution and storage fencing. Drain/eviction interrupts the current
-turn visibly and never replays it automatically; a disruption budget is not a
-live migration guarantee. The out-of-service taint is an administrator attestation,
-not positive fencing proof. Unknown state is visible and blocks
-unsafe progress without a timeout bypass.
+Kubernetes decides when a node is dead and releases its Pod and volumes. The
+Controller then continues automatically with the same retained data, a new closed
+Pod and fresh installed-rule read-back. Spacesuit never declares a node dead,
+force-deletes or starts a second writer on a timeout. A partition with uncertain
+old execution remains blocked. Recovery needs no administrator or manual launch.
+Interrupted turns are visible and are never automatically replayed.
 
-Existing Codex package update policy remains independent of the unavailable
-Docker image builder. Installation upgrades use a pinned compatible release,
-quiescence and coordinated backup. Retained uninstall/reinstall preserves state;
-purge requires exact owned scope and leaves foreign resources/external inputs.
-Restore never starts a duplicate live RuntimeId.
+Default-mode Codex updates SHALL activate in place at observed idle: the supervisor
+stops Codex, switches to the verified staged version and restarts it inside the
+same Pod. Verification happens once when staged; the package survives Pod restart.
+An installed tool and the same upstream thread survive activation. The default
+agent can write Codex files as on Docker. Running strong environments defer updates
+and report that state; the package plan governs the unresolved next-start mechanism.
+
+Compatible system upgrades preserve healthy environments. Upgrade, rollback and
+restore use declared state compatibility and coordinated quiesced backup; restore
+never creates a second live RuntimeId. Environment removal deletes its owned
+environment-lifetime disk promptly through claim ownership. Explicit volume scopes
+follow their selected retention. Foreign resources and unrelated inputs survive.
 
 ## Acceptance criteria
 
 ```gherkin
-Given a retained installation backup and a known useful task
-When a qualified upgrade fails and the operator rolls back by the declared procedure
-Then the original environment and task remain recoverable
-And no uncertain task input is replayed
-And exact cleanup leaves unrelated resources and external inputs unchanged
+Given a default environment with an installed tool and a saved thread
+When a staged Codex update activates at observed idle
+Then its Pod identity stays the same and the tool still runs
+And the same thread continues using the new version
+
+Given Kubernetes has safely released a dead node's Pod and volumes
+When the Controller observes the replacement
+Then the environment recovers automatically with its data and fresh admission
+And no manual recovery step or uncertain-turn replay occurs
 ```
 
-## Data, errors and evidence
+## Data, errors and verification
 
-Validate K11-K13, K18-K27 and K30-K32. Record bounded RTO/timing samples, retained state identities/digests, explicit uncertainty and cleanup, not raw logs or user content.
-Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
-Individual I/O is bounded; retry does not authorize another target, broaden
-policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the
-exact operational rules and WP-026 acceptance.md supplies executable procedures.
+K11-K13, K18-K27 and K30-K32 verify recovery, updates, timing, backup and cleanup.
+The package's entry conditions remain explicit for unresolved storage and strong
+update realization. No limitation statement may substitute for required persistence.

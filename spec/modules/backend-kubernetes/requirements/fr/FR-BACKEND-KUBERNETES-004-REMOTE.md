@@ -7,46 +7,49 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-06'
+updated: '2026-10-09'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
 applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 ---
 
-# Control and continue existing tasks through remote clients
+# Remote control and task continuation
 
 ## Requirement statement
 
-The system SHALL preserve native command meanings and use the existing
-Controller/private administration, Radio, restricted SSH session, official
-app-server and client transports. Explicit runtime-profile and registered-project
-selectors permit operation from a second machine without a local checkout.
-The native tunnel is transient and bound to the selected target; closing it
-must not stop cluster work.
+The system SHALL preserve native command meanings and existing Controller, Radio,
+SSH, official app-server and client transports. A second machine can select a
+registered project without its checkout. The saved registration determines the
+runtime; no lifecycle or attachment command takes a runtime selector. Closing a
+transient native connection does not stop work in the cluster.
 
-Official CLI and Desktop, Slack and phone Remote must act on the intended
-environment/app-server/thread. Phone enrollment remains upstream-owned and
-persists with Codex home. VS Code Remote SSH edits/tests /workspace in the
-existing environment. No local Docker Dev Containers replacement is claimed.
-Controller outage blocks lifecycle changes but does not gate already configured
-healthy client or Hub-to-agent connections; Hub outage affects Radio only.
-Unknown/displaced active turns retain current upstream arbitration.
+Official CLI and Desktop, Slack and phone Remote reach the intended environment,
+app-server and upstream thread. Phone pairing and login remain upstream-owned and
+persist with Codex home. VS Code Remote SSH edits and tests `/workspace` in that
+same environment. No client owns a new lifecycle or conversation store.
+
+Kubernetes remote launch and retained restart work in both modes with every native
+machine off. Docker remote launch remains supported with the user's machine on;
+its strong admission runs there. Docker remote restart of a stopped strong
+environment remains separately deferred. Controller loss blocks new admissions
+and authority changes while admitted work, chat, steer, interrupt and authenticated
+reconnect to the same boot continue under installed protection on both backends;
+Hub loss affects Radio only. Active-turn arbitration remains upstream-owned.
 
 ## Acceptance criteria
 
 ```gherkin
-Given client A created a real task that modified and tested a file
-When client A goes offline and client B and Slack attach to that task
-Then both observe the same file and exact upstream thread
-And a subsequent useful edit and test succeeds without another app-server
-And a Controller outage does not interrupt an existing healthy task connection
+Given client A created a task that changed and tested a file
+When client A goes offline and Slack and client B continue that exact task
+Then both observe the same file and upstream thread
+And a further useful edit and test succeeds without a second app-server
+And a Kubernetes strong environment can restart remotely with client A still off
 ```
 
-## Data, errors and evidence
+## Data, errors and verification
 
-Validate K08-K10, K12, K23 and K28-K29. Real clients and useful work are mandatory; handshakes, marker commands or fake providers alone are insufficient.
-Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
-Individual I/O is bounded; retry does not authorize another target, broaden
-policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the
-exact operational rules and WP-026 acceptance.md supplies executable procedures.
+K08-K10, K12, K23 and K28-K29 require real clients and independently verified useful
+work. A connection or handshake alone is insufficient. Unavailable automation is
+a visible acceptance blocker. Credentials, pairing codes and task content are
+excluded from reports.

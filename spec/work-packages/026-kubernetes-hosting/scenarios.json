@@ -1,15 +1,14 @@
 {
   "schemaVersion": "spacesuit.kubernetes-acceptance/v2",
   "workPackage": "WP-026",
-  "resultPolicy": "All required assertions/cells must pass. Command-check PASS is only its named subcheck; it is never a full scenario or G12 verdict.",
+  "resultPolicy": "All required assertions and cells must pass. Catalog and schema validation alone establish no runtime or G12 verdict.",
   "scenarios": [
     {
       "id": "K01",
-      "title": "Install the existing components",
+      "title": "Set up the cluster automatically",
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k01",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
@@ -19,57 +18,51 @@
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k02",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K03",
-      "title": "Repeat installation and disable Radio",
+      "title": "Repeat setup and control the optional Hub",
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k03",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K04",
-      "title": "Complete the unedited init journey",
+      "title": "Register and use a default environment",
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k04",
-      "commandCheck": true,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K05",
-      "title": "Launch reuse and perform useful work",
+      "title": "Reuse the launch and perform useful work",
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k05",
-      "commandCheck": true,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K06",
-      "title": "Fresh occupancy replay and concurrency",
+      "title": "Preserve Fresh occupancy replay and concurrency",
       "required": true,
       "testcase": "TC-CON-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k06",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K07",
-      "title": "Retain workspace and Codex state through stop/start",
+      "title": "Retain the filesystem and task through stop and start",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k07",
-      "commandCheck": true,
       "realClientRequired": true,
       "automation": "agent-client"
     },
@@ -79,7 +72,6 @@
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k08",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
@@ -89,7 +81,6 @@
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k09",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
@@ -99,17 +90,15 @@
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k10",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K11",
-      "title": "Replace the primary Pod safely",
+      "title": "Replace the primary Pod and preserve installed tools",
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k11",
-      "commandCheck": true,
       "realClientRequired": true,
       "automation": "agent-client"
     },
@@ -119,17 +108,15 @@
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k12",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K13",
-      "title": "Recover lost replies and interrupted turns",
+      "title": "Recover lost replies without replaying uncertain work",
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k13",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
@@ -139,7 +126,6 @@
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k14",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
@@ -149,37 +135,33 @@
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k15",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K16",
-      "title": "Honor copy live RO RW and auth inputs",
+      "title": "Honor automatic copy live and authentication bindings",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k16",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K17",
-      "title": "Reject unsupported capabilities and malformed authority",
+      "title": "Reject incompatible requests with an exact reason",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k17",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K18",
-      "title": "Clean partial failures after image storage or admission errors",
+      "title": "Clean partial failures by original ownership",
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k18",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
@@ -189,87 +171,78 @@
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k19",
-      "commandCheck": false,
-      "realClientRequired": false,
+      "realClientRequired": true,
       "automation": "command"
     },
     {
       "id": "K20",
-      "title": "Enforce quotas resources and full-disk behavior",
+      "title": "Enforce quotas resources and full storage",
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k20",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K21",
-      "title": "Recover a fenced node and block an unfenced partition",
+      "title": "Recover node death automatically and block partitions",
       "required": true,
       "testcase": "TC-INT-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k21",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K22",
-      "title": "Rotate and revoke credentials without disclosure",
+      "title": "Renew and revoke private credentials automatically",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k22",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K23",
-      "title": "Update Codex while native clients are offline",
+      "title": "Activate Codex updates with preserved tools and task",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k23",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K24",
-      "title": "Upgrade and roll back the deployment",
+      "title": "Upgrade and roll back compatible system state",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k24",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K25",
-      "title": "Meet measured latency and resource budgets",
+      "title": "Measure launch latency and resource budgets",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k25",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K26",
-      "title": "Restore a coordinated backup into retained claims",
+      "title": "Restore a coordinated backup with one writer",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k26",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K27",
-      "title": "Retain uninstall and reinstall installation state",
+      "title": "Retain installation state through reinstall",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k27",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
@@ -279,38 +252,34 @@
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k28",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K29",
-      "title": "Preserve optional collaboration and its authorization",
+      "title": "Preserve optional collaboration authorization",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k29",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K30",
-      "title": "Remove only exact owned resources",
+      "title": "Remove only exact owned resources and environment storage",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k30",
-      "commandCheck": true,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K31",
-      "title": "Prove shared implementation and preserve Docker",
+      "title": "Prove shared implementation and Docker behavior",
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k31",
-      "commandCheck": false,
-      "realClientRequired": false,
+      "realClientRequired": true,
       "automation": "command"
     },
     {
@@ -319,37 +288,33 @@
       "required": true,
       "testcase": "TC-ACC-BACKEND-KUBERNETES-002",
       "procedure": "acceptance.md#k32",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K33",
-      "title": "Admit strong work with current proof",
+      "title": "Admit strong work from current read-back",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k33",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     },
     {
       "id": "K34",
-      "title": "Prove the complete restricted traffic boundary",
+      "title": "Prove allowed servers ports and protocols",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k34",
-      "commandCheck": false,
       "realClientRequired": false,
       "automation": "command"
     },
     {
       "id": "K35",
-      "title": "Verify drift, loss, rebinding and exact cleanup",
+      "title": "Verify drift loss exact binding and bounded cleanup",
       "required": true,
       "testcase": "TC-SEC-BACKEND-KUBERNETES-001",
       "procedure": "acceptance.md#k35",
-      "commandCheck": false,
       "realClientRequired": true,
       "automation": "agent-client"
     }

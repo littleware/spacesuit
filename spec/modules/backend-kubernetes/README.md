@@ -1,8 +1,8 @@
 # Kubernetes hosting provider
 
-This proposed WP-026 module realizes existing immutable plans on an explicitly
-selected owner-provided Kubernetes installation. It owns API observations,
-exact resource handles, Pod/claim/Service/NetworkPolicy realization and bounded
+This proposed WP-026 module realizes existing immutable plans on the installation selected by project
+registration and prepared through automatic setup. It owns API observations,
+exact resource handles, Pod/claim/Service realization and bounded
 exec/port-forward transport. It does not own policy, registration, desired
 lifecycle, the operation journal, Git state, credentials, Codex history or Hub
 routing. Those stay with their current modules.

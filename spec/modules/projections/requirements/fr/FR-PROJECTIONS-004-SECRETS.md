@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
@@ -145,7 +145,8 @@ And removing the environment preserves the host source
   every other mode; forbid `permissions` on
   `runtime-secret-environment`, `runtime-forward`, and
   `provider-secret-store`. Resolve secret bytes only at delivery time after
-  readiness and applicable negative probes. Share only the selected auth file:
+  readiness and exact installed-state comparison. During ADR-013 degradation, use
+  existing live grants but block new delivery or projection changes. Share only the selected auth file:
   live permits writes through that binding; copy never writes back. Never parse
   token freshness, import adjacent host state, serialize values or publish an
   empty copy replacement. Live source failure is visible without copy fallback. Execute a

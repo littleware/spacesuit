@@ -6,14 +6,14 @@ title: Continue useful cluster-hosted work across clients and compute replacemen
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 modules_involved: [host-control, configuration-policy, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 supports: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS]
 ---
 
 # Journey
 
-The owner installs the existing components in a qualified cluster, registers
+The owner runs one automatic setup command for the cluster, registers
 two projects, does useful work on A, disconnects the original client, continues
 from Slack and another official client, replaces compute safely, resumes the
 same upstream thread and removes A without affecting B.
@@ -28,12 +28,15 @@ sequenceDiagram
   participant E as Existing environment/app-server
   participant H as Existing Hub
   actor B as Slack/phone/client B
-  O->>C: Private prepared project registration
+  O->>K: One automatic setup command
+  K-->>O: Saved installation and machine-local connection
+  O->>C: Register project; resolve configured runtime and check image
   C-->>O: Saved definition, zero environments
   O->>C: Existing launch intent
   C->>K: Journaled exact realization
   K-->>C: Owned Pod/claim facts
-  C->>E: Verify admission and start existing services
+  C->>K: Install rules, read back, compare
+  C->>E: Open current boot and start existing services
   C->>H: Existing route/session enrollment
   O->>E: Real task edits file and runs tests
   O--xE: Disconnect client A
@@ -93,7 +96,7 @@ Scenario: Rejected control cannot cross boundaries
 
 Scenario: Strong work continues without the original native client
   Given the external namespace program observation and policy service are current
-  And every governed origin passes the shared allowed and denied probes
+  And installed rules match the compiled plan for the exact current boot
   When client A disconnects and Slack requests Fresh from its saved definition
   Then the existing Controller admits a fresh strong environment in the cluster
   And its real task changes a file and passes the independent deterministic test
@@ -105,7 +108,7 @@ Scenario: Control loss preserves admitted protection
   Then no new admission or credential release occurs
   And admitted work continues under the installed kernel policy
   And policy service loss blocks hostname routes while explicit IP grants remain
-  And observed program drift installs drop-all then requires normal stop or fencing
+  And observed program drift cuts existing connections with drop-all then requests normal stop
   And any replacement waits for positive stop proof and fresh admission
 ```
 
@@ -113,7 +116,8 @@ Scenario: Control loss preserves admitted protection
 
 Missing image/input fails without hidden build/copy fallback. Wrong runtime or
 namespace UID fails before mutation. Lost launch response uses the same
-operation identity. A node partition waits for positive fencing. A revoked
+operation identity. A node partition blocks a successor until the cluster establishes death and safe
+release; recovery then proceeds automatically. A revoked
 provider credential affects only its owning path. A foreign same-label resource
 is never adopted or removed. These paths map to K02, K06 and K11-K30.
 K33-K35 cover strong admission, the full attack corpus, both modes under

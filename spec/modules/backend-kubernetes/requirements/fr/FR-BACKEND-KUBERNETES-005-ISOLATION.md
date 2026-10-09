@@ -7,71 +7,79 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
 applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 ---
 
-# Preserve hosting authority boundaries
+# Hosting authority and network protection
 
 ## Requirement statement
 
 The system SHALL keep provider/session credentials in the Hub, hosting API
-authority in the Controller and selected project credentials in their declared
-destinations. The Controller has no system Pod-create/exec or Hub Secret/PVC
-authority. Hub, primary, source helpers, policy Pods and namespace engine have
-no hosting API token. Workload/output/project/provider text cannot select effects.
+authority in the Controller and project credentials in their declared destinations.
+The environment, source helper, policy Pod and network engine receive no hosting
+API token. Untrusted project, workload, model and provider content cannot select
+infrastructure effects.
 
-Both modes SHALL use the shared network planner/compiler/inspector and an external
-namespace engine to install one governing program before credentials/project work.
-CNI NetworkPolicy support is optional and never proof. The engine runs non-root
-with only NET_ADMIN/SYS_ADMIN and a read-only namespace-directory mount; it has
-no host PID/network, runtime socket, project data or network control listener.
+Spacesuit's own network engine SHALL install the shared compiler's rules in both
+modes. Admission consists of installing those rules, reading the actual kernel
+state back and comparing its normalized digest with the compiled digest. No packet
+probe runs at launch on Docker or Kubernetes. Packet verification belongs to shared
+compiler/inspector tests, acceptance and the installation setup check.
 
-Default primary startup is non-root in a Pod user namespace. Agent sudo has only
-the bounded file/identity capabilities and cannot change that Pod network. Nested
-containers use the qualified private rootless engine and their traffic crosses
-the same governing program. Strong primary execution is non-root with every
-capability set empty and no-new-privileges; engine/elevation requests fail first.
+Default mode permits sudo inside a Pod user namespace while denying NET_ADMIN and
+NET_RAW over its network. Strong mode has zero capabilities, no root or sudo and
+no privilege escalation. The filter installed automatically on each eligible node
+must permit Codex's sandbox; failure leaves the environment closed.
 
-Strong mode SHALL preserve the full declared hostname/IP/protocol/port policy,
-end-to-end TLS and complete negative origin/alternate-path coverage. One non-root
-credential-free policy Pod runs the shared resolver/gateway with explicit listener
-bindings. Unqualified strong capability is an error before credentials; no weaker
-mechanism substitutes. Baseline isolation never yields a strong containment claim.
+In strong mode, an agent can open connections only to the servers behind the names
+and addresses the project allows, on the allowed ports and protocols. Everything
+else is dropped in the kernel, by rules the agent cannot change. What it does not
+decide: which site the agent talks to on a server that hosts several.
 
-Observed program drift SHALL atomically install drop-all and request verified
-normal stop/fencing. Unproven protection or termination remains a visible critical
-failure. Control/API/engine observation loss SHALL preserve installed kernel state
-and admitted execution while closing new admission. Policy loss disables hostname
-routes without opening denials or unnecessarily removing explicit IP routes.
-Fresh boot/namespace identity requires fresh admission; stale proof is unusable.
+Hostname routes use the policy resolver and gateway; an answer address never
+becomes a direct workload grant. Encryption stays intact. For an ordinary hostname
+route that opens with a TLS greeting, the stated name must match the route name;
+otherwise the gateway closes it. Non-TLS, server-first and UDP traffic passes
+without waiting for a greeting. This name check is a barrier, not part of the
+guarantee. Managed Codex routes require TLS and the exact name. Grants do not
+change during execution; a change requires stop and a fresh start.
+
+The Controller creates the policy Pod as soon as the agent Pod's address is known,
+in parallel with container startup and rule installation. It opens the supervisor
+only when rule read-back matches and, in strong mode, the policy Pod is ready.
+
+A new boot starts closed. Controller/API/engine observation loss preserves installed
+rules, admitted execution and authenticated remote control of the same boot. New
+boots, credential delivery and authority changes are blocked on both backends.
+Observed drift installs drop-all, including cutting already-open connections, then
+stops the environment. Policy loss closes hostname paths. Recovery requires current
+identity and read-back; no old boot receipt authorizes a new boot.
 
 ## Acceptance criteria
 
 ```gherkin
-Given two environments and unrelated canaries with CNI policy enforcement disabled
-When default and strong workloads attempt ungranted peer node API and metadata paths
-Then those paths remain denied from every supported origin
-And known allowed work and private authenticated transport succeed
-And default sudo and nested engine capability cannot change the Pod network program
-And the strong primary has zero capabilities and cannot elevate
+Given default and strong environments with installed rules
+When runtime-user or sudo code attempts an ungranted peer node API or metadata path
+Then the kernel denies the path and the workload cannot change its rules
+And allowed work and authenticated private transport succeed
 
-Given admitted work with verified namespace protection
-When Controller API or engine observation is lost
-Then installed rules persist and admitted work continues under them
-And new admission remains closed until current inspection succeeds
-When the actual program drifts
-Then drop-all and normal stop or fencing are required before any recovery
+Given a strong hostname route
+When allowed TLS plain TCP server-first or UDP traffic uses it
+Then the route preserves its permitted server protocol and port behavior
+And a TLS greeting stating another name closes that connection
+
+Given an admitted environment with an already-open connection
+When actual rules drift
+Then drop-all cuts that connection and blocks new ones before normal stop
 ```
 
-## Data errors and evidence
+## Data, errors and verification
 
-Validate K02, K06, K14-K17, K20-K22, K27-K30 and K33-K35. Default negative
-tests include agent sudo and nested containers; strong tests never grant UID 0
-or extra capabilities to make their probes work. Use reachable positive controls
-before denial, including IPv6. Actual packets and independent program/process
-observations are required; object acceptance, timeout alone or a later successful
-stop is insufficient. The network design defines exact authority and proof limits.
+K02, K06, K14-K17, K20-K22, K27-K30 and K33-K35 cover authority, current read-back,
+all supported origins, protected destinations, IPv6 denial, control loss and exact
+cleanup. Packet tests use healthy positive controls. Object acceptance and a timeout
+alone do not prove denial. The network design defines trusted authority and its limits.

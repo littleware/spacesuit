@@ -7,68 +7,63 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
 applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 ---
 
-# Prepare portable images and explicit cluster-resident inputs
+# Images and shared live inputs
 
 ## Requirement statement
 
-The system SHALL reuse the existing project image/build selection, managed
-Git workspace, projection capture and authentication policies. Registration
-resolves an existing published image to its verified image-index
-digest with explicit owner registry credentials and existing signature trust and saves only selected bounded private inputs. Native computers need
-not remain online. Remote launch cannot choose new images, mounts, credentials,
-commands, build recipes or repository replacement.
+The system SHALL reuse shared image verification, managed workspace acquisition,
+projection capture and authentication policies. Registration checks an available
+published image, pins its verified digest and platform, and fails before any effect
+if it is unavailable, naming that image. Official images are published publicly.
+Customized images are built and transferred from the owner's host through the
+separate image-build work package. Nothing is built in the cluster.
 
-A cluster PVC binding names its exact namespace/claim UID, safe relative path,
-target and RO/RW mode. The Controller verifies compatible attachment topology,
-direct file/directory semantics and least path exposure. RO writes fail; RW
-writes reach that selected source. Copy is one-way. A live laptop path is not
-a cluster binding and fails explicitly; no silent snapshot or widened mount.
-Copied credentials and credentials created by an environment-local Codex login
-renew in their existing destination. Live auth requires an explicitly selected
-cluster file and verification of the upstream version's in-place write-back
-against IFC-PROJECTIONS-MATERIALIZATION-001 INV-2/INV-4. Source-path replacement
-requires explicit rebinding; it is not a promised live-file refresh mechanism.
-Neither hosting credentials nor whole home directories are projected.
-Existing configuration determines authentication selection and live/copy mode.
-Environments selecting the same live authentication source bind the same exact
-cluster file read/write, including upstream refresh writes. Their remaining
-Codex-home state stays independent; source realization does not redesign login
-or token refresh.
+Registration automatically binds enabled live input declarations to exact cluster
+files or directories. The owner never writes claim identities, namespace identities
+or a path-mapping file. Environments selecting the same live source bind the same
+cluster source. Source identity, mode, target and access remain those authorized
+by the project; source realization cannot add a grant or change live to copy.
 
-Private registration maps existing enabled
-live declarations to exact cluster sources; target and access remain derived
-from the accepted project plan. One shared projection/authentication pipeline
-serves both providers through physical source and file/mount effects. Host
-seeding/refresh is explicit and one-way. Reconnection or ordinary launch never
-automatically overwrites a cluster source; upstream Codex renewal inside the
-cluster retains its existing behavior. Manual refresh of an existing live file
-writes in place so existing bindings observe the updated bytes.
+The shared projection pipeline validates the generated namespace/claim UID and
+contained relative path, direct file/directory type, target, access and storage
+topology. Reject traversal, symlink escape, conflicting targets, absent files and
+unsupported sharing before exposing credentials. A file seed precedes a file
+mount; a missing file cannot become a directory or a parent-directory mount.
+
+Copied inputs remain independent. Live RO writes fail; live RW writes reach only
+the selected source. A file binding observes in-place writes to that file object;
+rename replacement requires explicit rebinding. Directory bindings observe child
+replacement. Host seed and refresh are explicit and one-way. Reconnect, attachment,
+ordinary launch and retained start never overwrite cluster data with old host bytes.
+Refresh of a live file writes in place; uncertain partial writes remain visible.
+
+Live Codex authentication exposes only the selected RW file, never the complete
+home. Codex owns renewal; all other home state remains environment-private. Hosting
+credentials are never inferred or projected. Remote control selects only registered
+inputs and cannot introduce a new image, source, credential or build recipe.
 
 ## Acceptance criteria
 
 ```gherkin
-Given copied input and separate live RO and RW cluster files are registered
-When the client disconnects and the environment reads and updates its inputs
-Then copy remains independent and RO modification is denied
-And only the selected RW source reflects the write
-And a live laptop source is rejected without copying its credential
+Given two environments select the same authorized live source
+When registration prepares their bindings automatically
+Then both use the same exact cluster file without a hand-written mapping
+And their remaining workspace and Codex state is private
+When the owner explicitly refreshes that source from the host
+Then its existing live bindings observe the in-place update
+And reconnect or ordinary start never uploads an older host copy
 ```
 
-## Data, errors and evidence
+## Data, errors and verification
 
-Validate K04, K14-K17, K23 and K28. Test missing/foreign claim, unsafe subpath,
-in-place file visibility, directory child replacement, explicit file rebinding,
-access-mode conflict, unavailable image/auth and unqualified storage. Default
-user-namespace bindings require idmapped-capable filesystems; NFS is rejected
-without a copy or root fallback.
-Use the closed inputs/errors in IFC-BACKEND-KUBERNETES-PROVIDER-001.
-Individual I/O is bounded; retry does not authorize another target, broaden
-policy or erase uncertainty. SPEC-BACKEND-KUBERNETES-001-HOSTING supplies the
-exact operational rules and WP-026 acceptance.md supplies executable procedures.
+K04, K14-K17, K23 and K28 cover missing images, private transfer, automatic binding,
+RO/RW semantics, safe paths, selected authentication and sharing. Storage must
+support the actual user-namespace and multi-node file semantics. Unsupported
+storage is an exact failure; neither broader mounts nor silent copying is allowed.

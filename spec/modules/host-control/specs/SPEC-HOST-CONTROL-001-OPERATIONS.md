@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-09'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -267,24 +267,22 @@ scopes must remain intact or the destructive request is rejected.
 8. Keep reusable worker-pool orchestration absent while `SCOPE-036` is
    deferred; ordinary independent top-level environments do not share or reuse
    one another's owned runtime state.
-9. On enforcement loss, close start, attachment, and credential gates before
-   containment, disconnect Codex, and represent each workload origin as either
-   a typed proven observation or an explicit no-proof `unverified` observation.
-   Quiescing requires visible progress; critical-uncontained requires at least
-   one running or unverified origin; and quiesced requires every
-   origin independently proven paused or stopped. Preserve durable state.
-   During recovery, keep all origins proven paused or stopped and all gates
-   closed while one same-plan typed aggregate records stabilized health,
-   realized-state inspection, the full required negative probe suite, and the
-   unchanged fingerprint binding. Open gates and publish healthy only after
-   that aggregate passes and a current denial proof exists.
+9. Use ADR-013 on both backends. Observation loss preserves independently protected
+   admitted work and authenticated chat, steer, interrupt and reconnect to the same
+   boot; block new boots, credential delivery and authority changes. Matching restored
+   observation returns to healthy without restart or replay. Observed protection drift
+   installs drop-all and closes every gate, disconnects clients and verifiably pauses
+   or stops all origins. Incomplete halt is critical-uncontained. Preserve durable
+   state. Drift recovery requires the unchanged plan, stabilized health and exact
+   installed-state read-back while all origins remain independently proven halted.
+
 10. For every restricted local create, restart, restore, or network-namespace
     change, start the primary container only under the trusted admission
     supervisor with a fresh one-use nonce and automatic ungated restart
     disabled. Keep project entrypoints, hooks, attach/exec, Codex, Radio turns,
     and credentials closed until the network contract proves exact namespace
     identity, atomic policy installation, helper exit and removal, final
-    capability/seccomp/device state, and independent probes. Journal the
+    capability/seccomp/device state, and compiled/read-back comparison. Journal the
     release against the plan, nonce, and namespace. Stale or missing evidence
     leaves the environment unadmitted.
 11. Keep the Radio Hub outside every agent environment, non-root and without

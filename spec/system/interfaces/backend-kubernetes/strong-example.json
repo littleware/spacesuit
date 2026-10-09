@@ -1,5 +1,5 @@
 {
-  "description": "Synthetic contracts for both network modes; no digest or observation is runtime evidence.",
+  "description": "Illustrative strong and baseline network contracts with placeholder identities.",
   "NetworkPolicyPlan": {
     "policyId": "qa-policy",
     "input": {
@@ -26,7 +26,18 @@
           "controlHandle": "qa-primary"
         }
       ],
-      "codexEgress": {"kind": "none"},
+      "codexEgress": {"kind": "active-endpoints", "routes": [
+          {
+            "routeId": "qa-tls",
+            "purpose": "codex-model",
+            "destinationDnsName": "allowed.example",
+            "protocol": "tls-over-tcp",
+            "port": 443,
+            "sniServerName": "allowed.example",
+            "dnsSniBinding": "exact-destination-resolved-address-and-sni",
+            "routingMode": "host-policy-gateway"
+          }
+        ]},
       "containmentEligibility": {
         "disposition": "eligible",
         "authorityReportDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
@@ -40,7 +51,6 @@
       {"ruleId": "qa-drop", "originIds": ["qa-origin"], "action": "deny-default"}
     ],
     "privateControlIngress": [],
-    "probePlan": ["qa-allow", "qa-deny"],
     "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
     "topology": {
       "kind": "kubernetes-hosted",
@@ -111,7 +121,8 @@
           "upstreamTls": "required-exact-sni"
         }
       ],
-      "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+      "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+      "baselineProgramDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
     }
   },
   "NetworkReceipt": {
@@ -185,7 +196,9 @@
           "restartCount": 0,
           "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
           "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
-          "podAddresses": [{"family": "ipv4", "address": "10.42.0.25"}]
+          "podAddresses": [{"family": "ipv4", "address": "10.42.0.25"}],
+          "role": "environment",
+          "environmentId": "qa-environment"
         },
         "engine": {
           "namespaceUid": "00000003-0003-4003-8003-000000000003",
@@ -216,7 +229,8 @@
               "upstreamTls": "required-exact-sni"
             }
           ],
-          "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+          "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+          "baselineProgramDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
         }
       },
       "programDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -283,7 +297,18 @@
           "controlHandle": "qa-primary"
         }
       ],
-      "codexEgress": {"kind": "none"},
+      "codexEgress": {"kind": "active-endpoints", "routes": [
+          {
+            "routeId": "qa-tls",
+            "purpose": "codex-model",
+            "destinationDnsName": "allowed.example",
+            "protocol": "tls-over-tcp",
+            "port": 443,
+            "sniServerName": "allowed.example",
+            "dnsSniBinding": "exact-destination-resolved-address-and-sni",
+            "routingMode": "host-policy-gateway"
+          }
+        ]},
       "containmentEligibility": {
         "disposition": "eligible",
         "authorityReportDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
@@ -360,152 +385,197 @@
       "nodeName": "qa-agent-0"
     },
     "operation": "apply",
-    "desired": [
-      {
-        "target": {
-          "runtimeId": "kube-acceptance",
-          "workloadNamespaceUid": "00000002-0002-4002-8002-000000000002",
-          "nodeName": "qa-agent-0",
-          "podUid": "00000006-0006-4006-8006-000000000006",
-          "networkNamespaceIdentityDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-          "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "containerId": "containerd://qa-primary",
-          "restartCount": 0,
-          "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
-          "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
-          "podAddresses": [{"family": "ipv4", "address": "10.42.0.25"}]
-        },
-        "planFingerprint": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
-        "plan": {
-          "kind": "restricted",
-          "policy": {
-            "policyId": "qa-policy",
-            "input": {
-              "planFingerprint": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
-              "defaultEgress": "deny",
+    "desired": {
+      "target": {
+        "runtimeId": "kube-acceptance",
+        "workloadNamespaceUid": "00000002-0002-4002-8002-000000000002",
+        "nodeName": "qa-agent-0",
+        "podUid": "00000006-0006-4006-8006-000000000006",
+        "networkNamespaceIdentityDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "containerId": "containerd://qa-primary",
+        "restartCount": 0,
+        "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "podAddresses": [
+          {
+            "family": "ipv4",
+            "address": "10.42.0.25"
+          }
+        ],
+        "role": "environment",
+        "environmentId": "qa-environment"
+      },
+      "planFingerprint": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+      "plan": {
+        "kind": "restricted",
+        "policy": {
+          "policyId": "qa-policy",
+          "input": {
+            "planFingerprint": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "defaultEgress": "deny",
+            "routes": [
+              {
+                "routeId": "qa-tls",
+                "destination": {
+                  "kind": "dns-name",
+                  "value": "allowed.example"
+                },
+                "protocols": [
+                  "tcp"
+                ],
+                "ports": [
+                  443
+                ],
+                "routingMode": "host-policy-gateway"
+              }
+            ],
+            "dnsMode": "host-policy-resolver-only",
+            "dnsServers": [
+              {
+                "family": "ipv4",
+                "address": "192.0.2.53"
+              }
+            ],
+            "requestedPublications": [],
+            "governedOrigins": [
+              {
+                "originId": "qa-origin",
+                "class": "primary-runtime",
+                "provider": "kubernetes-hosting",
+                "ownershipId": "qa-owner",
+                "controlHandle": "qa-primary"
+              }
+            ],
+            "codexEgress": {
+              "kind": "active-endpoints",
               "routes": [
                 {
                   "routeId": "qa-tls",
-                  "destination": {"kind": "dns-name", "value": "allowed.example"},
-                  "protocols": ["tcp"],
-                  "ports": [443],
+                  "purpose": "codex-model",
+                  "destinationDnsName": "allowed.example",
+                  "protocol": "tls-over-tcp",
+                  "port": 443,
+                  "sniServerName": "allowed.example",
+                  "dnsSniBinding": "exact-destination-resolved-address-and-sni",
                   "routingMode": "host-policy-gateway"
                 }
-              ],
-              "dnsMode": "host-policy-resolver-only",
-              "dnsServers": [{"family": "ipv4", "address": "192.0.2.53"}],
-              "requestedPublications": [],
-              "governedOrigins": [
-                {
-                  "originId": "qa-origin",
-                  "class": "primary-runtime",
-                  "provider": "kubernetes-hosting",
-                  "ownershipId": "qa-owner",
-                  "controlHandle": "qa-primary"
-                }
-              ],
-              "codexEgress": {"kind": "none"},
-              "containmentEligibility": {
-                "disposition": "eligible",
-                "authorityReportDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
-                "disqualifyingGrants": []
-              }
+              ]
             },
-            "provider": "kubernetes-hosting",
-            "tlsHandling": "end-to-end-pass-through",
-            "rules": [
-              {
-                "ruleId": "qa-tls-allow",
-                "originIds": ["qa-origin"],
-                "action": "allow-route",
-                "routeId": "qa-tls"
-              },
-              {"ruleId": "qa-drop", "originIds": ["qa-origin"], "action": "deny-default"}
-            ],
-            "privateControlIngress": [],
-            "probePlan": ["qa-allow", "qa-deny"],
-            "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-            "topology": {
-              "kind": "kubernetes-hosted",
-              "controllerPlacement": "system-namespace-pod",
-              "primaryEnvironmentContainerCount": 1,
-              "persistentControlPlaneSidecarCount": 0,
-              "kernelStateSource": "shared-compiler-namespace-engine",
-              "kernelStatePlacement": "primary-network-namespace-kernel-workload-inaccessible",
-              "networkEnginePlacement": "dedicated-namespace-daemonset",
-              "networkEngineControl": "private-api-exec-stdio",
-              "policyGatewayPlacement": "dedicated-policy-pod",
-              "policyResolverPlacement": "dedicated-policy-pod",
-              "autonomousRestart": "closed-bootstrap-only",
-              "appServerPortPublication": "forbidden"
-            },
-            "admissionGate": {
-              "supervisorMode": "trusted-primary-bootstrap-tree-before-admission",
-              "initialState": "closed",
-              "noncePolicy": "fresh-single-use-per-container-boot",
-              "namespaceChangeDisposition": "revoke-regate-reinstall-reverify",
-              "restartDisposition": "closed-bootstrap-only",
-              "gateScope": "work-credentials-attach-codex-radio-hooks-services"
-            },
-            "enforcementPlacement": "primary-network-namespace-kernel-workload-inaccessible",
-            "unmatchedTrafficDisposition": "deny-both-directions-all-ip-protocols",
-            "originIdentityBinding": "provider-observed-anti-spoof",
-            "dataPlaneFailureMode": "deny-or-no-connectivity",
-            "listenerBindingDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
-          },
-          "gateway": {
-            "gatewayId": "qa-gateway",
-            "resolverId": "qa-resolver",
-            "provider": "kubernetes-hosting",
-            "ownership": "controller-owned",
-            "healthEndpointRef": "qa-gateway-health",
-            "resolverHealthEndpointRef": "qa-resolver-health",
-            "policyId": "qa-policy",
-            "gatewayPlacement": "dedicated-policy-pod",
-            "resolverPlacement": "dedicated-policy-pod",
-            "hostnameRouting": "host-policy-gateway-only",
-            "directUpstreamRouting": "explicit-ip-or-cidr-only",
-            "genericForwardProxy": false,
-            "appServerTrafficDisposition": "not-routed-or-published",
-            "tlsHandling": "end-to-end-pass-through",
-            "injectsTrustAnchor": false,
-            "inspectsTlsPlaintext": false,
-            "enforcementPlacement": "primary-network-namespace-kernel-workload-inaccessible",
-            "dataPlaneFailureMode": "deny-or-no-connectivity",
-            "listenerBinding": {
-              "kind": "kubernetes-policy-pod",
-              "policyId": "qa-policy",
-              "serviceUid": "00000009-0009-4009-8009-000000000009",
-              "serviceAddress": {"family": "ipv4", "address": "10.43.0.50"},
-              "policyPodUid": "00000008-0008-4008-8008-000000000008",
-              "policyContainerId": "containerd://qa-policy",
-              "policyBootNonceDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-              "endpointInventoryDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
-              "resolverServicePort": 53,
-              "resolverTargetPort": 1053,
-              "routes": [
-                {
-                  "routeId": "qa-tls",
-                  "protocol": "tcp",
-                  "syntheticAddress": {"family": "ipv4", "address": "198.18.0.1"},
-                  "routePort": 443,
-                  "servicePort": 20443,
-                  "targetPort": 20443,
-                  "upstreamTls": "required-exact-sni"
-                }
-              ],
-              "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+            "containmentEligibility": {
+              "disposition": "eligible",
+              "authorityReportDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+              "disqualifyingGrants": []
             }
           },
-          "publications": {
+          "provider": "kubernetes-hosting",
+          "tlsHandling": "end-to-end-pass-through",
+          "rules": [
+            {
+              "ruleId": "qa-tls-allow",
+              "originIds": [
+                "qa-origin"
+              ],
+              "action": "allow-route",
+              "routeId": "qa-tls"
+            },
+            {
+              "ruleId": "qa-drop",
+              "originIds": [
+                "qa-origin"
+              ],
+              "action": "deny-default"
+            }
+          ],
+          "privateControlIngress": [],
+          "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "topology": {
+            "kind": "kubernetes-hosted",
+            "controllerPlacement": "system-namespace-pod",
+            "primaryEnvironmentContainerCount": 1,
+            "persistentControlPlaneSidecarCount": 0,
+            "kernelStateSource": "shared-compiler-namespace-engine",
+            "kernelStatePlacement": "primary-network-namespace-kernel-workload-inaccessible",
+            "networkEnginePlacement": "dedicated-namespace-daemonset",
+            "networkEngineControl": "private-api-exec-stdio",
+            "policyGatewayPlacement": "dedicated-policy-pod",
+            "policyResolverPlacement": "dedicated-policy-pod",
+            "autonomousRestart": "closed-bootstrap-only",
+            "appServerPortPublication": "forbidden"
+          },
+          "admissionGate": {
+            "supervisorMode": "trusted-primary-bootstrap-tree-before-admission",
+            "initialState": "closed",
+            "noncePolicy": "fresh-single-use-per-container-boot",
+            "namespaceChangeDisposition": "revoke-regate-reinstall-reverify",
+            "restartDisposition": "closed-bootstrap-only",
+            "gateScope": "work-credentials-attach-codex-radio-hooks-services"
+          },
+          "enforcementPlacement": "primary-network-namespace-kernel-workload-inaccessible",
+          "unmatchedTrafficDisposition": "deny-both-directions-all-ip-protocols",
+          "originIdentityBinding": "provider-observed-anti-spoof",
+          "dataPlaneFailureMode": "deny-or-no-connectivity",
+          "listenerBindingDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        },
+        "gateway": {
+          "gatewayId": "qa-gateway",
+          "resolverId": "qa-resolver",
+          "provider": "kubernetes-hosting",
+          "ownership": "controller-owned",
+          "healthEndpointRef": "qa-gateway-health",
+          "resolverHealthEndpointRef": "qa-resolver-health",
+          "policyId": "qa-policy",
+          "gatewayPlacement": "dedicated-policy-pod",
+          "resolverPlacement": "dedicated-policy-pod",
+          "hostnameRouting": "host-policy-gateway-only",
+          "directUpstreamRouting": "explicit-ip-or-cidr-only",
+          "genericForwardProxy": false,
+          "appServerTrafficDisposition": "not-routed-or-published",
+          "tlsHandling": "end-to-end-pass-through",
+          "injectsTrustAnchor": false,
+          "inspectsTlsPlaintext": false,
+          "enforcementPlacement": "primary-network-namespace-kernel-workload-inaccessible",
+          "dataPlaneFailureMode": "deny-or-no-connectivity",
+          "listenerBinding": {
+            "kind": "kubernetes-policy-pod",
             "policyId": "qa-policy",
-            "productControlDisposition": "private-not-container-published",
-            "requests": []
+            "serviceUid": "00000009-0009-4009-8009-000000000009",
+            "serviceAddress": {
+              "family": "ipv4",
+              "address": "10.43.0.50"
+            },
+            "policyPodUid": "00000008-0008-4008-8008-000000000008",
+            "policyContainerId": "containerd://qa-policy",
+            "policyBootNonceDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "endpointInventoryDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "resolverServicePort": 53,
+            "resolverTargetPort": 1053,
+            "routes": [
+              {
+                "routeId": "qa-tls",
+                "protocol": "tcp",
+                "syntheticAddress": {
+                  "family": "ipv4",
+                  "address": "198.18.0.1"
+                },
+                "routePort": 443,
+                "servicePort": 20443,
+                "targetPort": 20443,
+                "upstreamTls": "required-exact-sni"
+              }
+            ],
+            "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "baselineProgramDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
           }
         },
-        "expectedProgramDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-      }
-    ]
+        "publications": {
+          "policyId": "qa-policy",
+          "productControlDisposition": "private-not-container-published",
+          "requests": []
+        }
+      },
+      "expectedProgramDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
   },
   "NetworkEngineResponse": {
     "schemaVersion": "spacesuit.namespace-engine/v1",
@@ -522,78 +592,97 @@
     },
     "operation": "apply",
     "observedAt": "2026-10-08T00:00:00Z",
-    "results": [
-      {
-        "target": {
-          "runtimeId": "kube-acceptance",
-          "workloadNamespaceUid": "00000002-0002-4002-8002-000000000002",
-          "nodeName": "qa-agent-0",
-          "podUid": "00000006-0006-4006-8006-000000000006",
-          "networkNamespaceIdentityDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-          "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "containerId": "containerd://qa-primary",
-          "restartCount": 0,
-          "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
-          "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
-          "podAddresses": [{"family": "ipv4", "address": "10.42.0.25"}]
-        },
-        "state": "installed",
-        "observation": {
-          "binding": {
-            "target": {
-              "runtimeId": "kube-acceptance",
-              "workloadNamespaceUid": "00000002-0002-4002-8002-000000000002",
-              "nodeName": "qa-agent-0",
-              "podUid": "00000006-0006-4006-8006-000000000006",
-              "networkNamespaceIdentityDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-              "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-              "containerId": "containerd://qa-primary",
-              "restartCount": 0,
-              "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
-              "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
-              "podAddresses": [{"family": "ipv4", "address": "10.42.0.25"}]
-            },
-            "engine": {
-              "namespaceUid": "00000003-0003-4003-8003-000000000003",
-              "podUid": "00000007-0007-4007-8007-000000000007",
-              "containerId": "containerd://qa-network-engine",
-              "incarnationDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
-              "nodeName": "qa-agent-0"
-            },
-            "policy": {
-              "kind": "kubernetes-policy-pod",
-              "policyId": "qa-policy",
-              "serviceUid": "00000009-0009-4009-8009-000000000009",
-              "serviceAddress": {"family": "ipv4", "address": "10.43.0.50"},
-              "policyPodUid": "00000008-0008-4008-8008-000000000008",
-              "policyContainerId": "containerd://qa-policy",
-              "policyBootNonceDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-              "endpointInventoryDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
-              "resolverServicePort": 53,
-              "resolverTargetPort": 1053,
-              "routes": [
-                {
-                  "routeId": "qa-tls",
-                  "protocol": "tcp",
-                  "syntheticAddress": {"family": "ipv4", "address": "198.18.0.1"},
-                  "routePort": 443,
-                  "servicePort": 20443,
-                  "targetPort": 20443,
-                  "upstreamTls": "required-exact-sni"
-                }
-              ],
-              "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
-            }
+    "result": {
+      "target": {
+        "runtimeId": "kube-acceptance",
+        "workloadNamespaceUid": "00000002-0002-4002-8002-000000000002",
+        "nodeName": "qa-agent-0",
+        "podUid": "00000006-0006-4006-8006-000000000006",
+        "networkNamespaceIdentityDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "containerId": "containerd://qa-primary",
+        "restartCount": 0,
+        "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "podAddresses": [
+          {
+            "family": "ipv4",
+            "address": "10.42.0.25"
+          }
+        ],
+        "role": "environment",
+        "environmentId": "qa-environment"
+      },
+      "state": "installed",
+      "observation": {
+        "binding": {
+          "target": {
+            "runtimeId": "kube-acceptance",
+            "workloadNamespaceUid": "00000002-0002-4002-8002-000000000002",
+            "nodeName": "qa-agent-0",
+            "podUid": "00000006-0006-4006-8006-000000000006",
+            "networkNamespaceIdentityDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "interfaceInventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "containerId": "containerd://qa-primary",
+            "restartCount": 0,
+            "admissionNonceDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "supervisorIdentityDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "podAddresses": [
+              {
+                "family": "ipv4",
+                "address": "10.42.0.25"
+              }
+            ],
+            "role": "environment",
+            "environmentId": "qa-environment"
           },
-          "programDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-          "programState": "matched",
-          "programDisposition": "installed",
-          "policyServices": "healthy",
-          "listenerBindingDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
-          "observedAt": "2026-10-08T00:00:00Z",
-          "freshForMilliseconds": 2000
-        }
+          "engine": {
+            "namespaceUid": "00000003-0003-4003-8003-000000000003",
+            "podUid": "00000007-0007-4007-8007-000000000007",
+            "containerId": "containerd://qa-network-engine",
+            "incarnationDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "nodeName": "qa-agent-0"
+          },
+          "policy": {
+            "kind": "kubernetes-policy-pod",
+            "policyId": "qa-policy",
+            "serviceUid": "00000009-0009-4009-8009-000000000009",
+            "serviceAddress": {
+              "family": "ipv4",
+              "address": "10.43.0.50"
+            },
+            "policyPodUid": "00000008-0008-4008-8008-000000000008",
+            "policyContainerId": "containerd://qa-policy",
+            "policyBootNonceDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "endpointInventoryDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "resolverServicePort": 53,
+            "resolverTargetPort": 1053,
+            "routes": [
+              {
+                "routeId": "qa-tls",
+                "protocol": "tcp",
+                "syntheticAddress": {
+                  "family": "ipv4",
+                  "address": "198.18.0.1"
+                },
+                "routePort": 443,
+                "servicePort": 20443,
+                "targetPort": 20443,
+                "upstreamTls": "required-exact-sni"
+              }
+            ],
+            "translationDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "baselineProgramDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+          }
+        },
+        "programDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "programState": "matched",
+        "programDisposition": "installed",
+        "policyServices": "healthy",
+        "listenerBindingDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+        "observedAt": "2026-10-08T00:00:00Z",
+        "freshForMilliseconds": 2000
       }
-    ]
+    }
   }
 }

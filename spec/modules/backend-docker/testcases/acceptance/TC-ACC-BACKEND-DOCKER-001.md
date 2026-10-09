@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-09'
 level: acceptance
 verifies: [FR-BACKEND-DOCKER-001-REALIZE, FR-BACKEND-DOCKER-002-ENGINE, FR-BACKEND-DOCKER-004-PLATFORM, NFR-PLATFORM-REL-002]
 spec_refs: [SPEC-BACKEND-DOCKER-001-PROVIDER]
@@ -75,11 +75,15 @@ Desktop NVIDIA GPU path. Mediated host access remains deferred.
     pinned helper, and prove the helper is gone before credentials and Codex
     start. Verify one persistent primary environment container, zero persistent
     Spacesuit policy sidecars, final dropped capabilities/seccomp/devices,
-    namespace identity, IPv4/IPv6 rules, and independent external probes.
+    namespace identity and read-back IPv4/IPv6 rules. Independently qualify packet
+    behavior outside the launch transaction and run no launch packet probes.
 11. Inject helper failure, helper persistence, namespace mismatch, automatic
     restart, checkpoint restore, namespace recreation, late network attachment,
-    provider restart, VPN/proxy/DNS/IPv6 drift, and missing Engine events. Each
-    case remains unadmitted or closes admission until complete re-verification.
+    VPN/proxy/DNS/IPv6 drift and observed authority changes. Affected new boots
+    stay closed and observed drift cuts traffic and halts work. Test provider
+    restart and missing Engine events separately: ADR-013 observation loss
+    preserves admitted work and real same-boot remote control while new
+    authority remains blocked; reconcile exact state on return.
 12. Carry Radio-only app-server stdio and the authenticated host-loopback
     Remote byte tunnel over exec/attach without publishing an app-server port.
     Prove the tunnel cannot reach another port, environment, protocol, or
@@ -90,8 +94,8 @@ Desktop NVIDIA GPU path. Mediated host access remains deferred.
 - Backend selection alone grants no engine, host path, route, credential, privilege, or device.
 - The generated configuration's explicit raw host grant exposes only the selected
   backend endpoint and reports host-administrative residual authority without
-  an isolation claim. The strict explicit deny starts only
-  after all applicable host-engine paths fail current negative probes.
+  an isolation claim. Strict deny starts after installed-state comparison;
+  separate qualification proves every applicable host-engine path is denied.
 - Every verified restricted cell has one persistent primary environment
   container and no persistent Spacesuit policy sidecar. A setup helper exists
   only during closed admission and is conclusively removed. Any unprovable

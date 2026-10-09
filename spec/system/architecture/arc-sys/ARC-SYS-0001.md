@@ -29,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 ---
 
 # Module boundaries and integration patterns
@@ -80,7 +80,9 @@ remains in core. Backends implement infrastructure effects and transports;
 neutral contracts remain in core and the executable selects concrete adapters.
 Common CLI commands consume the shared admin API. Hub/session behavior remains
 shared. This extraction adds no logical service or store and does not transfer
-module data ownership. Exact primary startup effects await Q2 and T001 closure.
+module data ownership. The closed supervisor starts one project-image container;
+installation, current rule read-back and policy readiness precede one boot-bound
+open call. The hosting design and T001 entry decisions govern its realization.
 
 ```mermaid
 flowchart LR
@@ -464,13 +466,13 @@ unrepresentable target but cannot move or rewrite it silently.
 5. The selected Docker backend creates the primary environment behind its
    closed admission supervisor. For a restricted plan, the pinned helper
    installs and proves the namespace-scoped kernel program and is removed;
-   host-native policy DNS and gateway health plus independent negative probes
+   host-native policy DNS and gateway health plus exact installed-state comparison
    pass before credentials or project code are released. The selected Docker
    backend then realizes the remaining local environment requests and emits
    resource receipts and observed facts.
 6. `host-control` journals receipts. `configuration-policy` and
    `network-control` compare requested, realized, and actively verified state.
-7. Only after readiness and required negative probes pass does `projections`
+7. Only after readiness and exact installed-state comparison pass does `projections`
    deliver credentials and `codex` start the exact official app-server and
    release the workload admission gate.
 
@@ -575,11 +577,11 @@ unrepresentable target but cannot move or rewrite it silently.
   the Hub or target environment was offline; queued work is
   reconciled against identity, Radio lease, age, environment, plan fingerprint, and
   session state before any dispatch.
-- If a component that enforces a claimed denial becomes unhealthy or
-  unverifiable, block new starts, attachments, and credentials; disconnect the
-  active client; and verifiably pause every governed workload origin or stop
-  its compute. Preserve durable state and resume only after health, inspection,
-  and required negative probes pass under the unchanged plan.
+- ADR-013 governs both backends: observation loss preserves installed protection,
+  admitted work and authenticated same-boot remote control while blocking new boots,
+  credentials and authority changes. Observed protection drift cuts old and new
+  traffic and halts every origin. Preserve durable state; exact unchanged-plan
+  read-back restores healthy operation without per-launch or recovery probes.
 
 ## Deferred and optional backend candidates
 

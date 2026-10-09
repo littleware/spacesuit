@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -111,12 +111,13 @@ installer, typed listener/peer bindings and current Pod/container/restart/boot,
 namespace and engine-process observations. Reject stale/mismatched proof,
 baseline strong claims, unsupported workload authority, generic proxies, TLS
 interception and unknown physical variants. Use the same compiler/inspector,
-route, eligibility and probe logic with both adapters; Docker's local installer,
-helper removal and lease rules remain unchanged.
+route, eligibility and admission logic with both adapters. Docker retains its local
+installer/removal; both share ADR-013 continuation and authenticated same-boot control.
 
 K15 and K33-K35 run actual local k3d traffic with CNI policy enforcement disabled.
 Prove supported-origin denial, observed drift/drop-all, preserved kernel rules
-during Controller/API/engine loss, blocked new admission on unknown state,
+during Controller/API/engine loss, real chat/steer/interrupt/reconnect to the same
+admitted boot, blocked new authority and stale-boot rejection,
 policy-service loss without a direct fallback, fresh physical identity and exact
-cleanup. K04 also proves default sudo and nested-engine origins. The specification
+cleanup. K04 also proves default sudo, user namespaces and the real Codex sandbox. The specification
 checker validates synthetic boundaries; it cannot qualify runtime containment.

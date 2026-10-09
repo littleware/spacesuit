@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-08'
+updated: '2026-10-09'
 category: security
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -26,10 +26,9 @@ No credential-bearing project execution is admitted after a failed prerequisite.
 ## Applicability and scope
 
 Applies to all WP-026 supported cells and every governed origin. The trusted
-base includes the owner/cluster administrator, nodes/kernel, API server,
+base includes the owner and cluster, nodes/kernel, API server,
 CNI/CSI, registry verification, Controller and namespace engine. Workload-namespace Pod-write
-authority is deliberately trusted runtime authority. This is not a hostile
-cluster-admin or multi-owner isolation guarantee.
+authority is deliberately trusted runtime authority. This is not a hostile-cluster or multi-owner isolation guarantee.
 
 Kubernetes RBAC has no per-container exec boundary and Pod creation can expose
 namespace Secrets/claims. Separate namespaces and distinct container mounts are
@@ -40,8 +39,8 @@ required; omission of direct Secret-read permission is insufficient by itself.
 Run K02, K14-K17, K20-K22, K30 and K33-K35 with synthetic canary credentials, same-project
 and cross-project peers, wrong API identity, stale resources and unsupported
 capabilities. Disable CNI NetworkPolicy enforcement; inspect actual non-root
-process/capability sets and the shared kernel program. Default sudo/nested-engine
-origins retain their declared authority and strong probes keep zero capabilities.
+process/capability sets and the shared kernel program. Default sudo retains its
+qualified user-namespace authority; strong contexts keep zero capabilities.
 Inspect each container's mounts and token paths, execute denied
 reads/requests, observe peer hashes/UIDs, and scan bounded outputs for the
 synthetic canary. No real secret is copied into reports.

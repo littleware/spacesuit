@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 version: 4.0.0
 provided_by:
   module: projections
@@ -33,8 +33,8 @@ Version 4 adds a closed `ClusterProjectionSource` to the existing local source
 variants. It binds RuntimeId and an exact `ClusterInputBinding` from the provider
 interface. `cluster-pvc` maps only to declared live RO/RW file targets;
 `cluster-authentication-live` maps only to the dedicated RW Codex auth file.
-The same materializer and target-claim checks serve both backends. Private
-registration maps existing enabled declaration IDs; it cannot change mechanism,
+The same materializer and target-claim checks serve both backends. Automatic
+registration preparation maps existing enabled declaration IDs; it cannot change mechanism,
 target, access or authority. Missing, duplicate or foreign bindings fail.
 
 The schema publishes `ProjectionPlan`, `ProjectionSource`, `ProjectionTarget`,

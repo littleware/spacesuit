@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-16'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-SEC-001]
@@ -38,7 +38,7 @@ network namespace identity.
 ```gherkin
 Given the plan and governed-origin inventory are complete and provider support is exact
 When network compilation runs
-Then one policy program and probe plan cover every origin without adding a route
+Then one policy program covers every origin without adding a route and admission compares independent installed-state read-back
 ```
 
 ### AC-2: Governed origin cannot be covered
@@ -75,7 +75,8 @@ Given the effective plan denies raw host-engine access privileged mode host name
 And every possible workload origin and network attachment is known
 When the provider realizes the workload-inaccessible kernel firewall and containment verification runs
 Then the firewall remains outside workload authority and defaults every unmatched packet to deny
-And external probes prove every origin is covered across both address families all protocols and alternate authority channels
+And admission compares installed-state read-back for the exact current origin and authority inventory
+And setup and automated tests prove packet coverage across address families protocols and alternate authority channels
 And the policy-containment disposition is verified for the exact plan provider versions and evidence cell
 ```
 
@@ -118,10 +119,10 @@ And the supervisor keeps work credentials attachments Radio turns and Codex sess
   `{family,address}` IP values and `{family,address,prefixLength}` CIDR values,
   complete governed-origin inventory from environments/projections/backends,
   selected provider capability facts, resolved active Codex endpoint routes,
-  and required verification fixture identities.
+  and current physical binding.
 - Outputs: Provider-neutral normalized rules, exact provider enforcement
-  directives, a rule-to-directive trace, per-origin coverage map, and
-  positive/negative probe plan. Local output also includes the single-container
+  directives, a rule-to-directive trace, per-origin inventory and expected
+  normalized program digest. Local output also includes the single-container
   topology, native-host gateway and resolver identities, helper receipt,
   network-namespace identity, admission-supervisor identity, and fresh nonce
   digest.
@@ -151,8 +152,8 @@ And the supervisor keeps work credentials attachments Radio turns and Codex sess
   a `verified` disposition.
   A `mediated` host-engine grant is not raw authority only when the mediator is
   outside workload authority, exposes no raw endpoint, registers every child
-  origin before execution, and passes every alternate-control and network
-  denial probe. Otherwise it is unconfined or unverifiable runtime control.
+  origin before execution, and is qualified by automated alternate-control and network
+  denial tests. Otherwise it is unconfined or unverifiable runtime control.
 
 ## Error handling
 
@@ -160,12 +161,12 @@ And the supervisor keeps work credentials attachments Radio turns and Codex sess
 - `NET_TLS_INTERCEPTION_UNSUPPORTED` is non-retryable for a backend/policy
   combination that cannot enforce without TLS termination, trust-anchor
   injection, or plaintext inspection.
-- `NET_REALIZATION_MISMATCH` requires inspection and exact reconcile before probes; it never authorizes a broader fallback program.
+- `NET_REALIZATION_MISMATCH` requires exact reconcile and installed-state read-back comparison; it never authorizes a broader fallback program.
 - `NET_CONTAINMENT_DISQUALIFIED` reports an explicit broad grant as
   `expanded-authority`; it is not retryable without a different effective
   plan and cannot be mapped to `verified`.
 - `NET_CONTAINMENT_UNVERIFIABLE` blocks a restricted plan when any origin,
-  interface, enforcement point, health fact, alternate channel, or probe is
+  interface, enforcement point, health fact or alternate channel is
   missing, stale, unsupported, or indeterminate.
 - `NET_SETUP_HELPER_UNVERIFIABLE` keeps the supervisor gate closed when the
   helper is present, over-authorized, not digest-pinned, not isolated from
@@ -209,7 +210,7 @@ And the supervisor keeps work credentials attachments Radio turns and Codex sess
   local topology counts, helper identity and exit/removal proof,
   namespace/supervisor/nonce bindings, capability and device denial,
   native-host gateway/resolver identities, TLS pass-through capability
-  decision, and probe-plan digest with
+  decision, and actual/compiled program digests with
   secret-bearing destination data redacted as configured.
 
 ## Open questions

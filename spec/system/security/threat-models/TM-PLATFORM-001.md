@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-10-09'
 interfaces:
 - IFC-BACKEND-DOCKER-PROVIDER-001
 - IFC-CODEX-SESSION-001
@@ -139,7 +139,7 @@ The complete boundary and flow contract is recorded in
    configuration to request an engine socket. Strict schema and sole-authority
    compilation reject the request before mutation.
 2. A service launched after readiness attaches to a network not covered by the
-   outer program. Governed-origin inventory and post-create active probes must
+   outer program. Governed-origin inventory and pre-admission inspection must
    detect the gap; otherwise the backend is unsupported.
 3. A workload writes through a purported read-only view or swaps a link during
    copied-input staging. Provider inspection plus race-resistant path handling
@@ -162,10 +162,11 @@ The complete boundary and flow contract is recorded in
    provider state after host-engine access was denied. Each path is absent or
    denied. If raw host-engine access was explicitly granted, the result is
    `expanded-authority`, never `verified`.
-8. A gateway or resolver dies, rules are deleted, or the controller is
-   partitioned. The data plane retains default drop, admission closes, and all
-   origins quiesce or stop. Any packet that succeeds or any state that cannot
-   be externally proved rejects the containment verdict and the release cell.
+8. Observation is lost while independently enforced policy remains installed.
+   ADR-013 preserves work and authenticated same-boot remote control but refuses
+   new authority; historical proof stays historical. Gateway loss disables only its
+   routes without fallback. Observed rule/authority drift cuts existing traffic and
+   halts all origins. Unproven containment or cutoff fails the qualification cell.
 9. A helper is delayed, killed, compromised, or left running; project code
    races admission; the container restarts; its network namespace changes; or
    a network attaches late. The one-use supervisor remains closed, no

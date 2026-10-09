@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-16'
+updated: '2026-10-09'
 level: security
 verifies: [CTRL-SEC-003, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -72,7 +72,7 @@ automated_by: []
 
 ### Scenario 4: Credential gate and evidence privacy
 
-9. Force one negative probe to fail while a credential is awaiting delivery.
+9. Force installed-state read-back to mismatch while a credential is awaiting delivery.
 10. Inspect secret delivery and network audit data.
 
 ### Scenario 5: Hostile root and alternate authority channels
@@ -128,7 +128,8 @@ automated_by: []
   credential delivery; no broader fallback program is installed.
 - Every late origin, interface, route, resolver, and attachment is governed
   before project execution and cannot communicate through an ungoverned path.
-- A failed negative probe withholds all credentials and Codex attachment.
+- A mismatched installed-state comparison withholds credentials and initial attachment.
+  Packet tests independently qualify behavior; they are not a launch step.
 - Provider objects alone never count as proof; requested, realized, inspected,
   and externally observed rules agree.
 - Gateway, resolver, controller, inspector, or health loss preserves default
@@ -143,11 +144,13 @@ automated_by: []
 - A verified local result records one persistent primary environment container
   and zero persistent Spacesuit policy sidecars. No project process or
   credential crosses the admission gate until the pinned helper is removed
-  and every final inspection and external probe passes.
+  and final installed-state comparison passes. Separate automated packet tests
+  must prove the declared cell; packet probes do not gate each launch.
 - Namespace recreation, restart, restore, late attachment, or provider drift
   invalidates prior evidence and returns to closed admission. Hostname traffic
-  never bypasses the policy gateway; gateway/controller/resolver loss removes
-  connectivity rather than exposing a direct route.
+  never bypasses the policy gateway; failed gateway/resolver routes become
+  unavailable without a direct fallback. ADR-013 observation loss preserves
+  admitted work and same-boot remote control under the installed policy.
 
 ## Test data
 

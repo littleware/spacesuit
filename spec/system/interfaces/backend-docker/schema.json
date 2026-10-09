@@ -72,7 +72,7 @@
       }
     },
     "ProviderEnvelopeConformanceFingerprint": {
-      "const": "sha256:35faa7d01665df025eb8a92de42b1210d9df17e22dc5417b1cb17f22a5b8f844"
+      "const": "sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4"
     },
     "ProviderComponentPlanBinding": {
       "type": "object",
@@ -155,8 +155,8 @@
         "componentPlans"
       ],
       "properties": {
-        "schema": { "const": "spacesuit.provider-request/v1" },
-        "contractVersion": { "const": "1.0.0" },
+        "schema": { "const": "spacesuit.provider-request/v2" },
+        "contractVersion": { "const": "2.0.0" },
         "conformanceFingerprint": {
           "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
         },
@@ -166,7 +166,7 @@
         "environmentId": { "$ref": "#/$defs/Id" },
         "provider": {
           "type": "string",
-          "enum": ["docker"]
+          "enum": ["docker", "kubernetes"]
         },
         "providerContractVersion": { "$ref": "#/$defs/Semver" },
         "kind": {
@@ -266,8 +266,8 @@
         "observedAt"
       ],
       "properties": {
-        "schema": { "const": "spacesuit.provider-response/v1" },
-        "contractVersion": { "const": "1.0.0" },
+        "schema": { "const": "spacesuit.provider-response/v2" },
+        "contractVersion": { "const": "2.0.0" },
         "conformanceFingerprint": {
           "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
         },
@@ -277,7 +277,7 @@
         "environmentId": { "$ref": "#/$defs/Id" },
         "provider": {
           "type": "string",
-          "enum": ["docker"]
+          "enum": ["docker", "kubernetes"]
         },
         "providerContractVersion": { "$ref": "#/$defs/Semver" },
         "kind": {

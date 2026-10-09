@@ -89,13 +89,13 @@ A `verified` disposition requires all of the following:
    path. The default-drop data plane remains closed independently of the
    health controller.
 7. Requested, effective, realized, inspected, and externally observed
-   authority agree, all enforcement health is fresh, and required allow and
-   denial probes pass before any credential, Codex attachment, app-server
+   authority agree and installed-state comparison passes before initial credential
+   delivery, Codex attachment, app-server
    session, Radio turn, hook, service, build, or subordinate workload begins.
 8. The trusted admission supervisor begins with a fresh one-use nonce and
    project execution closed. The helper proves the target namespace, installs
    the atomic IPv4/IPv6 program, exits and is removed, and final capability,
-   seccomp, device, interface, route, and external-probe evidence passes before
+   seccomp, device, interface, route, and installed-state comparison passes before
    the nonce is released. Every new namespace identity repeats the sequence.
 9. Hostname grants traverse the Z1 policy gateway and resolver. Direct upstream
    rules exist only for explicit IP or CIDR grants. Controller, resolver, or
@@ -121,8 +121,8 @@ flowchart LR
   Host -->|"immutable redacted plan"| Components["Workspace, projections, environment, network, Codex"]
   Components -->|"typed realization requests"| Provider
   Provider -->|"receipts + realized-state inspection"| Host
-  Host -->|"uncredentialed negative probes"| Env["Z4 Governed environment"]
-  Env -->|"probe results"| Host
+  Host -->|"bind exact admitted boot"| Env["Z4 Governed environment"]
+  Env -->|"authenticated boot identity"| Host
   Host -->|"opaque credential handles after policy verification"| Env
   Host -->|"closed admission + short-lived helper"| Guard["Z3 Namespace kernel guard"]
   Guard -->|"verified then helper removed"| Env["Z4 Primary environment"]
@@ -161,12 +161,12 @@ flowchart LR
    secret resolution, provider mutation, or workspace creation.
 5. Provider mutation returns exact resource identities and receipts; display
    names and labels alone are never ownership proof.
-6. Required readiness, realized-state inspection, and negative probes run
+6. Required readiness, realized-state inspection, and program comparison run
    before credential delivery or Codex attachment.
 7. Credentials cross the host/environment boundary only as opaque handles or
    the narrowly materialized secret. They never imply a network grant.
-8. Enforcement-health loss closes admission and credential flows, disconnects
-   Codex, and verifiably pauses all governed origins or stops compute while
+8. Observed protection drift cuts traffic, closes admission and credential flows,
+   disconnects Codex, and verifiably pauses all origins or stops compute while
     preserving every scope whose configured disposition is durable, including
     workspace, Codex session, service state, host-control journal, Hub state,
     and any durable engine or registry state.
@@ -356,17 +356,18 @@ flowchart LR
   delivers no credential.
 - Partial realization is inspected and reconciled from recorded intent and
   receipts; it is never treated as success or deleted by name pattern.
-- Loss of a control needed for a claimed denial produces an enforcement-unknown
-  state. New work, attachments, refreshes, and credentials remain blocked
-  until the unchanged plan, control health, realized state, and required
-  negative probes all pass again.
+- ADR-013 observation loss is degraded on both backends: installed protection,
+  admitted work and authenticated same-boot chat/steer/interrupt/reconnect persist.
+  Block new boots, credentials and authority changes. Historical proof is not
+  current; matching restored inspection returns to healthy without restart/replay.
+  Replaced or unknown boot identity refuses reconnect and needs fresh admission.
 - A gateway, resolver, controller, inspector, or health-channel failure cannot
   turn default drop into allow. If the provider cannot prove that failure is
   mechanically closed at the data plane, the restricted configuration is
   unsupported before launch.
 - A disqualifying grant discovered after launch immediately removes any
   `verified` disposition, closes admission and credential paths, and triggers
-  the same quiesce-or-stop procedure as enforcement-health loss. It is never
+  the ADR-013 drift quiescence procedure. It is never
   reclassified silently as an intentional grant.
 - If complete pause cannot be proven for all governed origins, compute is
   stopped. Failure to prove stop is a critical uncontained condition with

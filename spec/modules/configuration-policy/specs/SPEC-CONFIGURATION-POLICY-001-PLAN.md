@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 implements:
 - FR-CONFIGURATION-POLICY-001-CONFIG
 - FR-CONFIGURATION-POLICY-002-PLAN
@@ -39,8 +39,8 @@ plan compilation, ordered Spacesuit-context source descriptors, optional
 Spacesuit-owned Codex commit attribution, Codex connection policy, change
 classification, reproducible Git context and
 owner-consented command-secret source planning, and the effective-authority
-report. Host backend selection, ordinary image-build mechanics, and provider
-state are not project settings.
+report. The runtime name is a project setting. Physical backend connection details,
+ordinary image-build mechanics and provider state remain outside that document.
 
 ## Public interfaces
 
@@ -49,23 +49,25 @@ state are not project settings.
   capability observations only; consumer or provider defaults cannot become
   configuration values or grants.
 
-## Kubernetes physical realization
+## Runtime selection and Kubernetes realization
 
-An explicit private runtime profile selects the provider without changing
-`spacesuit init` or the public project schema. All generated defaults must work:
-logical container storage uses retained environment-lifetime claims, selected
-raw Docker access uses an environment-private rootless endpoint, and passwordless
-agent sudo stays inside a qualified Pod user namespace. Report requested and
-effective engine authority separately, preserving independent host/private grant
-decisions. No missing-authority fallback is permitted.
+Project configuration names the runtime; registration resolves it through private
+machine-local settings and checks the image before effects. Commands thereafter use
+the saved binding. No namespace identities or source-mapping file are user-authored.
+The shared compiler derives exact enabled source bindings and refuses unsafe or
+incompatible inputs without changing their mode, target or access.
 
-Strong requests retain no-root/zero-capability/no-new-privileges and reject engine
-or elevation grants before effects. Reject every other unsupported realization
-explicitly. A cluster-source mapping resolves an already enabled live input; it
-cannot enable it, change mode/target/access or infer a grant from credentials.
-Physical qualification and input binding are frozen in the v2 plan, never
-caller-authored Kubernetes YAML. RuntimeDefault is the starting profile; an
-unproven extra runtime/device mechanism remains blocked in WP-026.
+Default Kubernetes grants for Docker resolve to effective deny, no endpoint and
+not-applicable engine durability, with status reporting unavailable. Strong mode
+rejects every incompatible request uniformly with the exact reason. Default sudo
+uses the Pod user namespace without network-administration authority; strong has
+no root/capabilities/escalation. Both require the common Codex sandbox profile.
+
+The physical v2 plan freezes deployment/qualification/source-binding facts.
+Environment storage preserves filesystem changes and packages through Pod/node
+replacement and stop, and is deleted through claim ownership on removal. Explicit
+volume scopes retain their independent lifetime. No caller-authored Pod YAML or
+physical observation changes project capability authority.
 
 ## Detailed behavior
 
@@ -146,17 +148,17 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    architectures; typed build channels, runtime graphs, projections, routes,
    publications, engine/registry grants, devices and typed GPU grants,
    optional kubeconfig projection, privilege capability families, and
-   lifecycle scopes. Public project configuration cannot select an environment
-   backend or author cluster, RBAC, workload, PVC or scheduling fields. Private
-   owner execution context selects the backend separately. Keep the Docker v1
-   plan and its existing behavior; the closed Kubernetes v2 plan binds explicit
-   runtime qualification, namespace-engine realization and selected source
-   bindings through IFC-CONFIGURATION-POLICY-PLAN-001. Parse mutually
+   lifecycle scopes. Public project configuration names its runtime; trusted
+   machine-local settings supply cluster connection and installation facts.
+   Public inputs cannot author RBAC, workload, PVC or scheduling fields.
+   The common resolved-plan family carries Docker or Kubernetes bindings;
+   Kubernetes binds qualification and automatically prepared sources through
+   IFC-CONFIGURATION-POLICY-PLAN-001. Parse mutually
    exclusive family-discriminated IPv4, IPv6, and CIDR structures with the
    mandatory semantic parser before I/O. Reject malformed addresses, invalid
    prefixes, family mismatches, and CIDR host bits. Project configuration may
    select one prebuilt image or omit it for the distribution default; it cannot
-   configure a Dockerfile, build context, runtime user, host backend, or Codex
+   configure a Dockerfile, build context, runtime user, physical host backend, or Codex
    version. A separate explicit image-build operation may consume the
    conventional project Dockerfile and produce a subsequently selected image.
    Runtime secret files permit only `0400` or `0600`.

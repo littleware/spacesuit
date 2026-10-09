@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-08'
+updated: '2026-10-09'
 level: acceptance
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -69,8 +69,10 @@ automated_by: []
    mutation; the old admission epoch cannot reopen a gate. This bounded
    restart cell may use synthetic authentication and never sends credentials
    in reachability probes or retains them as evidence.
-8. Stop a host policy service and prove the admission lease closes and the
-   governed environment stops rather than failing open.
+8. Stop a host policy service and prove its routes become unavailable without
+   direct fallback while independent kernel denials persist. Test ADR-013 same-boot
+   remote control on reachable transports, blocked new authority, automatic recovery
+   and separately observed drift cutting open streams and stopping every origin.
 9. Remove the exact owned test container, network, and volumes and prove each
    is absent. Do not enumerate or alter unrelated Docker resources.
 
@@ -106,12 +108,13 @@ installer, typed listener/peer bindings and current Pod/container/restart/boot,
 namespace and engine-process observations. Reject stale/mismatched proof,
 baseline strong claims, unsupported workload authority, generic proxies, TLS
 interception and unknown physical variants. Use the same compiler/inspector,
-route, eligibility and probe logic with both adapters; Docker's local installer,
-helper removal and lease rules remain unchanged.
+route, eligibility and admission logic with both adapters. Docker retains its local
+installer/removal; both share ADR-013 continuation and authenticated same-boot control.
 
 K15 and K33-K35 run actual local k3d traffic with CNI policy enforcement disabled.
 Prove supported-origin denial, observed drift/drop-all, preserved kernel rules
-during Controller/API/engine loss, blocked new admission on unknown state,
+during Controller/API/engine loss, real chat/steer/interrupt/reconnect to the same
+admitted boot, blocked new authority and stale-boot rejection,
 policy-service loss without a direct fallback, fresh physical identity and exact
-cleanup. K04 also proves default sudo and nested-engine origins. The specification
+cleanup. K04 also proves default sudo, user namespaces and the real Codex sandbox. The specification
 checker validates synthetic boundaries; it cannot qualify runtime containment.
