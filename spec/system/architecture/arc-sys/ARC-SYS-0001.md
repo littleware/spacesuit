@@ -68,8 +68,8 @@ One primary Pod per environment mounts the existing workspace and complete
 Codex-home scopes on separate claims. No operator, CRD, broker, database or
 resident workstation bridge is introduced. Native connections are transient;
 Radio/session/app-server behavior and module ownership remain unchanged.
-This is a draft deployment extension, activated only by WP-026 T001 and
-qualified independently at proposed G12. It does not alter the current local
+This deployment extension is active through WP-026 and
+qualified independently at G12. It does not alter the current local
 deployment or external Kubernetes target capability.
 
 The WP-026 boundary requires a single shared runtime

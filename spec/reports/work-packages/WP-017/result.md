@@ -252,7 +252,7 @@ without adding a report generator or retained raw-result corpus:
 These checks improve the Windows-first candidate, but they do not satisfy the
 remaining signed-distribution, complete notice, macOS, full Radio,
 real-project dogfood, sustained-use, or 100 active-session-hour requirements.
-G2, G8R, G9, and v1 therefore remain unaccepted.
+G2, G9, and v1 therefore remain unaccepted.
 
 ## Native dependency notices — 2026-09-24
 

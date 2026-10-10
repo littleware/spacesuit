@@ -6,15 +6,14 @@ the completed first-cut results through G8. WP-021 is explicitly owner-activated
 to replace the superseded native Radio deployment with the installation Hub,
 authenticated environment sessions, optional Runtime Controller,
 multi-project Mission Control, recovery, strong-network separation, and local
-Docker-compatible realization. Kubernetes control-plane realization remains
-deferred for implementation. The owner-requested
-[WP-026 Kubernetes hosting draft](work-packages/026-kubernetes-hosting/spec.md)
+Docker-compatible realization. Kubernetes realization belongs to the active
+[WP-026 Kubernetes hosting package](work-packages/026-kubernetes-hosting/spec.md), which
 specifies the same components on a cluster, a bounded provider adapter and
 strong network control through one external namespace engine. Its 35 acceptance scenarios
-run automatically on local k3d; proposed G12 is separate from G9. Existing
+run automatically on local k3d; G12 is separate from G9. Existing
 kubeconfig projection and external-cluster operation remain unchanged.
-WP-021's corrected G8R contribution and G10 must be
-accepted before final G9. The owner initially activated WP-022 on 2026-10-01,
+G8R and G10 are accepted; their deferred cells stay
+mandatory for final G9. The owner initially activated WP-022 on 2026-10-01,
 then requested its provider-owned redesign before further implementation.
 The 2026-10-03 preparation qualified and validated the earlier candidate. On
 2026-10-04 the owner selected private companion channels/lobbies, native tool-output
