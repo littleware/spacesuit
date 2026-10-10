@@ -35,9 +35,9 @@ None.
 
 ## MODIFIED
 
-Issue 185: FR-PROJECTIONS-002-CONTEXT AC-10, SPEC-PROJECTIONS-001-MATERIALIZATION,
-TC-ACC-PROJECTIONS-001, and IFC-CONFIGURATION-POLICY-PLAN-001. Owner-authorized
-implementation reuses accepted G1/dependencies and owns configuration/schema/docs.
+- Issue 185: FR-PROJECTIONS-002-CONTEXT AC-10, SPEC-PROJECTIONS-001-MATERIALIZATION,
+  TC-ACC-PROJECTIONS-001, and IFC-CONFIGURATION-POLICY-PLAN-001. Owner-authorized
+  implementation reuses accepted G1/dependencies and owns configuration/schema/docs.
 
 ## REMOVED
 
