@@ -2,10 +2,10 @@
 type: feature-plan
 feature_id: 008
 title: Projection and authentication materialization
-status: approved
+status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-08-28'
 spec_ref: spec/work-packages/008-projections-and-authentication/spec.md
 requirements_impacted:
 - FR-PROJECTIONS-001-INPUTS
@@ -27,34 +27,6 @@ rollout_strategy: staged
 ---
 
 # Implementation plan: Projection and authentication materialization
-
-## Issue 185 amendment
-
-1. Extend the existing configuration interface to 10.0.0 with public
-   `agents.codex.personal_instructions` and private `codex.personalInstructions`,
-   defaulting true. Describe the deliberate default change and `false` opt-out.
-2. Derive two exact copy claims without accessing host files. At native
-   preparation, resolve the existing official Codex-home rule and read only the
-   two named personal instruction files with the existing stable bounded reader.
-   Keep bytes in redacted projection buffers and reuse private registration.
-3. Reuse file publication and recorded reconciliation. Before publishing either
-   personal file, verify both destinations against prior ownership or absence.
-   Preserve unrelated and drifted files; apply the same check to owned removal.
-   Retain current projection semantics for all other file types.
-4. Exercise the acceptance table in TC-ACC-PROJECTIONS-003 with synthetic data,
-   including a real Docker lifecycle and upstream Codex instruction discovery.
-   Record only commands, outcomes, and limitations in one concise WP-008 report.
-
-The user authorized this default-enabled personal-file selection in issue 185
-and requested full implementation. The existing source containment, private
-stdin transport, native filename precedence, and owned-target checks cover its
-trust boundaries. Personal text grants no host-file, network, credential, or
-runtime authority. No additional threat-model mechanism is introduced.
-
-The setting applies at existing launch/reconnect refresh points. Roll back
-propagation with `false` and a local launch/reconnect; only unchanged owned copies
-are removed, and a new Codex session is needed to discard already loaded context.
-Existing destination conflicts are reported without exposing personal content.
 
 ## Smallest coherent vertical slice
 
@@ -78,7 +50,7 @@ Existing destination conflicts are reported without exposing personal content.
    `spacesuit_context.injection.files`, and injected skills. For every context
    source, independently generate a cryptographically random suffixed target,
    verify it against the full workspace namespace and Git index, reserve it
-   atomically, and place one exact `@generated-name` line in configured order
+   atomically, and place one exact `@<generated-name>` line in configured order
    at the beginning of the effective root `AGENTS.md`. Preserve authored
    content, keep the generated view clean to ordinary Git operations, reuse it
    idempotently for the workspace lifetime, and clean only ownership-proven

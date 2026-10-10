@@ -3647,8 +3647,8 @@ mod tests {
         let source = include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml")
             .replace("\r\n", "\n");
         let reordered = source.replace(
-            "codex:\n  personalInstructions: false\nworkspace:\n  mode: local-only",
-            "workspace:\n  mode: local-only\ncodex:\n  personalInstructions: false",
+            "codex: {personalInstructions: false}\nworkspace:\n  mode: local-only",
+            "workspace:\n  mode: local-only\ncodex: {personalInstructions: false}",
         );
         assert_ne!(source, reordered);
         let left = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();

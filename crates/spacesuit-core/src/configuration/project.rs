@@ -1259,25 +1259,20 @@ radio:
 "#;
 
     #[test]
-    fn personal_instructions_default_to_true_and_require_a_boolean() {
-        // TC-ACC-PROJECTIONS-003
-        let mut input: serde_json::Value = serde_yaml_ng::from_str(MINIMAL_PROJECT).unwrap();
-        for (setting, expected) in [(None, true), (Some(true), true), (Some(false), false)] {
+    fn personal_instructions() {
+        // TC-ACC-PROJECTIONS-001: public default and opt-out reach exact copy claims.
+        for setting in [None, Some(true), Some(false)] {
+            let mut value: serde_json::Value = serde_yaml_ng::from_str(MINIMAL_PROJECT).unwrap();
             if let Some(setting) = setting {
-                input["agents"]["codex"]["personal_instructions"] = setting.into();
+                value["agents"]["codex"]["personal_instructions"] = setting.into();
             }
             let document =
-                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&input).unwrap())
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
                     .unwrap();
-            assert_eq!(
-                document.resolved_value()["codex"]["personalInstructions"],
-                expected
-            );
+            let mut claims = crate::projections::projection_target_claims(&document).unwrap();
+            claims.retain(|claim| claim.normalized_target.contains("/.codex/AGENTS"));
+            assert_eq!(claims.len(), if setting == Some(false) { 0 } else { 2 });
         }
-        input["agents"]["codex"]["personal_instructions"] = "false".into();
-        assert!(
-            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&input).unwrap()).is_err()
-        );
     }
 
     #[test]

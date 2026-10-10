@@ -425,9 +425,11 @@ mod tests {
         let first_resolved = compile_test_plan(&first_configuration);
         let first = prepare_workspace(&first_configuration, &first_resolved).unwrap();
 
-        let mut changed: serde_json::Value = serde_yaml_ng::from_str(MINIMAL).unwrap();
-        changed["codex"]["configuration"] = serde_json::json!({"model_reasoning_effort": "high"});
-        let second_configuration = configuration(&serde_json::to_string(&changed).unwrap());
+        let changed = MINIMAL.replace(
+            "codex: {personalInstructions: false}",
+            "codex:\n  personalInstructions: false\n  configuration:\n    model_reasoning_effort: high",
+        );
+        let second_configuration = configuration(&changed);
         let second_resolved = compile_test_plan(&second_configuration);
         assert_ne!(
             first_configuration.configuration_digest(),

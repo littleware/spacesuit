@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-03'
 version: 10.0.0
 provided_by:
   module: configuration-policy
@@ -54,18 +54,6 @@ invalid. Kubeconfig projection is not a capability grant or component plan. A re
 immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
-
-## Personal Codex instruction propagation
-
-Version 10 adds the boolean `agents.codex.personal_instructions`, default true,
-expanded privately as `codex.personalInstructions`. It selects the requesting
-user's local Codex `AGENTS.md` and `AGENTS.override.md` for one-way copy into
-the environment's global Codex-home scope at native launch/reconnect. Missing
-files are optional. Explicit false prevents source discovery and reconciles
-unchanged owned copies away. This deliberate default-enabled selection does
-not select any other host file or grant runtime authority. Existing consumers
-that need no personal guidance can explicitly set false. No new projection
-mechanism or registration wire type is introduced.
 
 ## Optional collaboration configuration
 
@@ -420,15 +408,10 @@ fields remain errors.
 
 ## Migration guidance
 
-For issue 185, configuration expansion, projections, and Controller consumers
-move together to v10. Existing project documents now select the two optional
-personal instruction files by default; set `agents.codex.personal_instructions`
-to false to retain no-personal-instruction behavior. Refresh registered projects
-from the requesting machine to capture the current setting and files. Existing
-strict consumers must be updated before receiving the new private configuration
-field. The existing projection payload format and environment images are
-unchanged. Destination collisions preserve existing files and are reported;
-they are resolved by the owner or by opting out, never by silent replacement.
+Version 10 adds public `agents.codex.personal_instructions` (private
+`codex.personalInstructions`), default true. Update strict configuration consumers
+together; set false to retain no personal copies. Refresh from the requesting
+machine. Projection transport is unchanged. See FR-PROJECTIONS-002-CONTEXT AC-10.
 
 For WP-022, native preparation, configuration-policy, Hub and Controller consumers
 move together to the v9 optional communication grant. Documents omitting it

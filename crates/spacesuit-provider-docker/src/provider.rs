@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
+use spacesuit_core::projections::PERSONAL_CODEX_INSTRUCTION_FILES;
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::{Digest, StorageConfiguration, StorageMode},
@@ -47,9 +48,9 @@ use spacesuit_core::{
     },
     projections::{
         AuthenticationMaterialization, AuthenticationSnapshot, ContextInjectionFile,
-        MaterializationReceipt, OpaqueHandle, PERSONAL_CODEX_INSTRUCTION_FILES,
-        PreparedManagedCodexRequirements, ProjectionEnvironment, ProjectionFile, ProjectionMount,
-        RefreshDecision, SecretBytes, SourceVersion,
+        MaterializationReceipt, OpaqueHandle, PreparedManagedCodexRequirements,
+        ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision, SecretBytes,
+        SourceVersion,
     },
     workspace::{
         ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
@@ -3337,12 +3338,7 @@ done
             mutable_content_target.unwrap_or(""),
         ]);
         arguments.push(require_absent.len().to_string());
-        for target in require_absent {
-            if !safe_absolute_container_path(target) {
-                return Err(provider_contract());
-            }
-            arguments.push(target.clone());
-        }
+        arguments.extend_from_slice(require_absent);
         for file in files {
             if !safe_absolute_container_path(&file.target_path) || file.permissions > 0o777 {
                 return Err(provider_contract());

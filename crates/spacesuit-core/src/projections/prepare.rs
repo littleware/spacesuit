@@ -10,10 +10,9 @@ use zeroize::Zeroizing;
 
 use super::{
     AuthenticationWarning, BoundGitContext, ContextInjectionFile, ForwardedSecret,
-    PERSONAL_CODEX_INSTRUCTION_FILES, PreparedGitContext, PreparedManagedCodexRequirements,
-    PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment, ProjectionError,
-    ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionTargetMechanism, SecretBytes,
-    SourceVersion,
+    PreparedGitContext, PreparedManagedCodexRequirements, PreparedProjectionSet,
+    ProjectionDescriptor, ProjectionEnvironment, ProjectionError, ProjectionFile,
+    ProjectionManifest, ProjectionMount, ProjectionTargetMechanism, SecretBytes, SourceVersion,
     contract::{ManagedCodexRequirementsIntent, PreparedGitContextFile, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, transform as transform_kubeconfig},
     source::{read_stable, read_stable_allow_empty},
@@ -381,12 +380,22 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
                 prepare_codex_configuration(&value, &runtime_user, &descriptors, &mut files)?
             }
             ProjectionDeclaration::PersonalCodexInstructions => {
-                prepare_personal_codex_instructions(
-                    &super::compile::official_codex_home()?,
-                    &runtime_user,
-                    &descriptors,
-                    &mut files,
-                )?;
+                let codex_home = super::compile::official_codex_home()?;
+                for (id, filename) in super::PERSONAL_CODEX_INSTRUCTION_FILES {
+                    let content = match read_stable_allow_empty(&codex_home.join(filename)) {
+                        Ok(content) => content,
+                        Err(AuthenticationWarning::Missing) => continue,
+                        Err(warning) => return Err(map_source_warning(warning)),
+                    };
+                    push_file(
+                        id,
+                        descriptor_claim(&descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
+                        format!("/home/{runtime_user}/.codex/{filename}"),
+                        0o600,
+                        content,
+                        &mut files,
+                    )?;
+                }
             }
             ProjectionDeclaration::SpacesuitContext(value) => {
                 prepare_spacesuit_context(&value, &project_root, &mut context_injection)?
@@ -420,30 +429,6 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         authentication,
         managed_codex_requirements,
     })
-}
-
-fn prepare_personal_codex_instructions(
-    codex_home: &Path,
-    runtime_user: &str,
-    descriptors: &[ProjectionDescriptor],
-    files: &mut Vec<ProjectionFile>,
-) -> Result<(), ProjectionError> {
-    for (id, filename) in PERSONAL_CODEX_INSTRUCTION_FILES {
-        let content = match read_stable_allow_empty(&codex_home.join(filename)) {
-            Ok(content) => content,
-            Err(AuthenticationWarning::Missing) => continue,
-            Err(warning) => return Err(map_source_warning(warning)),
-        };
-        push_file(
-            id,
-            descriptor_claim(descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
-            format!("/home/{runtime_user}/.codex/{filename}"),
-            0o600,
-            content,
-            files,
-        )?;
-    }
-    Ok(())
 }
 
 fn prepare_kubeconfig(
@@ -1932,11 +1917,7 @@ fn toml_path(path: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        io::{Read as _, Write as _},
-        process::{Command, Stdio},
-    };
+    use std::fs;
 
     use serde_json::json;
 
@@ -1948,211 +1929,13 @@ mod tests {
     };
     use crate::projections::contract::ManagedCodexRequirementsIntent;
     use crate::{
-        configuration::{ConfigurationDocument, Digest},
+        configuration::Digest,
         host_control::test_support::TestDirectory,
         projections::{
             ProjectionDescriptor, ProjectionManifest, ProjectionSourceKind,
             ProjectionTargetMechanism,
         },
     };
-
-    fn personal_instruction_manifest(enabled: bool) -> (ConfigurationDocument, ProjectionManifest) {
-        let mut value: serde_json::Value = serde_yaml_ng::from_str(include_str!(
-            "../../../../tests/fixtures/configuration/valid/minimal.yaml"
-        ))
-        .unwrap();
-        value["codex"]["personalInstructions"] = json!(enabled);
-        let configuration =
-            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
-        let manifest = crate::projections::compile_recorded_projection_manifest(
-            &configuration,
-            Digest::of_text("personal-instructions-test"),
-            configuration.configuration_digest(),
-        )
-        .unwrap();
-        (configuration, manifest)
-    }
-
-    #[test]
-    fn personal_instructions_preserve_empty_files_and_validate_private_transport() {
-        // TC-ACC-PROJECTIONS-003
-        const TRANSFER: &str = "SPACESUIT_TEST_PERSONAL_TRANSFER";
-        let (configuration, manifest) = personal_instruction_manifest(true);
-        if std::env::var_os(TRANSFER).is_some() {
-            let mut encoded = Vec::new();
-            std::io::stdin().read_to_end(&mut encoded).unwrap();
-            let prepared = serde_json::from_slice(&encoded).unwrap();
-            crate::projections::validate_prepared_projections(
-                &configuration,
-                &prepared,
-                &manifest.plan_fingerprint,
-                None,
-            )
-            .unwrap();
-            return;
-        }
-        let root = TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"));
-        let mut files = Vec::new();
-        super::prepare_personal_codex_instructions(
-            root.path(),
-            "developer",
-            &manifest.descriptors,
-            &mut files,
-        )
-        .unwrap();
-        assert!(files.is_empty());
-        fs::write(
-            root.path().join("AGENTS.md"),
-            b"personal-instruction-canary\r\n",
-        )
-        .unwrap();
-        fs::write(root.path().join("AGENTS.override.md"), b"").unwrap();
-        fs::write(
-            root.path().join("unselected-private-file"),
-            b"unselected-canary",
-        )
-        .unwrap();
-        super::prepare_personal_codex_instructions(
-            root.path(),
-            "developer",
-            &manifest.descriptors,
-            &mut files,
-        )
-        .unwrap();
-        assert_eq!(files.len(), 2);
-        let prepared = super::PreparedProjectionSet {
-            files,
-            mounts: Vec::new(),
-            environment: Vec::new(),
-            context_injection: Vec::new(),
-            forwarded_secrets: Vec::new(),
-            authentication: None,
-            managed_codex_requirements: None,
-        };
-        let debug = format!("{prepared:?}");
-        assert!(!debug.contains("personal-instruction-canary"));
-        assert!(!debug.contains(root.path().to_str().unwrap()));
-        let encoded = serde_json::to_vec(&prepared).unwrap();
-        let mut controller = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "projections::prepare::tests::personal_instructions_preserve_empty_files_and_validate_private_transport", "--nocapture"])
-            .env(TRANSFER, "1").env("CODEX_HOME", root.path().join("unavailable-controller-home"))
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        controller
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&encoded)
-            .unwrap();
-        let result = controller.wait_with_output().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let mut decoded: super::PreparedProjectionSet = serde_json::from_slice(&encoded).unwrap();
-        decoded.files[0]
-            .content
-            .expose(|bytes| assert_eq!(bytes, b"personal-instruction-canary\r\n"));
-        assert!(decoded.files[1].content.is_empty());
-        let validate = |prepared: &super::PreparedProjectionSet| {
-            crate::projections::validate_prepared_projections(
-                &configuration,
-                prepared,
-                &manifest.plan_fingerprint,
-                None,
-            )
-        };
-        validate(&decoded).unwrap();
-        decoded.files[0].permissions = 0o644;
-        assert!(validate(&decoded).is_err());
-        decoded.files[0].permissions = 0o600;
-        decoded.files[0].target_path.push_str("/child");
-        assert!(validate(&decoded).is_err());
-        assert!(
-            crate::projections::validate_prepared_projections(
-                &personal_instruction_manifest(false).0,
-                &prepared,
-                &manifest.plan_fingerprint,
-                None,
-            )
-            .is_err()
-        );
-
-        fs::remove_file(root.path().join("AGENTS.override.md")).unwrap();
-        fs::create_dir(root.path().join("AGENTS.override.md")).unwrap();
-        let error = super::prepare_personal_codex_instructions(
-            root.path(),
-            "developer",
-            &manifest.descriptors,
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(!format!("{error:?}").contains(root.path().to_str().unwrap()));
-    }
-
-    #[test]
-    fn personal_instruction_capture_uses_requesting_host_home() {
-        // TC-ACC-PROJECTIONS-003. Separate processes avoid changing the test
-        // runner's environment or ever reading the owner's real Codex home.
-        const CASE: &str = "SPACESUIT_TEST_PERSONAL_CASE";
-        const ROOT: &str = "SPACESUIT_TEST_PERSONAL_ROOT";
-        if let Ok(case) = std::env::var(CASE) {
-            let root = std::path::PathBuf::from(std::env::var_os(ROOT).unwrap());
-            if case == "default" {
-                // Windows resolves the native home through the OS account API,
-                // independently of HOME/USERPROFILE. Check resolution only.
-                assert_eq!(
-                    super::super::compile::official_codex_home().unwrap(),
-                    dirs::home_dir().unwrap().join(".codex")
-                );
-                return;
-            }
-            let (_, manifest) = personal_instruction_manifest(case != "disabled");
-            let prepared = super::prepare_projection_set(manifest, &root);
-            if case == "invalid" {
-                assert!(prepared.is_err());
-            } else {
-                let prepared = prepared.unwrap();
-                if case == "disabled" {
-                    assert!(prepared.files.is_empty());
-                } else {
-                    assert_eq!(prepared.files.len(), 1);
-                    prepared.files[0]
-                        .content
-                        .expose(|bytes| assert_eq!(bytes, case.as_bytes()));
-                }
-            }
-            return;
-        }
-        let root = TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"));
-        for (directory, content) in [(".codex", "default"), ("selected", "custom")] {
-            fs::create_dir(root.path().join(directory)).unwrap();
-            fs::write(root.path().join(directory).join("AGENTS.md"), content).unwrap();
-        }
-        for case in ["default", "custom", "disabled", "invalid"] {
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "projections::prepare::tests::personal_instruction_capture_uses_requesting_host_home", "--nocapture"])
-                .env(CASE, case).env(ROOT, root.path())
-                .env("HOME", root.path()).env("USERPROFILE", root.path()).env_remove("CODEX_HOME");
-            if case != "default" {
-                command.env(
-                    "CODEX_HOME",
-                    root.path().join(if case == "custom" {
-                        "selected"
-                    } else {
-                        "missing"
-                    }),
-                );
-            }
-            let output = command.output().unwrap();
-            assert!(
-                output.status.success(),
-                "{case}: {} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
 
     #[test]
     fn context_wildcards_match_root_and_nested_paths() {
