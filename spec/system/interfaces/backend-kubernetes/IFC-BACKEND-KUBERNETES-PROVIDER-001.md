@@ -8,11 +8,11 @@ module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
-version: 8.0.0
+version: 1.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: '7.x'
+breaking_change_from: null
 deprecation_date: null
 ---
 
@@ -48,7 +48,7 @@ whose digests match `componentPlans`; arbitrary JSON is not an argument type.
 
 The common envelope has schema v2 and contract version `2.0.0`, with a closed
 `provider` discriminator. This provider requires `kubernetes` and provider contract
-`8.0.0`; Docker uses the same envelope definitions with its own provider contract.
+`1.0.0`; Docker uses the same envelope definitions with its own provider contract.
 IFC-HOST-CONTROL-OPERATIONS-001 owns the common conformance fingerprint. Validate
 the complete envelope/extension pair before effects; an extension alone conveys
 no authority.
@@ -113,7 +113,7 @@ use fixed implementation entrypoints.
 
 ## Deployment, selection and sources
 
-`spacesuit runtime add` generates the closed Deployment v3 record and its manifests/
+`spacesuit runtime add` generates the closed Deployment v1 record and its manifests/
 mounted configuration. It records RuntimeId, three discovered namespace UIDs,
 verified images, storage and reclaim policy, service identities, network facts,
 resource limits, qualification and quotas. Users author none of those cluster
@@ -259,7 +259,7 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-Provider v8 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
+Provider v1 uses generated Deployment v1, RuntimeConnection v1, PreparedSourceBindings
 v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
 Update the adapter, automatic setup, shared runtime, registration, configuration,
 projection and network consumers together. Current Runtime Controller frames remain
