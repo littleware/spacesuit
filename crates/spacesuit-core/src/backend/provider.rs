@@ -1,22 +1,62 @@
-use crate::{configuration::Digest, host_control::Id};
+use serde::Serialize;
 
-use super::ProviderStatus;
+use crate::{configuration::ResolvedPlan, host_control::HostControlError};
 
-/// A typed provider request. The payload type is owned by the concrete
-/// provider adapter; no generic JSON or string command crosses this seam.
-pub struct ProviderRequest<T> {
-    pub operation_id: Id,
-    pub idempotency_key: Id,
-    pub intent_digest: Digest,
-    pub payload: T,
+use super::{ProviderRequestEnvelope, ProviderResponseEnvelope};
+
+/// One common envelope and a closed provider extension. Prepared component
+/// inputs remain typed in-process arguments and are never part of the wire record.
+#[derive(Serialize)]
+pub struct ProviderRequest<E, A> {
+    pub envelope: ProviderRequestEnvelope,
+    pub extension: E,
+    #[serde(skip)]
+    pub plan: Option<ResolvedPlan>,
+    #[serde(skip)]
+    pub payload: A,
 }
 
-pub struct ProviderResponse<T> {
-    pub operation_id: Id,
-    pub idempotency_key: Id,
-    pub status: ProviderStatus,
-    pub receipt_digest: Option<Digest>,
-    pub payload: T,
+impl<E: Serialize, A> ProviderRequest<E, A> {
+    pub fn new(
+        mut envelope: ProviderRequestEnvelope,
+        extension: E,
+        plan: Option<ResolvedPlan>,
+        payload: A,
+    ) -> Result<Self, HostControlError> {
+        envelope.seal(&extension)?;
+        let request = Self {
+            envelope,
+            extension,
+            plan,
+            payload,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        self.envelope.validate(&self.extension)?;
+        if self.envelope.plan_fingerprint.as_ref()
+            != self.plan.as_ref().map(ResolvedPlan::fingerprint)
+            || self.plan.as_ref().is_some_and(|plan| {
+                !plan.binds_environment(
+                    self.envelope.project_id.as_str(),
+                    self.envelope.environment_id.as_str(),
+                )
+            })
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+pub struct ProviderResponse<E, A> {
+    pub envelope: ProviderResponseEnvelope,
+    pub extension: E,
+    #[serde(skip)]
+    pub payload: A,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,9 +68,24 @@ pub struct ProviderFailure {
 pub trait Provider {
     type Request;
     type Response;
+    type RequestExtension: Serialize;
+    type ResponseExtension: Serialize;
+
+    /// Validate the selected physical target and the extension's binding to the
+    /// immutable typed arguments before any effect or intent journal entry.
+    fn validate_request(
+        &self,
+        request: &ProviderRequest<Self::RequestExtension, Self::Request>,
+    ) -> Result<(), HostControlError>;
+
+    fn validate_response(
+        &self,
+        request: &ProviderRequestEnvelope,
+        response: &ProviderResponse<Self::ResponseExtension, Self::Response>,
+    ) -> Result<(), HostControlError>;
 
     fn invoke(
         &mut self,
-        request: ProviderRequest<Self::Request>,
-    ) -> Result<ProviderResponse<Self::Response>, ProviderFailure>;
+        request: ProviderRequest<Self::RequestExtension, Self::Request>,
+    ) -> Result<ProviderResponse<Self::ResponseExtension, Self::Response>, ProviderFailure>;
 }

@@ -1,14 +1,21 @@
+pub use spacesuit_core::codex::{
+    MAXIMUM_PACKAGE_BYTES, OfficialCodexRelease, is_newer, parse_release,
+};
 use std::{io::Read, time::Duration};
 
-use crate::{
-    CodexRuntimeIdentity, CodexUpdateRequest, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerHostArchitecture, DockerResourceSet, FoundationRejectionCode,
-};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    backend::{ProviderResponse, ProviderStatus},
-    configuration::Digest,
-    host_control::HostControlError,
+    backend::ProviderStatus, configuration::Digest, host_control::HostControlError,
+};
+use spacesuit_core::{
+    backend::{
+        CodexUpdateRequest, ProviderResponse, RuntimeEffect, RuntimePackageActivation,
+        RuntimeProvider,
+    },
+    codex::CodexRuntimeIdentity,
+    configuration::ResolvedPlan,
+    host_control::Id,
+    operations::TargetArchitecture,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -59,115 +66,18 @@ impl CodexUpdateResult {
     }
 }
 
-/// Shared official-release selection for runtime and native strong-mode launch.
-pub(crate) fn prepare(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    current: &CodexRuntimeIdentity,
-    explicit: bool,
-) -> Result<PreparedCodexUpdate, HostControlError> {
-    let retained = |reason| PreparedCodexUpdate::Retained {
-        current: current.clone(),
-        result: CodexUpdateResult::retained(current, reason),
-    };
-    let latest = match latest(current.architecture) {
-        Ok(latest) => latest,
-        Err(error) if !explicit => return Ok(retained(Some(error.message().to_owned()))),
-        Err(error) => return Err(error.into_host_control()),
-    };
-    let Some(is_newer) = is_newer(&latest.release, &current.release) else {
-        return if explicit {
-            Err(HostControlError::provider_contract_mismatch())
-        } else {
-            Ok(retained(Some(
-                "the active Codex release cannot be compared safely".to_owned(),
-            )))
-        };
-    };
-    if !is_newer {
-        return Ok(retained(None));
-    }
-    if !provider
-        .codex_runtime_is_quiescent(resources)
-        .map_err(crate::lifecycle::effect_failure)?
-    {
-        return Ok(retained(Some(
-            "the environment has active Codex work".to_owned(),
-        )));
-    }
-    Ok(PreparedCodexUpdate::Package {
-        current: current.clone(),
-        release: latest,
-        explicit,
-    })
-}
-
-/// Apply the existing updater through the lifecycle owner's invocation boundary.
-/// Automatic checks may defer only a proven nonmutating failure; an uncertain
-/// replacement must remain an error for the owning operation to reconcile.
-pub fn update_with(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    current: CodexRuntimeIdentity,
-    explicit: bool,
-    invoke: impl FnMut(
-        &mut DockerFoundationProvider,
-        &str,
-        Digest,
-        DockerFoundationRequest,
-    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
-) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
-    let prepared = prepare(provider, resources, &current, explicit)?;
-    apply_with(provider, resources, prepared, invoke)
-}
-
-/// Runtime maintenance saves this small prepared intent in its existing private
-/// input record before mutation. Retries keep the exact selected package.
-pub(crate) fn apply_with(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    prepared: PreparedCodexUpdate,
-    invoke: impl FnMut(
-        &mut DockerFoundationProvider,
-        &str,
-        Digest,
-        DockerFoundationRequest,
-    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
-) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
-    let archive = match &prepared {
-        PreparedCodexUpdate::Package {
-            current,
-            release,
-            explicit,
-        } => match download(release) {
-            Ok(archive) => Some(archive),
-            Err(error) if !explicit => {
-                return Ok((
-                    current.clone(),
-                    CodexUpdateResult::retained(current, Some(error.message().to_owned())),
-                ));
-            }
-            Err(error) => return Err(error.into_host_control()),
-        },
-        PreparedCodexUpdate::Retained { .. } => None,
-    };
-    apply_prepared_with(provider, resources, prepared, archive, invoke)
-}
-
-/// A Controller-owned cached archive avoids network I/O while holding lifecycle
-/// admission. Provider integrity and quiescence checks remain authoritative.
-pub(crate) fn apply_prepared_with(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+/// Apply the exact cached package selected by the lifecycle owner. The adapter
+/// verifies physical quiescence and integrity; only this shared code may defer.
+pub(crate) fn apply_prepared<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
+    parent: &Id,
+    plan: &ResolvedPlan,
     prepared: PreparedCodexUpdate,
     archive: Option<Vec<u8>>,
-    mut invoke: impl FnMut(
-        &mut DockerFoundationProvider,
-        &str,
-        Digest,
-        DockerFoundationRequest,
-    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
 ) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
+    use crate::runtime_control::{accept_effect_result, validate_effect_response};
+    use spacesuit_core::backend::ProviderOperation;
     let (current, release, explicit) = match prepared {
         PreparedCodexUpdate::Retained { current, result } => return Ok((current, result)),
         PreparedCodexUpdate::Package {
@@ -182,17 +92,20 @@ pub(crate) fn apply_prepared_with(
         architecture: release.architecture,
         ..current.clone()
     };
-    if provider
-        .confirm_codex_runtime(resources, &requested)
-        .map_err(crate::lifecycle::effect_failure)?
-    {
+    let updated = |runtime: CodexRuntimeIdentity| {
         let result = CodexUpdateResult {
             disposition: CodexUpdateDisposition::Updated,
-            previous_release: current.release,
-            release: requested.release.clone(),
+            previous_release: current.release.clone(),
+            release: runtime.release.clone(),
             reason: None,
         };
-        return Ok((requested, result));
+        (runtime, result)
+    };
+    if provider
+        .confirm_runtime(resources, &requested)
+        .map_err(spacesuit_core::backend::effect_failure)?
+    {
+        return Ok(updated(requested));
     }
     let Some(archive) = archive else {
         let result = CodexUpdateResult::retained(
@@ -201,113 +114,90 @@ pub(crate) fn apply_prepared_with(
         );
         return Ok((current, result));
     };
-    let request = Box::new(CodexUpdateRequest::new(
+    let kind = format!(
+        "update-codex-runtime-{}",
+        &release.package_digest.as_str()[7..31]
+    );
+    let effect = RuntimeEffect::new(parent, &kind, plan)?;
+    let request = CodexUpdateRequest::new(
         resources.clone(),
         current.clone(),
         release.release,
         release.architecture,
         release.package_digest,
         archive,
-    )?);
-    let intent = Digest::of_json(&serde_json::json!({
-        "kind": "update-codex-runtime",
-        "environment": resources.environment_id,
-        "fromRelease": &current.release,
-        "toRelease": &request.release,
-        "packageDigest": &request.package_digest,
-    }))
-    .map_err(|_| HostControlError::provider_contract_mismatch())?;
-    let kind = format!(
-        "update-codex-runtime-{}",
-        &request.package_digest.as_str()[7..31]
-    );
-    let response = invoke(
-        provider,
-        &kind,
-        intent,
-        DockerFoundationRequest::UpdateCodex(request),
     )?;
+    let response = provider
+        .activate_runtime_package(&effect, request)
+        .map_err(spacesuit_core::backend::effect_failure)?;
+    let target = provider.target();
     if !explicit && let Some(reason) = deferral_reason(&response) {
-        let inspection = crate::lifecycle::accept_foundation_response(invoke(
-            provider,
-            "inspect-image-codex",
-            Digest::of_json(
-                &serde_json::json!({"kind": "inspect-image-codex", "resources": resources}),
-            )
-            .map_err(|_| HostControlError::provider_contract_mismatch())?,
-            DockerFoundationRequest::InspectCodex(resources.clone()),
-        )?)?;
-        if matches!(inspection.payload, DockerFoundationResponse::CodexRuntime(ref observed) if observed == &current)
-        {
-            let result = CodexUpdateResult::retained(&current, Some(reason.to_owned()));
-            return Ok((current, result));
+        validate_effect_response(
+            &effect,
+            &target,
+            resources,
+            ProviderOperation::Reconcile,
+            &response,
+        )
+        .map_err(backend_failure)?;
+        let inspection = RuntimeEffect::new(parent, "inspect-image-codex", plan)?;
+        let observed = provider
+            .inspect_runtime(&inspection, resources.clone())
+            .map_err(spacesuit_core::backend::effect_failure)?;
+        let observed = accept_effect_result(
+            &inspection,
+            &target,
+            resources,
+            ProviderOperation::Inspect,
+            observed,
+        )
+        .map_err(backend_failure)?;
+        if observed != current {
+            return Err(HostControlError::partial_state());
         }
-        return Err(HostControlError::partial_state());
+        let result = CodexUpdateResult::retained(&current, Some(reason.to_owned()));
+        return Ok((current, result));
     }
-    let updated = match crate::lifecycle::accept_foundation_response(response)?.payload {
-        DockerFoundationResponse::CodexRuntime(runtime) => runtime,
-        _ => return Err(HostControlError::provider_contract_mismatch()),
-    };
-    let result = CodexUpdateResult {
-        disposition: CodexUpdateDisposition::Updated,
-        previous_release: current.release,
-        release: updated.release.clone(),
-        reason: None,
-    };
-    Ok((updated, result))
+    let result = accept_effect_result(
+        &effect,
+        &target,
+        resources,
+        ProviderOperation::Reconcile,
+        response,
+    )
+    .map_err(backend_failure)?;
+    match result {
+        RuntimePackageActivation::Active(runtime) if runtime == requested => Ok(updated(runtime)),
+        _ => Err(HostControlError::partial_state()),
+    }
 }
 
-pub fn deferral_reason(response: &ProviderResponse<DockerFoundationResponse>) -> Option<&str> {
+pub fn deferral_reason<E>(
+    response: &ProviderResponse<E, Option<RuntimePackageActivation>>,
+) -> Option<&str> {
     match (
-        &response.status,
-        &response.receipt_digest,
+        &response.envelope.status,
+        response.envelope.receipts.is_empty(),
         &response.payload,
     ) {
-        (ProviderStatus::Failed, None, DockerFoundationResponse::Rejected(rejection))
-            if matches!(
-                rejection.code,
-                FoundationRejectionCode::DkrArtifactIntegrity
-                    | FoundationRejectionCode::DkrProcessConflict
-            ) =>
-        {
-            Some(&rejection.message)
+        (ProviderStatus::Failed, true, Some(RuntimePackageActivation::Refused { reason })) => {
+            Some(reason)
         }
         _ => None,
     }
 }
 
+pub(crate) fn backend_failure(
+    failure: spacesuit_core::runtime_control::RuntimeBackendFailure,
+) -> HostControlError {
+    spacesuit_core::backend::effect_failure(spacesuit_core::backend::ProviderFailure {
+        retryable: failure.retryable,
+        may_have_mutated: failure.may_have_mutated,
+    })
+}
+
 const RELEASE_API: &str = "https://api.github.com/repos/openai/codex/releases/latest";
 const MAXIMUM_RELEASE_BYTES: u64 = 1024 * 1024;
-pub(crate) const MAXIMUM_PACKAGE_BYTES: usize = 256 * 1024 * 1024;
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OfficialCodexRelease {
-    pub release: String,
-    pub architecture: DockerHostArchitecture,
-    pub package_digest: Digest,
-    package_url: String,
-}
-
-impl OfficialCodexRelease {
-    pub(crate) fn valid(&self) -> bool {
-        let target = match self.architecture {
-            DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
-            DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
-        };
-        self.release.len() <= 64
-            && parse_release(&self.release).is_some_and(|(_, _, _, stable, _)| stable)
-            && self
-                .release
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.')
-            && self.package_url
-                == format!(
-                    "https://github.com/openai/codex/releases/download/rust-v{}/codex-package-{target}.tar.gz",
-                    self.release
-                )
-    }
-}
 
 #[derive(Debug)]
 pub(crate) enum CodexUpdateCheckError {
@@ -324,13 +214,6 @@ impl CodexUpdateCheckError {
             }
             Self::Unavailable => "the official Codex release channel is unavailable",
             Self::Invalid => "the official Codex release metadata or package is invalid",
-        }
-    }
-
-    pub(crate) fn into_host_control(self) -> HostControlError {
-        match self {
-            Self::EngineUnavailable | Self::Unavailable => HostControlError::backend_failure(true),
-            Self::Invalid => HostControlError::provider_contract_mismatch(),
         }
     }
 }
@@ -351,7 +234,7 @@ struct GitHubAsset {
 }
 
 pub(crate) fn latest(
-    architecture: DockerHostArchitecture,
+    architecture: TargetArchitecture,
 ) -> Result<OfficialCodexRelease, CodexUpdateCheckError> {
     let agent = release_agent();
     let mut response = agent
@@ -418,13 +301,9 @@ pub(crate) fn download(release: &OfficialCodexRelease) -> Result<Vec<u8>, CodexU
     Ok(archive)
 }
 
-pub(crate) fn is_newer(candidate: &str, current: &str) -> Option<bool> {
-    Some(parse_release(candidate)? > parse_release(current)?)
-}
-
 fn release_from_metadata(
     metadata: GitHubRelease,
-    architecture: DockerHostArchitecture,
+    architecture: TargetArchitecture,
 ) -> Result<OfficialCodexRelease, CodexUpdateCheckError> {
     if metadata.draft || metadata.prerelease {
         return Err(CodexUpdateCheckError::Invalid);
@@ -440,8 +319,8 @@ fn release_from_metadata(
         })
         .ok_or(CodexUpdateCheckError::Invalid)?;
     let target = match architecture {
-        DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
-        DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
+        TargetArchitecture::Amd64 => "x86_64-unknown-linux-musl",
+        TargetArchitecture::Arm64 => "aarch64-unknown-linux-musl",
     };
     let package_name = format!("codex-package-{target}.tar.gz");
     let mut matching = metadata
@@ -477,25 +356,6 @@ fn release_agent() -> ureq::Agent {
         .into()
 }
 
-fn parse_release(value: &str) -> Option<(u64, u64, u64, bool, &str)> {
-    let (numbers, suffix) = value
-        .split_once(['-', '+'])
-        .map_or((value, ""), |(numbers, suffix)| (numbers, suffix));
-    let mut parts = numbers.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some()
-        || (!suffix.is_empty()
-            && !suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')))
-    {
-        return None;
-    }
-    Some((major, minor, patch, suffix.is_empty(), suffix))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,7 +380,7 @@ mod tests {
                 digest: format!("sha256:{}", "a".repeat(64)),
             }],
         };
-        let release = release_from_metadata(metadata, DockerHostArchitecture::Amd64).unwrap();
+        let release = release_from_metadata(metadata, TargetArchitecture::Amd64).unwrap();
         assert_eq!(release.release, "0.150.1");
     }
 
@@ -556,7 +416,7 @@ mod tests {
             assert!(
                 release_from_metadata(
                     serde_json::from_value(metadata).unwrap(),
-                    DockerHostArchitecture::Amd64
+                    TargetArchitecture::Amd64
                 )
                 .is_err()
             );

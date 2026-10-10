@@ -39,7 +39,7 @@ RUN install -d -m 0755 /notices/spacesuit \
     && cp LICENSE /notices/spacesuit/LICENSE \
     && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/spacesuit/RUST_LIBRARY_LICENSES.html \
     && chmod 0444 /notices/spacesuit/*
-RUN cargo build --locked --release --package spacesuit-provider-docker --bin spacesuit-runtime-controller --bin spacesuit-codex-image-builder
+RUN cargo build --locked --release --package spacesuit-runtime --package spacesuit-provider-docker --bin spacesuit-runtime-controller --bin spacesuit-codex-image-builder
 RUN install -d -m 0700 /state
 
 FROM docker.io/library/docker:29.8.1-cli@sha256:018edbc908e08fcc9dbf029c812c34251e9b4719e6f71ca0e5eae2a987d014ca AS docker-cli

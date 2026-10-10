@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use spacesuit_core::configuration::Digest;
 
-use crate::DockerHostArchitecture;
+use crate::TargetArchitecture;
 
 pub(crate) const IMAGE_CONTRACT_PATH: &str = "/opt/spacesuit/image-contract.json";
 pub(crate) const IMAGE_CONTRACT_VERSION: u8 = 1;
@@ -20,15 +20,12 @@ pub(crate) struct ImageContract {
     contract_version: u8,
     pub(crate) release: String,
     environment_platform: String,
-    pub(crate) architecture: DockerHostArchitecture,
+    pub(crate) architecture: TargetArchitecture,
     features: BTreeSet<String>,
 }
 
 impl ImageContract {
-    pub(crate) fn parse(
-        bytes: &[u8],
-        host_architecture: DockerHostArchitecture,
-    ) -> Result<Self, ()> {
+    pub(crate) fn parse(bytes: &[u8], host_architecture: TargetArchitecture) -> Result<Self, ()> {
         let contract: Self = serde_json::from_slice(bytes).map_err(|_| ())?;
         let release_valid = !contract.release.is_empty()
             && contract.release.len() <= 64
@@ -59,15 +56,12 @@ pub(crate) struct CodexRuntimeContract {
     kind: String,
     contract_version: u8,
     pub(crate) release: String,
-    pub(crate) architecture: DockerHostArchitecture,
+    pub(crate) architecture: TargetArchitecture,
     pub(crate) package_digest: Digest,
 }
 
 impl CodexRuntimeContract {
-    pub(crate) fn parse(
-        bytes: &[u8],
-        host_architecture: DockerHostArchitecture,
-    ) -> Result<Self, ()> {
+    pub(crate) fn parse(bytes: &[u8], host_architecture: TargetArchitecture) -> Result<Self, ()> {
         let contract: Self = serde_json::from_slice(bytes).map_err(|_| ())?;
         if contract.kind == "spacesuit-codex-runtime"
             && contract.contract_version == CODEX_RUNTIME_CONTRACT_VERSION
@@ -106,10 +100,10 @@ impl CodexPackageManifest {
         self.matches_release(&contract.release, contract.architecture)
     }
 
-    fn matches_release(&self, release: &str, architecture: DockerHostArchitecture) -> bool {
+    fn matches_release(&self, release: &str, architecture: TargetArchitecture) -> bool {
         let expected_target = match architecture {
-            DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
-            DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
+            TargetArchitecture::Amd64 => "x86_64-unknown-linux-musl",
+            TargetArchitecture::Arm64 => "aarch64-unknown-linux-musl",
         };
         self.layout_version == 1
             && self.version == release
@@ -135,7 +129,7 @@ mod tests {
             "architecture":"amd64",
             "features":["ssh","network-control","radio-session","app-server"]
         }"#;
-        let contract = ImageContract::parse(bytes, DockerHostArchitecture::Amd64).unwrap();
+        let contract = ImageContract::parse(bytes, TargetArchitecture::Amd64).unwrap();
         assert_eq!(contract.release, "0.150.0");
     }
 
@@ -149,6 +143,6 @@ mod tests {
             "architecture":"amd64",
             "features":["app-server","network-control","ssh"]
         }"#;
-        assert!(ImageContract::parse(bytes, DockerHostArchitecture::Amd64).is_err());
+        assert!(ImageContract::parse(bytes, TargetArchitecture::Amd64).is_err());
     }
 }

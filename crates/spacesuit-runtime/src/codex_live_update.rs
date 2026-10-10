@@ -1,6 +1,9 @@
 //! Best-effort idle observation and bounded preparation for the lifecycle owner.
 //! No conversation content is retained. Independent client requests can race the
 //! final idle check; only the upstream non-escalating drain handles that race.
+use spacesuit_core::backend::{RuntimeProvider, RuntimeResources};
+use spacesuit_core::codex::DrainIdentity;
+pub(crate) use spacesuit_core::codex::PreparedPackage;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -16,47 +19,11 @@ use spacesuit_core::{
     host_control::{HostControlError, Id},
 };
 
-use crate::{
-    AppServerProcess, CodexRuntimeIdentity, DockerFoundationProvider, DockerResourceSet,
-    DockerTarget, codex_preparation, codex_update::OfficialCodexRelease,
-};
+use crate::{AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, codex_preparation};
 
 const MAX_THREADS: usize = 64;
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_OBSERVATION_GAP: Duration = Duration::from_secs(15);
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PreparedPackage {
-    pub current: CodexRuntimeIdentity,
-    pub release: OfficialCodexRelease,
-}
-
-impl PreparedPackage {
-    pub fn requested(&self) -> CodexRuntimeIdentity {
-        CodexRuntimeIdentity {
-            release: self.release.release.clone(),
-            runtime_digest: self.release.package_digest.clone(),
-            architecture: self.release.architecture,
-            ..self.current.clone()
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ProcessLifetime {
-    pub pid: u32,
-    pub start_time: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DrainIdentity {
-    pub process: AppServerProcess,
-    pub listener: ProcessLifetime,
-    pub proxies: Vec<ProcessLifetime>,
-}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -140,15 +107,15 @@ pub(crate) struct Activity {
     pub threads: Vec<String>,
 }
 
-pub(crate) fn observe(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+pub(crate) fn observe<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
 ) -> Result<Activity, &'static str> {
     let lifetime = provider
-        .codex_process_lifetime(resources, process)
+        .process_lifetime(resources, process)
         .map_err(|_| "the serving Codex process changed")?;
-    let mut activity = crate::tunnel::app_server_session(provider, resources, process, |request| {
+    let mut activity = crate::app_server_session(provider, resources, process, |request| {
         observe_using(process, request).map_err(|_| {
             spacesuit_core::codex::CodexError::new(
                 spacesuit_core::codex::CodexErrorCode::TransportLost,
@@ -158,12 +125,7 @@ pub(crate) fn observe(
         })
     })
     .map_err(|_| "Codex activity is busy or unavailable; the idle interval will restart")?;
-    if provider
-        .codex_process_lifetime(resources, process)
-        .ok()
-        .as_ref()
-        != Some(&lifetime)
-    {
+    if provider.process_lifetime(resources, process).ok().as_ref() != Some(&lifetime) {
         return Err("the serving Codex process changed");
     }
     activity.fingerprint =
@@ -265,15 +227,15 @@ fn valid_thread_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn notify(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+fn notify<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
     notice: &UpdateNotice,
 ) -> Result<Option<Vec<String>>, &'static str> {
     let command = notice.command()?;
     let message = notice.message()?;
-    crate::tunnel::app_server_session(provider, resources, process, |request| {
+    crate::app_server_session(provider, resources, process, |request| {
         let mut threads = notice.threads.clone();
         if threads.is_empty() {
             let loaded = request("thread/loaded/list", &json!({"limit":MAX_THREADS}))?;
@@ -364,16 +326,15 @@ struct IdleWindow {
     last: Instant,
 }
 
-#[derive(Default)]
-pub(crate) struct Worker {
-    receiver: Option<Receiver<Event>>,
+pub(crate) struct Worker<R: RuntimeResources = DockerResourceSet> {
+    receiver: Option<Receiver<Event<R>>>,
     pub cursor: Option<Id>,
     pub next_poll: Option<Instant>,
     idle: BTreeMap<Id, IdleWindow>,
 }
 
-pub(crate) struct Work {
-    pub resources: DockerResourceSet,
+pub(crate) struct Work<R: RuntimeResources = DockerResourceSet> {
+    pub resources: R,
     pub process: AppServerProcess,
     pub policy: Digest,
     pub kind: WorkKind,
@@ -391,13 +352,24 @@ pub(crate) enum WorkResult {
     Notified(Option<Vec<String>>),
 }
 
-pub(crate) struct Event {
-    pub work: Work,
+pub(crate) struct Event<R: RuntimeResources = DockerResourceSet> {
+    pub work: Work<R>,
     pub started: Instant,
     pub result: Result<WorkResult, &'static str>,
 }
 
-impl Worker {
+impl<R: RuntimeResources> Default for Worker<R> {
+    fn default() -> Self {
+        Self {
+            receiver: None,
+            cursor: None,
+            next_poll: None,
+            idle: BTreeMap::new(),
+        }
+    }
+}
+
+impl<R: RuntimeResources> Worker<R> {
     pub fn next_environment<'a>(
         &self,
         environments: impl Iterator<Item = &'a Id> + Clone,
@@ -466,22 +438,25 @@ impl Worker {
         self.receiver.is_some()
     }
 
-    pub fn start(&mut self, target: DockerTarget, work: Work) -> Result<(), HostControlError> {
+    pub fn start(
+        &mut self,
+        mut provider: Box<dyn RuntimeProvider<ResourceSet = R>>,
+        work: Work<R>,
+    ) -> Result<(), HostControlError> {
         if self.busy() {
             return Err(HostControlError::backend_failure(true));
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         let started = Instant::now();
         thread::Builder::new().name("codex-environment-preparation".to_owned()).spawn(move || {
-            let mut provider = DockerFoundationProvider::new_for_mounted_engine(target);
             let result = match &work.kind {
                 WorkKind::Stage(package, root) => codex_preparation::read_archive(root, &package.release)
                     .map_err(|_| "the verified Codex archive is unavailable")
-                    .and_then(|archive| provider.prepare_codex_package(&work.resources, package, archive)
+                    .and_then(|archive| provider.prepare_runtime_package(&work.resources, package, archive)
                         .map_err(|_| "Codex package preparation failed; the serving runtime is unchanged"))
                     .map(|()| WorkResult::Staged(package.clone())),
-                WorkKind::Observe => observe(&mut provider, &work.resources, &work.process).map(WorkResult::Observed),
-                WorkKind::Notice(notice) => notify(&mut provider, &work.resources, &work.process, notice).map(WorkResult::Notified),
+                WorkKind::Observe => observe(provider.as_mut(), &work.resources, &work.process).map(WorkResult::Observed),
+                WorkKind::Notice(notice) => notify(provider.as_mut(), &work.resources, &work.process, notice).map(WorkResult::Notified),
             };
             let _ = sender.send(Event { work, started, result });
         }).map_err(|_| HostControlError::backend_failure(true))?;
@@ -489,7 +464,7 @@ impl Worker {
         Ok(())
     }
 
-    pub fn poll(&mut self) -> Result<Option<Event>, HostControlError> {
+    pub fn poll(&mut self) -> Result<Option<Event<R>>, HostControlError> {
         let Some(receiver) = &self.receiver else {
             return Ok(None);
         };
@@ -568,7 +543,7 @@ mod tests {
     // environment must not prevent idle environments from qualifying.
     #[test]
     fn codex_idle_updates_progress_across_many_environments_with_new_activity() {
-        let mut worker = Worker::default();
+        let mut worker = Worker::<DockerResourceSet>::default();
         let environments: Vec<_> = (0..10)
             .map(|index| Id::new(format!("environment-{index}")).unwrap())
             .collect();
@@ -606,7 +581,7 @@ mod tests {
 
     #[test]
     fn codex_idle_interval_resets_on_activity_policy_gaps_and_restart() {
-        let mut worker = Worker::default();
+        let mut worker = Worker::<DockerResourceSet>::default();
         let id = Id::new("environment-1").unwrap();
         let policy = Digest::of_text("policy-1");
         let mut activity = Activity {
@@ -666,7 +641,12 @@ mod tests {
             Duration::ZERO
         );
         assert_eq!(
-            Worker::default().idle_for(&id, &changed, activity, now + Duration::from_secs(200)),
+            Worker::<DockerResourceSet>::default().idle_for(
+                &id,
+                &changed,
+                activity,
+                now + Duration::from_secs(200)
+            ),
             Duration::ZERO
         );
     }

@@ -85,7 +85,7 @@ add`. `spacesuit project
 register` resolves the name through the machine's own connection settings,
 checks that the selected image is available, and saves the binding. On Docker it
 first builds the project image when `container.compose_build` is set and that
-image is missing; nothing is built in a cluster. Later
+image is missing, or on `--rebuild`; nothing is built in a cluster. Later
 commands use the saved runtime and take no runtime option. Cluster connection,
 namespace, and storage details are never project settings. See
 [Kubernetes hosting](../concepts/kubernetes.md).

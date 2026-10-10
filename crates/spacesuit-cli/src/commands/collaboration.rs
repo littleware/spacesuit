@@ -9,9 +9,9 @@ use spacesuit_core::{
     configuration::ConfigurationDocument,
     host_control::{HostControlError, Id},
 };
-use spacesuit_provider_docker::{
-    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerRadioSystem,
-};
+use spacesuit_provider_docker::DockerRadioSystem;
+use spacesuit_runtime::ControllerAdministration;
+use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
 use std::{
     fs,
     io::Read,
@@ -127,13 +127,13 @@ pub(super) fn configure(
     } else {
         None
     };
-    match system.controller_admin(&DockerControllerAdminRequest::ConfigureCollaboration {
+    match system.controller_admin(&ControllerAdminRequest::ConfigureCollaboration {
         project_id: Id::new(document.project_id())?,
         configuration_digest: document.configuration_digest().clone(),
         configuration: configuration.clone(),
         bundle,
     })? {
-        DockerControllerAdminResponse::CollaborationConfigured {
+        ControllerAdminResponse::CollaborationConfigured {
             enabled,
             generation,
             cleanup_pending,

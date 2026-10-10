@@ -3,7 +3,10 @@ use std::{fs, io::Read, path::Path};
 
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    configuration::{ConfigurationDocument, Digest},
+    backend::{
+        RuntimeEffect, RuntimeProvider, RuntimeResources, RuntimeTarget, RuntimeWorkspaceRequest,
+    },
+    configuration::{ConfigurationDocument, Digest, ResolvedPlan},
     host_control::{HostControlError, Id},
     projections::{
         AuthenticationCapture, AuthenticationDelivery, AuthenticationSnapshot,
@@ -14,17 +17,14 @@ use spacesuit_core::{
 };
 use zeroize::Zeroizing;
 
-use crate::{
-    ContainerImage, DevContainerAttachIdentity, DockerResourceSet, DockerTarget,
-    EnsureWorkspaceRequest,
-};
+use crate::{ContainerImage, DevContainerAttachIdentity};
 
 /// One bounded private admin transfer, including base64 file data and metadata.
 pub use spacesuit_core::runtime_control::MAX_PREPARED_PROJECT_BYTES;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerPreparedProject {
+pub struct PreparedProject {
     pub runtime_id: Id,
     pub target_fingerprint: Digest,
     #[serde(
@@ -33,6 +33,7 @@ pub struct DockerPreparedProject {
     )]
     pub configuration: ConfigurationDocument,
     pub plan_fingerprint: Digest,
+    pub plan: ResolvedPlan,
     pub image: ContainerImage,
     /// Native capture distinguishes the standard floating image/project build
     /// from an explicit pin or custom image. Older registrations stay fixed.
@@ -45,10 +46,10 @@ pub struct DockerPreparedProject {
     pub project_quota: RuntimeControllerQuota,
 }
 
-impl std::fmt::Debug for DockerPreparedProject {
+impl std::fmt::Debug for PreparedProject {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("DockerPreparedProject")
+            .debug_struct("PreparedProject")
             .field("runtime_id", &self.runtime_id)
             .field("project_id", &self.configuration.project_id())
             .field("inputs", &"[REDACTED]")
@@ -56,7 +57,7 @@ impl std::fmt::Debug for DockerPreparedProject {
     }
 }
 
-impl DockerPreparedProject {
+impl PreparedProject {
     /// Finish native capture before transport. Live auth remains a mount; only
     /// explicitly selected copy delivery reads and retains credential bytes.
     pub fn capture_authentication(&mut self) -> Result<(), HostControlError> {
@@ -77,11 +78,20 @@ impl DockerPreparedProject {
         Ok(())
     }
 
-    pub fn validate(&self, runtime_id: &Id, target: &DockerTarget) -> Result<(), HostControlError> {
+    pub fn validate(
+        &self,
+        runtime_id: &Id,
+        target: &impl RuntimeTarget,
+    ) -> Result<(), HostControlError> {
         if self.runtime_id != *runtime_id || self.target_fingerprint != *target.fingerprint() {
             return Err(HostControlError::invalid(
                 "prepared project belongs to another runtime",
             ));
+        }
+        if self.plan.fingerprint() != &self.plan_fingerprint
+            || !self.plan.binds_configuration(&self.configuration)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
         }
         Id::new(self.configuration.project_id())?;
         ContainerImage::new(self.image.as_str())?;
@@ -107,91 +117,55 @@ impl DockerPreparedProject {
         Ok(())
     }
 
-    /// Build the same request used by native strong-mode orchestration from the
-    /// saved configuration and selected inputs. No host paths are reread here.
-    pub fn workspace_request(
+    /// Bind captured inputs to one selected environment; provider-specific
+    /// resource translation is performed only at the physical boundary.
+    pub fn workspace_request<R: RuntimeResources>(
         &self,
-        target: &DockerTarget,
+        target: &R::Target,
         instance: &spacesuit_core::environment::EnvironmentInstanceId,
         source_ref: Option<&spacesuit_core::workspace::WorkspaceRef>,
-        prior: Option<&DockerResourceSet>,
+        prior: Option<&R>,
         rebuild: bool,
-    ) -> Result<EnsureWorkspaceRequest, HostControlError> {
-        use crate::lifecycle::{
-            configure_workspace_request, configured_private_engine_plan,
-            configured_runtime_security, creation_nonce,
-        };
-        let environment = spacesuit_core::environment::PreparedEnvironment::from_configuration(
-            &self.configuration,
+    ) -> Result<RuntimeWorkspaceRequest<R>, HostControlError> {
+        let environment_id = spacesuit_core::environment::derive_environment_id(
+            self.configuration.project_id(),
             instance,
         )
         .map_err(|error| HostControlError::invalid(error.to_string()))?;
-        let workspace = self
-            .workspace
-            .clone()
-            .with_source_ref(source_ref)
-            .map_err(|error| HostControlError::invalid(error.to_string()))?;
-        let owner = Id::new(self.configuration.project_id())?;
-        let environment_id = Id::new(environment.environment_id())?;
-        let nonce = creation_nonce(
-            &owner,
-            &environment_id,
-            workspace.workspace_id(),
-            target.fingerprint(),
-        )?;
-        let request = EnsureWorkspaceRequest::new(
-            owner.clone(),
-            environment_id.clone(),
-            nonce,
-            self.image.clone(),
-            environment.runtime_user(),
-            workspace,
-        )?
-        .with_dev_container_attach(self.dev_container_attach.clone())
-        .with_projections(
-            self.projections.mounts.clone(),
-            self.projections.environment.clone(),
-        )?;
-        let ingress = self
-            .configuration
-            .radio_enabled()
-            .then(spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh)
-            .transpose()
-            .map_err(|error| HostControlError::invalid(error.to_string()))?;
-        let mut request = configure_workspace_request(
-            request,
-            &self.configuration,
-            &environment,
-            target,
-            configured_runtime_security(&self.configuration, target)?,
-            configured_private_engine_plan(&self.configuration)?,
-            ingress,
-        )?;
-        if let Some(prior) = prior {
-            if prior.target_fingerprint != *target.fingerprint()
-                || prior.owner_id != owner
-                || prior.environment_id != environment_id
-                || prior.environment_instance_id != *instance
-            {
-                return Err(HostControlError::invalid(
-                    "prior workspace belongs to another environment",
-                ));
-            }
-            request = request.with_prior_resources(prior.clone());
-            if rebuild {
-                request = request
-                    .with_prior_replaceable_compute_ownership(prior.container_ownership.clone());
-            }
+        if prior.is_some_and(|prior| {
+            prior.target_fingerprint() != target.fingerprint()
+                || prior.project_id().as_str() != self.configuration.project_id()
+                || prior.environment_id().as_str() != environment_id
+                || prior.environment_instance_id() != instance
+        }) {
+            return Err(HostControlError::invalid(
+                "prior workspace belongs to another environment",
+            ));
         }
-        Ok(request)
+        Ok(RuntimeWorkspaceRequest {
+            configuration: self.configuration.clone(),
+            environment_instance: instance.clone(),
+            image: self.image.clone(),
+            workspace: self
+                .workspace
+                .clone()
+                .with_source_ref(source_ref)
+                .map_err(|error| HostControlError::invalid(error.to_string()))?,
+            dev_container_attach: self.dev_container_attach.clone(),
+            projections: self.projections.clone(),
+            prior: prior.cloned(),
+            rebuild,
+        })
     }
 
     pub fn runtime_capability(
         &self,
+        target: &impl RuntimeTarget,
     ) -> Result<spacesuit_core::runtime_control::RuntimeProjectCapability, HostControlError> {
         use spacesuit_core::runtime_control::{RuntimeProjectCapability, RuntimeProjectLaunchMode};
         let template = self.capability()?;
-        let strong = self.configuration.network_control_enabled();
+        let strong = self.configuration.network_control_enabled()
+            && target.provider() == spacesuit_core::backend::ProviderKind::Docker;
         Ok(RuntimeProjectCapability {
             project_id: template.project_id,
             template_id: template.template_id,
@@ -234,8 +208,8 @@ impl DockerPreparedProject {
 /// becomes the environment's applied input on success, without retaining history.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerPreparedLaunch {
-    pub project: DockerPreparedProject,
+pub struct PreparedLaunch {
+    pub project: PreparedProject,
     pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
     pub idempotency_key: spacesuit_core::host_control::Id,
     pub rebuild: bool,
@@ -245,11 +219,11 @@ pub struct DockerPreparedLaunch {
     pub source_ref: Option<spacesuit_core::workspace::WorkspaceRef>,
 }
 
-impl DockerPreparedLaunch {
+impl PreparedLaunch {
     pub fn validate(
         &self,
         runtime: &spacesuit_core::host_control::Id,
-        target: &DockerTarget,
+        target: &impl RuntimeTarget,
     ) -> Result<(), HostControlError> {
         self.project.validate(runtime, target)?;
         if let Some(cleanup) = &self.cleanup {
@@ -266,10 +240,11 @@ impl DockerPreparedLaunch {
                 return Err(HostControlError::destructive_refused());
             }
         }
-        if self.project.configuration.network_control_enabled()
+        if (self.project.configuration.network_control_enabled()
+            && target.provider() == spacesuit_core::backend::ProviderKind::Docker)
             || (self.desktop_public_key.is_none() && !self.project.configuration.radio_enabled())
             || self.desktop_public_key.as_ref().is_some_and(|key| {
-                crate::provider::normalize_ed25519_public_key(key.as_bytes()).as_deref()
+                spacesuit_core::backend::normalize_ed25519_public_key(key.as_bytes()).as_deref()
                     != Some(key.as_str())
             })
         {
@@ -367,4 +342,95 @@ fn regular_file(path: &Path) -> Result<(), HostControlError> {
 
 fn storage_error() -> HostControlError {
     HostControlError::invalid("prepared project storage is unavailable or unsafe")
+}
+
+pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    operation: &RuntimeEffect<'_>,
+    input: RuntimeWorkspaceRequest<P::ResourceSet>,
+    applied_inputs: Option<&crate::PreparedProject>,
+) -> Result<P::ResourceSet, HostControlError> {
+    use crate::codex_update::backend_failure;
+    use spacesuit_core::backend::{at_step, effect_failure};
+    use spacesuit_core::{
+        backend::{ProviderOperation, ProviderStatus, materialize_projections},
+        projections::ProjectionFileRecord,
+    };
+    let project_id = Id::new(input.configuration.project_id())?;
+    let environment_id = Id::new(
+        spacesuit_core::environment::derive_environment_id(
+            input.configuration.project_id(),
+            &input.environment_instance,
+        )
+        .map_err(|error| HostControlError::invalid(error.to_string()))?,
+    )?;
+    let kind = if input.prior.is_some() {
+        ProviderOperation::Reconcile
+    } else {
+        ProviderOperation::Create
+    };
+    let image = input.image.clone();
+    let projections = input.projections.clone();
+    let effect = RuntimeEffect::new(&operation.operation_id, "ensure-workspace", operation.plan)?;
+    let response = provider.realize(&effect, input).map_err(effect_failure)?;
+    let target = provider.target();
+    crate::runtime_control::validate_effect_metadata(
+        &effect,
+        &target,
+        &project_id,
+        &environment_id,
+        kind,
+        &response.envelope,
+        &response.extension,
+    )
+    .map_err(backend_failure)?;
+    let mut resources = match response.envelope.status {
+        ProviderStatus::Succeeded => response
+            .payload
+            .ok_or_else(HostControlError::provider_contract_mismatch)?,
+        ProviderStatus::Partial => return Err(HostControlError::partial_state()),
+        ProviderStatus::Failed | ProviderStatus::Unsupported => {
+            return Err(HostControlError::backend_failure(false));
+        }
+    };
+    if resources.project_id() != &project_id
+        || resources.environment_id() != &environment_id
+        || resources.target_fingerprint() != target.fingerprint()
+        || resources.image() != &image
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    if !resources.running() {
+        let effect =
+            RuntimeEffect::new(&operation.operation_id, "start-workspace", operation.plan)?;
+        let response = provider
+            .start_compute(&effect, resources.clone())
+            .map_err(effect_failure)?;
+        resources = crate::runtime_control::accept_resource_effect(
+            &effect,
+            &target,
+            &resources,
+            ProviderOperation::Start,
+            response,
+        )
+        .map_err(backend_failure)?;
+        if !resources.running() {
+            return Err(HostControlError::partial_state());
+        }
+    }
+    let previous_files = applied_inputs
+        .into_iter()
+        .flat_map(|applied| &applied.projections.files)
+        .map(ProjectionFileRecord::from)
+        .collect::<Vec<_>>();
+    materialize_projections(
+        provider,
+        &resources,
+        &previous_files,
+        projections.files,
+        projections.context_injection,
+        projections.managed_codex_requirements,
+    )
+    .map_err(|failure| at_step("materialize-project-inputs", effect_failure(failure)))?;
+    Ok(resources)
 }

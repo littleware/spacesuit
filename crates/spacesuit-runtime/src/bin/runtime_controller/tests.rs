@@ -10,6 +10,10 @@ use spacesuit_core::{
 };
 
 use super::*;
+type ControllerAdminRequest =
+    spacesuit_runtime::ControllerAdminRequest<spacesuit_provider_docker::DockerResourceSet>;
+type ControllerAdminResponse =
+    spacesuit_runtime::ControllerAdminResponse<spacesuit_provider_docker::DockerResourceSet>;
 
 struct Directory(PathBuf);
 
@@ -68,8 +72,8 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
     (owner, connections, requests)
 }
 
-fn registration(generation: u64) -> DockerControllerAdminRequest {
-    DockerControllerAdminRequest::RegisterFreshHost {
+fn registration(generation: u64) -> ControllerAdminRequest {
+    ControllerAdminRequest::RegisterFreshHost {
         registration: FreshHostRegistration {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
@@ -97,8 +101,8 @@ fn registration(generation: u64) -> DockerControllerAdminRequest {
     }
 }
 
-fn wait_request() -> DockerControllerAdminRequest {
-    DockerControllerAdminRequest::WaitAndClaimHostOperation {
+fn wait_request() -> ControllerAdminRequest {
+    ControllerAdminRequest::WaitAndClaimHostOperation {
         runtime_id: id("runtime-1"),
         host_id: id("host-1"),
         host_generation: 1,
@@ -112,7 +116,7 @@ fn register(owner: &mut Owner) {
         .unwrap();
     assert!(matches!(
         result.recv().unwrap(),
-        AdminReply::Complete(response) if matches!(*response, DockerControllerAdminResponse::FreshHostRegistered { .. })
+        AdminReply::Complete(response) if matches!(*response, ControllerAdminResponse::FreshHostRegistered { .. })
     ));
 }
 
@@ -151,13 +155,10 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
     for _ in 0..8 {
         assert!(health(&connections).projects.is_empty());
         let mut quota = connection(&connections, true, &active);
-        write_runtime_controller_frame(
-            &mut quota,
-            &DockerControllerAdminRequest::QueryInstallationQuota,
-        )
-        .unwrap();
+        write_runtime_controller_frame(&mut quota, &ControllerAdminRequest::QueryInstallationQuota)
+            .unwrap();
         assert!(
-            matches!(read_runtime_controller_frame(&mut quota).unwrap(), DockerControllerAdminResponse::InstallationQuota { quota } if quota == connections.quota)
+            matches!(read_runtime_controller_frame(&mut quota).unwrap(), ControllerAdminResponse::InstallationQuota { quota } if quota == connections.quota)
         );
     }
     registration_client.set_nonblocking(true).unwrap();
@@ -169,7 +170,7 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
     owner.handle(pending).unwrap();
     assert!(matches!(
         read_runtime_controller_frame(&mut registration_client).unwrap(),
-        DockerControllerAdminResponse::FreshHostRegistered {
+        ControllerAdminResponse::FreshHostRegistered {
             host_generation: 1,
             ..
         }
@@ -187,7 +188,7 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
         .unwrap();
     assert!(matches!(
         read_runtime_controller_frame(&mut stale).unwrap(),
-        DockerControllerAdminResponse::Failed {
+        ControllerAdminResponse::Failed {
             failure: RuntimeControllerControlFailure::Invalid
         }
     ));
@@ -251,6 +252,13 @@ fn queue_exhaustion_and_owner_loss_are_explicit_without_effects() {
     ));
 }
 
+mod plan_fixture {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/support/plan.rs"
+    ));
+}
+
 fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTemplateCapability {
     let target = DockerTarget::new_for_host_endpoint(
         DockerProduct::DockerDesktop,
@@ -258,15 +266,16 @@ fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTempl
         DockerEndpointKind::UnixSocket,
     )
     .unwrap();
+    let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
+            ).unwrap();
+    let plan = plan_fixture::compile(&configuration);
     let template = owner.service.register_project(
-        spacesuit_provider_docker::DockerPreparedProject {
+        spacesuit_runtime::PreparedProject {
             codex_image_refresh_allowed: false,
             runtime_id: id("runtime-1"),
             target_fingerprint: target.fingerprint().clone(),
-            configuration: spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
-                b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
-            ).unwrap(),
-            plan_fingerprint: Digest::of_text("prepared-plan"),
+            configuration, plan_fingerprint: plan.fingerprint().clone(), plan,
             image: spacesuit_provider_docker::ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
             workspace: serde_json::from_value(serde_json::json!({
                 "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
@@ -282,8 +291,7 @@ fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTempl
             project_quota: owner.service.installation_quota(),
         }
     ).unwrap();
-    let DockerControllerAdminRequest::RegisterFreshHost { mut registration } = registration(1)
-    else {
+    let ControllerAdminRequest::RegisterFreshHost { mut registration } = registration(1) else {
         unreachable!()
     };
     registration.templates = vec![template.clone()];
@@ -382,7 +390,7 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
     let second = admitted_wait(&mut owner);
     assert!(matches!(
         second.recv().unwrap(),
-        AdminReply::Complete(response) if matches!(*response, DockerControllerAdminResponse::Failed {
+        AdminReply::Complete(response) if matches!(*response, ControllerAdminResponse::Failed {
             failure: RuntimeControllerControlFailure::Invalid
         })
     ));
@@ -410,7 +418,7 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
         result.recv().unwrap(),
         RuntimeControllerControlResponse::Runtime { .. }
     ));
-    let DockerControllerAdminResponse::FreshClaim { claim } = completion.recv().unwrap() else {
+    let ControllerAdminResponse::FreshClaim { claim } = completion.recv().unwrap() else {
         panic!("expected exact durable claim")
     };
     assert_eq!(claim.host_id, id("host-1"));

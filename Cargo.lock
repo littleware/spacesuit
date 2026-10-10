@@ -1585,6 +1585,7 @@ dependencies = [
  "spacesuit-core",
  "spacesuit-provider-docker",
  "spacesuit-radio",
+ "spacesuit-runtime",
  "winreg",
  "zeroize",
 ]
@@ -1638,9 +1639,9 @@ name = "spacesuit-provider-docker"
 version = "0.1.0"
 dependencies = [
  "base64",
- "clap",
  "getrandom 0.2.17",
  "jiff",
+ "jsonschema",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -1649,9 +1650,9 @@ dependencies = [
  "spacesuit-collaboration-protocol",
  "spacesuit-core",
  "spacesuit-radio",
+ "spacesuit-runtime",
  "tar",
  "tungstenite",
- "ureq",
  "zeroize",
 ]
 
@@ -1678,6 +1679,27 @@ dependencies = [
  "tungstenite",
  "ureq",
  "windows-native-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "spacesuit-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "clap",
+ "getrandom 0.2.17",
+ "jiff",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "spacesuit-collaboration-protocol",
+ "spacesuit-core",
+ "spacesuit-provider-docker",
+ "spacesuit-radio",
+ "tungstenite",
+ "ureq",
  "zeroize",
 ]
 

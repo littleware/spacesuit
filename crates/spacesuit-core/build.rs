@@ -7,6 +7,7 @@ fn main() {
         PathBuf::from("build.rs"),
         PathBuf::from("src"),
         PathBuf::from("../spacesuit-cli/src"),
+        PathBuf::from("../spacesuit-runtime/src"),
         PathBuf::from("../spacesuit-provider-docker/src"),
         PathBuf::from("../../Cargo.toml"),
         PathBuf::from("../../Cargo.lock"),

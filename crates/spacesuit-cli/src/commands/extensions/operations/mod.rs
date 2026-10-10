@@ -1,3 +1,4 @@
+use spacesuit_runtime::ControllerAdministration;
 use std::{
     collections::BTreeSet,
     io::{self, IsTerminal as _, Write as _},
@@ -403,9 +404,7 @@ pub struct ExportCommand {
 
 impl ExportCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
         let (project_id, environment_id) = selected_identity(
             &self.selection.config,
             &self.selection.project,
@@ -446,7 +445,7 @@ impl ExportCommand {
                 &mut provider,
                 &mut inspection_journal,
                 "inspect-workspace-export",
-                Digest::of_text("inspect-workspace-export"),
+                record.plan(),
                 DockerFoundationRequest::Inspect(record.resources().clone()),
             )?)?;
             let lifecycle = if inspection.running {
@@ -465,14 +464,14 @@ impl ExportCommand {
         } else {
             let system = radio::radio_system()?;
             let transport = radio::controller_reconciliation_transport(&system)?;
-            let DockerControllerAdminResponse::ExportSource {
+            let ControllerAdminResponse::ExportSource {
                 target,
                 resources,
                 plan_fingerprint,
             } = radio::controller_admin_via(
                 &system,
                 transport,
-                &DockerControllerAdminRequest::ExportSource {
+                &ControllerAdminRequest::ExportSource {
                     project_id: project_id.clone(),
                     environment_id: environment_id.clone(),
                 },
@@ -704,18 +703,18 @@ fn run_runtime_cleanup(
     arguments: DestructiveArguments,
     recreate_overrides: Option<ProjectOverrideArguments>,
     system: &spacesuit_provider_docker::DockerRadioSystem,
-    selected: spacesuit_provider_docker::DockerEnvironmentSummary,
+    selected: spacesuit_runtime::EnvironmentSummary,
 ) -> Result<(), CommandError> {
     use spacesuit_core::runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation, RuntimeControllerOutcome,
         RuntimeControllerRequest,
     };
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
 
-    let DockerControllerAdminResponse::RemovalPreview {
+    let ControllerAdminResponse::RemovalPreview {
         environment,
         preview,
-    } = system.controller_admin(&DockerControllerAdminRequest::PreviewRemoval {
+    } = system.controller_admin(&ControllerAdminRequest::PreviewRemoval {
         operation,
         project_id: selected.environment.project_id.clone(),
         environment_id: selected.environment.environment_id.clone(),
@@ -770,12 +769,11 @@ fn run_runtime_cleanup(
         let (_, configuration) = recreate_configuration(arguments.target.config, overrides)?;
         let key_digest = request.digest()?;
         let key = Id::new(format!("recreate-launch-{}", &key_digest.as_str()[7..39]))?;
-        let response =
-            system.controller_admin(&DockerControllerAdminRequest::RecreateEnvironment {
-                request: request.clone(),
-                preview,
-                configuration_digest: configuration.configuration_digest().clone(),
-            })?;
+        let response = system.controller_admin(&ControllerAdminRequest::RecreateEnvironment {
+            request: request.clone(),
+            preview,
+            configuration_digest: configuration.configuration_digest().clone(),
+        })?;
         let launched =
             runtime::await_runtime_launch(system, key, request.environment_id, response)?;
         print_json!(serde_json::json!({
@@ -786,10 +784,10 @@ fn run_runtime_cleanup(
         }));
         return Ok(());
     }
-    let DockerControllerAdminResponse::ComponentRemoval {
+    let ControllerAdminResponse::ComponentRemoval {
         receipt,
         remaining_resources,
-    } = system.controller_admin(&DockerControllerAdminRequest::RemoveComponents {
+    } = system.controller_admin(&ControllerAdminRequest::RemoveComponents {
         request: request.clone(),
         preview: preview.clone(),
     })?
@@ -1074,10 +1072,10 @@ struct RemovalChoice {
 
 fn runtime_removal_choices(
     project_id: &Id,
-    response: &spacesuit_provider_docker::DockerControllerAdminResponse,
+    response: &spacesuit_runtime::ControllerAdminResponse,
 ) -> Result<Vec<RemovalChoice>, HostControlError> {
-    use spacesuit_provider_docker::DockerControllerAdminResponse;
-    let DockerControllerAdminResponse::Inventory {
+    use spacesuit_runtime::ControllerAdminResponse;
+    let ControllerAdminResponse::Inventory {
         environments,
         unfinished_environment,
         ..
@@ -1127,11 +1125,11 @@ fn project_removal_choices(
     store: &OperationsStore,
     project_id: &Id,
 ) -> Result<Vec<RemovalChoice>, CommandError> {
-    use spacesuit_provider_docker::DockerControllerAdminRequest;
+    use spacesuit_runtime::ControllerAdminRequest;
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
     let response =
-        radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?;
+        radio::controller_admin_via(&system, transport, &ControllerAdminRequest::Inventory)?;
     let mut choices = runtime_removal_choices(project_id, &response)?;
     for state in store
         .all_environment_states()?
@@ -1316,13 +1314,13 @@ fn prepare_runtime_removal(
     components: &BTreeSet<RemoveComponent>,
 ) -> Result<ProjectRemovalSelection, CommandError> {
     use spacesuit_core::runtime_control::RuntimeControllerControlFailure;
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
     let response = radio::controller_admin_via(
         &system,
         transport,
-        &DockerControllerAdminRequest::PreviewRemoval {
+        &ControllerAdminRequest::PreviewRemoval {
             operation: DestructiveOperation::Remove,
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
@@ -1335,15 +1333,12 @@ fn prepare_runtime_removal(
     )?;
     if matches!(
         response,
-        DockerControllerAdminResponse::Failed {
+        ControllerAdminResponse::Failed {
             failure: RuntimeControllerControlFailure::Invalid,
         }
     ) {
-        let inventory = radio::controller_admin_via(
-            &system,
-            transport,
-            &DockerControllerAdminRequest::Inventory,
-        )?;
+        let inventory =
+            radio::controller_admin_via(&system, transport, &ControllerAdminRequest::Inventory)?;
         let choices = runtime_removal_choices(&project_id, &inventory)?;
         if !choices
             .iter()
@@ -1431,12 +1426,12 @@ fn runtime_removal_selection(
     session: &EnvironmentInstanceId,
     full_removal: bool,
     components: &BTreeSet<RemoveComponent>,
-    response: spacesuit_provider_docker::DockerControllerAdminResponse,
+    response: spacesuit_runtime::ControllerAdminResponse,
 ) -> Result<RuntimeRemovalSelection, CommandError> {
     use spacesuit_core::runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation, RuntimeControllerRequest,
     };
-    use spacesuit_provider_docker::DockerControllerAdminResponse;
+    use spacesuit_runtime::ControllerAdminResponse;
     let make_request = |runtime_id,
                         profile_generation,
                         expected_environment_generation,
@@ -1471,7 +1466,7 @@ fn runtime_removal_selection(
         })
     };
     let (request, ownership, preview, human) = match response {
-        DockerControllerAdminResponse::RemovalPreview {
+        ControllerAdminResponse::RemovalPreview {
             environment,
             preview: ownership,
         } => {
@@ -1513,7 +1508,7 @@ fn runtime_removal_selection(
                 human,
             )
         }
-        DockerControllerAdminResponse::UnfinishedRemovalPreview {
+        ControllerAdminResponse::UnfinishedRemovalPreview {
             environment,
             resources,
         } => {
@@ -1596,7 +1591,7 @@ fn apply_runtime_removal(
         RuntimeControllerControlRequest, RuntimeControllerControlResponse,
         RuntimeControllerOutcome, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
     };
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let full_removal = ownership.is_none();
     let (receipt, remaining) = if full_removal {
         let response = radio::controller_request_via(
@@ -1621,12 +1616,12 @@ fn apply_runtime_removal(
         let response = radio::controller_admin_via(
             system,
             transport,
-            &DockerControllerAdminRequest::RemoveComponents {
+            &ControllerAdminRequest::RemoveComponents {
                 request: request.clone(),
                 preview: ownership.clone(),
             },
         )?;
-        let DockerControllerAdminResponse::ComponentRemoval {
+        let ControllerAdminResponse::ComponentRemoval {
             receipt,
             remaining_resources,
         } = response
@@ -1668,12 +1663,12 @@ fn runtime_remove_all_selections(
     transport: radio::ReconciliationTransport,
     native: &[EnvironmentStateRecord],
 ) -> Result<Vec<RuntimeRemovalSelection>, CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
-    let DockerControllerAdminResponse::Inventory {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    let ControllerAdminResponse::Inventory {
         environments,
         unfinished_environment,
         ..
-    } = radio::controller_admin_via(system, transport, &DockerControllerAdminRequest::Inventory)?
+    } = radio::controller_admin_via(system, transport, &ControllerAdminRequest::Inventory)?
     else {
         return Err(
             HostControlError::backend_rejected("Controller inventory is unavailable").into(),
@@ -1712,7 +1707,7 @@ fn runtime_remove_all_selections(
             let response = radio::controller_admin_via(
                 system,
                 transport,
-                &DockerControllerAdminRequest::PreviewRemoval {
+                &ControllerAdminRequest::PreviewRemoval {
                     operation: DestructiveOperation::Remove,
                     project_id: project.clone(),
                     environment_id: environment.clone(),
@@ -1744,7 +1739,7 @@ fn run_remove_all(
     yes: bool,
     format: project::OperationFormat,
 ) -> Result<(), CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let store = OperationsStore::for_current_user()?;
     let mut states = store.all_environment_states()?;
     let components = ALL_REMOVE_COMPONENTS.into_iter().collect::<BTreeSet<_>>();
@@ -1841,9 +1836,9 @@ fn run_remove_all(
         remove_environment(&store, state, removal_preview, true, None)?;
     }
     let inventory =
-        radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?;
+        radio::controller_admin_via(&system, transport, &ControllerAdminRequest::Inventory)?;
     if !store.all_environment_states()?.is_empty()
-        || !matches!(inventory, DockerControllerAdminResponse::Inventory {
+        || !matches!(inventory, ControllerAdminResponse::Inventory {
             environments, unfinished_environment: None, .. } if environments.is_empty())
     {
         return Err(HostControlError::invalid(
@@ -2506,7 +2501,7 @@ fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, 
 fn selected_doctor_state(
     selection: &OptionalSelection,
 ) -> Result<Option<EnvironmentStateRecord>, CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     if selection.environment.is_some() {
         return selected_observation(
             &selection.config,
@@ -2522,11 +2517,11 @@ fn selected_doctor_state(
     let (project_id, _) = selected_identity(&selection.config, &selection.project, &None, &None)?;
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
-    let DockerControllerAdminResponse::Inventory {
+    let ControllerAdminResponse::Inventory {
         environments,
         unfinished_environment,
         ..
-    } = radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?
+    } = radio::controller_admin_via(&system, transport, &ControllerAdminRequest::Inventory)?
     else {
         return Err(
             HostControlError::backend_rejected("Controller inventory is unavailable").into(),
@@ -2643,7 +2638,7 @@ fn selected_observation(
     environment: &Option<String>,
     session: &Option<EnvironmentInstanceId>,
 ) -> Result<EnvironmentStateRecord, CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let (project_id, environment_id) = selected_identity(config, project, environment, session)?;
     let store = OperationsStore::for_current_user()?;
     if let Some(state) = store.read_environment(&project_id, &environment_id)?
@@ -2657,15 +2652,14 @@ fn selected_observation(
     }
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
-    let DockerControllerAdminResponse::EnvironmentInspection { state } =
-        radio::controller_admin_via(
-            &system,
-            transport,
-            &DockerControllerAdminRequest::InspectEnvironment {
-                project_id: project_id.clone(),
-                environment_id: environment_id.clone(),
-            },
-        )?
+    let ControllerAdminResponse::EnvironmentInspection { state } = radio::controller_admin_via(
+        &system,
+        transport,
+        &ControllerAdminRequest::InspectEnvironment {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+        },
+    )?
     else {
         return Err(HostControlError::backend_rejected(
             "Controller environment inspection is unavailable",
@@ -2772,9 +2766,10 @@ mod tests {
     #[test]
     fn removal_inventory_filters_projects_and_includes_unfinished_environments() {
         use spacesuit_core::runtime_control::RuntimeControllerEnvironmentCapability;
-        use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerEnvironmentSummary};
+        use spacesuit_runtime::{ControllerAdminResponse, EnvironmentSummary};
 
-        let environment = |project: &str, session: &str, running| DockerEnvironmentSummary {
+        let environment = |project: &str, session: &str, running| EnvironmentSummary {
+            provider_observation: None,
             plan_fingerprint: Digest::of_text("plan"),
             authentication_source_version: None,
             environment: RuntimeControllerEnvironmentCapability {
@@ -2791,7 +2786,7 @@ mod tests {
             },
             environment_instance: EnvironmentInstanceId::new(session).unwrap(),
         };
-        let response = DockerControllerAdminResponse::Inventory {
+        let response = ControllerAdminResponse::Inventory {
             projects: Vec::new(),
             environments: vec![
                 environment("project-1", "default", true),
@@ -2836,14 +2831,14 @@ mod tests {
         use spacesuit_core::{
             host_control::HostControlErrorCode, runtime_control::RuntimeControllerControlFailure,
         };
-        use spacesuit_provider_docker::DockerControllerAdminResponse;
+        use spacesuit_runtime::ControllerAdminResponse;
         for failure in [
             RuntimeControllerControlFailure::Invalid,
             RuntimeControllerControlFailure::Unavailable,
         ] {
             let error = runtime_removal_choices(
                 &Id::new("project-1").unwrap(),
-                &DockerControllerAdminResponse::Failed { failure },
+                &ControllerAdminResponse::Failed { failure },
             )
             .unwrap_err();
             assert_eq!(error.code, HostControlErrorCode::BackendFailure);

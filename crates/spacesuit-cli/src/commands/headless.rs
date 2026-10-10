@@ -397,7 +397,7 @@ impl ExecCommand {
 }
 
 fn render_status(
-    status: &spacesuit_provider_docker::CodexUpdateStatus,
+    status: &spacesuit_runtime::CodexUpdateStatus,
     format: OutputFormat,
     output: &mut impl std::io::Write,
 ) -> Result<(), HostControlError> {
@@ -436,13 +436,9 @@ fn render_update(
 ) -> Result<(), HostControlError> {
     if format == OutputFormat::Human {
         let status = match result.disposition {
-            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Current => {
-                "is current"
-            }
-            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Updated => {
-                "was updated"
-            }
-            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Deferred => {
+            spacesuit_runtime::codex_update::CodexUpdateDisposition::Current => "is current",
+            spacesuit_runtime::codex_update::CodexUpdateDisposition::Updated => "was updated",
+            spacesuit_runtime::codex_update::CodexUpdateDisposition::Deferred => {
                 "update was deferred"
             }
         };
@@ -642,7 +638,7 @@ mod tests {
         );
         assert!(err.is_empty());
         let update = super::runtime::CodexUpdateResult {
-            disposition: spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Deferred,
+            disposition: spacesuit_runtime::codex_update::CodexUpdateDisposition::Deferred,
             previous_release: "1.0.0".into(),
             release: "1.0.0".into(),
             reason: Some("Active work is running.".into()),

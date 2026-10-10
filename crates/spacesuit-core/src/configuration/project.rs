@@ -51,6 +51,7 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
     }
     let mut expanded = json!({
         "schemaVersion": "1",
+        "runtime": optional_text(value, "/runtime").unwrap_or("docker"),
         "project": {"id": project_id},
         "backend": {
             "kind": "docker",
@@ -1324,6 +1325,31 @@ radio:
         assert!(canonical.contains("schema_version"));
         assert!(!canonical.contains("SPACESUIT_SLACK_APP_TOKEN"));
         assert!(!canonical.contains("componentPlans"));
+    }
+
+    #[test]
+    fn runtime_name_is_preserved_in_expansion_and_configuration_identity() {
+        let source =
+            "schema_version: '1'\nproject: {name: selection}\nworkspace: {mode: local-only}\n";
+        let default = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert_eq!(default.runtime_name(), "docker");
+        assert_eq!(default.resolved_value()["runtime"], "docker");
+        let selected = ConfigurationDocument::from_yaml_bytes(
+            format!("{source}runtime: team-cluster\n").as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(selected.runtime_name(), "team-cluster");
+        assert_eq!(selected.resolved_value()["runtime"], "team-cluster");
+        assert_ne!(
+            default.configuration_digest(),
+            selected.configuration_digest()
+        );
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(
+                format!("{source}runtime: '../outside'\n").as_bytes(),
+            )
+            .is_err()
+        );
     }
 
     #[test]

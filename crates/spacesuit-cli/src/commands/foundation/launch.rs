@@ -381,7 +381,7 @@ impl LaunchCommand {
 
 /// Host-only client connections. Resource ownership remains in the Controller.
 pub(crate) struct RuntimeLaunchedProject {
-    pub environment: spacesuit_provider_docker::DockerLaunchedEnvironment,
+    pub environment: spacesuit_runtime::LaunchedEnvironment,
     pub provider: spacesuit_provider_docker::DockerFoundationProvider,
     desktop_ssh: desktop_ssh::DesktopSshRegistration,
     identity: desktop_ssh::DesktopSshIdentity,
@@ -397,7 +397,7 @@ pub(crate) fn launch_runtime_environment(
     rebuild: bool,
 ) -> Result<
     (
-        spacesuit_provider_docker::DockerLaunchedEnvironment,
+        spacesuit_runtime::LaunchedEnvironment,
         desktop_ssh::DesktopSshIdentity,
     ),
     CommandError,
@@ -572,7 +572,7 @@ fn human_launch_result(result: &LaunchResult, project: &Id, container: &str) -> 
         ),
     ];
     if let Some(update) = &result.codex_update {
-        use spacesuit_provider_docker::codex_update::CodexUpdateDisposition;
+        use spacesuit_runtime::codex_update::CodexUpdateDisposition;
         let status = match update.disposition {
             CodexUpdateDisposition::Current => "current",
             CodexUpdateDisposition::Updated => "updated",

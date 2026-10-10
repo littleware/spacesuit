@@ -16,16 +16,17 @@ use spacesuit_core::runtime_control::{
 };
 
 #[cfg(unix)]
-use spacesuit_core::host_control::HostControlErrorCode;
-#[cfg(unix)]
 use spacesuit_core::runtime_control::{
     RuntimeControllerControlFailure, RuntimeControllerControlResponse,
     read_bounded_runtime_controller_json,
 };
 #[cfg(unix)]
-use spacesuit_provider_docker::{
-    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerRuntimeControllerService,
-    DockerTarget,
+use spacesuit_core::{backend::RuntimeResources, host_control::HostControlErrorCode};
+#[cfg(unix)]
+use spacesuit_provider_docker::DockerTarget;
+#[cfg(unix)]
+use spacesuit_runtime::{
+    ControllerAdminRequest, ControllerAdminResponse, RuntimeControllerService,
 };
 
 const DEFAULT_CONTROL_SOCKET: &str = "/run/spacesuit/runtime-controller/control.sock";
@@ -176,29 +177,35 @@ mod server;
 
 #[cfg(unix)]
 fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
-    server::serve(configuration)
+    server::serve(
+        open_service(configuration.runtime)?,
+        configuration.socket,
+        configuration.admin_socket,
+    )
 }
 
 #[cfg(unix)]
 fn open_service(
     configuration: RuntimeConfiguration,
-) -> Result<DockerRuntimeControllerService, HostControlError> {
+) -> Result<RuntimeControllerService, HostControlError> {
     let target = DockerTarget::new_for_host_endpoint(
         configuration.product,
         configuration.context,
         configuration.endpoint_kind,
     )?;
-    DockerRuntimeControllerService::open_mounted_engine(
+    RuntimeControllerService::open(
         configuration.state_root,
         configuration.runtime_id,
         configuration.quota,
-        target,
+        Box::new(
+            spacesuit_provider_docker::DockerFoundationProvider::new_for_mounted_engine(target),
+        ),
     )
 }
 
 #[cfg(unix)]
-fn control_response(
-    service: &mut DockerRuntimeControllerService,
+fn control_response<R: RuntimeResources>(
+    service: &mut RuntimeControllerService<R>,
     request: RuntimeControllerControlRequest,
 ) -> RuntimeControllerControlResponse {
     match request {
@@ -224,149 +231,147 @@ fn control_response(
 }
 
 #[cfg(unix)]
-fn admin_response(
-    service: &mut DockerRuntimeControllerService,
-    request: DockerControllerAdminRequest,
-) -> DockerControllerAdminResponse {
+fn admin_response<R: RuntimeResources>(
+    service: &mut RuntimeControllerService<R>,
+    request: ControllerAdminRequest<R>,
+) -> ControllerAdminResponse<R> {
     match request {
-        DockerControllerAdminRequest::CodexUpdateStatus {
+        ControllerAdminRequest::CodexUpdateStatus {
             project_id,
             environment_id,
         } => match service.codex_update_status(&project_id, &environment_id) {
-            Ok(status) => DockerControllerAdminResponse::CodexUpdateStatus { status },
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Ok(status) => ControllerAdminResponse::CodexUpdateStatus { status },
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::UpdateCodex { request } => {
-            match service.update_codex(request) {
-                Ok(response) => response,
-                Err(error) => DockerControllerAdminResponse::Failed {
-                    failure: classify_error(&error),
-                },
-            }
-        }
-        DockerControllerAdminRequest::RefreshAuthentication {
+        ControllerAdminRequest::UpdateCodex { request } => match service.update_codex(request) {
+            Ok(response) => response,
+            Err(error) => ControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
+        ControllerAdminRequest::RefreshAuthentication {
             request,
             authentication,
         } => match service.refresh_authentication(request, authentication) {
             Ok(response) => response,
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::RemoveComponents { request, preview } => {
+        ControllerAdminRequest::RemoveComponents { request, preview } => {
             match service.remove_components(request, preview) {
                 Ok(response) => response,
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::PreviewRemoval {
+        ControllerAdminRequest::PreviewRemoval {
             operation,
             project_id,
             environment_id,
             components,
         } => match service.removal_preview(operation, &project_id, &environment_id, components) {
             Ok(preview) => preview,
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::ExportSource {
+        ControllerAdminRequest::ExportSource {
             project_id,
             environment_id,
         } => match service.export_source(&project_id, &environment_id) {
             Ok(source) => source,
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::InspectEnvironment {
+        ControllerAdminRequest::InspectEnvironment {
             project_id,
             environment_id,
         } => match service.inspect_environment(&project_id, &environment_id) {
-            Ok(state) => DockerControllerAdminResponse::EnvironmentInspection {
+            Ok(state) => ControllerAdminResponse::EnvironmentInspection {
                 state: Box::new(state),
             },
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::SyncGenerated {
+        ControllerAdminRequest::SyncGenerated {
             request,
             configuration_digest,
             files,
         } => match service.sync_generated(request, configuration_digest, files) {
             Ok(response) => response,
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::InspectPolicy {
+        ControllerAdminRequest::InspectPolicy {
             project_id,
             environment_id,
         } => match service.inspect_policy(&project_id, &environment_id) {
-            Ok(observation) => DockerControllerAdminResponse::PolicyObservation {
+            Ok(observation) => ControllerAdminResponse::PolicyObservation {
                 observation: Box::new(observation),
             },
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::Inventory => match service.inventory() {
+        ControllerAdminRequest::Inventory => match service.inventory() {
             Ok(inventory) => inventory,
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::EnvironmentConnection {
+        ControllerAdminRequest::EnvironmentConnection {
             project_id,
             environment_id,
         } => match service.environment_connection(&project_id, &environment_id) {
-            Ok(connection) => DockerControllerAdminResponse::EnvironmentConnection {
+            Ok(connection) => ControllerAdminResponse::EnvironmentConnection {
                 connection: Box::new(connection),
             },
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::RecreateEnvironment {
+        ControllerAdminRequest::RecreateEnvironment {
             request,
             preview,
             configuration_digest,
         } => match service.recreate_environment(request, preview, configuration_digest) {
             Ok(response) => response,
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::LaunchPrepared { launch } => {
+        ControllerAdminRequest::LaunchPrepared { launch } => {
             match service.launch_prepared(*launch) {
-                Ok(receipt) => DockerControllerAdminResponse::Launch {
+                Ok(receipt) => ControllerAdminResponse::Launch {
                     receipt,
                     connection: None,
                 },
                 Err(error) => project_admin_failure(&error),
             }
         }
-        DockerControllerAdminRequest::QueryLaunch { idempotency_key } => {
+        ControllerAdminRequest::QueryLaunch { idempotency_key } => {
             match service.query_launch(&idempotency_key) {
                 Ok(response) => response,
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::CheckProjectName {
+        ControllerAdminRequest::CheckProjectName {
             project_id,
             identity,
         } => match service.check_project_name(&project_id, &identity) {
-            Ok(()) => DockerControllerAdminResponse::ProjectNameAvailable,
+            Ok(()) => ControllerAdminResponse::ProjectNameAvailable,
             Err(error) => project_admin_failure(&error),
         },
-        DockerControllerAdminRequest::ConfigureCollaboration {
+        ControllerAdminRequest::ConfigureCollaboration {
             project_id,
             configuration_digest,
             configuration,
@@ -382,109 +387,115 @@ fn admin_response(
                 Err(error) => project_admin_failure(&error),
             }
         }
-        DockerControllerAdminRequest::RegisterProject { project } => {
+        ControllerAdminRequest::RegisterProject { project } => {
             match service.register_project(*project) {
-                Ok(project) => DockerControllerAdminResponse::ProjectRegistered { project },
+                Ok(project) => ControllerAdminResponse::ProjectRegistered { project },
                 Err(error) => project_admin_failure(&error),
             }
         }
-        DockerControllerAdminRequest::ListProjects => match service.registered_projects() {
-            Ok(projects) => DockerControllerAdminResponse::Projects { projects },
-            Err(error) => DockerControllerAdminResponse::Failed {
+        ControllerAdminRequest::ListProjects => match service.registered_projects() {
+            Ok(projects) => ControllerAdminResponse::Projects { projects },
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::UnregisterProject { project_id } => {
+        ControllerAdminRequest::UnregisterProject { project_id } => {
             match service.unregister_project(&project_id) {
-                Ok(()) => DockerControllerAdminResponse::ProjectUnregistered { project_id },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Ok(()) => ControllerAdminResponse::ProjectUnregistered { project_id },
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
 
-        DockerControllerAdminRequest::RegisterFreshHost { registration } => {
+        ControllerAdminRequest::RegisterFreshHost { registration } => {
             let runtime_id = registration.runtime_id.clone();
             let host_id = registration.host_id.clone();
             let host_generation = registration.host_generation;
             match service.register_fresh_host(registration) {
-                Ok(()) => DockerControllerAdminResponse::FreshHostRegistered {
+                Ok(()) => ControllerAdminResponse::FreshHostRegistered {
                     runtime_id,
                     host_id,
                     host_generation,
                 },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::RevokeFreshHost {
+        ControllerAdminRequest::RevokeFreshHost {
             runtime_id,
             host_id,
             host_generation,
         } => match service.revoke_fresh_host(&runtime_id, &host_id, host_generation) {
-            Ok(()) => DockerControllerAdminResponse::FreshHostRevoked {
+            Ok(()) => ControllerAdminResponse::FreshHostRevoked {
                 runtime_id,
                 host_id,
                 host_generation,
             },
-            Err(error) => DockerControllerAdminResponse::Failed {
+            Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },
         },
-        DockerControllerAdminRequest::CompleteFreshLaunch { fence, result } => {
+        ControllerAdminRequest::CompleteFreshLaunch { fence, result } => {
             match service.complete_fresh_launch(fence, result) {
-                Ok(receipt) => DockerControllerAdminResponse::FreshCompleted { receipt },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Ok(receipt) => ControllerAdminResponse::FreshCompleted { receipt },
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::CompleteDeleteEnvironment { fence, result } => {
+        ControllerAdminRequest::CompleteDeleteEnvironment { fence, result } => {
             match service.complete_delete(&fence, result) {
-                Ok(receipt) => DockerControllerAdminResponse::DeleteCompleted { receipt },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Ok(receipt) => ControllerAdminResponse::DeleteCompleted { receipt },
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
-        | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. } => {
-            DockerControllerAdminResponse::Failed {
+        ControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+        | ControllerAdminRequest::WaitAndClaimHostOperation { .. } => {
+            ControllerAdminResponse::Failed {
                 failure: RuntimeControllerControlFailure::Invalid,
             }
         }
-        DockerControllerAdminRequest::QueryInstallationQuota => {
-            DockerControllerAdminResponse::InstallationQuota {
+        ControllerAdminRequest::QueryInstallationQuota => {
+            ControllerAdminResponse::InstallationQuota {
                 quota: service.installation_quota(),
             }
         }
-        DockerControllerAdminRequest::ReconcileEnvironment {
+        ControllerAdminRequest::ReconcileEnvironment {
             plan_fingerprint,
+            plan,
             project_quota,
             environment_generation,
             readiness,
             resources,
         } => {
+            if plan.fingerprint() != &plan_fingerprint {
+                return ControllerAdminResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Invalid,
+                };
+            }
             let app_server_process_generation = readiness.app_server_process_generation;
             match service.reconcile_environment(
-                plan_fingerprint,
+                plan,
                 project_quota,
                 environment_generation,
                 readiness,
                 *resources,
             ) {
-                Ok(profile) => DockerControllerAdminResponse::Registered {
+                Ok(profile) => ControllerAdminResponse::Registered {
                     profile_id: profile.profile_id,
                     profile_generation: profile.generation,
                     app_server_process_generation,
                 },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::ImportEnvironment {
+        ControllerAdminRequest::ImportEnvironment {
             profile,
             realization,
             environment_generation,
@@ -501,17 +512,17 @@ fn admin_response(
                 readiness,
                 *resources,
             ) {
-                Ok(()) => DockerControllerAdminResponse::Registered {
+                Ok(()) => ControllerAdminResponse::Registered {
                     profile_id,
                     profile_generation,
                     app_server_process_generation,
                 },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::ReleaseEnvironment {
+        ControllerAdminRequest::ReleaseEnvironment {
             runtime_id,
             project_id,
             environment_id,
@@ -525,18 +536,18 @@ fn admin_response(
                 environment_generation,
                 &resources,
             ) {
-                Ok(_) => DockerControllerAdminResponse::Released {
+                Ok(_) => ControllerAdminResponse::Released {
                     runtime_id,
                     project_id,
                     environment_id,
                     environment_generation,
                 },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
         }
-        DockerControllerAdminRequest::UnregisterEnvironment {
+        ControllerAdminRequest::UnregisterEnvironment {
             runtime_id,
             project_id,
             environment_id,
@@ -544,14 +555,14 @@ fn admin_response(
         } => {
             match service.unregister_environment(&runtime_id, &project_id, &environment_id, &fences)
             {
-                Ok(removed) => DockerControllerAdminResponse::Unregistered {
+                Ok(removed) => ControllerAdminResponse::Unregistered {
                     runtime_id,
                     project_id,
                     environment_id,
                     fences,
                     removed,
                 },
-                Err(error) => DockerControllerAdminResponse::Failed {
+                Err(error) => ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },
             }
@@ -589,7 +600,7 @@ fn request_once(_configuration: RuntimeConfiguration) -> Result<(), Box<dyn Erro
 
 #[cfg(unix)]
 fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
-    let request: DockerControllerAdminRequest =
+    let request: ControllerAdminRequest =
         spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
             io::stdin().lock(),
         )?;
@@ -598,8 +609,7 @@ fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>>
         &response,
         matches!(
             response,
-            DockerControllerAdminResponse::Failed { .. }
-                | DockerControllerAdminResponse::ProjectNameConflict
+            ControllerAdminResponse::Failed { .. } | ControllerAdminResponse::ProjectNameConflict
         ),
         "runtime controller rejected the local registration",
     )
@@ -678,7 +688,7 @@ fn control_request(_socket: PathBuf) -> Result<(), Box<dyn Error>> {
 fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     use std::{net::Shutdown, os::unix::net::UnixStream};
 
-    let request: DockerControllerAdminRequest =
+    let request: ControllerAdminRequest =
         spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
             io::stdin().lock(),
         )?;
@@ -688,18 +698,17 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     // disconnects without adding a heartbeat protocol or an extra listener.
     if !matches!(
         request,
-        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
-            | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+        ControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+            | ControllerAdminRequest::WaitAndClaimHostOperation { .. }
     ) {
         stream.shutdown(Shutdown::Write)?;
     }
-    let response: DockerControllerAdminResponse = read_runtime_controller_frame(&mut stream)?;
+    let response: ControllerAdminResponse = read_runtime_controller_frame(&mut stream)?;
     serde_json::to_writer(io::stdout().lock(), &response)?;
     io::stdout().lock().write_all(b"\n")?;
     if matches!(
         response,
-        DockerControllerAdminResponse::Failed { .. }
-            | DockerControllerAdminResponse::ProjectNameConflict
+        ControllerAdminResponse::Failed { .. } | ControllerAdminResponse::ProjectNameConflict
     ) {
         Err("runtime controller rejected the local registration".into())
     } else {
@@ -722,11 +731,13 @@ fn classify_error(error: &HostControlError) -> RuntimeControllerControlFailure {
 }
 
 #[cfg(unix)]
-fn project_admin_failure(error: &HostControlError) -> DockerControllerAdminResponse {
+fn project_admin_failure<R: RuntimeResources>(
+    error: &HostControlError,
+) -> ControllerAdminResponse<R> {
     if error.code == HostControlErrorCode::Conflict {
-        DockerControllerAdminResponse::ProjectNameConflict
+        ControllerAdminResponse::ProjectNameConflict
     } else {
-        DockerControllerAdminResponse::Failed {
+        ControllerAdminResponse::Failed {
             failure: classify_error(error),
         }
     }

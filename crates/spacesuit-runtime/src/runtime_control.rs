@@ -1,3 +1,13 @@
+use crate::inventory::{EnvironmentSummary, UnfinishedEnvironmentSummary};
+use spacesuit_core::backend::{RuntimeDiscovery, normalize_ed25519_public_key};
+#[cfg(test)]
+use spacesuit_provider_docker::DockerProviderRequest as ProviderRequest;
+#[cfg(test)]
+use spacesuit_provider_docker::{AppServerRequest, DockerTarget};
+#[cfg(test)]
+use spacesuit_provider_docker::{
+    DockerFoundationRequest, DockerFoundationResponse, DockerProviderResponse as ProviderResponse,
+};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -7,8 +17,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
-    configuration::Digest,
+    backend::{
+        ProviderFailure, ProviderOperation, ProviderStatus, RuntimeEffect, RuntimeEffectResponse,
+        RuntimeProvider, RuntimeResources, RuntimeTarget,
+    },
+    configuration::{Digest, ResolvedPlan},
     environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
@@ -30,13 +43,11 @@ use spacesuit_core::{
 };
 
 use crate::{
-    AppServerProcess, AppServerRequest, DockerDesktopSshEndpoint, DockerDesktopSshReady,
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
-    DockerPreparedProject, DockerResourceSet, DockerTarget, provider::normalize_ed25519_public_key,
+    AppServerProcess, DockerResourceSet, PreparedProject, RuntimeSshEndpoint, RuntimeSshReady,
 };
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
-pub const DOCKER_RUNTIME_REALIZATION_VERSION: &str = "1.0.0";
+pub const RUNTIME_REALIZATION_VERSION: &str = "1.0.0";
 
 const BACKEND_STATE_VERSION: &str = "2.0.0";
 const MAX_BACKEND_STATE_BYTES: u64 = 8 * 1024 * 1024;
@@ -49,11 +60,11 @@ mod collaboration;
 const SERVICE_RECOVERY_PREFIX: &str = "service-recovery-";
 
 /// Exact, non-secret identity of an already provisioned environment.
-/// The controller can start or stop that retained environment; this record is
-/// deliberately not a second provisioning plan.
+/// Retains the accepted plan used for physical calls even when the project's
+/// definition is refreshed. It authorizes no new provisioning on its own.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerRuntimeRealization {
+pub struct RuntimeRealization {
     pub contract_version: String,
     pub runtime_id: Id,
     pub project_id: Id,
@@ -61,26 +72,29 @@ pub struct DockerRuntimeRealization {
     pub profile_generation: u64,
     pub target_fingerprint: Digest,
     pub plan_fingerprint: Digest,
+    pub plan: ResolvedPlan,
     pub resource_set_fingerprint: Digest,
 }
 
-impl DockerRuntimeRealization {
+impl RuntimeRealization {
     pub fn digest(&self) -> Result<Digest, HostControlError> {
         self.validate()?;
-        Digest::of_json(&serde_json::to_value(self).map_err(|_| {
-            HostControlError::invalid("Docker runtime realization cannot be serialized")
-        })?)
-        .map_err(|_| HostControlError::invalid("Docker runtime realization is not canonical"))
+        Digest::of_json(
+            &serde_json::to_value(self).map_err(|_| {
+                HostControlError::invalid("runtime realization cannot be serialized")
+            })?,
+        )
+        .map_err(|_| HostControlError::invalid("runtime realization is not canonical"))
     }
 
     pub fn validate_for(
         &self,
         profile: &RegisteredEnvironmentProfile,
-        target: &DockerTarget,
+        target: &impl RuntimeTarget,
     ) -> Result<(), HostControlError> {
         self.validate()?;
         profile.validate()?;
-        let backend_kind = Id::new(DOCKER_RUNTIME_BACKEND_KIND)?;
+        let backend_kind = Id::new(target.backend_kind())?;
         if self.profile_id != profile.profile_id
             || self.runtime_id != profile.runtime_id
             || self.project_id != profile.project_id
@@ -90,51 +104,39 @@ impl DockerRuntimeRealization {
             || profile.realization_digest != self.digest()?
         {
             return Err(HostControlError::invalid(
-                "Docker realization does not match its registered profile and target",
+                "runtime realization does not match its registered profile and target",
             ));
         }
         Ok(())
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
-        if self.contract_version != DOCKER_RUNTIME_REALIZATION_VERSION
+        if self.contract_version != RUNTIME_REALIZATION_VERSION
             || self.profile_generation == 0
+            || self.plan.fingerprint() != &self.plan_fingerprint
         {
             return Err(HostControlError::invalid(
-                "Docker runtime realization is invalid or unsupported",
+                "runtime realization is invalid or unsupported",
             ));
         }
         Ok(())
     }
 
-    /// Fingerprint provisioned Docker identity and policy, excluding mutable
+    /// Fingerprint provisioned identity and policy, excluding mutable
     /// observations and the retired storage source's cleanup bookkeeping.
     pub fn fingerprint_imported_resources(
-        resources: &DockerResourceSet,
+        resources: &impl RuntimeResources,
     ) -> Result<Digest, HostControlError> {
-        let mut value = serde_json::to_value(resources).map_err(|_| {
-            HostControlError::invalid("imported Docker resources cannot be serialized")
-        })?;
-        let object = value.as_object_mut().ok_or_else(|| {
-            HostControlError::invalid("imported Docker resources are not an object")
-        })?;
-        object.remove("running");
-        object.remove("computeInstanceId");
-        // The retired transfer source is cleanup bookkeeping, not the successor's identity.
-        object.remove("pendingStoragePredecessor");
-        if let Some(engine) = object
-            .get_mut("privateEngine")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            engine.remove("running");
-        }
-        Digest::of_json(&value)
-            .map_err(|_| HostControlError::invalid("imported Docker resources are not canonical"))
+        resources.identity_fingerprint()
     }
 
-    fn accepts_resources(&self, resources: &DockerResourceSet) -> bool {
-        resources.owner_id == self.project_id
-            && resources.target_fingerprint == self.target_fingerprint
+    fn accepts_resources(&self, resources: &impl RuntimeResources) -> bool {
+        resources.project_id() == &self.project_id
+            && resources.target_fingerprint() == &self.target_fingerprint
+            && self.plan.binds_environment(
+                resources.project_id().as_str(),
+                resources.environment_id().as_str(),
+            )
             && Self::fingerprint_imported_resources(resources)
                 .is_ok_and(|fingerprint| fingerprint == self.resource_set_fingerprint)
     }
@@ -146,21 +148,21 @@ impl DockerRuntimeRealization {
 /// recorded here.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerEnvironmentReadinessRegistration {
+pub struct EnvironmentReadinessRegistration {
     pub app_server_instance_id: Id,
     pub app_server_process_generation: u64,
     pub app_server_runtime_digest: Digest,
-    pub ssh_endpoint: DockerDesktopSshEndpoint,
+    pub ssh_endpoint: RuntimeSshEndpoint,
     pub ssh_host_public_key: String,
     pub desktop_authorized_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio_authorized_public_key: Option<String>,
 }
 
-impl DockerEnvironmentReadinessRegistration {
+impl EnvironmentReadinessRegistration {
     pub fn new(
         process: &AppServerProcess,
-        ssh: &DockerDesktopSshReady,
+        ssh: &RuntimeSshReady,
         desktop_authorized_public_key: &[u8],
         radio_authorized_public_key: &[u8],
     ) -> Result<Self, HostControlError> {
@@ -174,7 +176,7 @@ impl DockerEnvironmentReadinessRegistration {
 
     pub fn for_clients(
         process: &AppServerProcess,
-        ssh: &DockerDesktopSshReady,
+        ssh: &RuntimeSshReady,
         desktop_authorized_public_key: Option<&[u8]>,
         radio_authorized_public_key: Option<&[u8]>,
     ) -> Result<Self, HostControlError> {
@@ -211,11 +213,11 @@ impl DockerEnvironmentReadinessRegistration {
     }
 
     pub fn validate(&self) -> Result<(), HostControlError> {
-        let host_address_is_loopback = self
+        let host_address_is_valid = self
             .ssh_endpoint
             .host_address
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback());
+            .is_ok();
         let exact_host_key = normalize_ed25519_public_key(self.ssh_host_public_key.as_bytes())
             .as_deref()
             == Some(self.ssh_host_public_key.as_str());
@@ -230,7 +232,7 @@ impl DockerEnvironmentReadinessRegistration {
         });
         if self.app_server_process_generation == 0
             || self.ssh_endpoint.host_port == 0
-            || !host_address_is_loopback
+            || !host_address_is_valid
             || !exact_host_key
             || !exact_desktop_key
             || !exact_radio_key
@@ -242,7 +244,7 @@ impl DockerEnvironmentReadinessRegistration {
             || self.radio_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
         {
             return Err(HostControlError::invalid(
-                "Docker environment readiness registration is invalid",
+                "environment readiness registration is invalid",
             ));
         }
         Ok(())
@@ -250,33 +252,31 @@ impl DockerEnvironmentReadinessRegistration {
 
     fn validate_for_resources(
         &self,
-        resources: &DockerResourceSet,
+        resources: &impl RuntimeResources,
     ) -> Result<(), HostControlError> {
         self.validate()?;
         let network_topology_is_valid = match &self.radio_authorized_public_key {
-            Some(_) => resources
-                .private_control_ingress
-                .as_ref()
-                .is_some_and(|route| {
-                    PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
-                }),
-            None => resources.private_control_ingress.is_none(),
-        } && resources.network_name.is_some()
-            && resources.network_ownership.is_some();
-        if self.ssh_endpoint.runtime_user != resources.runtime_user || !network_topology_is_valid {
+            Some(_) => resources.private_control_ingress().is_some_and(|route| {
+                PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+            }),
+            None => resources.private_control_ingress().is_none(),
+        };
+        // Exact endpoint placement belongs to the physical target. Docker
+        // continues to require its loopback publication and owned network.
+        if !resources.accepts_ssh_endpoint(&self.ssh_endpoint) || !network_topology_is_valid {
             return Err(HostControlError::invalid(
-                "Docker lifecycle readiness does not match the environment network topology",
+                "runtime lifecycle readiness does not match the environment network topology",
             ));
         }
         Ok(())
     }
 
-    fn app_server_request(
+    fn app_server_request<R: RuntimeResources>(
         &self,
-        resources: DockerResourceSet,
+        resources: R,
         process_generation: u64,
-    ) -> Result<AppServerRequest, HostControlError> {
-        AppServerRequest::new(
+    ) -> Result<spacesuit_core::backend::AppServerRequest<R>, HostControlError> {
+        spacesuit_core::backend::AppServerRequest::new(
             resources,
             self.app_server_instance_id.clone(),
             process_generation,
@@ -286,7 +286,7 @@ impl DockerEnvironmentReadinessRegistration {
 
     fn matches_process(
         &self,
-        resources: &DockerResourceSet,
+        resources: &impl RuntimeResources,
         process: &AppServerProcess,
         process_generation: u64,
     ) -> bool {
@@ -295,25 +295,25 @@ impl DockerEnvironmentReadinessRegistration {
 
     fn matches_process_identity(
         &self,
-        resources: &DockerResourceSet,
+        resources: &impl RuntimeResources,
         process: &AppServerProcess,
         process_generation: u64,
     ) -> bool {
         process.app_server_instance_id == self.app_server_instance_id
             && process.process_generation == process_generation
-            && process.primary_container_id == resources.container_ownership.resource_id
+            && process.primary_container_id == resources.primary_ownership().resource_id
             && process.runtime_digest == self.app_server_runtime_digest
     }
 
     fn restored(
         &self,
-        resources: &DockerResourceSet,
+        resources: &impl RuntimeResources,
         process_generation: u64,
-        ssh: &DockerDesktopSshReady,
+        ssh: &RuntimeSshReady,
     ) -> Result<Self, HostControlError> {
         if ssh.host_public_key != self.ssh_host_public_key {
             return Err(HostControlError::invalid(
-                "restored Docker SSH host identity changed",
+                "restored runtime SSH host identity changed",
             ));
         }
         let mut restored = self.clone();
@@ -326,11 +326,12 @@ impl DockerEnvironmentReadinessRegistration {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DockerEnvironmentState {
+#[serde(bound = "")]
+struct RuntimeEnvironmentState<R: RuntimeResources = DockerResourceSet> {
     realization_digest: Digest,
     environment_generation: u64,
-    readiness: DockerEnvironmentReadinessRegistration,
-    resources: DockerResourceSet,
+    readiness: EnvironmentReadinessRegistration,
+    resources: R,
     authentication_source_version: Option<SourceVersion>,
     last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
     #[serde(default)]
@@ -339,18 +340,16 @@ struct DockerEnvironmentState {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-/// Docker-specific restart progress needed to recover the exact sequence of
-/// primary-container stop/start, app-server restoration, and SSH readiness.
-/// The controller journal remains the provider-neutral idempotency record; it
-/// cannot replace this state without absorbing Docker resource handles and
-/// coupling the core controller to this backend.
-struct PendingDockerMutation {
+/// Shared restart progress over the selected provider's exact resource set.
+/// The Controller journal remains the logical idempotency record.
+#[serde(bound = "")]
+struct PendingRuntimeMutation<R: RuntimeResources = DockerResourceSet> {
     request: RuntimeControllerRequest,
     realization_digest: Digest,
     environment_generation: u64,
     target_app_server_process_generation: u64,
-    prior: DockerResourceSet,
-    resources: Option<DockerResourceSet>,
+    prior: R,
+    resources: Option<R>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_only: bool,
     #[serde(default)]
@@ -359,20 +358,21 @@ struct PendingDockerMutation {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DockerRuntimeBackendState {
+#[serde(bound = "")]
+struct RuntimeBackendState<R: RuntimeResources = DockerResourceSet> {
     contract_version: String,
-    target: DockerTarget,
-    realizations: BTreeMap<Digest, DockerRuntimeRealization>,
-    environments: BTreeMap<Id, DockerEnvironmentState>,
-    pending: Option<PendingDockerMutation>,
+    target: R::Target,
+    realizations: BTreeMap<Digest, RuntimeRealization>,
+    environments: BTreeMap<Id, RuntimeEnvironmentState<R>>,
+    pending: Option<PendingRuntimeMutation<R>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     collaboration: Option<collaboration::DeploymentState>,
     #[serde(default)]
     codex_preparation: crate::codex_preparation::PreparationState,
 }
 
-impl DockerRuntimeBackendState {
-    fn new(target: DockerTarget) -> Self {
+impl<R: RuntimeResources> RuntimeBackendState<R> {
+    fn new(target: R::Target) -> Self {
         Self {
             contract_version: BACKEND_STATE_VERSION.to_owned(),
             target,
@@ -394,7 +394,7 @@ impl DockerRuntimeBackendState {
             || self.environments.len() > MAX_ENVIRONMENTS
         {
             return Err(HostControlError::invalid(
-                "Docker runtime backend state is invalid or exceeds its bound",
+                "runtime backend state is invalid or exceeds its bound",
             ));
         }
         for (digest, realization) in &self.realizations {
@@ -402,7 +402,7 @@ impl DockerRuntimeBackendState {
                 || realization.target_fingerprint != *self.target.fingerprint()
             {
                 return Err(HostControlError::invalid(
-                    "Docker runtime realization registry is inconsistent",
+                    "runtime realization registry is inconsistent",
                 ));
             }
         }
@@ -411,9 +411,10 @@ impl DockerRuntimeBackendState {
             validate_environment_state(self, environment_id, environment)?;
         }
         if let Some(pending) = &self.pending {
-            pending.request.validate().map_err(|_| {
-                HostControlError::invalid("pending Docker runtime request is invalid")
-            })?;
+            pending
+                .request
+                .validate()
+                .map_err(|_| HostControlError::invalid("pending runtime request is invalid"))?;
             let realization = self.realizations.get(&pending.realization_digest);
             let registered = self.environments.get(&pending.request.environment_id);
             let operation_shape = match pending.request.operation {
@@ -440,11 +441,11 @@ impl DockerRuntimeBackendState {
                 | RuntimeControllerOperation::RecreateEnvironment
                 | RuntimeControllerOperation::DeleteEnvironment => false,
             };
-            let resources_are_valid = |resources: &DockerResourceSet| {
+            let resources_are_valid = |resources: &R| {
                 realization.is_some_and(|realization| {
-                    resources.environment_id == pending.request.environment_id
-                        && resources.owner_id == realization.project_id
-                        && resources.target_fingerprint == *self.target.fingerprint()
+                    resources.environment_id().clone() == pending.request.environment_id
+                        && resources.project_id().clone() == realization.project_id
+                        && resources.target_fingerprint().clone() == *self.target.fingerprint()
                         && realization.accepts_resources(resources)
                 })
             };
@@ -476,18 +477,18 @@ impl DockerRuntimeBackendState {
                 || pending.recovery_only != is_service_recovery(&pending.request)
                 || (pending.recovery_only
                     && pending.resources.as_ref().is_none_or(|resources| {
-                        !resources.running
-                            || resources.network_access == crate::DockerNetworkAccess::Isolated
+                        !resources.running() || resources.requires_native_lifecycle()
                     }))
                 || pending.resources.as_ref().is_some_and(|resources| {
-                    resources.creation_nonce != pending.prior.creation_nonce
-                        || resources.container_ownership != pending.prior.container_ownership
+                    resources.creation_nonce().clone() != pending.prior.creation_nonce().clone()
+                        || resources.primary_ownership().clone()
+                            != pending.prior.primary_ownership().clone()
                         || !resources_are_valid(resources)
                 })
                 || !resources_are_valid(&pending.prior)
             {
                 return Err(HostControlError::invalid(
-                    "pending Docker runtime mutation is inconsistent",
+                    "pending runtime mutation is inconsistent",
                 ));
             }
         }
@@ -495,27 +496,28 @@ impl DockerRuntimeBackendState {
     }
 }
 
-fn validate_environment_state(
-    state: &DockerRuntimeBackendState,
+fn validate_environment_state<R: RuntimeResources>(
+    state: &RuntimeBackendState<R>,
     environment_id: &Id,
-    environment: &DockerEnvironmentState,
+    environment: &RuntimeEnvironmentState<R>,
 ) -> Result<(), HostControlError> {
     let resources = &environment.resources;
     let realization = state.realizations.get(&environment.realization_digest);
     environment.readiness.validate_for_resources(resources)?;
     if environment.environment_generation == 0
-        || environment_id != &resources.environment_id
-        || resources.target_fingerprint != *state.target.fingerprint()
-        || resources.owner_id != resources.container_ownership.owner_id
-        || resources.creation_nonce != resources.container_ownership.creation_nonce
+        || environment_id != resources.environment_id()
+        || resources.target_fingerprint().clone() != *state.target.fingerprint()
+        || resources.project_id().clone() != resources.primary_ownership().clone().owner_id
+        || resources.creation_nonce().clone()
+            != resources.primary_ownership().clone().creation_nonce
         || realization.is_none_or(|realization| {
-            realization.project_id != resources.owner_id
-                || realization.target_fingerprint != resources.target_fingerprint
+            realization.project_id != resources.project_id().clone()
+                || realization.target_fingerprint != resources.target_fingerprint().clone()
                 || !realization.accepts_resources(resources)
         })
     {
         Err(HostControlError::invalid(
-            "Docker runtime environment record is inconsistent",
+            "runtime environment record is inconsistent",
         ))
     } else {
         Ok(())
@@ -524,108 +526,63 @@ fn validate_environment_state(
 
 // Container-local storage follows the proven compute lineage after transfer;
 // independently owned volumes must retain their exact ownership receipts.
-fn retained_resource_lineage_matches(
-    current: &DockerResourceSet,
-    next: &DockerResourceSet,
-) -> bool {
-    resource_lineage_matches(current, next, None)
+fn retained_resource_lineage_matches<R: RuntimeResources>(current: &R, next: &R) -> bool {
+    current.lineage_matches(next, None)
 }
 
-fn resource_lineage_matches(
-    current: &DockerResourceSet,
-    next: &DockerResourceSet,
-    cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
-) -> bool {
-    use spacesuit_core::operations::DurabilityScope;
-    let replaced = |scope| cleanup.is_some_and(|preview| preview.selected_scopes.contains(&scope));
-    let engine_matches = match (&current.private_engine, &next.private_engine) {
-        (Some(current), Some(next)) => {
-            let mut current = current.clone();
-            current.running = next.running;
-            current == *next || replaced(DurabilityScope::Engine) && current.plan == next.plan
-        }
-        (None, None) => true,
-        _ => false,
-    };
-    current.owner_id == next.owner_id
-        && current.environment_id == next.environment_id
-        && current.target_fingerprint == next.target_fingerprint
-        && current.environment_instance_id == next.environment_instance_id
-        && current.workspace_id == next.workspace_id
-        && current.creation_nonce == next.creation_nonce
-        && current.runtime_user == next.runtime_user
-        && current.volume_name == next.volume_name
-        && current.codex_session_volume_name == next.codex_session_volume_name
-        && current.network_name == next.network_name
-        && current.private_control_ingress == next.private_control_ingress
-        && engine_matches
-        && require_same_ownership_lineage(&current.container_ownership, &next.container_ownership)
-            .is_ok()
-        && (replaced(DurabilityScope::Workspace)
-            || current.volume_ownership == next.volume_ownership)
-        && (replaced(DurabilityScope::CodexSession)
-            || current.codex_session_volume_ownership == next.codex_session_volume_ownership)
-        && match (&current.network_ownership, &next.network_ownership) {
-            (Some(current), Some(next)) if replaced(DurabilityScope::Compute) => {
-                current.resource_id == next.resource_id
-                    && require_same_ownership_lineage(current, next).is_ok()
-            }
-            (Some(current), Some(next)) => require_exact_ownership(current, next).is_ok(),
-            (None, None) => true,
-            _ => false,
-        }
-}
-
-struct DockerBackendStore {
+struct RuntimeBackendStore {
     root: PathBuf,
     state_path: PathBuf,
 }
 
-impl DockerBackendStore {
-    fn open(
+impl RuntimeBackendStore {
+    fn open<R: RuntimeResources>(
         root: impl Into<PathBuf>,
-        target: DockerTarget,
-    ) -> Result<(Self, DockerRuntimeBackendState), HostControlError> {
+        target: R::Target,
+    ) -> Result<(Self, RuntimeBackendState<R>), HostControlError> {
         let root = root.into();
         if !root.is_absolute() {
             return Err(HostControlError::invalid(
-                "Docker runtime backend state root must be absolute",
+                "runtime backend state root must be absolute",
             ));
         }
         ensure_private_directory(&root)?;
-        let state_path = root.join("docker-runtime-state.json");
+        let state_path = root.join(match target.provider() {
+            spacesuit_core::backend::ProviderKind::Docker => "docker-runtime-state.json",
+            spacesuit_core::backend::ProviderKind::Kubernetes => "kubernetes-runtime-state.json",
+        });
         reject_irregular_file(&state_path)?;
         recover_state_replace(&state_path)?;
         let state = if state_path.exists() {
             read_backend_state(&state_path)?
         } else {
-            DockerRuntimeBackendState::new(target.clone())
+            RuntimeBackendState::new(target.clone())
         };
         state.validate()?;
         if state.target != target {
-            return Err(HostControlError::invalid(
-                "Docker runtime backend target changed",
-            ));
+            return Err(HostControlError::invalid("runtime backend target changed"));
         }
         Ok((Self { root, state_path }, state))
     }
 
-    fn save(&self, state: &DockerRuntimeBackendState) -> Result<(), HostControlError> {
+    fn save<R: RuntimeResources>(
+        &self,
+        state: &RuntimeBackendState<R>,
+    ) -> Result<(), HostControlError> {
         self.save_with_directory_sync(state, sync_directory)
     }
 
-    fn save_with_directory_sync(
+    fn save_with_directory_sync<R: RuntimeResources>(
         &self,
-        state: &DockerRuntimeBackendState,
+        state: &RuntimeBackendState<R>,
         sync: impl FnOnce(&Path) -> Result<(), HostControlError>,
     ) -> Result<(), HostControlError> {
         state.validate()?;
-        let bytes = serde_json::to_vec(state).map_err(|_| {
-            HostControlError::invalid("Docker runtime backend state cannot serialize")
-        })?;
+        let bytes = serde_json::to_vec(state)
+            .map_err(|_| HostControlError::invalid("runtime backend state cannot serialize"))?;
         if bytes.len() as u64 > MAX_BACKEND_STATE_BYTES {
             return Err(HostControlError::invalid(
-                "Docker runtime backend state exceeds its byte bound",
+                "runtime backend state exceeds its byte bound",
             ));
         }
         recover_state_replace(&self.state_path)?;
@@ -651,295 +608,331 @@ impl DockerBackendStore {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerLaunchedEnvironment {
+#[serde(bound = "")]
+pub struct LaunchedEnvironment<R: RuntimeResources = DockerResourceSet> {
     pub environment_generation: u64,
-    pub resources: DockerResourceSet,
+    pub resources: R,
     pub runtime: crate::CodexRuntimeIdentity,
     pub process: AppServerProcess,
-    pub ssh: DockerDesktopSshReady,
+    pub ssh: RuntimeSshReady,
     pub last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
 }
 
-trait DockerLifecycle: Send {
-    fn collaboration_payload(
-        &mut self,
-        _resources: Option<&DockerResourceSet>,
-        _bundle: &spacesuit_collaboration_protocol::payload::Bundle,
-        _configuration: &spacesuit_collaboration_protocol::Configuration,
-        _generation: u64,
-    ) -> Result<spacesuit_collaboration_protocol::payload::Descriptor, ProviderFailure> {
-        Err(ProviderFailure {
-            retryable: false,
-            may_have_mutated: false,
-        })
+#[allow(clippy::too_many_arguments)] // One existing launch sequence with its captured inputs and retained state.
+fn launch_environment<P: RuntimeProvider + ?Sized>(
+    owner: &P,
+    project: &PreparedProject,
+    operation: &RuntimeEffect<'_>,
+    input: spacesuit_core::backend::RuntimeWorkspaceRequest<P::ResourceSet>,
+    desktop_public_key: Option<&str>,
+    prior: Option<&RuntimeEnvironmentState<P::ResourceSet>>,
+    applied_inputs: Option<&PreparedProject>,
+    cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+    cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
+) -> Result<(LaunchedEnvironment<P::ResourceSet>, Option<String>), HostControlError> {
+    use crate::project::prepare_runtime_workspace;
+    use spacesuit_core::backend::{at_step, effect_failure};
+    // Workspace credentials and source resolution belong to this launch,
+    // never to the next project handled by the long-lived Controller.
+    let mut provider = owner.fork();
+    let target = provider.target();
+    if project.configuration.radio_enabled() {
+        let status = provider
+            .hub_request(
+                spacesuit_core::backend::RuntimeHubAccess::Admin,
+                "status",
+                serde_json::Value::Null,
+            )
+            .map_err(|error| at_step("check-hub-readiness", error))?;
+        if status["ok"] != true
+            || status["result"]["kind"] != "status"
+            || status["result"]["status"]["enabled"] != true
+            || status["result"]["status"]["panicLocked"] != false
+        {
+            return Err(HostControlError::backend_rejected(
+                "Hub is disabled or panic-locked",
+            ));
+        }
     }
-    fn collaboration_hub(
-        &mut self,
-        _action: &str,
-        _body: serde_json::Value,
-    ) -> Result<serde_json::Value, HostControlError> {
-        Err(HostControlError::backend_failure(false))
+    let resources = prepare_runtime_workspace(provider.as_mut(), operation, input, applied_inputs)?;
+    let environment_generation = match prior {
+        None => 1,
+        Some(prior)
+            if require_exact_ownership(
+                prior.resources.primary_ownership(),
+                resources.primary_ownership(),
+            )
+            .is_ok() =>
+        {
+            prior.environment_generation
+        }
+        Some(prior) if prior.resources.lineage_matches(&resources, cleanup) => prior
+            .environment_generation
+            .checked_add(1)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?,
+        Some(_) => {
+            return Err(HostControlError::invalid(
+                "launched compute changes its retained ownership",
+            ));
+        }
+    };
+    let environment_id = resources.environment_id();
+    let key = if project.configuration.radio_enabled() {
+        let credential_ref =
+            format!("environment-{environment_id}-generation-{environment_generation}");
+        let response = provider
+            .hub_request(
+                spacesuit_core::backend::RuntimeHubAccess::Admin,
+                "ensure-environment-credential",
+                serde_json::json!({
+                    "credentialRef": credential_ref, "retained": false, "knownHost": null,
+                }),
+            )
+            .map_err(|error| at_step("prepare-hub-session-identity", error))?;
+        let result = &response["result"];
+        if response["ok"] != true
+            || result["kind"] != "environment-credential"
+            || result["credential_ref"] != credential_ref
+        {
+            return Err(HostControlError::backend_rejected(
+                "Hub session identity is unavailable",
+            ));
+        }
+        let key = result["public_key"]
+            .as_str()
+            .and_then(|key| normalize_ed25519_public_key(key.as_bytes()))
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        Some(key)
+    } else {
+        None
+    };
+
+    let instance = Id::new(format!("app-server-{}", resources.environment_id()))?;
+    let (mut runtime, mut existing_process) = provider
+        .inspect_app_server_runtime(&resources, &instance)
+        .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
+    let mut last_launch_codex_update = None;
+    if let Some((release, archive)) = cached {
+        if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
+            && release.architecture == runtime.architecture
+            && provider
+                .runtime_is_quiescent(&resources)
+                .map_err(effect_failure)?
+        {
+            let prepared = crate::codex_update::PreparedCodexUpdate::Package {
+                current: runtime.clone(),
+                release,
+                explicit: false,
+            };
+            let (updated, result) = crate::codex_update::apply_prepared(
+                provider.as_mut(),
+                &resources,
+                &operation.operation_id,
+                &project.plan,
+                prepared,
+                Some(archive),
+            )?;
+            runtime = updated;
+            last_launch_codex_update = Some(result);
+            // Reobserve across the package mutation boundary; ordinary
+            // launches retain the combined inspection from the base.
+            existing_process = provider
+                .discover_app_server(&resources, &instance, &runtime.runtime_digest)
+                .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
+        } else {
+            last_launch_codex_update = Some(crate::codex_update::CodexUpdateResult::retained(&runtime,
+                    (crate::codex_update::is_newer(&release.release, &runtime.release) != Some(false))
+                        .then(|| "the cached update is deferred: inspect active work, target architecture and release compatibility".to_owned())));
+        }
     }
-    fn observe_codex_activity(
-        &mut self,
-        _: &DockerResourceSet,
-        _: &AppServerProcess,
-    ) -> Result<crate::codex_live_update::Activity, HostControlError> {
-        Err(HostControlError::backend_failure(false))
+    let next_process_generation = existing_process
+        .as_ref()
+        .map(|process| process.process_generation)
+        .into_iter()
+        .chain(prior.map(|entry| entry.readiness.app_server_process_generation))
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if let Some(snapshot) = project.authentication.clone()
+        && (prior.and_then(|entry| entry.authentication_source_version.as_ref())
+            != Some(snapshot.source_version())
+            || !provider.has_authentication(&resources).map_err(|failure| {
+                at_step("inspect-authentication-source", effect_failure(failure))
+            })?)
+        && !provider
+            .authentication_matches(&resources, &snapshot)
+            .map_err(|failure| {
+                at_step("inspect-container-authentication", effect_failure(failure))
+            })?
+    {
+        // Stop the old process before publication so its cached credentials
+        // cannot overwrite the new file. Unchanged sources preserve it.
+        if let Some(process) = existing_process.take() {
+            if project.configuration.radio_enabled() {
+                fence_hub_environment(
+                    provider.as_mut(),
+                    resources.project_id(),
+                    resources.environment_id(),
+                    environment_generation,
+                    &operation.idempotency_key,
+                )?;
+            }
+            let stop = spacesuit_core::backend::AppServerRequest::new(
+                resources.clone(),
+                instance.clone(),
+                process.process_generation,
+                runtime.runtime_digest.clone(),
+            )?;
+            let effect =
+                RuntimeEffect::new(&operation.operation_id, "stop-app-server", operation.plan)?;
+            let response = provider
+                .stop_app_server(&effect, stop)
+                .map_err(effect_failure)?;
+            let stopped = accept_effect_result(
+                &effect,
+                &target,
+                &resources,
+                ProviderOperation::Reconcile,
+                response,
+            )
+            .map_err(crate::codex_update::backend_failure)?;
+            if stopped.running
+                || stopped.app_server_instance_id != process.app_server_instance_id
+                || stopped.process_generation != process.process_generation
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+        }
+        provider
+            .publish_authentication(&resources, snapshot)
+            .map_err(|failure| at_step("publish-authentication", effect_failure(failure)))?;
     }
-    fn capture_codex_drain(
-        &mut self,
-        _: &DockerResourceSet,
-        _: &AppServerProcess,
-    ) -> Result<crate::codex_live_update::DrainIdentity, HostControlError> {
-        Err(HostControlError::backend_failure(false))
-    }
-    fn drain_codex(
-        &mut self,
-        _: &DockerResourceSet,
-        _: &crate::codex_live_update::DrainIdentity,
-    ) -> Result<bool, HostControlError> {
-        Err(HostControlError::backend_failure(false))
-    }
-    fn publish_codex_package(
-        &mut self,
-        _: &DockerResourceSet,
-        _: &crate::codex_live_update::PreparedPackage,
-    ) -> Result<crate::CodexRuntimeIdentity, HostControlError> {
-        Err(HostControlError::backend_failure(false))
-    }
-    fn observe_engine(
-        &mut self,
-    ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure>;
-    fn complete_storage_transfer(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<DockerResourceSet, ProviderFailure>;
-    fn prepare_codex_update(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError>;
-    fn apply_codex_update(
-        &mut self,
-        resources: &DockerResourceSet,
-        request: &RuntimeControllerRequest,
-        prepared: crate::codex_update::PreparedCodexUpdate,
-        archive: Option<Vec<u8>>,
-    ) -> Result<
-        (
-            crate::CodexRuntimeIdentity,
-            crate::codex_update::CodexUpdateResult,
-        ),
-        HostControlError,
-    >;
-
-    fn authentication_matches(
-        &mut self,
-        resources: &DockerResourceSet,
-        snapshot: &AuthenticationSnapshot,
-    ) -> Result<bool, ProviderFailure>;
-    fn publish_generated(
-        &mut self,
-        resources: &DockerResourceSet,
-        files: Vec<spacesuit_core::projections::ProjectionFile>,
-    ) -> Result<(), ProviderFailure>;
-    fn publish_authentication(
-        &mut self,
-        resources: &DockerResourceSet,
-        snapshot: AuthenticationSnapshot,
-    ) -> Result<(), ProviderFailure>;
-    fn restore_hub_attachment(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<(), ProviderFailure>;
-    fn refresh_hub_route(
-        &mut self,
-        resources: &DockerResourceSet,
-        generation: u64,
-        readiness: &DockerEnvironmentReadinessRegistration,
-    ) -> Result<(), HostControlError>;
-    fn fence_hub_route(
-        &mut self,
-        project: &Id,
-        environment: &Id,
-        generation: u64,
-        request_key: &Id,
-    ) -> Result<(), HostControlError>;
-    fn remove_hub_route(
-        &mut self,
-        project: &Id,
-        environment: &Id,
-        generation: u64,
-    ) -> Result<(), HostControlError>;
-    #[allow(clippy::too_many_arguments)] // Existing launch boundary plus one immutable cached package.
-    fn launch(
-        &mut self,
-        project: &DockerPreparedProject,
-        operation: &ProviderRequest<crate::EnsureWorkspaceRequest>,
-        desktop_public_key: Option<&str>,
-        prior: Option<&DockerEnvironmentState>,
-        applied_inputs: Option<&DockerPreparedProject>,
-        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
-        cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
-    ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError>;
-    fn discover_app_server(
-        &mut self,
-        resources: &DockerResourceSet,
-        instance_id: &Id,
-        runtime_digest: &Digest,
-    ) -> Result<Option<AppServerProcess>, ProviderFailure>;
-
-    fn inspect_app_server_runtime(
-        &mut self,
-        resources: &DockerResourceSet,
-        instance_id: &Id,
-    ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>;
-
-    fn observe_cleanup_resources(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<DockerResourceSet, ProviderFailure>;
-
-    fn remaining_resources(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure>;
-
-    fn preview_creation_resources(
-        &mut self,
-        project: &Id,
-        instance: &spacesuit_core::environment::EnvironmentInstanceId,
-        effects: &[(Id, Id)],
-    ) -> Result<Vec<spacesuit_core::host_control::OwnershipProof>, ProviderFailure>;
-
-    fn remove_creation_resources(
-        &mut self,
-        project: &Id,
-        instance: &spacesuit_core::environment::EnvironmentInstanceId,
-        effects: &[(Id, Id)],
-    ) -> Result<(), ProviderFailure>;
-
-    fn fresh_resources_absent(
-        &mut self,
-        _project: &Id,
-        _environment: &Id,
-    ) -> Result<bool, ProviderFailure> {
-        Err(ProviderFailure {
-            retryable: false,
-            may_have_mutated: true,
-        })
-    }
-    fn invoke(
-        &mut self,
-        request: ProviderRequest<DockerFoundationRequest>,
-    ) -> Result<ProviderResponse<DockerFoundationResponse>, ProviderFailure>;
-
-    fn restore_environment_ssh(
-        &mut self,
-        resources: &DockerResourceSet,
-        process: &AppServerProcess,
-        readiness: &DockerEnvironmentReadinessRegistration,
-        environment_generation: u64,
-    ) -> Result<DockerDesktopSshReady, ProviderFailure>;
+    let process = match existing_process {
+        Some(process) => process,
+        None => {
+            let request = spacesuit_core::backend::AppServerRequest::new(
+                resources.clone(),
+                instance,
+                next_process_generation,
+                runtime.runtime_digest.clone(),
+            )?;
+            let effect =
+                RuntimeEffect::new(&operation.operation_id, "start-app-server", operation.plan)?;
+            let response = provider
+                .start_app_server(&effect, request)
+                .map_err(effect_failure)?;
+            accept_effect_result(
+                &effect,
+                &target,
+                &resources,
+                ProviderOperation::Reconcile,
+                response,
+            )
+            .map_err(crate::codex_update::backend_failure)?
+        }
+    };
+    let label = if resources.environment_instance_id().is_default() {
+        resources.project_id().to_string()
+    } else {
+        format!(
+            "{} ({})",
+            resources.project_id(),
+            resources.environment_instance_id()
+        )
+    };
+    crate::register_remote_project(provider.as_mut(), &resources, &process, &label)
+        .map_err(|error| at_step("register-remote-project", error))?;
+    let ssh = provider
+        .start_environment_ssh(
+            &resources,
+            &process,
+            desktop_public_key.map(str::as_bytes),
+            key.as_deref()
+                .map(|key| (key.as_bytes(), environment_generation)),
+        )
+        .map_err(|failure| at_step("start-ssh", effect_failure(failure)))?;
+    Ok((
+        LaunchedEnvironment {
+            environment_generation,
+            resources,
+            runtime,
+            process,
+            ssh,
+            last_launch_codex_update,
+        },
+        key,
+    ))
 }
 
-impl DockerLifecycle for DockerFoundationProvider {
-    fn collaboration_payload(
-        &mut self,
-        resources: Option<&DockerResourceSet>,
-        bundle: &spacesuit_collaboration_protocol::payload::Bundle,
-        configuration: &spacesuit_collaboration_protocol::Configuration,
-        generation: u64,
-    ) -> Result<spacesuit_collaboration_protocol::payload::Descriptor, ProviderFailure> {
-        DockerFoundationProvider::collaboration_payload(
-            self,
-            resources,
-            bundle,
-            configuration,
-            generation,
-        )
-    }
-    fn collaboration_hub(
-        &mut self,
-        action: &str,
-        body: serde_json::Value,
-    ) -> Result<serde_json::Value, HostControlError> {
-        DockerFoundationProvider::collaboration_hub(self, action, body)
-    }
-    fn observe_codex_activity(
-        &mut self,
-        resources: &DockerResourceSet,
-        process: &AppServerProcess,
-    ) -> Result<crate::codex_live_update::Activity, HostControlError> {
-        crate::codex_live_update::observe(self, resources, process)
-            .map_err(HostControlError::backend_rejected)
-    }
-    fn capture_codex_drain(
-        &mut self,
-        resources: &DockerResourceSet,
-        process: &AppServerProcess,
-    ) -> Result<crate::codex_live_update::DrainIdentity, HostControlError> {
-        DockerFoundationProvider::capture_codex_drain(self, resources, process)
-            .map_err(crate::lifecycle::effect_failure)
-    }
-    fn drain_codex(
-        &mut self,
-        resources: &DockerResourceSet,
-        drain: &crate::codex_live_update::DrainIdentity,
-    ) -> Result<bool, HostControlError> {
-        DockerFoundationProvider::drain_codex(self, resources, drain)
-            .map_err(crate::lifecycle::effect_failure)
-    }
-    fn publish_codex_package(
-        &mut self,
-        resources: &DockerResourceSet,
-        package: &crate::codex_live_update::PreparedPackage,
-    ) -> Result<crate::CodexRuntimeIdentity, HostControlError> {
-        DockerFoundationProvider::publish_codex_package(self, resources, package)
-            .map_err(crate::lifecycle::effect_failure)
-    }
-    fn observe_engine(
-        &mut self,
-    ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
-        DockerFoundationProvider::observe_engine(self)
+struct RuntimeEnvironmentImport<R: RuntimeResources = DockerResourceSet> {
+    realization: RuntimeRealization,
+    environment_generation: u64,
+    readiness: EnvironmentReadinessRegistration,
+    resources: R,
+    authentication_source_version: Option<SourceVersion>,
+    last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
+}
+
+/// The shared lifecycle implementation over one selected physical adapter.
+struct SharedRuntimeBackend<R: RuntimeResources = DockerResourceSet> {
+    store: RuntimeBackendStore,
+    state: RuntimeBackendState<R>,
+    provider: Box<dyn RuntimeProvider<ResourceSet = R>>,
+}
+
+impl<R: RuntimeResources> SharedRuntimeBackend<R> {
+    fn environment_plan(&self, resources: &R) -> Result<ResolvedPlan, HostControlError> {
+        let environment = self
+            .state
+            .environments
+            .get(resources.environment_id())
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let realization = self
+            .state
+            .realizations
+            .get(&environment.realization_digest)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        if !realization.accepts_resources(resources) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        Ok(realization.plan.clone())
     }
 
-    fn complete_storage_transfer(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<DockerResourceSet, ProviderFailure> {
-        DockerFoundationProvider::complete_storage_transfer(self, resources)
-    }
     fn prepare_codex_update(
         &mut self,
-        resources: &DockerResourceSet,
+        resources: &R,
     ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError> {
-        let digest = Digest::of_json(&serde_json::json!(resources))
+        let plan = self.environment_plan(resources)?;
+        let identity = Digest::of_json(&serde_json::json!(resources))
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        let response = Provider::invoke(
-            self,
-            ProviderRequest {
-                operation_id: Id::new(format!("codex-inspect-{}", &digest.as_str()[7..31]))?,
-                idempotency_key: Id::new(format!("codex-inspect-key-{}", &digest.as_str()[7..31]))?,
-                intent_digest: digest,
-                payload: DockerFoundationRequest::InspectCodex(resources.clone()),
-            },
-        )
-        .map_err(crate::lifecycle::effect_failure)?;
-        let current = match crate::lifecycle::accept_foundation_response(response)?.payload {
-            DockerFoundationResponse::CodexRuntime(current) => current,
-            _ => return Err(HostControlError::provider_contract_mismatch()),
+        let effect = RuntimeEffect {
+            operation_id: Id::new(format!("codex-inspect-{}", &identity.as_str()[7..31]))?,
+            idempotency_key: Id::new(format!("codex-inspect-key-{}", &identity.as_str()[7..31]))?,
+            plan: &plan,
         };
+        let response = self
+            .provider
+            .inspect_runtime(&effect, resources.clone())
+            .map_err(spacesuit_core::backend::effect_failure)?;
+        let current = accept_effect_result(
+            &effect,
+            &self.state.target,
+            resources,
+            ProviderOperation::Inspect,
+            response,
+        )
+        .map_err(crate::codex_update::backend_failure)?;
         Ok(crate::codex_update::PreparedCodexUpdate::Retained {
             result: crate::codex_update::CodexUpdateResult::retained(&current, Some(
-                "preparation requested; activation will follow the configured idle or start policy".to_owned(),
-            )),
+                "preparation requested; activation will follow the configured idle or start policy".to_owned())),
             current,
         })
     }
+
     fn apply_codex_update(
         &mut self,
-        resources: &DockerResourceSet,
+        resources: &R,
         request: &RuntimeControllerRequest,
         prepared: crate::codex_update::PreparedCodexUpdate,
         archive: Option<Vec<u8>>,
@@ -950,437 +943,25 @@ impl DockerLifecycle for DockerFoundationProvider {
         ),
         HostControlError,
     > {
-        crate::codex_update::apply_prepared_with(
-            self,
+        let plan = self.environment_plan(resources)?;
+        crate::codex_update::apply_prepared(
+            self.provider.as_mut(),
             resources,
+            &request.idempotency_key,
+            &plan,
             prepared,
             archive,
-            |provider, kind, intent_digest, payload| {
-                let (operation_id, idempotency_key) =
-                    crate::lifecycle::effect_identity(&request.idempotency_key, kind)?;
-                Provider::invoke(
-                    provider,
-                    ProviderRequest {
-                        operation_id,
-                        idempotency_key,
-                        intent_digest,
-                        payload,
-                    },
-                )
-                .map_err(crate::lifecycle::effect_failure)
-            },
         )
     }
 
-    fn authentication_matches(
-        &mut self,
-        resources: &DockerResourceSet,
-        snapshot: &AuthenticationSnapshot,
-    ) -> Result<bool, ProviderFailure> {
-        self.codex_authentication_matches(resources, snapshot)
-    }
-    fn publish_generated(
-        &mut self,
-        resources: &DockerResourceSet,
-        files: Vec<spacesuit_core::projections::ProjectionFile>,
-    ) -> Result<(), ProviderFailure> {
-        self.publish_projection_files(resources, files).map(|_| ())
-    }
-    fn publish_authentication(
-        &mut self,
-        resources: &DockerResourceSet,
-        snapshot: AuthenticationSnapshot,
-    ) -> Result<(), ProviderFailure> {
-        self.publish_codex_authentication(resources, snapshot)
-            .map(|_| ())
-    }
-    fn restore_hub_attachment(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<(), ProviderFailure> {
-        self.restore_radio_hub_attachment(resources).map(|_| ())
-    }
-    fn refresh_hub_route(
-        &mut self,
-        resources: &DockerResourceSet,
-        generation: u64,
-        readiness: &DockerEnvironmentReadinessRegistration,
-    ) -> Result<(), HostControlError> {
-        refresh_hub_environment(resources, generation, readiness)
-    }
-    fn fence_hub_route(
-        &mut self,
-        project: &Id,
-        environment: &Id,
-        generation: u64,
-        request_key: &Id,
-    ) -> Result<(), HostControlError> {
-        fence_hub_environment(project, environment, generation, request_key)
-    }
-    fn remove_hub_route(
-        &mut self,
-        project: &Id,
-        environment: &Id,
-        generation: u64,
-    ) -> Result<(), HostControlError> {
-        remove_hub_environment(project, environment, generation)
-    }
-    fn launch(
-        &mut self,
-        project: &DockerPreparedProject,
-        operation: &ProviderRequest<crate::EnsureWorkspaceRequest>,
-        desktop_public_key: Option<&str>,
-        prior: Option<&DockerEnvironmentState>,
-        applied_inputs: Option<&DockerPreparedProject>,
-        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
-        cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
-    ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
-        use crate::lifecycle::{at_step, effect_failure, invoke_effect, prepare_runtime_workspace};
-        // Workspace credentials and source resolution belong to this launch,
-        // never to the next project handled by the long-lived Controller.
-        let mut provider = DockerFoundationProvider::new_for_mounted_engine(self.target().clone());
-        if project.configuration.radio_enabled() {
-            let status = crate::radio_system::hub_admin_for_context(
-                "default",
-                ["status"],
-                zeroize::Zeroizing::new(Vec::new()),
-            )
-            .map_err(|error| at_step("check-hub-readiness", error))?;
-            let status: serde_json::Value = serde_json::from_slice(&status)
-                .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            if status["ok"] != true
-                || status["result"]["kind"] != "status"
-                || status["result"]["status"]["enabled"] != true
-                || status["result"]["status"]["panicLocked"] != false
-            {
-                return Err(HostControlError::backend_rejected(
-                    "Hub is disabled or panic-locked",
-                ));
-            }
-        }
-        let resources =
-            prepare_runtime_workspace(&mut provider, project, operation, applied_inputs)?;
-        let environment_generation = match prior {
-            None => 1,
-            Some(prior)
-                if require_exact_ownership(
-                    &prior.resources.container_ownership,
-                    &resources.container_ownership,
-                )
-                .is_ok() =>
-            {
-                prior.environment_generation
-            }
-            Some(prior) if resource_lineage_matches(&prior.resources, &resources, cleanup) => prior
-                .environment_generation
-                .checked_add(1)
-                .ok_or_else(HostControlError::provider_contract_mismatch)?,
-            Some(_) => {
-                return Err(HostControlError::invalid(
-                    "launched compute changes its retained ownership",
-                ));
-            }
-        };
-        let environment_id = &resources.environment_id;
-        let key = if project.configuration.radio_enabled() {
-            let credential_ref =
-                format!("environment-{environment_id}-generation-{environment_generation}");
-            let body = zeroize::Zeroizing::new(
-                serde_json::to_vec(&serde_json::json!({
-                    "credentialRef": credential_ref, "retained": false, "knownHost": null,
-                }))
-                .map_err(|_| HostControlError::provider_contract_mismatch())?,
-            );
-            let response = crate::radio_system::hub_admin_for_context(
-                "default",
-                ["ensure-environment-credential"],
-                body,
-            )
-            .map_err(|error| at_step("prepare-hub-session-identity", error))?;
-            let response: serde_json::Value = serde_json::from_slice(&response)
-                .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            let result = &response["result"];
-            if response["ok"] != true
-                || result["kind"] != "environment-credential"
-                || result["credential_ref"] != credential_ref
-            {
-                return Err(HostControlError::backend_rejected(
-                    "Hub session identity is unavailable",
-                ));
-            }
-            let key = result["public_key"]
-                .as_str()
-                .and_then(|key| normalize_ed25519_public_key(key.as_bytes()))
-                .ok_or_else(HostControlError::provider_contract_mismatch)?;
-            Some(key)
-        } else {
-            None
-        };
-
-        let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
-        let (mut runtime, mut existing_process) = provider
-            .inspect_app_server_runtime(&resources, &instance)
-            .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
-        let mut last_launch_codex_update = None;
-        if let Some((release, archive)) = cached {
-            if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
-                && release.architecture == runtime.architecture
-                && provider
-                    .codex_runtime_is_quiescent(&resources)
-                    .map_err(effect_failure)?
-            {
-                let prepared = crate::codex_update::PreparedCodexUpdate::Package {
-                    current: runtime.clone(),
-                    release,
-                    explicit: false,
-                };
-                let (updated, result) = crate::codex_update::apply_prepared_with(
-                    &mut provider,
-                    &resources,
-                    prepared,
-                    Some(archive),
-                    |provider, kind, _intent, payload| {
-                        crate::lifecycle::invoke_effect_response(provider, operation, kind, payload)
-                    },
-                )?;
-                runtime = updated;
-                last_launch_codex_update = Some(result);
-                // Reobserve across the package mutation boundary; ordinary
-                // launches retain the combined inspection from the base.
-                existing_process = provider
-                    .discover_app_server(&resources, &instance, &runtime.runtime_digest)
-                    .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
-            } else {
-                last_launch_codex_update = Some(crate::codex_update::CodexUpdateResult::retained(&runtime,
-                    (crate::codex_update::is_newer(&release.release, &runtime.release) != Some(false))
-                        .then(|| "the cached update is deferred: inspect active work, target architecture and release compatibility".to_owned())));
-            }
-        }
-        let next_process_generation = existing_process
-            .as_ref()
-            .map(|process| process.process_generation)
-            .into_iter()
-            .chain(prior.map(|entry| entry.readiness.app_server_process_generation))
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(HostControlError::provider_contract_mismatch)?;
-        if let Some(snapshot) = project.authentication.clone()
-            && provider
-                .codex_authentication_seed_required(
-                    &resources,
-                    &snapshot,
-                    prior.and_then(|entry| entry.authentication_source_version.as_ref()),
-                )
-                .map_err(|failure| {
-                    at_step("inspect-authentication-source", effect_failure(failure))
-                })?
-            && !provider
-                .codex_authentication_matches(&resources, &snapshot)
-                .map_err(|failure| {
-                    at_step("inspect-container-authentication", effect_failure(failure))
-                })?
-        {
-            // Stop the old process before publication so its cached credentials
-            // cannot overwrite the new file. Unchanged sources preserve it.
-            if let Some(process) = existing_process.take() {
-                if project.configuration.radio_enabled() {
-                    fence_hub_environment(
-                        &resources.owner_id,
-                        &resources.environment_id,
-                        environment_generation,
-                        &operation.idempotency_key,
-                    )?;
-                }
-                let stop = AppServerRequest::new(
-                    resources.clone(),
-                    instance.clone(),
-                    process.process_generation,
-                    runtime.runtime_digest.clone(),
-                )?;
-                let response = invoke_effect(
-                    &mut provider,
-                    operation,
-                    "stop-app-server",
-                    DockerFoundationRequest::StopAppServer(stop),
-                )?;
-                if !matches!(response.payload, DockerFoundationResponse::AppServer(ref stopped)
-                    if !stopped.running && stopped.app_server_instance_id == process.app_server_instance_id
-                        && stopped.process_generation == process.process_generation)
-                {
-                    return Err(HostControlError::provider_contract_mismatch());
-                }
-            }
-            provider
-                .publish_codex_authentication(&resources, snapshot)
-                .map_err(|failure| at_step("publish-authentication", effect_failure(failure)))?;
-        }
-        let process = match existing_process {
-            Some(process) => process,
-            None => {
-                let request = AppServerRequest::new(
-                    resources.clone(),
-                    instance,
-                    next_process_generation,
-                    runtime.runtime_digest.clone(),
-                )?;
-                let response = invoke_effect(
-                    &mut provider,
-                    operation,
-                    "start-app-server",
-                    DockerFoundationRequest::StartAppServer(request),
-                )?;
-                let DockerFoundationResponse::AppServer(process) = response.payload else {
-                    return Err(HostControlError::provider_contract_mismatch());
-                };
-                process
-            }
-        };
-        let label = if resources.environment_instance_id.is_default() {
-            resources.owner_id.to_string()
-        } else {
-            format!(
-                "{} ({})",
-                resources.owner_id, resources.environment_instance_id
-            )
-        };
-        crate::lifecycle::register_remote_project(&mut provider, &resources, &process, &label)
-            .map_err(|error| at_step("register-remote-project", error))?;
-        let ssh = provider
-            .start_environment_ssh(
-                &resources,
-                &process,
-                desktop_public_key.map(str::as_bytes),
-                key.as_deref()
-                    .map(|key| (key.as_bytes(), environment_generation)),
-            )
-            .map_err(|failure| at_step("start-ssh", effect_failure(failure)))?;
-        Ok((
-            DockerLaunchedEnvironment {
-                environment_generation,
-                resources,
-                runtime,
-                process,
-                ssh,
-                last_launch_codex_update,
-            },
-            key,
-        ))
-    }
-    fn discover_app_server(
-        &mut self,
-        resources: &DockerResourceSet,
-        instance_id: &Id,
-        runtime_digest: &Digest,
-    ) -> Result<Option<AppServerProcess>, ProviderFailure> {
-        DockerFoundationProvider::discover_app_server(self, resources, instance_id, runtime_digest)
-    }
-
-    fn inspect_app_server_runtime(
-        &mut self,
-        resources: &DockerResourceSet,
-        instance_id: &Id,
-    ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure> {
-        DockerFoundationProvider::inspect_app_server_runtime(self, resources, instance_id)
-    }
-
-    fn observe_cleanup_resources(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<DockerResourceSet, ProviderFailure> {
-        DockerFoundationProvider::observe_cleanup_resources(self, resources)
-    }
-
-    fn remaining_resources(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure> {
-        DockerFoundationProvider::remaining_resources(self, resources)
-    }
-
-    fn preview_creation_resources(
-        &mut self,
-        project: &Id,
-        instance: &spacesuit_core::environment::EnvironmentInstanceId,
-        effects: &[(Id, Id)],
-    ) -> Result<Vec<spacesuit_core::host_control::OwnershipProof>, ProviderFailure> {
-        DockerFoundationProvider::preview_creation_resources(self, project, instance, effects)
-    }
-
-    fn remove_creation_resources(
-        &mut self,
-        project: &Id,
-        instance: &spacesuit_core::environment::EnvironmentInstanceId,
-        effects: &[(Id, Id)],
-    ) -> Result<(), ProviderFailure> {
-        DockerFoundationProvider::remove_creation_resources(self, project, instance, effects)
-    }
-
-    fn fresh_resources_absent(
-        &mut self,
-        project: &Id,
-        environment: &Id,
-    ) -> Result<bool, ProviderFailure> {
-        DockerFoundationProvider::fresh_resources_absent(self, project, environment)
-    }
-    fn invoke(
-        &mut self,
-        request: ProviderRequest<DockerFoundationRequest>,
-    ) -> Result<ProviderResponse<DockerFoundationResponse>, ProviderFailure> {
-        Provider::invoke(self, request)
-    }
-
-    fn restore_environment_ssh(
-        &mut self,
-        resources: &DockerResourceSet,
-        process: &AppServerProcess,
-        readiness: &DockerEnvironmentReadinessRegistration,
-        environment_generation: u64,
-    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
-        DockerFoundationProvider::restore_environment_ssh(
-            self,
-            resources,
-            process,
-            readiness
-                .desktop_authorized_public_key
-                .as_deref()
-                .map(str::as_bytes),
-            readiness
-                .radio_authorized_public_key
-                .as_deref()
-                .map(str::as_bytes),
-            environment_generation,
-            &readiness.ssh_host_public_key,
-        )
-    }
-}
-
-struct DockerEnvironmentImport {
-    realization: DockerRuntimeRealization,
-    environment_generation: u64,
-    readiness: DockerEnvironmentReadinessRegistration,
-    resources: DockerResourceSet,
-    authentication_source_version: Option<SourceVersion>,
-    last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
-}
-
-/// Docker realization of the provider-neutral RuntimeBackend port. Only the
-/// closed lifecycle variants below can reach Docker.
-struct DockerRuntimeBackend {
-    store: DockerBackendStore,
-    state: DockerRuntimeBackendState,
-    provider: Box<dyn DockerLifecycle>,
-}
-
-impl DockerRuntimeBackend {
     fn prepared_project(
         &self,
         runtime: &Id,
         project_id: &Id,
-    ) -> Result<DockerPreparedProject, HostControlError> {
+    ) -> Result<PreparedProject, HostControlError> {
         let root = self.store.root.join("projects");
         ensure_private_directory(&root)?;
-        let project: DockerPreparedProject =
+        let project: PreparedProject =
             crate::project::read(&root.join(format!("{project_id}.json")))?;
         project.validate(runtime, &self.state.target)?;
         if project.configuration.project_id() != project_id.as_str() {
@@ -1389,28 +970,12 @@ impl DockerRuntimeBackend {
         Ok(project)
     }
 
-    /// Open the backend inside the controller container. Resource ownership is
-    /// still bound to the exact logical host target, while Docker commands use
-    /// the mounted engine socket's local `default` context.
-    fn open_mounted_engine(
-        root: impl Into<PathBuf>,
-        target: DockerTarget,
-    ) -> Result<Self, HostControlError> {
-        let (store, state) = DockerBackendStore::open(root, target.clone())?;
-        Ok(Self {
-            store,
-            state,
-            provider: Box::new(DockerFoundationProvider::new_for_mounted_engine(target)),
-        })
-    }
-
-    #[cfg(test)]
     fn open_with_provider(
         root: impl Into<PathBuf>,
-        target: DockerTarget,
-        provider: Box<dyn DockerLifecycle>,
+        target: R::Target,
+        provider: Box<dyn RuntimeProvider<ResourceSet = R>>,
     ) -> Result<Self, HostControlError> {
-        let (store, state) = DockerBackendStore::open(root, target)?;
+        let (store, state) = RuntimeBackendStore::open::<R>(root, target)?;
         Ok(Self {
             store,
             state,
@@ -1421,20 +986,20 @@ impl DockerRuntimeBackend {
     fn validate_import(
         &self,
         profile: &RegisteredEnvironmentProfile,
-        realization: &DockerRuntimeRealization,
+        realization: &RuntimeRealization,
         environment_generation: u64,
-        readiness: &DockerEnvironmentReadinessRegistration,
-        resources: &DockerResourceSet,
+        readiness: &EnvironmentReadinessRegistration,
+        resources: &R,
     ) -> Result<(), HostControlError> {
         realization.validate_for(profile, &self.state.target)?;
         readiness.validate_for_resources(resources)?;
         if environment_generation == 0
-            || resources.owner_id != profile.project_id
-            || resources.target_fingerprint != *self.state.target.fingerprint()
+            || resources.project_id().clone() != profile.project_id
+            || resources.target_fingerprint().clone() != *self.state.target.fingerprint()
             || !realization.accepts_resources(resources)
         {
             return Err(HostControlError::invalid(
-                "imported Docker environment is invalid or outside its profile",
+                "imported environment is invalid or outside its profile",
             ));
         }
         Ok(())
@@ -1443,15 +1008,15 @@ impl DockerRuntimeBackend {
     pub fn import_environment(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
-        realization: DockerRuntimeRealization,
+        realization: RuntimeRealization,
         environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: DockerResourceSet,
+        readiness: EnvironmentReadinessRegistration,
+        resources: R,
         authentication_source_version: Option<SourceVersion>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         self.import_with_cleanup(
             profile,
-            DockerEnvironmentImport {
+            RuntimeEnvironmentImport {
                 realization,
                 environment_generation,
                 readiness,
@@ -1466,10 +1031,10 @@ impl DockerRuntimeBackend {
     fn import_with_cleanup(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
-        import: DockerEnvironmentImport,
+        import: RuntimeEnvironmentImport<R>,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
-        let DockerEnvironmentImport {
+        let RuntimeEnvironmentImport {
             realization,
             environment_generation,
             readiness,
@@ -1490,23 +1055,24 @@ impl DockerRuntimeBackend {
             ));
         }
         let digest = realization.digest()?;
-        let request = observation_request(profile, &resources.environment_id)
+        let request = observation_request(profile, resources.environment_id())
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let observed = self
-            .inspect(&request, resources)
+            .inspect_with_plan(&request, &realization.plan, resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if observed.owner_id != profile.project_id
-            || observed.target_fingerprint != *self.state.target.fingerprint()
+        if observed.project_id().clone() != profile.project_id
+            || observed.target_fingerprint().clone() != *self.state.target.fingerprint()
             || !realization.accepts_resources(&observed)
         {
             return Err(HostControlError::invalid(
-                "Docker environment observation does not match its registration",
+                "environment observation does not match its registration",
             ));
         }
         readiness.validate_for_resources(&observed)?;
-        if observed.running {
+        if observed.running() {
             self.inspect_registered_app_server(
                 &request,
+                &realization.plan,
                 &observed,
                 &readiness,
                 readiness.app_server_process_generation,
@@ -1514,7 +1080,7 @@ impl DockerRuntimeBackend {
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
             .ok_or_else(|| {
                 HostControlError::invalid(
-                    "running Docker registration lacks its exact app-server readiness",
+                    "running runtime registration lacks its exact app-server readiness",
                 )
             })?;
         }
@@ -1523,15 +1089,15 @@ impl DockerRuntimeBackend {
             && self.state.realizations.len() >= MAX_REALIZATIONS
         {
             return Err(HostControlError::invalid(
-                "Docker runtime realization registry is full",
+                "runtime realization registry is full",
             ));
         }
-        if let Some(current) = self.state.environments.get(&observed.environment_id) {
+        if let Some(current) = self.state.environments.get(observed.environment_id()) {
             let exact_environment = current.environment_generation == environment_generation
                 && current.readiness == readiness
                 && require_exact_ownership(
-                    &current.resources.container_ownership,
-                    &observed.container_ownership,
+                    current.resources.primary_ownership(),
+                    observed.primary_ownership(),
                 )
                 .is_ok();
             let same_compute_profile_successor = self
@@ -1549,15 +1115,15 @@ impl DockerRuntimeBackend {
                             // control route and authorized key on retained compute.
                             // Both readiness records bind that route to the key;
                             // every other resource and readiness fact stays exact.
-                            let mut prior_route = observed.clone();
-                            prior_route.private_control_ingress =
-                                current.resources.private_control_ingress.clone();
+                            let prior_route = observed.with_private_control_ingress(
+                                current.resources.private_control_ingress().cloned(),
+                            );
                             let mut prior_readiness = readiness.clone();
                             prior_readiness.radio_authorized_public_key =
                                 current.readiness.radio_authorized_public_key.clone();
                             current.environment_generation == environment_generation
-                                && current.resources.private_control_ingress
-                                    != observed.private_control_ingress
+                                && current.resources.private_control_ingress()
+                                    != observed.private_control_ingress()
                                 && current.readiness == prior_readiness
                                 && prior_realization.accepts_resources(&prior_route)
                         })
@@ -1592,23 +1158,25 @@ impl DockerRuntimeBackend {
                             == readiness.ssh_host_public_key)
                         && current.readiness.desktop_authorized_public_key
                             == readiness.desktop_authorized_public_key
-                        && resource_lineage_matches(&current.resources, &observed, cleanup)
+                        && current.resources.lineage_matches(&observed, cleanup)
                 });
             if !exact_environment && !same_compute_profile_successor && !successor_environment {
                 return Err(HostControlError::invalid(
-                    "imported Docker environment changes retained ownership",
+                    "imported environment changes retained ownership",
                 ));
             }
         } else if self.state.environments.len() >= MAX_ENVIRONMENTS {
             return Err(HostControlError::invalid(
-                "Docker runtime environment registry is full",
+                "runtime environment registry is full",
             ));
         }
         let mut codex_live = self
             .state
             .environments
-            .get(&observed.environment_id)
-            .filter(|entry| entry.resources.container_ownership == observed.container_ownership)
+            .get(observed.environment_id())
+            .filter(|entry| {
+                entry.resources.primary_ownership().clone() == observed.primary_ownership().clone()
+            })
             .map(|entry| entry.codex_live.clone())
             .unwrap_or_default();
         if let Some(result) = &last_launch_codex_update
@@ -1622,7 +1190,7 @@ impl DockerRuntimeBackend {
                 threads: Vec::new(),
             });
         }
-        let environment = DockerEnvironmentState {
+        let environment = RuntimeEnvironmentState {
             realization_digest: digest.clone(),
             environment_generation,
             readiness,
@@ -1634,12 +1202,12 @@ impl DockerRuntimeBackend {
         let previous_realization = self
             .state
             .environments
-            .get(&environment.resources.environment_id)
+            .get(environment.resources.environment_id())
             .map(|current| current.realization_digest.clone());
         let mut next = self.state.clone();
         next.realizations.insert(digest, realization);
         next.environments.insert(
-            environment.resources.environment_id.clone(),
+            environment.resources.environment_id().clone(),
             environment.clone(),
         );
         if let Some(previous) = previous_realization
@@ -1652,22 +1220,21 @@ impl DockerRuntimeBackend {
         }
         self.store.save(&next)?;
         self.state = next;
-        self.complete_storage_transfer(&environment.resources.environment_id)?;
-        let restart_supported =
-            environment.resources.network_access != crate::DockerNetworkAccess::Isolated;
+        self.complete_storage_transfer(environment.resources.environment_id())?;
+        let restart_supported = !environment.resources.requires_native_lifecycle();
         Ok(RuntimeEnvironmentRecord {
             runtime_id: profile.runtime_id.clone(),
             project_id: profile.project_id.clone(),
-            environment_id: environment.resources.environment_id,
+            environment_id: environment.resources.environment_id().clone(),
             profile_id: profile.profile_id.clone(),
             profile_generation: profile.generation,
             environment_generation,
             app_server_process_generation,
-            running: environment.resources.running,
+            running: environment.resources.running(),
             restart_supported,
             retained_workspace: true,
             retained_codex_home: true,
-            ownership: environment.resources.container_ownership,
+            ownership: environment.resources.primary_ownership().clone(),
         })
     }
 
@@ -1677,13 +1244,13 @@ impl DockerRuntimeBackend {
         let Some(environment) = self.state.environments.get(environment_id) else {
             return Ok(());
         };
-        if environment.resources.pending_storage_predecessor.is_none() {
+        if !environment.resources.has_pending_storage_transfer() {
             return Ok(());
         }
         let resources = self
             .provider
             .complete_storage_transfer(&environment.resources)
-            .map_err(crate::lifecycle::effect_failure)?;
+            .map_err(spacesuit_core::backend::effect_failure)?;
         let mut next = self.state.clone();
         next.environments
             .get_mut(environment_id)
@@ -1697,7 +1264,7 @@ impl DockerRuntimeBackend {
     fn environment_unregistration_fence(
         &self,
         environment_id: &Id,
-    ) -> Result<Option<DockerControllerEnvironmentFence>, HostControlError> {
+    ) -> Result<Option<ControllerEnvironmentFence>, HostControlError> {
         let Some(environment) = self.state.environments.get(environment_id) else {
             return Ok(None);
         };
@@ -1705,10 +1272,8 @@ impl DockerRuntimeBackend {
             .state
             .realizations
             .get(&environment.realization_digest)
-            .ok_or_else(|| {
-                HostControlError::invalid("Docker environment realization is missing")
-            })?;
-        Ok(Some(DockerControllerEnvironmentFence {
+            .ok_or_else(|| HostControlError::invalid("environment realization is missing"))?;
+        Ok(Some(ControllerEnvironmentFence {
             profile_id: realization.profile_id.clone(),
             profile_generation: realization.profile_generation,
             environment_generation: environment.environment_generation,
@@ -1726,12 +1291,12 @@ impl DockerRuntimeBackend {
     ) -> Result<(), HostControlError> {
         if profile_generation == 0 || environment_generation == 0 {
             return Err(HostControlError::invalid(
-                "Docker environment unregistration generations are invalid",
+                "environment unregistration generations are invalid",
             ));
         }
         if self.state.pending.is_some() {
             return Err(HostControlError::invalid(
-                "a Docker environment cannot be unregistered while a mutation is pending",
+                "a environment cannot be unregistered while a mutation is pending",
             ));
         }
         let Some(environment) = self.state.environments.get(environment_id) else {
@@ -1742,7 +1307,7 @@ impl DockerRuntimeBackend {
                 .any(|realization| realization.profile_id == *profile_id)
             {
                 return Err(HostControlError::invalid(
-                    "Docker environment unregistration profile is still registered",
+                    "environment unregistration profile is still registered",
                 ));
             }
             return Ok(());
@@ -1751,19 +1316,17 @@ impl DockerRuntimeBackend {
             .state
             .realizations
             .get(&environment.realization_digest)
-            .ok_or_else(|| {
-                HostControlError::invalid("Docker environment realization is missing")
-            })?;
+            .ok_or_else(|| HostControlError::invalid("environment realization is missing"))?;
         if realization.runtime_id != *runtime_id
             || realization.project_id != *project_id
             || realization.profile_id != *profile_id
             || realization.profile_generation != profile_generation
             || environment.environment_generation != environment_generation
-            || environment.resources.environment_id != *environment_id
-            || environment.resources.owner_id != *project_id
+            || environment.resources.environment_id().clone() != *environment_id
+            || environment.resources.project_id().clone() != *project_id
         {
             return Err(HostControlError::invalid(
-                "Docker environment unregistration does not match its registration",
+                "environment unregistration does not match its registration",
             ));
         }
         Ok(())
@@ -1819,7 +1382,7 @@ impl DockerRuntimeBackend {
     fn realization(
         &self,
         profile: &RegisteredEnvironmentProfile,
-    ) -> Result<DockerRuntimeRealization, RuntimeBackendFailure> {
+    ) -> Result<RuntimeRealization, RuntimeBackendFailure> {
         let realization = self
             .state
             .realizations
@@ -1834,7 +1397,7 @@ impl DockerRuntimeBackend {
 
     fn save_pending(
         &mut self,
-        pending: PendingDockerMutation,
+        pending: PendingRuntimeMutation<R>,
     ) -> Result<(), RuntimeBackendFailure> {
         let mut next = self.state.clone();
         next.pending = Some(pending);
@@ -1854,8 +1417,8 @@ impl DockerRuntimeBackend {
 
     fn finish_pending(
         &mut self,
-        resources: DockerResourceSet,
-        readiness: DockerEnvironmentReadinessRegistration,
+        resources: R,
+        readiness: EnvironmentReadinessRegistration,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
         let environment_generation = match pending.request.operation {
@@ -1873,7 +1436,7 @@ impl DockerRuntimeBackend {
             return Err(definitive_failure());
         }
         let app_server_process_generation = readiness.app_server_process_generation;
-        let environment = DockerEnvironmentState {
+        let environment = RuntimeEnvironmentState {
             realization_digest: pending.realization_digest,
             environment_generation,
             readiness,
@@ -1905,65 +1468,73 @@ impl DockerRuntimeBackend {
         Ok(observation(&environment, app_server_process_generation))
     }
 
-    fn provider_request(
-        &mut self,
-        request: &RuntimeControllerRequest,
-        payload: DockerFoundationRequest,
-    ) -> Result<DockerFoundationResponse, RuntimeBackendFailure> {
-        let digest = request.digest().map_err(|_| definitive_failure())?;
-        let operation_id = Id::new(format!(
-            "docker-rtc-{}",
-            &digest.as_str().trim_start_matches("sha256:")[..24]
-        ))
-        .map_err(|_| definitive_failure())?;
-        let response = self
-            .provider
-            .invoke(ProviderRequest {
-                operation_id,
-                idempotency_key: request.idempotency_key.clone(),
-                intent_digest: digest,
-                payload,
-            })
-            .map_err(|failure| RuntimeBackendFailure {
-                retryable: failure.retryable,
-                may_have_mutated: failure.may_have_mutated,
-            })?;
-        match response.status {
-            ProviderStatus::Succeeded => Ok(response.payload),
-            ProviderStatus::Partial => Err(uncertain_failure()),
-            ProviderStatus::Failed | ProviderStatus::Unsupported => Err(definitive_failure()),
-        }
-    }
-
     fn inspect(
         &mut self,
         request: &RuntimeControllerRequest,
-        resources: DockerResourceSet,
-    ) -> Result<DockerResourceSet, RuntimeBackendFailure> {
-        match self.provider_request(request, DockerFoundationRequest::Inspect(resources))? {
-            DockerFoundationResponse::Workspace(resources) => Ok(*resources),
-            _ => Err(definitive_failure()),
-        }
+        resources: R,
+    ) -> Result<R, RuntimeBackendFailure> {
+        let plan = self
+            .environment_plan(&resources)
+            .map_err(|_| definitive_failure())?;
+        self.inspect_with_plan(request, &plan, resources)
+    }
+
+    fn inspect_with_plan(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        plan: &ResolvedPlan,
+        resources: R,
+    ) -> Result<R, RuntimeBackendFailure> {
+        let effect = RuntimeEffect::new(&request.idempotency_key, "inspect", plan)
+            .map_err(|_| definitive_failure())?;
+        let response = self
+            .provider
+            .inspect(&effect, resources.clone())
+            .map_err(runtime_effect_failure)?;
+        accept_resource_effect(
+            &effect,
+            &self.state.target,
+            &resources,
+            ProviderOperation::Inspect,
+            response,
+        )
     }
 
     fn stop(
         &mut self,
         request: &RuntimeControllerRequest,
-        resources: DockerResourceSet,
-    ) -> Result<DockerResourceSet, RuntimeBackendFailure> {
-        match self.provider_request(request, DockerFoundationRequest::Stop(resources))? {
-            DockerFoundationResponse::Workspace(resources) if !resources.running => Ok(*resources),
-            _ => Err(uncertain_failure()),
+        resources: R,
+    ) -> Result<R, RuntimeBackendFailure> {
+        let plan = self
+            .environment_plan(&resources)
+            .map_err(|_| definitive_failure())?;
+        let effect = RuntimeEffect::new(&request.idempotency_key, "stop", &plan)
+            .map_err(|_| definitive_failure())?;
+        let response = self
+            .provider
+            .stop_compute(&effect, resources.clone())
+            .map_err(runtime_effect_failure)?;
+        let resources = accept_resource_effect(
+            &effect,
+            &self.state.target,
+            &resources,
+            ProviderOperation::Stop,
+            response,
+        )?;
+        if resources.compute_stopped() {
+            Ok(resources)
+        } else {
+            Err(uncertain_failure())
         }
     }
 
     fn save_live_environment(
         &mut self,
-        environment: &DockerEnvironmentState,
+        environment: &RuntimeEnvironmentState<R>,
     ) -> Result<(), RuntimeBackendFailure> {
         let mut next = self.state.clone();
         next.environments.insert(
-            environment.resources.environment_id.clone(),
+            environment.resources.environment_id().clone(),
             environment.clone(),
         );
         self.store.save(&next).map_err(|_| uncertain_failure())?;
@@ -1973,7 +1544,7 @@ impl DockerRuntimeBackend {
 
     fn maintain_live_codex(
         &mut self,
-        mut environment: DockerEnvironmentState,
+        mut environment: RuntimeEnvironmentState<R>,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
         activation: &crate::codex_live_update::Activation,
@@ -1981,9 +1552,13 @@ impl DockerRuntimeBackend {
         use crate::codex_live_update::UpdateNotice;
         use crate::codex_update::{CodexUpdateDisposition, CodexUpdateResult, PreparedCodexUpdate};
         if request.operation != RuntimeControllerOperation::UpdateCodex
-            || environment.resources.network_access != crate::DockerNetworkAccess::Unrestricted
+            || environment.resources.requires_network_admission()
             || activation.package.current.primary_container_id
-                != environment.resources.container_ownership.resource_id
+                != environment
+                    .resources
+                    .primary_ownership()
+                    .clone()
+                    .resource_id
             || !activation.package.release.valid()
         {
             return Err(definitive_failure());
@@ -2002,7 +1577,7 @@ impl DockerRuntimeBackend {
             ));
         }
         let project = self
-            .prepared_project(&request.runtime_id, &environment.resources.owner_id)
+            .prepared_project(&request.runtime_id, environment.resources.project_id())
             .map_err(|_| definitive_failure())?;
         let eligible = (project.configuration.codex_auto_update_enabled()
             || environment.codex_live.manual)
@@ -2019,9 +1594,11 @@ impl DockerRuntimeBackend {
             {
                 Some("the prepared Codex candidate changed; a new idle interval is required")
             } else {
-                let current = self
-                    .provider
-                    .observe_codex_activity(&environment.resources, &activation.process);
+                let current = crate::codex_live_update::observe(
+                    self.provider.as_mut(),
+                    &environment.resources,
+                    &activation.process,
+                );
                 if current.as_ref().is_ok_and(|current| {
                     current.fingerprint == activation.activity
                         && current.process == activation.process
@@ -2055,7 +1632,6 @@ impl DockerRuntimeBackend {
         }
         if environment.codex_live.restoring.is_none() {
             let PreparedCodexUpdate::Retained { current, .. } = self
-                .provider
                 .prepare_codex_update(&environment.resources)
                 .map_err(|_| uncertain_failure())?
             else {
@@ -2083,7 +1659,7 @@ impl DockerRuntimeBackend {
                 }
                 if eligible {
                     self.provider
-                        .publish_codex_package(&environment.resources, &activation.package)
+                        .activate_prepared_runtime(&environment.resources, &activation.package)
                         .map_err(|_| uncertain_failure())?
                 } else {
                     // A changed policy cannot publish a candidate. The already
@@ -2115,13 +1691,13 @@ impl DockerRuntimeBackend {
             generation,
         )?;
         if environment.readiness.radio_authorized_public_key.is_some() {
-            self.provider
-                .refresh_hub_route(
-                    &environment.resources,
-                    recorded.environment_generation,
-                    &environment.readiness,
-                )
-                .map_err(|_| uncertain_failure())?;
+            refresh_hub_environment(
+                self.provider.as_mut(),
+                &environment.resources,
+                recorded.environment_generation,
+                &environment.readiness,
+            )
+            .map_err(|_| uncertain_failure())?;
         }
         let updated = runtime == activation.package.requested();
         environment.last_launch_codex_update = Some(CodexUpdateResult {
@@ -2157,41 +1733,65 @@ impl DockerRuntimeBackend {
     fn start(
         &mut self,
         request: &RuntimeControllerRequest,
-        resources: DockerResourceSet,
-    ) -> Result<DockerResourceSet, RuntimeBackendFailure> {
-        match self.provider_request(request, DockerFoundationRequest::Start(resources))? {
-            DockerFoundationResponse::Workspace(resources) if resources.running => Ok(*resources),
-            _ => Err(uncertain_failure()),
+        resources: R,
+    ) -> Result<R, RuntimeBackendFailure> {
+        let plan = self
+            .environment_plan(&resources)
+            .map_err(|_| definitive_failure())?;
+        let effect = RuntimeEffect::new(&request.idempotency_key, "start", &plan)
+            .map_err(|_| definitive_failure())?;
+        let response = self
+            .provider
+            .start_compute(&effect, resources.clone())
+            .map_err(runtime_effect_failure)?;
+        let resources = accept_resource_effect(
+            &effect,
+            &self.state.target,
+            &resources,
+            ProviderOperation::Start,
+            response,
+        )?;
+        if resources.running() {
+            Ok(resources)
+        } else {
+            Err(uncertain_failure())
         }
     }
 
     fn inspect_registered_app_server(
         &mut self,
         request: &RuntimeControllerRequest,
-        resources: &DockerResourceSet,
-        readiness: &DockerEnvironmentReadinessRegistration,
+        plan: &ResolvedPlan,
+        resources: &R,
+        readiness: &EnvironmentReadinessRegistration,
         process_generation: u64,
     ) -> Result<Option<AppServerProcess>, RuntimeBackendFailure> {
         let app_server_request = readiness
             .app_server_request(resources.clone(), process_generation)
             .map_err(|_| definitive_failure())?;
-        match self.provider_request(
-            request,
-            DockerFoundationRequest::InspectAppServer(app_server_request),
-        )? {
-            DockerFoundationResponse::AppServer(process)
-                if readiness.matches_process_identity(resources, &process, process_generation) =>
-            {
-                Ok(process.running.then_some(process))
-            }
-            _ => Err(definitive_failure()),
+        let effect = RuntimeEffect::new(&request.idempotency_key, "inspect-app-server", plan)
+            .map_err(|_| definitive_failure())?;
+        let response = self
+            .provider
+            .inspect_app_server(&effect, app_server_request)
+            .map_err(runtime_effect_failure)?;
+        let process = accept_effect_result(
+            &effect,
+            &self.state.target,
+            resources,
+            ProviderOperation::Inspect,
+            response,
+        )?;
+        if !readiness.matches_process_identity(resources, &process, process_generation) {
+            return Err(definitive_failure());
         }
+        Ok(process.running.then_some(process))
     }
 
     fn discover_registered_app_server(
         &mut self,
-        resources: &DockerResourceSet,
-        readiness: &DockerEnvironmentReadinessRegistration,
+        resources: &R,
+        readiness: &EnvironmentReadinessRegistration,
     ) -> Result<Option<AppServerProcess>, RuntimeBackendFailure> {
         let process = self
             .provider
@@ -2216,16 +1816,19 @@ impl DockerRuntimeBackend {
     fn restore_registered_readiness(
         &mut self,
         request: &RuntimeControllerRequest,
-        resources: &DockerResourceSet,
-        readiness: &DockerEnvironmentReadinessRegistration,
+        resources: &R,
+        readiness: &EnvironmentReadinessRegistration,
         environment_generation: u64,
         process_generation: u64,
-    ) -> Result<DockerEnvironmentReadinessRegistration, RuntimeBackendFailure> {
+    ) -> Result<EnvironmentReadinessRegistration, RuntimeBackendFailure> {
         readiness
             .validate_for_resources(resources)
             .map_err(|_| definitive_failure())?;
         let process = match self.inspect_registered_app_server(
             request,
+            &self
+                .environment_plan(resources)
+                .map_err(|_| definitive_failure())?,
             resources,
             readiness,
             process_generation,
@@ -2235,22 +1838,49 @@ impl DockerRuntimeBackend {
                 let app_server_request = readiness
                     .app_server_request(resources.clone(), process_generation)
                     .map_err(|_| definitive_failure())?;
-                match self.provider_request(
-                    request,
-                    DockerFoundationRequest::StartAppServer(app_server_request),
-                )? {
-                    DockerFoundationResponse::AppServer(process)
-                        if readiness.matches_process(resources, &process, process_generation) =>
-                    {
-                        process
-                    }
-                    _ => return Err(uncertain_failure()),
+                let plan = self
+                    .environment_plan(resources)
+                    .map_err(|_| definitive_failure())?;
+                let effect =
+                    RuntimeEffect::new(&request.idempotency_key, "start-app-server", &plan)
+                        .map_err(|_| definitive_failure())?;
+                let response = self
+                    .provider
+                    .start_app_server(&effect, app_server_request)
+                    .map_err(runtime_effect_failure)?;
+                let process = accept_effect_result(
+                    &effect,
+                    &self.state.target,
+                    resources,
+                    ProviderOperation::Reconcile,
+                    response,
+                )?;
+                if !readiness.matches_process(resources, &process, process_generation) {
+                    return Err(uncertain_failure());
                 }
+                process
             }
         };
         let ssh = self
             .provider
-            .restore_environment_ssh(resources, &process, readiness, environment_generation)
+            .restore_environment_ssh(
+                resources,
+                &process,
+                readiness
+                    .desktop_authorized_public_key
+                    .as_deref()
+                    .map(str::as_bytes),
+                readiness
+                    .radio_authorized_public_key
+                    .as_deref()
+                    .map(str::as_bytes),
+                environment_generation,
+                &RuntimeSshReady {
+                    endpoint: readiness.ssh_endpoint.clone(),
+                    radio_endpoint: None,
+                    host_public_key: readiness.ssh_host_public_key.clone(),
+                },
+            )
             .map_err(|_| uncertain_failure())?;
         readiness
             .restored(resources, process.process_generation, &ssh)
@@ -2262,12 +1892,12 @@ impl DockerRuntimeBackend {
     fn prepare_codex_on_start(
         &mut self,
         request: &RuntimeControllerRequest,
-        resources: &DockerResourceSet,
-        mut readiness: DockerEnvironmentReadinessRegistration,
-    ) -> Result<DockerEnvironmentReadinessRegistration, RuntimeBackendFailure> {
+        resources: &R,
+        mut readiness: EnvironmentReadinessRegistration,
+    ) -> Result<EnvironmentReadinessRegistration, RuntimeBackendFailure> {
         use crate::codex_update::{CodexUpdateResult, PreparedCodexUpdate};
         let policy = self
-            .prepared_project(&request.runtime_id, &resources.owner_id)
+            .prepared_project(&request.runtime_id, resources.project_id())
             .ok();
         let enabled = policy.as_ref().is_some_and(|project| {
             (project.configuration.codex_auto_update_enabled()
@@ -2296,7 +1926,6 @@ impl DockerRuntimeBackend {
                 return Ok(readiness);
             }
             let PreparedCodexUpdate::Retained { current, .. } = self
-                .provider
                 .prepare_codex_update(resources)
                 .map_err(|_| unavailable_failure())?
             else {
@@ -2348,7 +1977,6 @@ impl DockerRuntimeBackend {
             let PreparedCodexUpdate::Retained {
                 current: observed, ..
             } = self
-                .provider
                 .prepare_codex_update(resources)
                 .map_err(|_| unavailable_failure())?
             else {
@@ -2372,7 +2000,6 @@ impl DockerRuntimeBackend {
             prepared
         };
         let (runtime, result) = self
-            .provider
             .apply_codex_update(resources, request, prepared, archive)
             .map_err(|_| uncertain_failure())?;
         readiness.app_server_runtime_digest = runtime.runtime_digest;
@@ -2411,7 +2038,7 @@ impl DockerRuntimeBackend {
             .validate_for_resources(&environment.resources)
             .map_err(|_| definitive_failure())?;
         if environment.environment_generation != recorded.environment_generation
-            || environment.resources.container_ownership != recorded.ownership
+            || environment.resources.primary_ownership().clone() != recorded.ownership
             || environment.realization_digest != profile.realization_digest
         {
             return Err(definitive_failure());
@@ -2420,7 +2047,7 @@ impl DockerRuntimeBackend {
         // native host has freshly admitted its policy and services. This
         // closed Controller has no such authority, so reject before stopping
         // or otherwise mutating the registered container.
-        if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
+        if environment.resources.requires_native_lifecycle() {
             return Err(definitive_failure());
         }
         let recovery_only = is_service_recovery(request);
@@ -2428,10 +2055,13 @@ impl DockerRuntimeBackend {
         let prior = if recovery_only || starting {
             let resources = self.inspect(request, environment.resources.clone())?;
             if recovery_only
-                && (!resources.running
+                && (!resources.running()
                     || self
                         .inspect_registered_app_server(
                             request,
+                            &self
+                                .environment_plan(&resources)
+                                .map_err(|_| definitive_failure())?,
                             &resources,
                             &environment.readiness,
                             environment.readiness.app_server_process_generation,
@@ -2444,7 +2074,7 @@ impl DockerRuntimeBackend {
         } else {
             environment.resources
         };
-        let current_process = if starting && prior.running {
+        let current_process = if starting && prior.running() {
             self.discover_registered_app_server(&prior, &environment.readiness)?
         } else {
             None
@@ -2465,7 +2095,7 @@ impl DockerRuntimeBackend {
                 .checked_add(1)
                 .ok_or_else(definitive_failure)?
         };
-        self.save_pending(PendingDockerMutation {
+        self.save_pending(PendingRuntimeMutation {
             request: request.clone(),
             realization_digest: profile.realization_digest.clone(),
             environment_generation: target_environment_generation,
@@ -2505,14 +2135,14 @@ impl DockerRuntimeBackend {
             }
             let prior = pending.prior.clone();
             let mut resources = self.inspect(&pending.request, prior)?;
-            if resources.environment_id != pending.request.environment_id
-                || resources.owner_id != realization.project_id
-                || resources.creation_nonce != pending.prior.creation_nonce
+            if resources.environment_id().clone() != pending.request.environment_id
+                || resources.project_id().clone() != realization.project_id
+                || resources.creation_nonce().clone() != pending.prior.creation_nonce().clone()
                 || !realization.accepts_resources(&resources)
             {
                 return Err(definitive_failure());
             }
-            if resources.running
+            if resources.running()
                 && pending.request.operation == RuntimeControllerOperation::RestartEnvironment
             {
                 resources = self.stop(&pending.request, resources)?;
@@ -2523,7 +2153,7 @@ impl DockerRuntimeBackend {
                 .map_err(|_| uncertain_failure())?;
             resources
         };
-        let resources = if resources.running {
+        let resources = if resources.running() {
             resources
         } else {
             if pending.recovery_only {
@@ -2558,14 +2188,14 @@ impl DockerRuntimeBackend {
     }
 }
 
-impl RuntimeBackend for DockerRuntimeBackend {
+impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
     fn registered_project(
         &self,
         runtime: &Id,
         project_id: &Id,
     ) -> Result<RuntimeProjectCapability, HostControlError> {
         self.prepared_project(runtime, project_id)?
-            .runtime_capability()
+            .runtime_capability(&self.state.target)
     }
 
     fn registered_resource_set_fingerprint(
@@ -2631,19 +2261,14 @@ impl RuntimeBackend for DockerRuntimeBackend {
                         retryable: failure.retryable,
                         may_have_mutated: failure.may_have_mutated,
                     })?;
-                if !remaining.running
-                    && remaining
-                        .private_engine
-                        .as_ref()
-                        .is_none_or(|engine| !engine.running)
-                {
+                if remaining.compute_stopped() {
                     return Ok(RuntimeEnvironmentObservation::Absent);
                 }
                 return Err(failure);
             }
             Err(failure) => return Err(failure),
         };
-        let process = if resources.running {
+        let process = if resources.running() {
             self.discover_registered_app_server(&resources, &environment.readiness)?
         } else {
             None
@@ -2673,8 +2298,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
         self.registered_resource_set_fingerprint(profile, recorded)?;
         Ok(self.state.environments[&recorded.environment_id]
             .resources
-            .network_access
-            == crate::DockerNetworkAccess::Isolated)
+            .requires_native_lifecycle())
     }
 
     fn remove_creation(
@@ -2699,9 +2323,9 @@ impl RuntimeBackend for DockerRuntimeBackend {
                 if attempt.project_id != *project || attempt.runtime_id != request.runtime_id {
                     return Err(definitive_failure());
                 }
-                crate::lifecycle::launch_operation_id(attempt)
+                spacesuit_core::backend::launch_operation_id(attempt)
                     .and_then(|operation| {
-                        crate::lifecycle::effect_identity(&operation, "ensure-workspace")
+                        spacesuit_core::backend::effect_identity(&operation, "ensure-workspace")
                     })
                     .map_err(|_| definitive_failure())
             })
@@ -2720,8 +2344,8 @@ impl RuntimeBackend for DockerRuntimeBackend {
                     .get(&environment.realization_digest)
                     .cloned()
                     .ok_or_else(definitive_failure)?;
-                if environment.resources.network_access == crate::DockerNetworkAccess::Isolated
-                    || environment.resources.environment_instance_id != *instance
+                if environment.resources.requires_native_lifecycle()
+                    || environment.resources.environment_instance_id().clone() != *instance
                 {
                     return Err(definitive_failure());
                 }
@@ -2740,14 +2364,14 @@ impl RuntimeBackend for DockerRuntimeBackend {
         if let Some(environment) = &environment
             && environment.readiness.radio_authorized_public_key.is_some()
         {
-            self.provider
-                .fence_hub_route(
-                    project,
-                    &request.environment_id,
-                    environment.environment_generation,
-                    &request.idempotency_key,
-                )
-                .map_err(|_| unavailable_failure())?;
+            fence_hub_environment(
+                self.provider.as_mut(),
+                project,
+                &request.environment_id,
+                environment.environment_generation,
+                &request.idempotency_key,
+            )
+            .map_err(|_| unavailable_failure())?;
         }
         self.provider
             .remove_creation_resources(project, instance, &effects)
@@ -2758,13 +2382,13 @@ impl RuntimeBackend for DockerRuntimeBackend {
         if let Some(environment) = &environment
             && environment.readiness.radio_authorized_public_key.is_some()
         {
-            self.provider
-                .remove_hub_route(
-                    project,
-                    &request.environment_id,
-                    environment.environment_generation,
-                )
-                .map_err(|_| uncertain_failure())?;
+            remove_hub_environment(
+                self.provider.as_mut(),
+                project,
+                &request.environment_id,
+                environment.environment_generation,
+            )
+            .map_err(|_| uncertain_failure())?;
         }
         self.remove_environment_inputs(request.environment_id.as_str())
             .map_err(|_| uncertain_failure())?;
@@ -2805,7 +2429,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .cloned();
         if let Some(environment) = environment {
             if self.requires_native_delete(profile, recorded)?
-                || environment.resources.container_ownership != recorded.ownership
+                || environment.resources.primary_ownership().clone() != recorded.ownership
                 || self.state.pending.is_some()
             {
                 return Err(definitive_failure());
@@ -2821,7 +2445,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
                     ]
                 });
             let realization = self.realization(profile)?;
-            let preview = crate::lifecycle::removal_preview(
+            let preview = spacesuit_core::backend::removal_preview(
                 selection.map_or(
                     spacesuit_core::operations::DestructiveOperation::Remove,
                     |preview| preview.operation,
@@ -2841,63 +2465,59 @@ impl RuntimeBackend for DockerRuntimeBackend {
             {
                 return Err(definitive_failure());
             }
-            let scopes = crate::lifecycle::docker_cleanup_scopes(&preview)
-                .map_err(|_| definitive_failure())?;
-            if scopes.is_empty() {
+            if preview.selected_candidates().next().is_none() {
                 return Ok(Some(recorded.clone()));
             }
-            // Refuse physically coupled selections before stopping anything.
-            crate::RemoveWorkspaceRequest::new(
-                environment.resources.clone(),
-                request.idempotency_key.clone(),
-                scopes.clone(),
-            )
-            .map_err(|_| definitive_failure())?;
+            environment
+                .resources
+                .validate_removal(&preview)
+                .map_err(|_| definitive_failure())?;
             if environment.readiness.radio_authorized_public_key.is_some() {
-                self.provider
-                    .fence_hub_route(
-                        &recorded.project_id,
-                        &recorded.environment_id,
-                        recorded.environment_generation,
-                        &request.idempotency_key,
-                    )
-                    .map_err(|_| unavailable_failure())?;
+                fence_hub_environment(
+                    self.provider.as_mut(),
+                    &recorded.project_id,
+                    &recorded.environment_id,
+                    recorded.environment_generation,
+                    &request.idempotency_key,
+                )
+                .map_err(|_| unavailable_failure())?;
             }
             let mut resources = self
                 .provider
                 .observe_cleanup_resources(&environment.resources)
                 .map_err(|_| uncertain_failure())?;
-            if resources.running
-                || resources
-                    .private_engine
-                    .as_ref()
-                    .is_some_and(|engine| engine.running)
-            {
+            if !resources.compute_stopped() {
                 resources = self
                     .stop(request, resources)
                     .map_err(|_| uncertain_failure())?;
             }
-            let cleanup = crate::RemoveWorkspaceRequest::new(
-                resources,
-                request.idempotency_key.clone(),
-                scopes.clone(),
-            )
-            .map_err(|_| uncertain_failure())?;
+            let effect = RuntimeEffect::new(&request.idempotency_key, "remove", &realization.plan)
+                .map_err(|_| definitive_failure())?;
             let response = self
-                .provider_request(request, DockerFoundationRequest::Remove(cleanup))
-                .map_err(|_| uncertain_failure())?;
-            let DockerFoundationResponse::Cleanup(receipt) = response else {
-                return Err(uncertain_failure());
-            };
-            if receipt.destructive_authorization_id != request.idempotency_key
-                || receipt.authorized_scopes != scopes
-                || receipt.target_fingerprint != *self.state.target.fingerprint()
-                || receipt.owner_id != recorded.project_id
-                || receipt.environment_id != recorded.environment_id
-                || receipt.removed_resources.len() != preview.selected_candidates().count()
+                .provider
+                .remove_resources(
+                    &effect,
+                    resources.clone(),
+                    &preview,
+                    request.idempotency_key.clone(),
+                )
+                .map_err(runtime_effect_failure)?;
+            let deletions = accept_effect_result(
+                &effect,
+                &self.state.target,
+                &resources,
+                ProviderOperation::Remove,
+                response,
+            )?;
+            if deletions.len() != preview.selected_candidates().count()
                 || preview.selected_candidates().any(|candidate| {
-                    !receipt.removed_resources.iter().any(|removed| {
-                        require_exact_ownership(&candidate.ownership, removed).is_ok()
+                    !deletions.iter().any(|deleted| {
+                        matches!(
+                            deleted.outcome,
+                            spacesuit_core::backend::DeletionOutcome::Absent
+                                | spacesuit_core::backend::DeletionOutcome::Deleted
+                        ) && require_exact_ownership(&candidate.ownership, &deleted.ownership)
+                            .is_ok()
                     })
                 })
             {
@@ -2920,18 +2540,23 @@ impl RuntimeBackend for DockerRuntimeBackend {
                     .environments
                     .get_mut(&recorded.environment_id)
                     .ok_or_else(uncertain_failure)?;
-                retained.resources.running = false;
-                if let Some(engine) = retained.resources.private_engine.as_mut() {
-                    engine.running = false;
-                }
+                retained.resources.record_stopped();
                 self.store.save(&next).map_err(|_| uncertain_failure())?;
                 self.state = next;
                 let mut retained = recorded.clone();
                 retained.running = false;
-                retained.retained_workspace &=
-                    !scopes.contains(&crate::DockerCleanupScope::Workspace);
-                retained.retained_codex_home &=
-                    !scopes.contains(&crate::DockerCleanupScope::CodexSession);
+                retained.retained_workspace &= !preview.selected_candidates().any(|candidate| {
+                    candidate.durability.scope == DurabilityScope::Workspace
+                        || candidate
+                            .contained_scopes
+                            .contains(&DurabilityScope::Workspace)
+                });
+                retained.retained_codex_home &= !preview.selected_candidates().any(|candidate| {
+                    candidate.durability.scope == DurabilityScope::CodexSession
+                        || candidate
+                            .contained_scopes
+                            .contains(&DurabilityScope::CodexSession)
+                });
                 return Ok(Some(retained));
             }
             if !self
@@ -2942,13 +2567,13 @@ impl RuntimeBackend for DockerRuntimeBackend {
                 return Err(uncertain_failure());
             }
             if environment.readiness.radio_authorized_public_key.is_some() {
-                self.provider
-                    .remove_hub_route(
-                        &recorded.project_id,
-                        &recorded.environment_id,
-                        recorded.environment_generation,
-                    )
-                    .map_err(|_| uncertain_failure())?;
+                remove_hub_environment(
+                    self.provider.as_mut(),
+                    &recorded.project_id,
+                    &recorded.environment_id,
+                    recorded.environment_generation,
+                )
+                .map_err(|_| uncertain_failure())?;
             }
             self.remove_environment_inputs(recorded.environment_id.as_str())
                 .map_err(|_| uncertain_failure())?;
@@ -2993,19 +2618,19 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .cloned()
             .ok_or_else(definitive_failure)?;
         if environment.environment_generation != recorded.environment_generation
-            || environment.resources.container_ownership != recorded.ownership
+            || environment.resources.primary_ownership().clone() != recorded.ownership
         {
             return Err(definitive_failure());
         }
         if environment.readiness.radio_authorized_public_key.is_some() {
-            self.provider
-                .fence_hub_route(
-                    &recorded.project_id,
-                    &recorded.environment_id,
-                    recorded.environment_generation,
-                    &request.idempotency_key,
-                )
-                .map_err(|_| unavailable_failure())?;
+            fence_hub_environment(
+                self.provider.as_mut(),
+                &recorded.project_id,
+                &recorded.environment_id,
+                recorded.environment_generation,
+                &request.idempotency_key,
+            )
+            .map_err(|_| unavailable_failure())?;
         }
         let resources = self.stop(request, environment.resources)?;
         let mut next = self.state.clone();
@@ -3055,12 +2680,12 @@ impl RuntimeBackend for DockerRuntimeBackend {
         if self.state.pending.is_some()
             || environment.environment_generation != recorded.environment_generation
             || environment.realization_digest != profile.realization_digest
-            || environment.resources.container_ownership != recorded.ownership
-            || environment.resources.network_access == crate::DockerNetworkAccess::Isolated
+            || environment.resources.primary_ownership().clone() != recorded.ownership
+            || environment.resources.requires_native_lifecycle()
         {
             return Err(definitive_failure());
         }
-        let input: Option<DockerMaintenanceInput> = if let Some(digest) = prepared_input_digest {
+        let input: Option<MaintenanceInput> = if let Some(digest) = prepared_input_digest {
             let input = crate::project::read(&maintenance_input_path(
                 &self.store.root,
                 &request.idempotency_key,
@@ -3073,12 +2698,12 @@ impl RuntimeBackend for DockerRuntimeBackend {
         } else {
             None
         };
-        if let Some(DockerMaintenanceInput::CodexLiveUpdate(input)) = &input {
+        if let Some(MaintenanceInput::CodexLiveUpdate(input)) = &input {
             if input.request != *request {
                 return Err(definitive_failure());
             }
             let resources = self.inspect(request, environment.resources.clone())?;
-            if !resources.running || !realization.accepts_resources(&resources) {
+            if !resources.running() || !realization.accepts_resources(&resources) {
                 return Err(definitive_failure());
             }
             return self.maintain_live_codex(environment, recorded, request, &input.activation);
@@ -3088,29 +2713,29 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .root
             .join("environment-inputs")
             .join(format!("{}.json", recorded.environment_id));
-        let mut applied: crate::DockerPreparedLaunch =
+        let mut applied: crate::PreparedLaunch =
             crate::project::read(&path).map_err(|_| definitive_failure())?;
         applied
             .validate(&request.runtime_id, &self.state.target)
             .map_err(|_| definitive_failure())?;
         if applied.project.configuration.project_id() != recorded.project_id.as_str()
-            || applied.environment_instance != environment.resources.environment_instance_id
+            || applied.environment_instance
+                != environment.resources.environment_instance_id().clone()
         {
             return Err(definitive_failure());
         }
         let input = input.unwrap_or_else(|| {
-            DockerMaintenanceInput::Authentication(applied.project.authentication.clone())
+            MaintenanceInput::Authentication(applied.project.authentication.clone())
         });
-        if let DockerMaintenanceInput::CodexUpdate(prepared) = &input {
+        if let MaintenanceInput::CodexUpdate(prepared) = &input {
             if request.operation != RuntimeControllerOperation::UpdateCodex {
                 return Err(definitive_failure());
             }
             let resources = self.inspect(request, environment.resources.clone())?;
-            if !resources.running || !realization.accepts_resources(&resources) {
+            if !resources.running() || !realization.accepts_resources(&resources) {
                 return Err(definitive_failure());
             }
             let (runtime, result) = self
-                .provider
                 .apply_codex_update(&resources, request, prepared.clone(), None)
                 .map_err(|error| RuntimeBackendFailure {
                     retryable: error.retryable,
@@ -3133,13 +2758,13 @@ impl RuntimeBackend for DockerRuntimeBackend {
                     )
                     .map_err(|_| uncertain_failure())?;
                 if environment.readiness.radio_authorized_public_key.is_some() {
-                    self.provider
-                        .refresh_hub_route(
-                            &resources,
-                            recorded.environment_generation,
-                            &environment.readiness,
-                        )
-                        .map_err(|_| uncertain_failure())?;
+                    refresh_hub_environment(
+                        self.provider.as_mut(),
+                        &resources,
+                        recorded.environment_generation,
+                        &environment.readiness,
+                    )
+                    .map_err(|_| uncertain_failure())?;
                 }
             }
             environment.last_launch_codex_update = Some(result);
@@ -3154,7 +2779,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
             self.state = next;
             return Ok(observation);
         }
-        if let DockerMaintenanceInput::Generated {
+        if let MaintenanceInput::Generated {
             configuration_digest,
             files,
         } = &input
@@ -3212,7 +2837,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
             )
             .map_err(|_| definitive_failure())?;
             let resources = self.inspect(request, environment.resources.clone())?;
-            if !resources.running || !realization.accepts_resources(&resources) {
+            if !resources.running() || !realization.accepts_resources(&resources) {
                 return Err(definitive_failure());
             }
             self.provider
@@ -3230,7 +2855,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
         if request.operation != RuntimeControllerOperation::RefreshAuthentication {
             return Err(definitive_failure());
         }
-        let DockerMaintenanceInput::Authentication(snapshot) = input else {
+        let MaintenanceInput::Authentication(snapshot) = input else {
             return Err(definitive_failure());
         };
         let intent = configured_authentication_intent(
@@ -3250,7 +2875,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
         )
         .map_err(|_| definitive_failure())?;
         let resources = self.inspect(request, environment.resources.clone())?;
-        if !resources.running || !realization.accepts_resources(&resources) {
+        if !resources.running() || !realization.accepts_resources(&resources) {
             return Err(definitive_failure());
         }
         let process = self.discover_registered_app_server(&resources, &environment.readiness)?;
@@ -3287,29 +2912,44 @@ impl RuntimeBackend for DockerRuntimeBackend {
         };
         if !resumed && !unchanged {
             if environment.readiness.radio_authorized_public_key.is_some() {
-                self.provider
-                    .fence_hub_route(
-                        &recorded.project_id,
-                        &recorded.environment_id,
-                        recorded.environment_generation,
-                        &request.idempotency_key,
-                    )
-                    .map_err(|_| unavailable_failure())?;
+                fence_hub_environment(
+                    self.provider.as_mut(),
+                    &recorded.project_id,
+                    &recorded.environment_id,
+                    recorded.environment_generation,
+                    &request.idempotency_key,
+                )
+                .map_err(|_| unavailable_failure())?;
             }
             if let Some(process) = process {
                 let stop = environment
                     .readiness
                     .app_server_request(resources.clone(), process.process_generation)
                     .map_err(|_| definitive_failure())?;
-                match self.provider_request(request, DockerFoundationRequest::StopAppServer(stop)) {
-                    Ok(DockerFoundationResponse::AppServer(stopped))
-                        if !stopped.running
-                            && environment.readiness.matches_process_identity(
-                                &resources,
-                                &stopped,
-                                process.process_generation,
-                            ) => {}
-                    _ => return Err(uncertain_failure()),
+                let plan = self
+                    .environment_plan(&resources)
+                    .map_err(|_| definitive_failure())?;
+                let effect = RuntimeEffect::new(&request.idempotency_key, "stop-app-server", &plan)
+                    .map_err(|_| definitive_failure())?;
+                let response = self
+                    .provider
+                    .stop_app_server(&effect, stop)
+                    .map_err(runtime_effect_failure)?;
+                let stopped = accept_effect_result(
+                    &effect,
+                    &self.state.target,
+                    &resources,
+                    ProviderOperation::Reconcile,
+                    response,
+                )?;
+                if stopped.running
+                    || !environment.readiness.matches_process_identity(
+                        &resources,
+                        &stopped,
+                        process.process_generation,
+                    )
+                {
+                    return Err(uncertain_failure());
                 }
             }
             if let Some(snapshot) = snapshot.clone() {
@@ -3328,9 +2968,13 @@ impl RuntimeBackend for DockerRuntimeBackend {
             )
             .map_err(|_| uncertain_failure())?;
         if readiness.radio_authorized_public_key.is_some() {
-            self.provider
-                .refresh_hub_route(&resources, recorded.environment_generation, &readiness)
-                .map_err(|_| uncertain_failure())?;
+            refresh_hub_environment(
+                self.provider.as_mut(),
+                &resources,
+                recorded.environment_generation,
+                &readiness,
+            )
+            .map_err(|_| uncertain_failure())?;
         }
         if let Some(snapshot) = snapshot {
             environment.authentication_source_version = Some(snapshot.source_version().clone());
@@ -3356,7 +3000,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
     rename_all = "kebab-case",
     deny_unknown_fields
 )]
-enum DockerMaintenanceInput {
+enum MaintenanceInput {
     CodexUpdate(crate::codex_update::PreparedCodexUpdate),
     CodexLiveUpdate(Box<CodexLiveMaintenance>),
     Authentication(Option<AuthenticationSnapshot>),
@@ -3373,7 +3017,7 @@ struct CodexLiveMaintenance {
     activation: crate::codex_live_update::Activation,
 }
 
-fn live_policy(project: &DockerPreparedProject, manual: bool) -> Result<Digest, HostControlError> {
+fn live_policy(project: &PreparedProject, manual: bool) -> Result<Digest, HostControlError> {
     Digest::of_json(&serde_json::json!({
         "configuration":project.configuration.configuration_digest(), "manual":manual,
     }))
@@ -3385,32 +3029,35 @@ fn maintenance_input_path(root: &Path, key: &Id) -> PathBuf {
     root.join(format!("maintenance-{}.json", &digest.as_str()[7..39]))
 }
 
-fn maintenance_input_digest(input: &DockerMaintenanceInput) -> Result<Digest, HostControlError> {
+fn maintenance_input_digest(input: &MaintenanceInput) -> Result<Digest, HostControlError> {
     let bytes = zeroize::Zeroizing::new(
         serde_json::to_vec(input).map_err(|_| HostControlError::provider_contract_mismatch())?,
     );
     Ok(Digest::of_bytes(&bytes))
 }
 
-fn hub_admin(
+fn hub_admin<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
     action: &str,
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, HostControlError> {
-    let body = zeroize::Zeroizing::new(
-        serde_json::to_vec(body).map_err(|_| HostControlError::provider_contract_mismatch())?,
-    );
-    let result = crate::radio_system::hub_reconcile_for_context("default", [action], body)?;
-    serde_json::from_slice(&result).map_err(|_| HostControlError::provider_contract_mismatch())
+    provider.hub_request(
+        spacesuit_core::backend::RuntimeHubAccess::Reconcile,
+        action,
+        body.clone(),
+    )
 }
 
 /// Select the exact Hub route owned by this Controller environment. A route
 /// may lag a completed compute replacement, but cannot describe a future one.
-fn owned_hub_route(
+fn owned_hub_route<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
     project: &Id,
     environment: &Id,
     generation: u64,
 ) -> Result<Option<serde_json::Value>, HostControlError> {
     let result = hub_admin(
+        provider,
         "get-environment",
         &serde_json::json!({"environmentId": environment}),
     )?;
@@ -3439,13 +3086,14 @@ fn owned_hub_route(
 }
 
 /// Release route I/O before stopping compute; agent completion is irrelevant.
-fn fence_hub_environment(
+fn fence_hub_environment<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
     project: &Id,
     environment: &Id,
     generation: u64,
     request_key: &Id,
 ) -> Result<(), HostControlError> {
-    let Some(route) = owned_hub_route(project, environment, generation)? else {
+    let Some(route) = owned_hub_route(provider, project, environment, generation)? else {
         return Ok(());
     };
     let route_generation = route["routeGeneration"]
@@ -3462,7 +3110,7 @@ fn fence_hub_environment(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
     let mut delay = std::time::Duration::from_millis(25);
     loop {
-        let result = hub_admin("mark-environment-unavailable", &body)?;
+        let result = hub_admin(provider, "mark-environment-unavailable", &body)?;
         if result["ok"] == true
             && result["result"]["kind"] == "accepted"
             && result["result"]["action"] == "mark-environment-unavailable"
@@ -3482,13 +3130,14 @@ fn fence_hub_environment(
     }
 }
 
-fn remove_hub_environment(
+fn remove_hub_environment<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
     project: &Id,
     environment: &Id,
     generation: u64,
 ) -> Result<(), HostControlError> {
     // Missing route also means its credential cleanup has completed.
-    let Some(route) = owned_hub_route(project, environment, generation)? else {
+    let Some(route) = owned_hub_route(provider, project, environment, generation)? else {
         return Ok(());
     };
     let credential = Id::new(
@@ -3502,6 +3151,7 @@ fn remove_hub_environment(
         .filter(|value| *value > 0)
         .ok_or_else(HostControlError::provider_contract_mismatch)?;
     let result = hub_admin(
+        provider,
         "unregister-environment",
         &serde_json::json!({
             "projectId": project, "environmentId": environment,
@@ -3521,20 +3171,22 @@ fn remove_hub_environment(
     Ok(())
 }
 
-fn refresh_hub_environment(
-    resources: &DockerResourceSet,
+fn refresh_hub_environment<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     generation: u64,
-    readiness: &DockerEnvironmentReadinessRegistration,
+    readiness: &EnvironmentReadinessRegistration,
 ) -> Result<(), HostControlError> {
     let result = hub_admin(
+        provider,
         "get-environment",
-        &serde_json::json!({"environmentId": resources.environment_id}),
+        &serde_json::json!({"environmentId": resources.environment_id()}),
     )?;
     let mut route = result["result"]["route"].clone();
     if result["ok"] != true
         || result["result"]["kind"] != "environment-route"
-        || route["projectId"].as_str() != Some(resources.owner_id.as_str())
-        || route["environmentId"].as_str() != Some(resources.environment_id.as_str())
+        || route["projectId"].as_str() != Some(resources.project_id().as_str())
+        || route["environmentId"].as_str() != Some(resources.environment_id().as_str())
         || route["environmentGeneration"].as_u64() != Some(generation)
         || route["appServerInstanceId"].as_str() != Some(readiness.app_server_instance_id.as_str())
     {
@@ -3550,7 +3202,7 @@ fn refresh_hub_environment(
         return Err(HostControlError::provider_contract_mismatch());
     }
     if process != readiness.app_server_process_generation
-        || route["sessionName"].as_str() != Some(resources.environment_instance_id.as_str())
+        || route["sessionName"].as_str() != Some(resources.environment_instance_id().as_str())
     {
         route["routeGeneration"] = previous
             .checked_add(1)
@@ -3558,8 +3210,9 @@ fn refresh_hub_environment(
             .into();
         route["appServerProcessGeneration"] = readiness.app_server_process_generation.into();
     }
-    route["sessionName"] = serde_json::json!(resources.environment_instance_id);
+    route["sessionName"] = serde_json::json!(resources.environment_instance_id());
     let result = hub_admin(
+        provider,
         "register-environment",
         &serde_json::json!({"expectedRouteGeneration": previous, "route": route}),
     )?;
@@ -3574,7 +3227,8 @@ fn refresh_hub_environment(
     Ok(())
 }
 
-fn register_launch_in_hub(
+fn register_launch_in_hub<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
     receipt: &FreshReceipt,
     session_name: &EnvironmentInstanceId,
 ) -> Result<(), HostControlError> {
@@ -3591,7 +3245,7 @@ fn register_launch_in_hub(
         ));
     }
     for (action, body) in requests {
-        let result = hub_admin(action, &body)?;
+        let result = hub_admin(provider, action, &body)?;
         if result["ok"] != true
             || result["result"]["kind"] != "accepted"
             || result["result"]["action"] != action
@@ -3604,18 +3258,18 @@ fn register_launch_in_hub(
     Ok(())
 }
 
-/// Closed Docker lifecycle service used by the controller executable.
-pub struct DockerRuntimeControllerService {
+/// One lifecycle service used by the Controller executable for either provider.
+pub struct RuntimeControllerService<R: RuntimeResources = DockerResourceSet> {
     controller: RuntimeController,
-    backend: DockerRuntimeBackend,
+    backend: SharedRuntimeBackend<R>,
     // Derived public metadata only. Keep credential-bearing project files out
     // of frequent health publication reads.
     projects: BTreeMap<Id, RuntimeProjectCapability>,
     package_worker: crate::codex_preparation::PackageWorker,
-    live_worker: crate::codex_live_update::Worker,
+    live_worker: crate::codex_live_update::Worker<R>,
 }
 
-impl DockerRuntimeControllerService {
+impl<R: RuntimeResources> RuntimeControllerService<R> {
     /// The worker can discover and download, but only this owner publishes a
     /// candidate. It has no handle to a serving environment or lifecycle lock.
     pub fn tick_codex_preparation(&mut self, now: u64) -> Result<(), HostControlError> {
@@ -3683,7 +3337,7 @@ impl DockerRuntimeControllerService {
                 codex_preparation::remove_partial(&root)?;
                 self.package_worker.start(
                     root.clone(),
-                    self.backend.state.target.clone(),
+                    self.backend.provider.fork(),
                     self.backend.state.codex_preparation.retained.clone(),
                 )
             })();
@@ -3724,16 +3378,17 @@ impl DockerRuntimeControllerService {
 
     fn accept_live_event(
         &mut self,
-        event: crate::codex_live_update::Event,
+        event: crate::codex_live_update::Event<R>,
         now: std::time::Instant,
     ) -> Result<(), HostControlError> {
         use crate::codex_live_update::{Activation, WorkResult};
-        let id = &event.work.resources.environment_id;
+        let id = event.work.resources.environment_id();
         let Some(environment) = self.backend.state.environments.get(id).cloned() else {
             return Ok(());
         };
-        let project = self.prepared_project(&environment.resources.owner_id)?;
-        if environment.resources.container_ownership != event.work.resources.container_ownership
+        let project = self.prepared_project(environment.resources.project_id())?;
+        if environment.resources.primary_ownership().clone()
+            != event.work.resources.primary_ownership().clone()
             || live_policy(&project, environment.codex_live.manual)? != event.work.policy
             || environment.readiness.app_server_process_generation
                 != event.work.process.process_generation
@@ -3835,7 +3490,7 @@ impl DockerRuntimeControllerService {
                 self.live_worker.reset(id);
                 self.maintain_with_input(
                     request.clone(),
-                    DockerMaintenanceInput::CodexLiveUpdate(Box::new(CodexLiveMaintenance {
+                    MaintenanceInput::CodexLiveUpdate(Box::new(CodexLiveMaintenance {
                         request,
                         activation,
                     })),
@@ -3859,9 +3514,9 @@ impl DockerRuntimeControllerService {
         // Resume the original durable maintenance request before generic service
         // recovery can mistake a gracefully drained listener for a crash.
         if let Some(key) = self.controller.pending_maintenance_input().cloned() {
-            let input: DockerMaintenanceInput =
+            let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, &key))?;
-            if let DockerMaintenanceInput::CodexLiveUpdate(ref pending) = input {
+            if let MaintenanceInput::CodexLiveUpdate(ref pending) = input {
                 let request = pending.request.clone();
                 let digest = maintenance_input_digest(&input)?;
                 self.controller
@@ -3891,13 +3546,11 @@ impl DockerRuntimeControllerService {
             .get(&id)
             .cloned()
             .expect("selected environment");
-        if !environment.resources.running
-            || environment.resources.network_access != crate::DockerNetworkAccess::Unrestricted
-        {
+        if !environment.resources.running() || environment.resources.requires_network_admission() {
             self.live_worker.reset(&id);
             return Ok(());
         }
-        let project = match self.prepared_project(&environment.resources.owner_id) {
+        let project = match self.prepared_project(environment.resources.project_id()) {
             Ok(project) => project,
             Err(_) => {
                 self.live_worker.reset(&id);
@@ -3952,10 +3605,8 @@ impl DockerRuntimeControllerService {
                 if environment.codex_live.attempted.as_ref() == Some(&release.package_digest) {
                     return Ok(());
                 }
-                let crate::codex_update::PreparedCodexUpdate::Retained { current, .. } = self
-                    .backend
-                    .provider
-                    .prepare_codex_update(&environment.resources)?
+                let crate::codex_update::PreparedCodexUpdate::Retained { current, .. } =
+                    self.backend.prepare_codex_update(&environment.resources)?
                 else {
                     return Err(HostControlError::provider_contract_mismatch());
                 };
@@ -3980,7 +3631,7 @@ impl DockerRuntimeControllerService {
             }
         };
         self.live_worker.start(
-            self.backend.state.target.clone(),
+            self.backend.provider.fork(),
             Work {
                 resources: environment.resources,
                 process,
@@ -4112,7 +3763,7 @@ impl DockerRuntimeControllerService {
                         .state
                         .environments
                         .values()
-                        .map(|environment| environment.resources.image.digest()),
+                        .map(|environment| environment.resources.image().clone().digest()),
                 )
                 .chain(
                     state
@@ -4171,7 +3822,7 @@ impl DockerRuntimeControllerService {
                     .state
                     .environments
                     .get(environment_id)
-                    .filter(|entry| &entry.resources.owner_id == project_id)
+                    .filter(|entry| entry.resources.project_id() == project_id)
                     .and_then(|entry| {
                         entry
                             .last_launch_codex_update
@@ -4198,7 +3849,7 @@ impl DockerRuntimeControllerService {
                 .state
                 .environments
                 .get(environment_id)
-                .filter(|entry| &entry.resources.owner_id == project_id)
+                .filter(|entry| entry.resources.project_id() == project_id)
                 .and_then(|entry| entry.last_launch_codex_update.as_ref())
                 .is_some_and(|result| {
                     result.disposition == crate::codex_update::CodexUpdateDisposition::Updated
@@ -4215,9 +3866,7 @@ impl DockerRuntimeControllerService {
                 .state
                 .environments
                 .get(environment_id)
-                .is_some_and(|entry| {
-                    entry.resources.network_access != crate::DockerNetworkAccess::Unrestricted
-                })
+                .is_some_and(|entry| entry.resources.requires_network_admission())
         {
             Some("Codex activation requires the environment's native network admission".to_owned())
         } else if staged && current {
@@ -4333,7 +3982,7 @@ impl DockerRuntimeControllerService {
     /// mutates an existing environment or its retained prepared inputs.
     pub fn register_project(
         &mut self,
-        project: DockerPreparedProject,
+        project: PreparedProject,
     ) -> Result<FreshTemplateCapability, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         project.validate(&runtime, &self.backend.state.target)?;
@@ -4361,15 +4010,14 @@ impl DockerRuntimeControllerService {
         }
         crate::project::write(&path, &project)?;
         self.package_worker.register(&project)?;
-        self.projects
-            .insert(capability.project_id.clone(), project.runtime_capability()?);
+        self.projects.insert(
+            capability.project_id.clone(),
+            project.runtime_capability(&self.backend.state.target)?,
+        );
         Ok(capability)
     }
 
-    pub fn prepared_project(
-        &self,
-        project_id: &Id,
-    ) -> Result<DockerPreparedProject, HostControlError> {
+    pub fn prepared_project(&self, project_id: &Id) -> Result<PreparedProject, HostControlError> {
         self.backend.prepared_project(
             &self.controller.capability_snapshot()?.runtime_id,
             project_id,
@@ -4378,7 +4026,7 @@ impl DockerRuntimeControllerService {
 
     pub fn launch_prepared(
         &mut self,
-        launch: crate::DockerPreparedLaunch,
+        launch: crate::PreparedLaunch,
     ) -> Result<FreshReceipt, HostControlError> {
         if launch.cleanup.is_some() {
             return Err(HostControlError::destructive_refused());
@@ -4388,7 +4036,7 @@ impl DockerRuntimeControllerService {
 
     fn admit_prepared_launch(
         &mut self,
-        launch: crate::DockerPreparedLaunch,
+        launch: crate::PreparedLaunch,
         update_registration: bool,
         recreate_request: Option<RuntimeControllerRequest>,
     ) -> Result<FreshReceipt, HostControlError> {
@@ -4427,7 +4075,9 @@ impl DockerRuntimeControllerService {
             launch.environment_instance.clone(),
             digest,
             recreate_request,
-            launch.project.runtime_capability()?,
+            launch
+                .project
+                .runtime_capability(&self.backend.state.target)?,
             &mut self.backend,
         );
         // Admission can reject without effects. If saving admission failed
@@ -4446,7 +4096,7 @@ impl DockerRuntimeControllerService {
         request: RuntimeControllerRequest,
         preview: spacesuit_core::operations::DestructivePreview,
         configuration_digest: Digest,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
         if request.operation != RuntimeControllerOperation::DeleteEnvironment
             || preview.operation != spacesuit_core::operations::DestructiveOperation::Recreate
@@ -4462,12 +4112,11 @@ impl DockerRuntimeControllerService {
             .root
             .join("environment-inputs")
             .join(format!("{}.json", request.environment_id));
-        let mut launch: crate::DockerPreparedLaunch =
-            crate::project::read(if pending_path.exists() {
-                &pending_path
-            } else {
-                &applied_path
-            })?;
+        let mut launch: crate::PreparedLaunch = crate::project::read(if pending_path.exists() {
+            &pending_path
+        } else {
+            &applied_path
+        })?;
         launch.validate(&request.runtime_id, &self.backend.state.target)?;
         if Some(launch.project.configuration.project_id())
             != request.project_id.as_ref().map(Id::as_str)
@@ -4503,7 +4152,7 @@ impl DockerRuntimeControllerService {
         launch.rebuild = false;
         launch.cleanup = Some(preview);
         let receipt = self.admit_prepared_launch(launch, false, None)?;
-        Ok(DockerControllerAdminResponse::Launch {
+        Ok(ControllerAdminResponse::Launch {
             receipt,
             connection: None,
         })
@@ -4556,7 +4205,7 @@ impl DockerRuntimeControllerService {
     pub fn query_launch(
         &mut self,
         key: &Id,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         let receipt = self.controller.fresh_receipt(key)?.clone();
         let connection =
             if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Created {
@@ -4570,7 +4219,7 @@ impl DockerRuntimeControllerService {
             } else {
                 None
             };
-        Ok(DockerControllerAdminResponse::Launch {
+        Ok(ControllerAdminResponse::Launch {
             receipt,
             connection,
         })
@@ -4580,21 +4229,21 @@ impl DockerRuntimeControllerService {
         &mut self,
         project_id: &Id,
         environment_id: &Id,
-    ) -> Result<DockerLaunchedEnvironment, HostControlError> {
+    ) -> Result<LaunchedEnvironment<R>, HostControlError> {
         let environment = self
             .backend
             .state
             .environments
             .get(environment_id)
-            .filter(|environment| &environment.resources.owner_id == project_id)
+            .filter(|environment| environment.resources.project_id() == project_id)
             .ok_or_else(|| HostControlError::invalid("selected environment is not registered"))?
             .clone();
         let resources = self
             .backend
             .provider
             .observe_cleanup_resources(&environment.resources)
-            .map_err(crate::lifecycle::effect_failure)?;
-        if !resources.running {
+            .map_err(spacesuit_core::backend::effect_failure)?;
+        if !resources.running() {
             return Err(HostControlError::invalid(
                 "selected environment is stopped; run spacesuit launch",
             ));
@@ -4604,30 +4253,21 @@ impl DockerRuntimeControllerService {
             .backend
             .provider
             .inspect_app_server_runtime(&resources, &readiness.app_server_instance_id)
-            .map_err(crate::lifecycle::effect_failure)?;
+            .map_err(spacesuit_core::backend::effect_failure)?;
         let process = process
             .ok_or_else(|| HostControlError::invalid("launched app-server is unavailable"))?;
         let radio_endpoint = readiness
             .radio_authorized_public_key
             .as_ref()
-            .map(|_| {
-                let publication =
-                    spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh()
-                        .map_err(|_| HostControlError::provider_contract_mismatch())?;
-                Ok::<_, HostControlError>(crate::DockerRadioSshEndpoint {
-                    host: resources.container_name.clone(),
-                    port: publication.environment_port,
-                    runtime_user: resources.runtime_user.clone(),
-                })
-            })
+            .map(|_| resources.radio_ssh_endpoint())
             .transpose()?;
-        Ok(DockerLaunchedEnvironment {
+        Ok(LaunchedEnvironment {
             environment_generation: environment.environment_generation,
             last_launch_codex_update: environment.last_launch_codex_update.clone(),
             resources,
             runtime,
             process,
-            ssh: DockerDesktopSshReady {
+            ssh: RuntimeSshReady {
                 endpoint: readiness.ssh_endpoint,
                 radio_endpoint,
                 host_public_key: readiness.ssh_host_public_key,
@@ -4667,8 +4307,10 @@ impl DockerRuntimeControllerService {
             }
             let project = self.prepared_project(&id)?;
             self.package_worker.register(&project)?;
-            self.projects
-                .insert(id.clone(), project.runtime_capability()?);
+            self.projects.insert(
+                id.clone(),
+                project.runtime_capability(&self.backend.state.target)?,
+            );
         }
         Ok(())
     }
@@ -4689,27 +4331,41 @@ impl DockerRuntimeControllerService {
         Ok(())
     }
 
-    pub fn open_mounted_engine(
+    pub fn open(
         root: impl Into<PathBuf>,
         runtime_id: Id,
         quota: RuntimeControllerQuota,
-        target: DockerTarget,
+        provider: Box<dyn RuntimeProvider<ResourceSet = R>>,
     ) -> Result<Self, HostControlError> {
+        let target = provider.target();
         let root = root.into();
         ensure_private_directory(&root)?;
         let mut service = Self {
             controller: RuntimeController::open(root.join("controller"), runtime_id, quota)?,
-            backend: DockerRuntimeBackend::open_mounted_engine(root.join("docker"), target)?,
+            backend: SharedRuntimeBackend::open_with_provider(
+                root.join(match target.provider() {
+                    spacesuit_core::backend::ProviderKind::Docker => "docker",
+                    spacesuit_core::backend::ProviderKind::Kubernetes => "kubernetes",
+                }),
+                target,
+                provider,
+            )?,
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
         };
         service.load_project_capabilities()?;
-        service.package_worker.builder = std::env::var(crate::codex_preparation::BUILDER_IMAGE_ENV)
-            .ok()
-            .filter(|value| !value.is_empty())
-            .map(crate::ContainerImage::new)
-            .transpose()?;
+        service.package_worker.builder = if service.backend.state.target.provider()
+            == spacesuit_core::backend::ProviderKind::Docker
+        {
+            std::env::var(crate::codex_preparation::BUILDER_IMAGE_ENV)
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(crate::ContainerImage::new)
+                .transpose()?
+        } else {
+            None
+        };
         service.discard_unadmitted_launch_inputs()?;
         service.cleanup_maintenance_inputs()?;
         let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
@@ -4752,14 +4408,14 @@ impl DockerRuntimeControllerService {
     /// profile revisions; callers need no synchronized registration record.
     pub fn reconcile_environment(
         &mut self,
-        plan_fingerprint: Digest,
+        plan: ResolvedPlan,
         project_quota: RuntimeControllerQuota,
         environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: DockerResourceSet,
+        readiness: EnvironmentReadinessRegistration,
+        resources: R,
     ) -> Result<RegisteredEnvironmentProfile, HostControlError> {
         let (profile, realization, environment_generation) = self.environment_registration(
-            plan_fingerprint,
+            plan,
             project_quota,
             environment_generation,
             &readiness,
@@ -4778,28 +4434,28 @@ impl DockerRuntimeControllerService {
 
     fn environment_registration(
         &mut self,
-        plan_fingerprint: Digest,
+        plan: ResolvedPlan,
         project_quota: RuntimeControllerQuota,
         mut environment_generation: u64,
-        readiness: &DockerEnvironmentReadinessRegistration,
-        resources: &DockerResourceSet,
+        readiness: &EnvironmentReadinessRegistration,
+        resources: &R,
         launch_key: Option<&Id>,
-    ) -> Result<(RegisteredEnvironmentProfile, DockerRuntimeRealization, u64), HostControlError>
-    {
+    ) -> Result<(RegisteredEnvironmentProfile, RuntimeRealization, u64), HostControlError> {
         let runtime_id = self.controller.capability_snapshot()?.runtime_id;
         let identity = Digest::of_text(&format!(
             "spacesuit-runtime-profile/v1:{}:{}",
-            resources.owner_id, resources.environment_id,
+            resources.project_id().clone(),
+            resources.environment_id().clone(),
         ));
         let profile_id = self
             .controller
-            .environment(&resources.environment_id)
+            .environment(resources.environment_id())
             .map(|environment| environment.profile_id.clone())
             .or_else(|| {
                 self.backend
                     .state
                     .environments
-                    .get(&resources.environment_id)
+                    .get(resources.environment_id())
                     .and_then(|environment| {
                         self.backend
                             .state
@@ -4817,21 +4473,22 @@ impl DockerRuntimeControllerService {
                 .backend
                 .state
                 .environments
-                .contains_key(&resources.environment_id)
+                .contains_key(resources.environment_id())
         {
             1 // Existing or interrupted imports select their retained revision below.
         } else {
             self.controller.next_profile_generation()?
         };
-        let mut realization = DockerRuntimeRealization {
-            contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
+        let mut realization = RuntimeRealization {
+            contract_version: RUNTIME_REALIZATION_VERSION.to_owned(),
             runtime_id: runtime_id.clone(),
-            project_id: resources.owner_id.clone(),
+            project_id: resources.project_id().clone(),
             profile_id: profile_id.clone(),
             profile_generation: initial_generation,
-            target_fingerprint: resources.target_fingerprint.clone(),
-            plan_fingerprint,
-            resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
+            target_fingerprint: resources.target_fingerprint().clone(),
+            plan_fingerprint: plan.fingerprint().clone(),
+            plan,
+            resource_set_fingerprint: RuntimeRealization::fingerprint_imported_resources(
                 resources,
             )?,
         };
@@ -4839,9 +4496,9 @@ impl DockerRuntimeControllerService {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             profile_id,
             runtime_id,
-            project_id: resources.owner_id.clone(),
+            project_id: resources.project_id().clone(),
             generation: initial_generation,
-            backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND)?,
+            backend_kind: Id::new(self.backend.state.target.backend_kind())?,
             realization_digest: realization.digest()?,
             project_quota,
         };
@@ -4860,7 +4517,7 @@ impl DockerRuntimeControllerService {
             .backend
             .state
             .environments
-            .get(&resources.environment_id)
+            .get(resources.environment_id())
             .cloned()
         {
             let retained_realization = self
@@ -4911,11 +4568,11 @@ impl DockerRuntimeControllerService {
             .backend
             .state
             .environments
-            .get(&resources.environment_id)
+            .get(resources.environment_id())
             && environment_generation < retained.environment_generation
             && require_exact_ownership(
-                &retained.resources.container_ownership,
-                &resources.container_ownership,
+                retained.resources.primary_ownership(),
+                resources.primary_ownership(),
             )
             .is_ok()
         {
@@ -4930,7 +4587,7 @@ impl DockerRuntimeControllerService {
                 .backend
                 .state
                 .environments
-                .get(&resources.environment_id)
+                .get(resources.environment_id())
                 .is_some_and(|retained| {
                     retained.environment_generation == environment_generation
                         && &retained.readiness == readiness
@@ -4950,21 +4607,21 @@ impl DockerRuntimeControllerService {
     pub fn import_environment(
         &mut self,
         mut profile: RegisteredEnvironmentProfile,
-        realization: DockerRuntimeRealization,
+        realization: RuntimeRealization,
         environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: DockerResourceSet,
+        readiness: EnvironmentReadinessRegistration,
+        resources: R,
     ) -> Result<(), HostControlError> {
         if self
             .controller
-            .environment(&resources.environment_id)
+            .environment(resources.environment_id())
             .is_none()
         {
             match self
                 .backend
                 .state
                 .environments
-                .get(&resources.environment_id)
+                .get(resources.environment_id())
             {
                 Some(retained) if retained.realization_digest != profile.realization_digest => {
                     return Err(HostControlError::invalid(
@@ -5002,7 +4659,7 @@ impl DockerRuntimeControllerService {
         )?;
         if environment != registration {
             return Err(HostControlError::invalid(
-                "Docker environment registration changed during import",
+                "environment registration changed during import",
             ));
         }
         self.controller
@@ -5015,38 +4672,37 @@ impl DockerRuntimeControllerService {
         project_id: &Id,
         environment_id: &Id,
         environment_generation: u64,
-        resources: &DockerResourceSet,
+        resources: &R,
     ) -> Result<bool, HostControlError> {
         if environment_generation == 0
             || self.controller.capability_snapshot()?.runtime_id != *runtime_id
-            || resources.owner_id != *project_id
-            || resources.environment_id != *environment_id
-            || resources.target_fingerprint != *self.backend.state.target.fingerprint()
+            || resources.project_id().clone() != *project_id
+            || resources.environment_id().clone() != *environment_id
+            || resources.target_fingerprint().clone() != *self.backend.state.target.fingerprint()
         {
             return Err(HostControlError::provider_contract_mismatch());
         }
         let core = self.controller.environment(environment_id);
         let backend = self.backend.state.environments.get(environment_id);
-        let resource_fingerprint =
-            DockerRuntimeRealization::fingerprint_imported_resources(resources)?;
+        let resource_fingerprint = RuntimeRealization::fingerprint_imported_resources(resources)?;
         if core.is_some_and(|environment| {
             environment.project_id != *project_id
                 || !(environment.environment_generation == environment_generation
                     && require_exact_ownership(
                         &environment.ownership,
-                        &resources.container_ownership,
+                        resources.primary_ownership(),
                     )
                     .is_ok()
                     || environment.environment_generation.checked_add(1)
                         == Some(environment_generation)
                         && require_same_ownership_lineage(
                             &environment.ownership,
-                            &resources.container_ownership,
+                            resources.primary_ownership(),
                         )
                         .is_ok())
         }) || backend.is_some_and(|environment| {
             !(environment.environment_generation == environment_generation
-                && DockerRuntimeRealization::fingerprint_imported_resources(&environment.resources)
+                && RuntimeRealization::fingerprint_imported_resources(&environment.resources)
                     .as_ref()
                     == Ok(&resource_fingerprint)
                 || environment.environment_generation.checked_add(1)
@@ -5055,7 +4711,7 @@ impl DockerRuntimeControllerService {
         }) {
             return Err(HostControlError::provider_contract_mismatch());
         }
-        let core_fence = core.map(|environment| DockerControllerEnvironmentFence {
+        let core_fence = core.map(|environment| ControllerEnvironmentFence {
             profile_id: environment.profile_id.clone(),
             profile_generation: environment.profile_generation,
             environment_generation: environment.environment_generation,
@@ -5071,7 +4727,7 @@ impl DockerRuntimeControllerService {
             runtime_id,
             project_id,
             environment_id,
-            &DockerControllerUnregistrationFences { previous, current },
+            &ControllerUnregistrationFences { previous, current },
         )
     }
 
@@ -5080,7 +4736,7 @@ impl DockerRuntimeControllerService {
         runtime_id: &Id,
         project_id: &Id,
         environment_id: &Id,
-        fences: &DockerControllerUnregistrationFences,
+        fences: &ControllerUnregistrationFences,
     ) -> Result<bool, HostControlError> {
         fences.validate()?;
         let controller_fence = self
@@ -5176,9 +4832,7 @@ impl DockerRuntimeControllerService {
                 .state
                 .environments
                 .get(&environment.environment_id)
-                .is_some_and(|stored| {
-                    stored.resources.network_access == crate::DockerNetworkAccess::Unrestricted
-                })
+                .is_some_and(|stored| !stored.resources.requires_network_admission())
             {
                 environment.delete_supported = true;
             }
@@ -5195,7 +4849,7 @@ impl DockerRuntimeControllerService {
         project_id: &Id,
         environment_id: &Id,
         components: Vec<spacesuit_core::operations::DurabilityScope>,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         if let Some(environment) = self.unfinished_environment().filter(|environment| {
             &environment.launch.project_id == project_id
                 && environment.launch.environment_id.as_ref() == Some(environment_id)
@@ -5219,8 +4873,8 @@ impl DockerRuntimeControllerService {
                 .runtime_launch_attempts(project_id, &environment.environment_instance)
                 .iter()
                 .map(|attempt| {
-                    crate::lifecycle::launch_operation_id(attempt).and_then(|operation| {
-                        crate::lifecycle::effect_identity(&operation, "ensure-workspace")
+                    spacesuit_core::backend::launch_operation_id(attempt).and_then(|operation| {
+                        spacesuit_core::backend::effect_identity(&operation, "ensure-workspace")
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -5228,8 +4882,8 @@ impl DockerRuntimeControllerService {
                 .backend
                 .provider
                 .preview_creation_resources(project_id, &environment.environment_instance, &effects)
-                .map_err(crate::lifecycle::effect_failure)?;
-            return Ok(DockerControllerAdminResponse::UnfinishedRemovalPreview {
+                .map_err(spacesuit_core::backend::effect_failure)?;
+            return Ok(ControllerAdminResponse::UnfinishedRemovalPreview {
                 environment,
                 resources,
             });
@@ -5257,14 +4911,15 @@ impl DockerRuntimeControllerService {
             .realizations
             .get(&registered.realization_digest)
             .ok_or_else(HostControlError::provider_contract_mismatch)?;
-        let preview = crate::lifecycle::removal_preview(
+        let preview = spacesuit_core::backend::removal_preview(
             operation,
             &registered.resources,
             &realization.plan_fingerprint,
             components,
         )?;
-        Ok(DockerControllerAdminResponse::RemovalPreview {
-            environment: DockerEnvironmentSummary {
+        Ok(ControllerAdminResponse::RemovalPreview {
+            environment: EnvironmentSummary {
+                provider_observation: registered.resources.inventory_observation(),
                 plan_fingerprint: self.environment_plan(&environment.profile_id)?,
                 authentication_source_version: self
                     .backend
@@ -5273,7 +4928,7 @@ impl DockerRuntimeControllerService {
                     .get(&environment.environment_id)
                     .and_then(|entry| entry.authentication_source_version.clone()),
                 environment,
-                environment_instance: registered.resources.environment_instance_id.clone(),
+                environment_instance: registered.resources.environment_instance_id().clone(),
             },
             preview,
         })
@@ -5295,11 +4950,11 @@ impl DockerRuntimeControllerService {
         Ok(realization.plan_fingerprint.clone())
     }
 
-    fn unfinished_environment(&self) -> Option<DockerUnfinishedEnvironment> {
+    fn unfinished_environment(&self) -> Option<UnfinishedEnvironmentSummary> {
         self.controller
             .unfinished_runtime_launch()
             .map(
-                |(launch, environment_instance)| DockerUnfinishedEnvironment {
+                |(launch, environment_instance)| UnfinishedEnvironmentSummary {
                     launch,
                     environment_instance,
                     removal: self.controller.pending_creation_removal().cloned(),
@@ -5368,7 +5023,7 @@ impl DockerRuntimeControllerService {
             .get(environment_id)
             .ok_or_else(HostControlError::provider_contract_mismatch)?
             .clone();
-        if &registered.resources.owner_id != project_id {
+        if registered.resources.project_id() != project_id {
             return Err(HostControlError::provider_contract_mismatch());
         }
         let request = observation_request(&profile, environment_id)
@@ -5380,12 +5035,12 @@ impl DockerRuntimeControllerService {
         let engine = self
             .backend
             .provider
-            .observe_engine()
+            .discover()
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let evidence = ContractRecordReference::new(
-            "IFC-BACKEND-DOCKER-PROVIDER-001",
-            "4.0.0",
-            "docker-resource-inspection",
+            self.backend.state.target.provider().contract_id(),
+            self.backend.state.target.provider().contract_version(),
+            "runtime-resource-inspection",
             environment_id.as_str(),
             Digest::of_json(
                 &serde_json::to_value(&resources)
@@ -5393,14 +5048,13 @@ impl DockerRuntimeControllerService {
             )
             .map_err(|_| HostControlError::provider_contract_mismatch())?,
         )?;
-        let mut state = crate::lifecycle::engine_environment_state(
-            &engine,
+        let mut state = engine.environment_state(
             &resources,
             self.environment_plan(&capability.profile_id)?,
             evidence,
             current_timestamp(),
         )?;
-        state.lifecycle = if resources.running {
+        state.lifecycle = if resources.running() {
             LifecycleState::Ready
         } else {
             LifecycleState::Stopped
@@ -5415,7 +5069,7 @@ impl DockerRuntimeControllerService {
         &mut self,
         project_id: &Id,
         environment_id: &Id,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         if self
             .unfinished_environment()
             .is_some_and(|entry| entry.launch.environment_id.as_ref() == Some(environment_id))
@@ -5445,7 +5099,7 @@ impl DockerRuntimeControllerService {
             .ok_or_else(HostControlError::provider_contract_mismatch)?
             .resources
             .clone();
-        if &resources.owner_id != project_id {
+        if resources.project_id() != project_id {
             return Err(HostControlError::provider_contract_mismatch());
         }
         let request = observation_request(&profile, environment_id)
@@ -5454,7 +5108,7 @@ impl DockerRuntimeControllerService {
             .backend
             .inspect(&request, resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        Ok(DockerControllerAdminResponse::ExportSource {
+        Ok(ControllerAdminResponse::ExportSource {
             target: self.backend.state.target.clone(),
             resources: Box::new(resources),
             plan_fingerprint: self.environment_plan(&capability.profile_id)?,
@@ -5465,7 +5119,7 @@ impl DockerRuntimeControllerService {
         &mut self,
         project_id: &Id,
         environment_id: &Id,
-    ) -> Result<DockerPolicyObservation, HostControlError> {
+    ) -> Result<PolicyObservation, HostControlError> {
         let capability = self
             .capability_snapshot()?
             .environments
@@ -5494,7 +5148,7 @@ impl DockerRuntimeControllerService {
             .get(environment_id)
             .ok_or_else(HostControlError::provider_contract_mismatch)?
             .clone();
-        let applied: crate::DockerPreparedLaunch = crate::project::read(
+        let applied: crate::PreparedLaunch = crate::project::read(
             &self
                 .backend
                 .store
@@ -5503,9 +5157,10 @@ impl DockerRuntimeControllerService {
                 .join(format!("{environment_id}.json")),
         )?;
         applied.validate(&capability.runtime_id, &self.backend.state.target)?;
-        if &registered.resources.owner_id != project_id
+        if registered.resources.project_id() != project_id
             || applied.project.configuration.project_id() != project_id.as_str()
-            || applied.environment_instance != registered.resources.environment_instance_id
+            || applied.environment_instance
+                != registered.resources.environment_instance_id().clone()
             || applied.project.plan_fingerprint != self.environment_plan(&capability.profile_id)?
         {
             return Err(HostControlError::provider_contract_mismatch());
@@ -5518,20 +5173,20 @@ impl DockerRuntimeControllerService {
         let engine = self
             .backend
             .provider
-            .observe_engine()
+            .discover()
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if engine.target != self.backend.state.target {
+        if engine.target() != &self.backend.state.target {
             return Err(HostControlError::provider_contract_mismatch());
         }
         let observed_at = jiff::Timestamp::now();
-        let backend = crate::lifecycle::engine_backend_observations(
-            &applied.project.configuration,
-            &engine,
-            &observed_at.to_string(),
-            &(observed_at + jiff::SignedDuration::from_mins(5)).to_string(),
-        )
-        .map_err(|error| HostControlError::invalid(error.to_string()))?;
-        Ok(DockerPolicyObservation {
+        let backend = engine
+            .capabilities(
+                &applied.project.configuration,
+                &observed_at.to_string(),
+                &(observed_at + jiff::SignedDuration::from_mins(5)).to_string(),
+            )
+            .map_err(|error| HostControlError::invalid(error.to_string()))?;
+        Ok(PolicyObservation {
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
             configuration_digest: applied.project.configuration.configuration_digest().clone(),
@@ -5539,7 +5194,7 @@ impl DockerRuntimeControllerService {
         })
     }
 
-    pub fn inventory(&self) -> Result<DockerControllerAdminResponse, HostControlError> {
+    pub fn inventory(&self) -> Result<ControllerAdminResponse<R>, HostControlError> {
         let snapshot = self.capability_snapshot()?;
         let unfinished_environment = self.unfinished_environment();
         let environments = snapshot
@@ -5558,10 +5213,11 @@ impl DockerRuntimeControllerService {
                     .get(&environment.environment_id)
                     .ok_or_else(HostControlError::provider_contract_mismatch)?
                     .resources;
-                if resources.owner_id != environment.project_id {
+                if resources.project_id().clone() != environment.project_id {
                     return Err(HostControlError::provider_contract_mismatch());
                 }
-                Ok(DockerEnvironmentSummary {
+                Ok(EnvironmentSummary {
+                    provider_observation: resources.inventory_observation(),
                     plan_fingerprint: self.environment_plan(&environment.profile_id)?,
                     authentication_source_version: self
                         .backend
@@ -5570,11 +5226,11 @@ impl DockerRuntimeControllerService {
                         .get(&environment.environment_id)
                         .and_then(|entry| entry.authentication_source_version.clone()),
                     environment,
-                    environment_instance: resources.environment_instance_id.clone(),
+                    environment_instance: resources.environment_instance_id().clone(),
                 })
             })
             .collect::<Result<Vec<_>, HostControlError>>()?;
-        Ok(DockerControllerAdminResponse::Inventory {
+        Ok(ControllerAdminResponse::Inventory {
             projects: snapshot.projects,
             environments,
             unfinished_environment,
@@ -5591,9 +5247,7 @@ impl DockerRuntimeControllerService {
             .state
             .environments
             .iter()
-            .filter(|(_, environment)| {
-                environment.resources.network_access != crate::DockerNetworkAccess::Unrestricted
-            })
+            .filter(|(_, environment)| environment.resources.requires_network_admission())
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -5604,7 +5258,7 @@ impl DockerRuntimeControllerService {
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         if request.operation == RuntimeControllerOperation::UpdateCodex {
             return match self.update_codex(request)? {
-                DockerControllerAdminResponse::CodexUpdate { receipt, .. } => Ok(receipt),
+                ControllerAdminResponse::CodexUpdate { receipt, .. } => Ok(receipt),
                 _ => Err(HostControlError::provider_contract_mismatch()),
             };
         }
@@ -5620,7 +5274,7 @@ impl DockerRuntimeControllerService {
     pub fn update_codex(
         &mut self,
         request: RuntimeControllerRequest,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         if request.operation != RuntimeControllerOperation::UpdateCodex {
             return Err(HostControlError::provider_contract_mismatch());
         }
@@ -5629,7 +5283,7 @@ impl DockerRuntimeControllerService {
             .validate()
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
         if let Some(receipt) = self.controller.completed_codex_update(&request)? {
-            return Ok(DockerControllerAdminResponse::CodexUpdate {
+            return Ok(ControllerAdminResponse::CodexUpdate {
                 receipt,
                 result: None,
             });
@@ -5671,9 +5325,7 @@ impl DockerRuntimeControllerService {
             live.attempted = None;
             self.backend.state.codex_preparation.manual_check = !self.package_worker.busy();
             self.backend.store.save(&self.backend.state)?;
-            DockerMaintenanceInput::CodexUpdate(
-                self.backend.provider.prepare_codex_update(&resources)?,
-            )
+            MaintenanceInput::CodexUpdate(self.backend.prepare_codex_update(&resources)?)
         };
         let environment_id = request.environment_id.clone();
         let receipt = self.maintain_with_input(request, input)?;
@@ -5686,22 +5338,20 @@ impl DockerRuntimeControllerService {
         } else {
             None
         };
-        Ok(DockerControllerAdminResponse::CodexUpdate { receipt, result })
+        Ok(ControllerAdminResponse::CodexUpdate { receipt, result })
     }
 
     pub fn refresh_authentication(
         &mut self,
         request: RuntimeControllerRequest,
         authentication: Option<AuthenticationSnapshot>,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         if request.operation != RuntimeControllerOperation::RefreshAuthentication {
             return Err(HostControlError::provider_contract_mismatch());
         }
-        let receipt = self.maintain_with_input(
-            request,
-            DockerMaintenanceInput::Authentication(authentication),
-        )?;
-        Ok(DockerControllerAdminResponse::AuthenticationRefresh { receipt })
+        let receipt =
+            self.maintain_with_input(request, MaintenanceInput::Authentication(authentication))?;
+        Ok(ControllerAdminResponse::AuthenticationRefresh { receipt })
     }
 
     pub fn sync_generated(
@@ -5709,20 +5359,20 @@ impl DockerRuntimeControllerService {
         request: RuntimeControllerRequest,
         configuration_digest: Digest,
         files: Vec<spacesuit_core::projections::ProjectionFile>,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         if request.operation != RuntimeControllerOperation::SyncGenerated {
             return Err(HostControlError::provider_contract_mismatch());
         }
         let count = files.len();
         let receipt = self.maintain_with_input(
             request,
-            DockerMaintenanceInput::Generated {
+            MaintenanceInput::Generated {
                 configuration_digest,
                 files,
             },
         )?;
         let synchronized = (receipt.outcome == RuntimeControllerOutcome::Observed).then_some(count);
-        Ok(DockerControllerAdminResponse::Synchronized {
+        Ok(ControllerAdminResponse::Synchronized {
             receipt,
             synchronized,
         })
@@ -5731,7 +5381,7 @@ impl DockerRuntimeControllerService {
     fn maintain_with_input(
         &mut self,
         request: RuntimeControllerRequest,
-        input: DockerMaintenanceInput,
+        input: MaintenanceInput,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
         request
@@ -5793,7 +5443,7 @@ impl DockerRuntimeControllerService {
         &mut self,
         request: RuntimeControllerRequest,
         preview: spacesuit_core::operations::DestructivePreview,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
         let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self
@@ -5818,7 +5468,7 @@ impl DockerRuntimeControllerService {
         } else {
             Vec::new()
         };
-        Ok(DockerControllerAdminResponse::ComponentRemoval {
+        Ok(ControllerAdminResponse::ComponentRemoval {
             receipt,
             remaining_resources,
         })
@@ -5867,7 +5517,7 @@ impl DockerRuntimeControllerService {
             .root
             .join("environment-inputs")
             .join(format!("{}.json", request.environment_id));
-        let mut launch: crate::DockerPreparedLaunch = crate::project::read(&path)?;
+        let mut launch: crate::PreparedLaunch = crate::project::read(&path)?;
         launch.validate(&request.runtime_id, &self.backend.state.target)?;
         if Some(launch.project.configuration.project_id())
             != request.project_id.as_ref().map(Id::as_str)
@@ -5985,8 +5635,8 @@ impl DockerRuntimeControllerService {
         ensure_private_directory(&inputs)?;
         let input_path = self.launch_input_path(&request.idempotency_key);
         let applied_path = inputs.join(format!("{environment_id}.json"));
-        let applied: Option<crate::DockerPreparedLaunch> = if applied_path.exists() {
-            let applied: crate::DockerPreparedLaunch = crate::project::read(&applied_path)?;
+        let applied: Option<crate::PreparedLaunch> = if applied_path.exists() {
+            let applied: crate::PreparedLaunch = crate::project::read(&applied_path)?;
             applied.validate(&request.runtime_id, &self.backend.state.target)?;
             if applied.environment_instance != *instance
                 || applied.project.configuration.project_id() != request.project_id.as_str()
@@ -5997,7 +5647,7 @@ impl DockerRuntimeControllerService {
         } else {
             None
         };
-        let staged: Option<crate::DockerPreparedLaunch> = if input_path.exists() {
+        let staged: Option<crate::PreparedLaunch> = if input_path.exists() {
             Some(crate::project::read(&input_path)?)
         } else {
             None
@@ -6005,12 +5655,12 @@ impl DockerRuntimeControllerService {
         // An interrupted pre-admission write has no authority over a later
         // remote Fresh request. Only matching admitted inputs may be reused.
         let staged = staged.filter(|launch| launch.idempotency_key == request.idempotency_key);
-        let launch: crate::DockerPreparedLaunch = if let Some(launch) = staged {
+        let launch: crate::PreparedLaunch = if let Some(launch) = staged {
             launch
         } else if let Some(applied) = &applied {
             applied.clone()
         } else if input_digest.is_none() {
-            crate::DockerPreparedLaunch {
+            crate::PreparedLaunch {
                 project: self.prepared_project(&request.project_id)?,
                 environment_instance: instance.clone(),
                 idempotency_key: request.idempotency_key.clone(),
@@ -6075,12 +5725,12 @@ impl DockerRuntimeControllerService {
         };
         if !launch.rebuild
             && let Some(prior) = self.backend.state.environments.get(environment_id)
-            && (prior.resources.image == project.image
+            && (prior.resources.image().clone() == project.image
                 || applied
                     .as_ref()
                     .is_some_and(|applied| applied.project.image == project.image))
         {
-            selection.image = prior.resources.image.clone();
+            selection.image = prior.resources.image().clone();
             if selection.operation != request.idempotency_key {
                 selection.package = (automatic
                     && latest_policy.configuration.codex_update_on_start())
@@ -6133,7 +5783,8 @@ impl DockerRuntimeControllerService {
             && let Some(prior) = prior
             && prior.readiness.radio_authorized_public_key.is_some()
         {
-            self.backend.provider.fence_hub_route(
+            fence_hub_environment(
+                self.backend.provider.as_mut(),
                 &request.project_id,
                 environment_id,
                 prior.environment_generation,
@@ -6149,45 +5800,42 @@ impl DockerRuntimeControllerService {
         )?;
         ensure.image = if !launch.rebuild
             && prior.is_some_and(|prior| {
-                prior.resources.image == selection.image
+                prior.resources.image().clone() == selection.image
                     && selection.parent == project.image.digest()
             }) {
-            prior.expect("prior was checked").resources.image.clone()
+            prior.expect("prior was checked").resources.image().clone()
         } else {
             selection.image
         };
-        let operation = ProviderRequest {
-            operation_id: crate::lifecycle::launch_operation_id(request)?,
+        let operation = RuntimeEffect {
+            operation_id: spacesuit_core::backend::launch_operation_id(request)?,
             idempotency_key: request.idempotency_key.clone(),
-            intent_digest: crate::lifecycle::workspace_intent(
-                &project.configuration,
-                &self.backend.state.target,
-                &ensure,
-            )?,
-            payload: ensure,
+            plan: &project.plan,
         };
         let authentication_source_version = project
             .authentication
             .as_ref()
             .map(|snapshot| snapshot.source_version().clone())
             .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
-        let (launched, key) = self.backend.provider.launch(
+        let (launched, key) = launch_environment(
+            self.backend.provider.as_ref(),
             project,
             &operation,
+            ensure,
             launch.desktop_public_key.as_deref(),
             prior,
             applied.as_ref().map(|applied| &applied.project),
             launch.cleanup.as_ref(),
             cached,
         )?;
-        let readiness = DockerEnvironmentReadinessRegistration::for_clients(
+        let readiness = EnvironmentReadinessRegistration::for_clients(
             &launched.process,
             &launched.ssh,
             launch.desktop_public_key.as_deref().map(str::as_bytes),
             key.as_deref().map(str::as_bytes),
         )?;
         let (profile, realization, environment_generation) = self.environment_registration(
-            project.plan_fingerprint.clone(),
+            project.plan.clone(),
             project.project_quota,
             launched.environment_generation,
             &readiness,
@@ -6220,10 +5868,10 @@ impl DockerRuntimeControllerService {
             session_public_key: key,
             plan_fingerprint: project.plan_fingerprint.clone(),
             architecture: match launched.runtime.architecture {
-                crate::DockerHostArchitecture::Amd64 => {
+                crate::TargetArchitecture::Amd64 => {
                     spacesuit_core::operations::TargetArchitecture::Amd64
                 }
-                crate::DockerHostArchitecture::Arm64 => {
+                crate::TargetArchitecture::Arm64 => {
                     spacesuit_core::operations::TargetArchitecture::Arm64
                 }
             },
@@ -6232,7 +5880,7 @@ impl DockerRuntimeControllerService {
         };
         let environment = self.backend.import_with_cleanup(
             &profile,
-            DockerEnvironmentImport {
+            RuntimeEnvironmentImport {
                 realization,
                 environment_generation,
                 readiness,
@@ -6251,8 +5899,9 @@ impl DockerRuntimeControllerService {
                 &environment,
                 connection.clone(),
             )?;
-            register_launch_in_hub(&receipt, instance)
-                .map_err(|error| crate::lifecycle::at_step("register-hub-environment", error))?;
+            register_launch_in_hub(self.backend.provider.as_mut(), &receipt, instance).map_err(
+                |error| spacesuit_core::backend::at_step("register-hub-environment", error),
+            )?;
             self.reconcile_collaboration_environment(&environment.environment_id)?;
         }
         self.controller.finish_runtime_launch(
@@ -6273,9 +5922,9 @@ impl DockerRuntimeControllerService {
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
         let _ = self.reconcile_collaboration();
         if let Some(key) = self.controller.pending_maintenance_input() {
-            let input: DockerMaintenanceInput =
+            let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, key))?;
-            if matches!(input, DockerMaintenanceInput::CodexLiveUpdate(_)) {
+            if matches!(input, MaintenanceInput::CodexLiveUpdate(_)) {
                 return Ok(None);
             }
         }
@@ -6325,8 +5974,8 @@ impl DockerRuntimeControllerService {
         // Recreated Hubs lose network endpoints for both stopped and running
         // environments. The existing provider operation proves ownership and
         // restores only that attachment; it never starts or creates compute.
-        if environment.resources.network_access != crate::DockerNetworkAccess::Isolated
-            && environment.resources.private_control_ingress.is_some()
+        if !environment.resources.requires_native_lifecycle()
+            && environment.resources.private_control_ingress().is_some()
         {
             self.backend
                 .provider
@@ -6353,7 +6002,7 @@ impl DockerRuntimeControllerService {
             .provider
             .observe_cleanup_resources(&environment.resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if !resources.running || resources.network_access == crate::DockerNetworkAccess::Isolated {
+        if !resources.running() || resources.requires_native_lifecycle() {
             return Ok(None);
         }
         let resources = self
@@ -6386,7 +6035,7 @@ impl DockerRuntimeControllerService {
             "environmentId": capability.environment_id,
             "environmentGeneration": capability.environment_generation,
             "processGeneration": capability.app_server_process_generation,
-            "computeInstanceId": resources.compute_instance_id,
+            "computeInstanceId": resources.compute_instance_id(),
         }))
         .map_err(|_| HostControlError::invalid("service recovery identity is invalid"))?;
         let request = RuntimeControllerRequest {
@@ -6489,7 +6138,7 @@ impl DockerRuntimeControllerService {
                     .map_err(|failure| HostControlError::backend_failure(failure.retryable))?)
         {
             return Err(HostControlError::invalid(
-                "Delete completion still has a Docker registration",
+                "Delete completion still has a runtime registration",
             ));
         }
         self.controller.complete_delete(fence, result)
@@ -6512,12 +6161,12 @@ impl DockerRuntimeControllerService {
     pub fn complete_fresh_launch(
         &mut self,
         fence: FreshClaimFence,
-        result: DockerFreshHostResult,
+        result: FreshHostResult<R>,
     ) -> Result<FreshReceipt, HostControlError> {
         let claim = self.controller.fresh_claim_for_completion(&fence)?;
         match result {
-            DockerFreshHostResult::Created { import } => {
-                let DockerFreshEnvironmentImport {
+            FreshHostResult::Created { import } => {
+                let FreshEnvironmentImport {
                     profile,
                     realization,
                     environment_generation,
@@ -6525,7 +6174,7 @@ impl DockerRuntimeControllerService {
                     resources,
                     connection,
                 } = *import;
-                if resources.environment_instance_id != claim.environment_instance_id {
+                if resources.environment_instance_id().clone() != claim.environment_instance_id {
                     return Err(HostControlError::invalid(
                         "Fresh import instance differs from its claim",
                     ));
@@ -6541,7 +6190,7 @@ impl DockerRuntimeControllerService {
                     &profile,
                     environment_generation,
                     &readiness,
-                    &resources,
+                    resources.as_ref(),
                 );
                 if let Some(receipt) =
                     self.controller
@@ -6559,13 +6208,13 @@ impl DockerRuntimeControllerService {
                 )?;
                 if environment != registration {
                     return Err(HostControlError::invalid(
-                        "Fresh Docker registration changed during import",
+                        "Fresh runtime registration changed during import",
                     ));
                 }
                 self.controller
                     .finish_fresh_created(&fence, profile, environment, connection)
             }
-            DockerFreshHostResult::NoEffect { error_code } => {
+            FreshHostResult::NoEffect { error_code } => {
                 if error_code == RuntimeControllerErrorCode::Uncertain {
                     return Err(HostControlError::invalid(
                         "Fresh no-effect cannot assert uncertainty",
@@ -6592,49 +6241,51 @@ impl DockerRuntimeControllerService {
                     self.controller.finish_fresh_uncertain(&fence)
                 }
             }
-            DockerFreshHostResult::Uncertain => self.controller.finish_fresh_uncertain(&fence),
+            FreshHostResult::Uncertain => self.controller.finish_fresh_uncertain(&fence),
         }
     }
 }
 
-fn imported_environment_record(
+fn imported_environment_record<R: RuntimeResources>(
     profile: &RegisteredEnvironmentProfile,
     environment_generation: u64,
-    readiness: &DockerEnvironmentReadinessRegistration,
-    resources: &DockerResourceSet,
+    readiness: &EnvironmentReadinessRegistration,
+    resources: &R,
 ) -> RuntimeEnvironmentRecord {
     RuntimeEnvironmentRecord {
         runtime_id: profile.runtime_id.clone(),
         project_id: profile.project_id.clone(),
-        environment_id: resources.environment_id.clone(),
+        environment_id: resources.environment_id().clone(),
         profile_id: profile.profile_id.clone(),
         profile_generation: profile.generation,
         environment_generation,
         app_server_process_generation: readiness.app_server_process_generation,
-        running: resources.running,
-        restart_supported: resources.network_access != crate::DockerNetworkAccess::Isolated,
+        running: resources.running(),
+        restart_supported: !resources.requires_native_lifecycle(),
         retained_workspace: true,
         retained_codex_home: true,
-        ownership: resources.container_ownership.clone(),
+        ownership: resources.primary_ownership().clone(),
     }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerFreshEnvironmentImport {
+#[serde(bound = "")]
+pub struct FreshEnvironmentImport<R: RuntimeResources = DockerResourceSet> {
     pub profile: RegisteredEnvironmentProfile,
-    pub realization: DockerRuntimeRealization,
+    pub realization: RuntimeRealization,
     pub environment_generation: u64,
-    pub readiness: DockerEnvironmentReadinessRegistration,
+    pub readiness: EnvironmentReadinessRegistration,
     pub connection: RuntimeConnectionFacts,
-    pub resources: Box<DockerResourceSet>,
+    pub resources: Box<R>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum DockerFreshHostResult {
+#[serde(bound = "")]
+pub enum FreshHostResult<R: RuntimeResources = DockerResourceSet> {
     Created {
-        import: Box<DockerFreshEnvironmentImport>,
+        import: Box<FreshEnvironmentImport<R>>,
     },
     NoEffect {
         #[serde(
@@ -6656,39 +6307,21 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
     Ok(code)
 }
 
-/// Existing launch identity, without an invented ready profile or generation.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerUnfinishedEnvironment {
-    pub launch: FreshReceipt,
-    pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
-    pub removal: Option<RuntimeControllerRequest>,
-}
-
 /// Exact-resource inspection and safe policy facts, without provider handles or host inputs.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerPolicyObservation {
+pub struct PolicyObservation {
     pub project_id: Id,
     pub environment_id: Id,
     pub configuration_digest: Digest,
     pub backend: spacesuit_core::configuration::BackendCapabilityInput,
 }
 
-/// Non-secret inventory facts for local command selection and display.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerEnvironmentSummary {
-    pub plan_fingerprint: Digest,
-    pub authentication_source_version: Option<SourceVersion>,
-    pub environment: spacesuit_core::runtime_control::RuntimeControllerEnvironmentCapability,
-    pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
-pub enum DockerControllerAdminRequest {
+#[serde(bound = "")]
+pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
     ConfigureCollaboration {
         project_id: Id,
         configuration_digest: Digest,
@@ -6740,7 +6373,7 @@ pub enum DockerControllerAdminRequest {
         configuration_digest: Digest,
     },
     LaunchPrepared {
-        launch: Box<crate::DockerPreparedLaunch>,
+        launch: Box<crate::PreparedLaunch>,
     },
     QueryLaunch {
         idempotency_key: Id,
@@ -6754,7 +6387,7 @@ pub enum DockerControllerAdminRequest {
         identity: crate::DevContainerAttachIdentity,
     },
     RegisterProject {
-        project: Box<DockerPreparedProject>,
+        project: Box<PreparedProject>,
     },
     ListProjects,
     UnregisterProject {
@@ -6793,41 +6426,42 @@ pub enum DockerControllerAdminRequest {
     },
     CompleteFreshLaunch {
         fence: FreshClaimFence,
-        result: DockerFreshHostResult,
+        result: FreshHostResult<R>,
     },
     QueryInstallationQuota,
     ReconcileEnvironment {
         plan_fingerprint: Digest,
+        plan: ResolvedPlan,
         project_quota: RuntimeControllerQuota,
         environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: Box<DockerResourceSet>,
+        readiness: EnvironmentReadinessRegistration,
+        resources: Box<R>,
     },
     ReleaseEnvironment {
         runtime_id: Id,
         project_id: Id,
         environment_id: Id,
         environment_generation: u64,
-        resources: Box<DockerResourceSet>,
+        resources: Box<R>,
     },
     ImportEnvironment {
         profile: RegisteredEnvironmentProfile,
-        realization: DockerRuntimeRealization,
+        realization: RuntimeRealization,
         environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: Box<DockerResourceSet>,
+        readiness: EnvironmentReadinessRegistration,
+        resources: Box<R>,
     },
     UnregisterEnvironment {
         runtime_id: Id,
         project_id: Id,
         environment_id: Id,
-        fences: DockerControllerUnregistrationFences,
+        fences: ControllerUnregistrationFences,
     },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerControllerEnvironmentFence {
+pub struct ControllerEnvironmentFence {
     pub profile_id: Id,
     pub profile_generation: u64,
     pub environment_generation: u64,
@@ -6835,16 +6469,16 @@ pub struct DockerControllerEnvironmentFence {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerControllerUnregistrationFences {
-    pub previous: Option<DockerControllerEnvironmentFence>,
-    pub current: DockerControllerEnvironmentFence,
+pub struct ControllerUnregistrationFences {
+    pub previous: Option<ControllerEnvironmentFence>,
+    pub current: ControllerEnvironmentFence,
 }
 
-impl DockerControllerUnregistrationFences {
+impl ControllerUnregistrationFences {
     fn validate(&self) -> Result<(), HostControlError> {
         if self.current.profile_generation == 0 || self.current.environment_generation == 0 {
             return Err(HostControlError::invalid(
-                "Docker Controller unregistration fence is invalid",
+                "Runtime Controller unregistration fence is invalid",
             ));
         }
         if let Some(previous) = &self.previous
@@ -6855,7 +6489,7 @@ impl DockerControllerUnregistrationFences {
                 || previous.environment_generation > self.current.environment_generation)
         {
             return Err(HostControlError::invalid(
-                "Docker Controller unregistration fences are crossed",
+                "Runtime Controller unregistration fences are crossed",
             ));
         }
         Ok(())
@@ -6866,9 +6500,9 @@ impl DockerControllerUnregistrationFences {
         profile_id: &Id,
         profile_generation: u64,
         environment_generation: u64,
-    ) -> Result<&DockerControllerEnvironmentFence, HostControlError> {
+    ) -> Result<&ControllerEnvironmentFence, HostControlError> {
         self.validate()?;
-        let matches = |fence: &DockerControllerEnvironmentFence| {
+        let matches = |fence: &ControllerEnvironmentFence| {
             fence.profile_id == *profile_id
                 && fence.profile_generation == profile_generation
                 && fence.environment_generation == environment_generation
@@ -6881,7 +6515,7 @@ impl DockerControllerUnregistrationFences {
             Ok(previous)
         } else {
             Err(HostControlError::invalid(
-                "Docker Controller unregistration does not match its recorded fences",
+                "Runtime Controller unregistration does not match its recorded fences",
             ))
         }
     }
@@ -6889,7 +6523,8 @@ impl DockerControllerUnregistrationFences {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum DockerControllerAdminResponse {
+#[serde(bound = "")]
+pub enum ControllerAdminResponse<R: RuntimeResources = DockerResourceSet> {
     CollaborationConfigured {
         enabled: bool,
         generation: u64,
@@ -6904,12 +6539,12 @@ pub enum DockerControllerAdminResponse {
         result: Option<crate::codex_update::CodexUpdateResult>,
     },
     ExportSource {
-        target: DockerTarget,
-        resources: Box<DockerResourceSet>,
+        target: R::Target,
+        resources: Box<R>,
         plan_fingerprint: Digest,
     },
     PolicyObservation {
-        observation: Box<DockerPolicyObservation>,
+        observation: Box<PolicyObservation>,
     },
     Synchronized {
         receipt: RuntimeControllerReceipt,
@@ -6926,24 +6561,24 @@ pub enum DockerControllerAdminResponse {
         remaining_resources: Vec<spacesuit_core::operations::ResourceObservation>,
     },
     RemovalPreview {
-        environment: DockerEnvironmentSummary,
+        environment: EnvironmentSummary<R::InventoryObservation>,
         preview: spacesuit_core::operations::DestructivePreview,
     },
     Inventory {
         projects: Vec<RuntimeProjectCapability>,
-        environments: Vec<DockerEnvironmentSummary>,
-        unfinished_environment: Option<DockerUnfinishedEnvironment>,
+        environments: Vec<EnvironmentSummary<R::InventoryObservation>>,
+        unfinished_environment: Option<UnfinishedEnvironmentSummary>,
     },
     UnfinishedRemovalPreview {
-        environment: DockerUnfinishedEnvironment,
+        environment: UnfinishedEnvironmentSummary,
         resources: Vec<spacesuit_core::host_control::OwnershipProof>,
     },
     EnvironmentConnection {
-        connection: Box<DockerLaunchedEnvironment>,
+        connection: Box<LaunchedEnvironment<R>>,
     },
     Launch {
         receipt: FreshReceipt,
-        connection: Option<Box<DockerLaunchedEnvironment>>,
+        connection: Option<Box<LaunchedEnvironment<R>>>,
     },
     ProjectNameAvailable,
     ProjectNameConflict,
@@ -7003,7 +6638,7 @@ pub enum DockerControllerAdminResponse {
         runtime_id: Id,
         project_id: Id,
         environment_id: Id,
-        fences: DockerControllerUnregistrationFences,
+        fences: ControllerUnregistrationFences,
         removed: bool,
     },
     Failed {
@@ -7020,17 +6655,17 @@ pub(crate) fn project_name_conflict() -> HostControlError {
     }
 }
 
-fn observation(
-    environment: &DockerEnvironmentState,
+fn observation<R: RuntimeResources>(
+    environment: &RuntimeEnvironmentState<R>,
     app_server_process_generation: u64,
 ) -> RuntimeEnvironmentObservation {
     RuntimeEnvironmentObservation::Present {
         environment_generation: environment.environment_generation,
         app_server_process_generation,
-        running: environment.resources.running,
+        running: environment.resources.running(),
         retained_workspace: true,
         retained_codex_home: true,
-        ownership: Box::new(environment.resources.container_ownership.clone()),
+        ownership: Box::new(environment.resources.primary_ownership().clone()),
     }
 }
 
@@ -7085,6 +6720,95 @@ const fn definitive_failure() -> RuntimeBackendFailure {
     }
 }
 
+fn runtime_effect_failure(failure: ProviderFailure) -> RuntimeBackendFailure {
+    RuntimeBackendFailure {
+        retryable: failure.retryable,
+        may_have_mutated: failure.may_have_mutated,
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // Exact fields of the accepted operation and physical reply.
+pub(crate) fn validate_effect_metadata<T: RuntimeTarget, E: serde::Serialize>(
+    effect: &RuntimeEffect<'_>,
+    target: &T,
+    project: &Id,
+    environment: &Id,
+    kind: ProviderOperation,
+    envelope: &spacesuit_core::backend::ProviderResponseEnvelope,
+    extension: &E,
+) -> Result<(), RuntimeBackendFailure> {
+    envelope
+        .validate_integrity(extension)
+        .map_err(|_| uncertain_failure())?;
+    if envelope.operation_id != effect.operation_id
+        || envelope.idempotency_key != effect.idempotency_key
+        || envelope.plan_fingerprint.as_ref() != Some(effect.plan.fingerprint())
+        || envelope.provider != target.provider()
+        || &envelope.target_fingerprint != target.fingerprint()
+        || &envelope.project_id != project
+        || &envelope.environment_id != environment
+        || envelope.kind != kind
+    {
+        return Err(uncertain_failure());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_effect_response<R: RuntimeResources, T>(
+    effect: &RuntimeEffect<'_>,
+    target: &R::Target,
+    prior: &R,
+    kind: ProviderOperation,
+    response: &RuntimeEffectResponse<R, T>,
+) -> Result<(), RuntimeBackendFailure> {
+    validate_effect_metadata(
+        effect,
+        target,
+        prior.project_id(),
+        prior.environment_id(),
+        kind,
+        &response.envelope,
+        &response.extension,
+    )
+}
+
+pub(crate) fn accept_effect_result<R: RuntimeResources, T>(
+    effect: &RuntimeEffect<'_>,
+    target: &R::Target,
+    prior: &R,
+    kind: ProviderOperation,
+    response: RuntimeEffectResponse<R, T>,
+) -> Result<T, RuntimeBackendFailure> {
+    validate_effect_response(effect, target, prior, kind, &response)?;
+    let envelope = &response.envelope;
+    match envelope.status {
+        ProviderStatus::Partial => return Err(uncertain_failure()),
+        ProviderStatus::Failed | ProviderStatus::Unsupported => return Err(definitive_failure()),
+        ProviderStatus::Succeeded => {}
+    }
+    response.payload.ok_or_else(uncertain_failure)
+}
+
+pub(crate) fn accept_resource_effect<R: RuntimeResources>(
+    effect: &RuntimeEffect<'_>,
+    target: &R::Target,
+    prior: &R,
+    kind: ProviderOperation,
+    response: RuntimeEffectResponse<R, R>,
+) -> Result<R, RuntimeBackendFailure> {
+    let resources = accept_effect_result(effect, target, prior, kind, response)?;
+    if resources
+        .identity_fingerprint()
+        .map_err(|_| uncertain_failure())?
+        != prior
+            .identity_fingerprint()
+            .map_err(|_| uncertain_failure())?
+    {
+        return Err(uncertain_failure());
+    }
+    Ok(resources)
+}
+
 const fn unavailable_failure() -> RuntimeBackendFailure {
     RuntimeBackendFailure {
         retryable: true,
@@ -7135,7 +6859,7 @@ fn reject_irregular_file(path: &Path) -> Result<(), HostControlError> {
                 || metadata.len() > MAX_BACKEND_STATE_BYTES =>
         {
             Err(HostControlError::invalid(
-                "Docker runtime state is not a bounded regular file",
+                "runtime state is not a bounded regular file",
             ))
         }
         Ok(_) => Ok(()),
@@ -7144,7 +6868,9 @@ fn reject_irregular_file(path: &Path) -> Result<(), HostControlError> {
     }
 }
 
-fn read_backend_state(path: &Path) -> Result<DockerRuntimeBackendState, HostControlError> {
+fn read_backend_state<R: RuntimeResources>(
+    path: &Path,
+) -> Result<RuntimeBackendState<R>, HostControlError> {
     let metadata = fs::symlink_metadata(path).map_err(|error| storage_failure(&error))?;
     let mut file = File::open(path).map_err(|error| storage_failure(&error))?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
@@ -7152,11 +6878,11 @@ fn read_backend_state(path: &Path) -> Result<DockerRuntimeBackendState, HostCont
         .map_err(|error| storage_failure(&error))?;
     if bytes.len() as u64 != metadata.len() {
         return Err(HostControlError::invalid(
-            "Docker runtime state changed while being read",
+            "runtime state changed while being read",
         ));
     }
     serde_json::from_slice(&bytes)
-        .map_err(|_| HostControlError::invalid("Docker runtime state is corrupt"))
+        .map_err(|_| HostControlError::invalid("runtime state is corrupt"))
 }
 
 pub(crate) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
@@ -7187,9 +6913,8 @@ fn recover_state_replace(path: &Path) -> Result<(), HostControlError> {
         }
         if backup.exists() {
             sync_directory(
-                path.parent().ok_or_else(|| {
-                    HostControlError::invalid("Docker runtime state has no parent")
-                })?,
+                path.parent()
+                    .ok_or_else(|| HostControlError::invalid("runtime state has no parent"))?,
             )?;
             fs::remove_file(&backup).map_err(|error| storage_failure(&error))?;
         }
@@ -7197,7 +6922,7 @@ fn recover_state_replace(path: &Path) -> Result<(), HostControlError> {
         fs::rename(&backup, path).map_err(|error| storage_failure(&error))?;
         sync_directory(
             path.parent()
-                .ok_or_else(|| HostControlError::invalid("Docker runtime state has no parent"))?,
+                .ok_or_else(|| HostControlError::invalid("runtime state has no parent"))?,
         )?;
         if stage.exists() {
             fs::remove_file(&stage).map_err(|error| storage_failure(&error))?;
@@ -7229,6 +6954,9 @@ pub(crate) fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
 
 #[cfg(test)]
 mod tests {
+    type ControllerAdminRequest = super::ControllerAdminRequest<DockerResourceSet>;
+    type ControllerAdminResponse = super::ControllerAdminResponse<DockerResourceSet>;
+
     use std::{
         collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex},
@@ -7242,7 +6970,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{
+    use spacesuit_provider_docker::{
         ContainerImage, DockerEngineAuthorityRequest, DockerGpuFunction, DockerGpuIntent,
         DockerGpuSelection, DockerGpuVendor, DockerNetworkAccess, DockerProduct,
         DockerProjectionMountRecord, DockerRuntimeSecurityIntent,
@@ -7252,22 +6980,19 @@ mod tests {
         DockerTarget::new(DockerProduct::DockerDesktop, "default").unwrap()
     }
 
-    fn realization(
-        target: &DockerTarget,
-        resources: &DockerResourceSet,
-    ) -> DockerRuntimeRealization {
-        DockerRuntimeRealization {
-            contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
+    fn realization(target: &DockerTarget, resources: &DockerResourceSet) -> RuntimeRealization {
+        let plan = test_plan("resolved-project-plan-1");
+        RuntimeRealization {
+            contract_version: RUNTIME_REALIZATION_VERSION.to_owned(),
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Id::new("project-1").unwrap(),
             profile_id: Id::new("profile-1").unwrap(),
             profile_generation: 1,
             target_fingerprint: target.fingerprint().clone(),
-            plan_fingerprint: Digest::of_text("resolved-project-plan-1"),
-            resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
-                resources,
-            )
-            .unwrap(),
+            plan_fingerprint: plan.fingerprint().clone(),
+            plan,
+            resource_set_fingerprint: RuntimeRealization::fingerprint_imported_resources(resources)
+                .unwrap(),
         }
     }
 
@@ -7295,10 +7020,10 @@ mod tests {
         profile_id: &str,
         profile_generation: u64,
         environment_generation: u64,
-    ) -> DockerControllerUnregistrationFences {
-        DockerControllerUnregistrationFences {
+    ) -> ControllerUnregistrationFences {
+        ControllerUnregistrationFences {
             previous: None,
-            current: DockerControllerEnvironmentFence {
+            current: ControllerEnvironmentFence {
                 profile_id: Id::new(profile_id).unwrap(),
                 profile_generation,
                 environment_generation,
@@ -7322,10 +7047,107 @@ mod tests {
         assert!(changed.validate_for(&profile, &target).is_err());
     }
 
+    // TC-CON-HOST-CONTROL-001: both providers use the same published list contract.
+    #[test]
+    fn shared_inventory_conforms_to_the_published_list_contract() {
+        let (root, service, fake) = recovery_fixture(false);
+        let ControllerAdminResponse::Inventory {
+            projects,
+            environments,
+            unfinished_environment,
+        } = service.inventory().unwrap()
+        else {
+            panic!("inventory required")
+        };
+        assert!(fake.lock().unwrap().calls.is_empty()); // Inventory cannot improve its facts through provider I/O.
+        let interfaces = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/system/interfaces");
+        let mut schema: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(interfaces.join("host-control/schema.json")).unwrap(),
+        )
+        .unwrap();
+        schema.as_object_mut().unwrap().remove("oneOf");
+        schema["$ref"] = serde_json::json!("#/$defs/ListReport");
+        let dependencies: Vec<serde_json::Value> = [
+            "host-control/runtime-controller.schema.json",
+            "backend-kubernetes/schema.json",
+            "network-control/schema.json",
+        ]
+        .into_iter()
+        .map(|path| {
+            serde_json::from_str(&fs::read_to_string(interfaces.join(path)).unwrap()).unwrap()
+        })
+        .collect();
+        let mut registry = jsonschema::Registry::new()
+            .add(schema["$id"].as_str().unwrap(), &schema)
+            .unwrap();
+        for dependency in &dependencies {
+            registry = registry
+                .add(dependency["$id"].as_str().unwrap(), dependency)
+                .unwrap();
+        }
+        let registry = registry.prepare().unwrap();
+        let validator = jsonschema::options()
+            .with_registry(&registry)
+            .should_validate_formats(true)
+            .build(&schema)
+            .unwrap();
+        let mut empty_project = projects[0].clone();
+        empty_project.project_id = Id::new("project-empty").unwrap();
+        let mut projects = projects;
+        projects.push(empty_project);
+        let mut report = serde_json::to_value(
+            crate::ListReport::from_inventory(
+                projects.clone(),
+                environments.clone(),
+                unfinished_environment.clone(),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        validator.validate(&report).unwrap();
+        assert_eq!(report["schema"], "spacesuit.list/v3");
+        assert_eq!(report["projects"].as_array().unwrap().len(), 2);
+        assert_eq!(report["projects"][1]["environments"], serde_json::json!([]));
+        assert_eq!(
+            report["projects"][0]["environments"][0]["environment"]["running"],
+            false
+        );
+        assert!(
+            report["projects"][0]["environments"][0]
+                .get("providerObservation")
+                .is_none()
+        );
+        report["projects"][0]["environments"][0]["providerObservation"] = serde_json::Value::Null;
+        validator.validate(&report).unwrap();
+        let selected = crate::ListReport::from_inventory(
+            projects.clone(),
+            environments.clone(),
+            unfinished_environment.clone(),
+            Some(Id::new("project-empty").unwrap()),
+        )
+        .unwrap();
+        let selected = serde_json::to_value(selected).unwrap();
+        validator.validate(&selected).unwrap();
+        assert_eq!(selected["scope"], "project");
+        assert_eq!(selected["projects"].as_array().unwrap().len(), 1);
+        assert!(
+            crate::ListReport::from_inventory(
+                projects,
+                environments,
+                unfinished_environment,
+                Some(Id::new("unknown-project").unwrap())
+            )
+            .is_err()
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn controller_admin_quota_query_has_a_closed_typed_wire_contract() {
         assert_eq!(
-            serde_json::to_value(DockerControllerAdminRequest::QueryInstallationQuota).unwrap(),
+            serde_json::to_value(ControllerAdminRequest::QueryInstallationQuota).unwrap(),
             serde_json::json!({"kind": "query-installation-quota"})
         );
         let quota = RuntimeControllerQuota {
@@ -7333,8 +7155,7 @@ mod tests {
             max_running_environments: 5,
         };
         let encoded =
-            serde_json::to_value(DockerControllerAdminResponse::InstallationQuota { quota })
-                .unwrap();
+            serde_json::to_value(ControllerAdminResponse::InstallationQuota { quota }).unwrap();
         assert_eq!(
             encoded,
             serde_json::json!({
@@ -7345,10 +7166,10 @@ mod tests {
                 }
             })
         );
-        let decoded: DockerControllerAdminResponse = serde_json::from_value(encoded).unwrap();
+        let decoded: ControllerAdminResponse = serde_json::from_value(encoded).unwrap();
         assert!(matches!(
             decoded,
-            DockerControllerAdminResponse::InstallationQuota { quota: decoded } if decoded == quota
+            ControllerAdminResponse::InstallationQuota { quota: decoded } if decoded == quota
         ));
     }
 
@@ -7357,7 +7178,7 @@ mod tests {
         let target = target();
         let resources = fake_resources(&target, true);
         let original = readiness(&resources, 4);
-        let mut ssh = DockerDesktopSshReady {
+        let mut ssh = RuntimeSshReady {
             endpoint: original.ssh_endpoint.clone(),
             radio_endpoint: None,
             host_public_key: original.ssh_host_public_key.clone(),
@@ -7382,28 +7203,27 @@ mod tests {
     fn imported_resource_fingerprint_ignores_only_primary_lifecycle_observations() {
         let target = target();
         let resources = fake_resources(&target, false);
-        let fingerprint =
-            DockerRuntimeRealization::fingerprint_imported_resources(&resources).unwrap();
+        let fingerprint = RuntimeRealization::fingerprint_imported_resources(&resources).unwrap();
 
         let mut lifecycle_changed = resources.clone();
         lifecycle_changed.running = true;
         lifecycle_changed.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
         assert_eq!(
-            DockerRuntimeRealization::fingerprint_imported_resources(&lifecycle_changed).unwrap(),
+            RuntimeRealization::fingerprint_imported_resources(&lifecycle_changed).unwrap(),
             fingerprint
         );
 
         let mut policy_changed = resources.clone();
         policy_changed.network_access = DockerNetworkAccess::Isolated;
         assert_ne!(
-            DockerRuntimeRealization::fingerprint_imported_resources(&policy_changed).unwrap(),
+            RuntimeRealization::fingerprint_imported_resources(&policy_changed).unwrap(),
             fingerprint
         );
         let mut ownership_changed = resources;
         ownership_changed.container_ownership.resource_id =
             Id::new("different-owned-container").unwrap();
         assert_ne!(
-            DockerRuntimeRealization::fingerprint_imported_resources(&ownership_changed).unwrap(),
+            RuntimeRealization::fingerprint_imported_resources(&ownership_changed).unwrap(),
             fingerprint
         );
     }
@@ -7682,7 +7502,7 @@ mod tests {
         bundle
     }
 
-    fn deployment(service: &DockerRuntimeControllerService) -> serde_json::Value {
+    fn deployment(service: &RuntimeControllerService) -> serde_json::Value {
         serde_json::to_value(&service.backend.state.collaboration).unwrap()
     }
 
@@ -7851,7 +7671,7 @@ mod tests {
             service
                 .configure_collaboration(&project, &Digest::of_text("config"), &config, None)
                 .unwrap(),
-            DockerControllerAdminResponse::CollaborationConfigured {
+            ControllerAdminResponse::CollaborationConfigured {
                 ready_environments: 0,
                 cleanup_pending: 1,
                 ..
@@ -8019,7 +7839,7 @@ mod tests {
                     None
                 )
                 .unwrap(),
-            DockerControllerAdminResponse::CollaborationConfigured {
+            ControllerAdminResponse::CollaborationConfigured {
                 enabled: false,
                 cleanup_pending: 1,
                 ..
@@ -8068,7 +7888,117 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    impl DockerLifecycle for FakeDockerLifecycle {
+    struct ActivityConnection {
+        stream: std::net::TcpStream,
+        worker: Option<std::thread::JoinHandle<()>>,
+    }
+    impl ActivityConnection {
+        fn new(threads: Vec<String>) -> Self {
+            use serde_json::json;
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let worker = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                while let Ok(frame) = socket.read() {
+                    let tungstenite::Message::Text(text) = frame else {
+                        continue;
+                    };
+                    let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    let Some(id) = request.get("id") else {
+                        continue;
+                    };
+                    let result = match request["method"].as_str().unwrap() {
+                        "initialize" => json!({}),
+                        "thread/loaded/list" => json!({"data":threads, "nextCursor":null}),
+                        "thread/read" => {
+                            assert!(threads.iter().any(|thread| Some(thread.as_str())
+                                == request["params"]["threadId"].as_str()));
+                            json!({"thread":{"status":{"type":"idle"},"updatedAt":1}})
+                        }
+                        "thread/backgroundTerminals/list" => json!({"data":[],"nextCursor":null}),
+                        method => panic!("unexpected activity request: {method}"),
+                    };
+                    if socket
+                        .send(tungstenite::Message::Text(
+                            json!({"id":id,"result":result}).to_string().into(),
+                        ))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            Self {
+                stream,
+                worker: Some(worker),
+            }
+        }
+    }
+    impl spacesuit_core::backend::RuntimeConnection for ActivityConnection {
+        fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+            Some(Box::new(self.stream.try_clone().unwrap()))
+        }
+        fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+            Some(Box::new(self.stream.try_clone().unwrap()))
+        }
+        fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+            Some(Box::new(std::io::empty()))
+        }
+        fn try_wait(&mut self) -> std::io::Result<Option<spacesuit_core::backend::RuntimeExit>> {
+            Ok(None)
+        }
+        fn terminate(&mut self) {
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
+            if let Some(worker) = self.worker.take() {
+                worker.join().unwrap();
+            }
+        }
+    }
+    impl Drop for ActivityConnection {
+        fn drop(&mut self) {
+            spacesuit_core::backend::RuntimeConnection::terminate(self);
+        }
+    }
+
+    impl RuntimeProvider for FakeDockerLifecycle {
+        type ResourceSet = DockerResourceSet;
+        fn target(&self) -> DockerTarget {
+            target()
+        }
+        fn confirm_runtime(
+            &mut self,
+            _: &DockerResourceSet,
+            expected: &crate::CodexRuntimeIdentity,
+        ) -> Result<bool, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            let matches = state.codex_runtime.as_ref() == Some(expected);
+            if matches && state.fail_codex_after_publish {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            if matches {
+                state.calls.push("confirm-codex");
+            }
+            Ok(matches)
+        }
+        fn runtime_is_quiescent(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<bool, ProviderFailure> {
+            Ok(!self
+                .state
+                .lock()
+                .unwrap()
+                .app_servers
+                .contains_key(&resources.environment_id))
+        }
+
         fn collaboration_payload(
             &mut self,
             resources: Option<&DockerResourceSet>,
@@ -8093,232 +8023,6 @@ mod tests {
             self.state.lock().unwrap().collaboration.hub(action, body)
         }
 
-        fn observe_codex_activity(
-            &mut self,
-            resources: &DockerResourceSet,
-            process: &AppServerProcess,
-        ) -> Result<crate::codex_live_update::Activity, HostControlError> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("observe-codex-activity");
-            assert_eq!(
-                state.app_servers.get(&resources.environment_id),
-                Some(process)
-            );
-            state
-                .codex_activity
-                .clone()
-                .ok_or_else(HostControlError::partial_state)
-        }
-        fn capture_codex_drain(
-            &mut self,
-            resources: &DockerResourceSet,
-            process: &AppServerProcess,
-        ) -> Result<crate::codex_live_update::DrainIdentity, HostControlError> {
-            let state = self.state.lock().unwrap();
-            assert_eq!(
-                state.app_servers.get(&resources.environment_id),
-                Some(process)
-            );
-            Ok(crate::codex_live_update::DrainIdentity {
-                process: process.clone(),
-                listener: crate::codex_live_update::ProcessLifetime {
-                    pid: process.pid.unwrap(),
-                    start_time: 100,
-                },
-                proxies: Vec::new(),
-            })
-        }
-        fn drain_codex(
-            &mut self,
-            resources: &DockerResourceSet,
-            _: &crate::codex_live_update::DrainIdentity,
-        ) -> Result<bool, HostControlError> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("hup-codex");
-            if state.codex_drain_ticks > 0 {
-                state.codex_drain_ticks -= 1;
-                return Ok(false);
-            }
-            state.app_servers.remove(&resources.environment_id);
-            Ok(true)
-        }
-        fn publish_codex_package(
-            &mut self,
-            resources: &DockerResourceSet,
-            package: &crate::codex_live_update::PreparedPackage,
-        ) -> Result<crate::CodexRuntimeIdentity, HostControlError> {
-            let mut state = self.state.lock().unwrap();
-            assert!(!state.app_servers.contains_key(&resources.environment_id));
-            assert_eq!(state.codex_runtime.as_ref(), Some(&package.current));
-            if state.fail_codex_before_publish {
-                return Err(HostControlError::partial_state());
-            }
-            state.calls.push("publish-prepared-codex");
-            let updated = package.requested();
-            state.codex_runtime = Some(updated.clone());
-            if state.fail_codex_after_publish {
-                return Err(HostControlError::partial_state());
-            }
-            Ok(updated)
-        }
-        fn observe_engine(
-            &mut self,
-        ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("observe-engine");
-            if state.fail_engine_observation {
-                return Err(ProviderFailure {
-                    retryable: true,
-                    may_have_mutated: false,
-                });
-            }
-            Ok(crate::provider::DockerEngineObservation {
-                target: target(),
-                version: "29.8.1".into(),
-                architecture: crate::DockerHostArchitecture::Arm64,
-                engine_api: "1.54".into(),
-                daemon_mode: crate::DockerDaemonMode::Rootful,
-                storage_driver: "overlayfs".into(),
-                snapshotter: Some("io.containerd.snapshotter.v1".into()),
-                nvidia_gpu_support: false,
-            })
-        }
-
-        fn complete_storage_transfer(
-            &mut self,
-            resources: &DockerResourceSet,
-        ) -> Result<DockerResourceSet, ProviderFailure> {
-            let mut state = self.state.lock().unwrap();
-            assert_eq!(
-                state.environments.get(&resources.environment_id),
-                Some(resources)
-            );
-            state.calls.push("complete-storage-transfer");
-            let mut completed = resources.clone();
-            completed.pending_storage_predecessor = None;
-            state
-                .environments
-                .insert(resources.environment_id.clone(), completed.clone());
-            Ok(completed)
-        }
-        fn prepare_codex_update(
-            &mut self,
-            _: &DockerResourceSet,
-        ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("inspect-codex");
-            let current = state.codex_runtime.clone().expect("explicit Codex fixture");
-            if state.fail_codex_after_publish && current.release != "1.0.0" {
-                return Err(HostControlError::partial_state());
-            }
-            Ok(crate::codex_update::PreparedCodexUpdate::Retained {
-                result: crate::codex_update::CodexUpdateResult::retained(&current, None),
-                current,
-            })
-        }
-        fn apply_codex_update(
-            &mut self,
-            resources: &DockerResourceSet,
-            _: &RuntimeControllerRequest,
-            prepared: crate::codex_update::PreparedCodexUpdate,
-            archive: Option<Vec<u8>>,
-        ) -> Result<
-            (
-                crate::CodexRuntimeIdentity,
-                crate::codex_update::CodexUpdateResult,
-            ),
-            HostControlError,
-        > {
-            use crate::codex_update::{
-                CodexUpdateDisposition, CodexUpdateResult, PreparedCodexUpdate,
-            };
-            let mut state = self.state.lock().unwrap();
-            match prepared {
-                PreparedCodexUpdate::Retained { current, result } => {
-                    assert_eq!(state.codex_runtime.as_ref(), Some(&current));
-                    Ok((current, result))
-                }
-                PreparedCodexUpdate::Package {
-                    current, release, ..
-                } => {
-                    let observed = state.codex_runtime.clone().expect("explicit Codex fixture");
-                    if observed.runtime_digest == release.package_digest
-                        && observed.release == release.release
-                    {
-                        if state.fail_codex_after_publish {
-                            return Err(HostControlError::partial_state());
-                        }
-                        state.calls.push("confirm-codex");
-                        return Ok((
-                            observed,
-                            CodexUpdateResult {
-                                disposition: CodexUpdateDisposition::Updated,
-                                previous_release: current.release,
-                                release: release.release,
-                                reason: None,
-                            },
-                        ));
-                    }
-                    assert!(!state.app_servers.contains_key(&resources.environment_id));
-                    assert_eq!(observed, current);
-                    if state.fail_codex_before_publish {
-                        return Err(HostControlError::partial_state());
-                    }
-                    let Some(archive) = archive else {
-                        return Ok((
-                            current.clone(),
-                            CodexUpdateResult::retained(
-                                &current,
-                                Some("package unavailable".into()),
-                            ),
-                        ));
-                    };
-                    assert_eq!(Digest::of_bytes(&archive), release.package_digest);
-                    state.calls.push("publish-codex");
-                    let updated = crate::CodexRuntimeIdentity {
-                        release: release.release.clone(),
-                        runtime_digest: release.package_digest,
-                        architecture: release.architecture,
-                        ..current.clone()
-                    };
-                    state.codex_runtime = Some(updated.clone());
-                    if state.fail_codex_after_publish {
-                        return Err(HostControlError::partial_state());
-                    }
-                    Ok((
-                        updated,
-                        CodexUpdateResult {
-                            disposition: CodexUpdateDisposition::Updated,
-                            previous_release: current.release,
-                            release: release.release,
-                            reason: None,
-                        },
-                    ))
-                }
-            }
-        }
-
-        fn authentication_matches(
-            &mut self,
-            _: &DockerResourceSet,
-            _: &AuthenticationSnapshot,
-        ) -> Result<bool, ProviderFailure> {
-            panic!("unexpected authentication inspection")
-        }
-        fn publish_generated(
-            &mut self,
-            _: &DockerResourceSet,
-            _: Vec<spacesuit_core::projections::ProjectionFile>,
-        ) -> Result<(), ProviderFailure> {
-            panic!("unexpected generated-file publication")
-        }
-        fn publish_authentication(
-            &mut self,
-            _: &DockerResourceSet,
-            _: AuthenticationSnapshot,
-        ) -> Result<(), ProviderFailure> {
-            panic!("unexpected authentication publication")
-        }
         fn restore_hub_attachment(
             &mut self,
             resources: &DockerResourceSet,
@@ -8343,28 +8047,273 @@ mod tests {
             state.hub_attachment_missing = false;
             Ok(())
         }
-        fn refresh_hub_route(
+        fn hub_request(
+            &mut self,
+            _: spacesuit_core::backend::RuntimeHubAccess,
+            action: &str,
+            body: serde_json::Value,
+        ) -> Result<serde_json::Value, HostControlError> {
+            match action {
+                "get-environment" => Ok(
+                    serde_json::json!({"ok":true,"result":{"kind":"environment-route","route":{
+                        "projectId":"project-1", "environmentId":body["environmentId"], "environmentGeneration":1, "routeGeneration":1
+                    }}}),
+                ),
+                "mark-environment-unavailable" => {
+                    self.state.lock().unwrap().calls.push("fence-hub");
+                    Ok(serde_json::json!({"ok":true,"result":{"kind":"accepted","action":action}}))
+                }
+                _ => panic!("unexpected Hub action: {action}"),
+            }
+        }
+        fn restore_environment_ssh(
+            &mut self,
+            resources: &DockerResourceSet,
+            process: &AppServerProcess,
+            _desktop_key: Option<&[u8]>,
+            _radio_key: Option<&[u8]>,
+            _environment_generation: u64,
+            expected: &RuntimeSshReady,
+        ) -> Result<RuntimeSshReady, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("restore-ssh");
+            assert_eq!(
+                state.environments.get(&resources.environment_id),
+                Some(resources)
+            );
+            assert_eq!(
+                state.app_servers.get(&resources.environment_id),
+                Some(process)
+            );
+            if state.fail_next_ssh || state.ssh_failures_remaining > 0 {
+                state.fail_next_ssh = false;
+                state.ssh_failures_remaining = state.ssh_failures_remaining.saturating_sub(1);
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            Ok(RuntimeSshReady {
+                endpoint: expected.endpoint.clone(),
+                radio_endpoint: None,
+                host_public_key: expected.host_public_key.clone(),
+            })
+        }
+        fn open_transport(
+            &mut self,
+            resources: &DockerResourceSet,
+            process: &AppServerProcess,
+            _: spacesuit_core::backend::RuntimeTransportAccess,
+        ) -> Result<Box<dyn spacesuit_core::backend::RuntimeConnection>, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("observe-codex-activity");
+            assert_eq!(
+                state.app_servers.get(&resources.environment_id),
+                Some(process)
+            );
+            let activity = state.codex_activity.clone().ok_or(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            })?;
+            Ok(Box::new(ActivityConnection::new(activity.threads)))
+        }
+        fn validate_transport(
             &mut self,
             _: &DockerResourceSet,
-            _: u64,
-            _: &DockerEnvironmentReadinessRegistration,
-        ) -> Result<(), HostControlError> {
-            panic!("unexpected Hub route refresh")
+            _: &AppServerProcess,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected protocol connection validation")
         }
-        fn remove_hub_route(&mut self, _: &Id, _: &Id, _: u64) -> Result<(), HostControlError> {
-            panic!("unexpected Hub route removal")
+        fn retained_transport_matches(&self, _: &DockerResourceSet, _: &AppServerProcess) -> bool {
+            panic!("unexpected retained protocol connection")
         }
-        fn launch(
+        fn authentication_matches(
             &mut self,
-            _: &DockerPreparedProject,
-            _: &ProviderRequest<crate::EnsureWorkspaceRequest>,
-            _: Option<&str>,
-            _: Option<&DockerEnvironmentState>,
-            _: Option<&DockerPreparedProject>,
-            _: Option<&spacesuit_core::operations::DestructivePreview>,
-            _: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
-        ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
-            panic!("unexpected runtime launch in a retained-environment fixture")
+            _: &DockerResourceSet,
+            _: &AuthenticationSnapshot,
+        ) -> Result<bool, ProviderFailure> {
+            panic!("unexpected authentication inspection")
+        }
+        fn publish_generated(
+            &mut self,
+            _: &DockerResourceSet,
+            _: Vec<spacesuit_core::projections::ProjectionFile>,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected generated-file publication")
+        }
+        fn publish_authentication(
+            &mut self,
+            _: &DockerResourceSet,
+            _: AuthenticationSnapshot,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected authentication publication")
+        }
+        fn discover_app_server(
+            &mut self,
+            resources: &DockerResourceSet,
+            instance_id: &Id,
+            runtime_digest: &Digest,
+        ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("inspect-app");
+            let process = state.app_servers.get(&resources.environment_id).cloned();
+            if process.as_ref().is_some_and(|process| {
+                process.primary_container_id != resources.container_ownership.resource_id
+                    || process.app_server_instance_id != *instance_id
+                    || process.runtime_digest != *runtime_digest
+            }) {
+                return Err(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                });
+            }
+            Ok(process.filter(|process| process.running))
+        }
+        fn inspect_app_server_runtime(
+            &mut self,
+            resources: &DockerResourceSet,
+            instance_id: &Id,
+        ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>
+        {
+            let process = self
+                .state
+                .lock()
+                .unwrap()
+                .app_servers
+                .get(&resources.environment_id)
+                .cloned()
+                .ok_or(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                })?;
+            let runtime = crate::CodexRuntimeIdentity {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+                release: "0.153.2".to_owned(),
+                architecture: crate::TargetArchitecture::Arm64,
+                runtime_digest: process.runtime_digest,
+            };
+            let process =
+                self.discover_app_server(resources, instance_id, &runtime.runtime_digest)?;
+            Ok((runtime, process))
+        }
+        fn fork(&self) -> Box<dyn RuntimeProvider<ResourceSet = DockerResourceSet>> {
+            Box::new(Self {
+                state: std::sync::Arc::clone(&self.state),
+            })
+        }
+        fn realize(
+            &mut self,
+            _: &RuntimeEffect<'_>,
+            _: spacesuit_core::backend::RuntimeWorkspaceRequest<DockerResourceSet>,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
+        {
+            panic!("unexpected workspace realization")
+        }
+        fn reconcile_projection_files(
+            &mut self,
+            _: &DockerResourceSet,
+            _: &[spacesuit_core::projections::ProjectionFileRecord],
+            _: Vec<spacesuit_core::projections::ProjectionFile>,
+        ) -> Result<Vec<spacesuit_core::projections::ProjectionFileRecord>, ProviderFailure>
+        {
+            panic!("unexpected projection reconciliation")
+        }
+        fn publish_context_injection(
+            &mut self,
+            _: &DockerResourceSet,
+            _: Vec<spacesuit_core::projections::ContextInjectionFile>,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected context publication")
+        }
+        fn reconcile_codex_managed_requirements(
+            &mut self,
+            _: &DockerResourceSet,
+            _: Option<spacesuit_core::projections::PreparedManagedCodexRequirements>,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected requirements publication")
+        }
+        fn has_authentication(&mut self, _: &DockerResourceSet) -> Result<bool, ProviderFailure> {
+            panic!("unexpected authentication metadata inspection")
+        }
+        fn start_environment_ssh(
+            &mut self,
+            _: &DockerResourceSet,
+            _: &AppServerProcess,
+            _: Option<&[u8]>,
+            _: Option<(&[u8], u64)>,
+        ) -> Result<RuntimeSshReady, ProviderFailure> {
+            panic!("unexpected SSH start")
+        }
+        fn discover(
+            &mut self,
+        ) -> Result<spacesuit_provider_docker::DockerEngineObservation, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("observe-engine");
+            if state.fail_engine_observation {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            Ok(spacesuit_provider_docker::DockerEngineObservation {
+                target: target(),
+                version: "29.8.1".into(),
+                architecture: crate::TargetArchitecture::Arm64,
+                engine_api: "1.54".into(),
+                daemon_mode: crate::DockerDaemonMode::Rootful,
+                storage_driver: "overlayfs".into(),
+                snapshotter: Some("io.containerd.snapshotter.v1".into()),
+                nvidia_gpu_support: false,
+            })
+        }
+        fn complete_storage_transfer(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<DockerResourceSet, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            assert_eq!(
+                state.environments.get(&resources.environment_id),
+                Some(resources)
+            );
+            state.calls.push("complete-storage-transfer");
+            let mut completed = resources.clone();
+            completed.pending_storage_predecessor = None;
+            state
+                .environments
+                .insert(resources.environment_id.clone(), completed.clone());
+            Ok(completed)
+        }
+        fn observe_cleanup_resources(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<DockerResourceSet, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("cleanup-observe");
+            if state.fresh_absence_error {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            match state.environments.get(&resources.environment_id) {
+                Some(observed)
+                    if RuntimeRealization::fingerprint_imported_resources(observed).unwrap()
+                        == RuntimeRealization::fingerprint_imported_resources(resources)
+                            .unwrap() =>
+                {
+                    Ok(observed.clone())
+                }
+                Some(_) => Err(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                }),
+                None => {
+                    let mut absent = resources.clone();
+                    absent.running = false;
+                    Ok(absent)
+                }
+            }
         }
         fn remaining_resources(
             &mut self,
@@ -8388,99 +8337,6 @@ mod tests {
         ) -> Result<(), ProviderFailure> {
             panic!("unexpected unfinished-creation removal")
         }
-        fn fence_hub_route(
-            &mut self,
-            _project: &Id,
-            _environment: &Id,
-            _generation: u64,
-            _request_key: &Id,
-        ) -> Result<(), HostControlError> {
-            self.state.lock().unwrap().calls.push("fence-hub");
-            Ok(())
-        }
-        fn discover_app_server(
-            &mut self,
-            resources: &DockerResourceSet,
-            instance_id: &Id,
-            runtime_digest: &Digest,
-        ) -> Result<Option<AppServerProcess>, ProviderFailure> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("inspect-app");
-            let process = state.app_servers.get(&resources.environment_id).cloned();
-            if process.as_ref().is_some_and(|process| {
-                process.primary_container_id != resources.container_ownership.resource_id
-                    || process.app_server_instance_id != *instance_id
-                    || process.runtime_digest != *runtime_digest
-            }) {
-                return Err(ProviderFailure {
-                    retryable: false,
-                    may_have_mutated: false,
-                });
-            }
-            Ok(process.filter(|process| process.running))
-        }
-
-        fn inspect_app_server_runtime(
-            &mut self,
-            resources: &DockerResourceSet,
-            instance_id: &Id,
-        ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>
-        {
-            let process = self
-                .state
-                .lock()
-                .unwrap()
-                .app_servers
-                .get(&resources.environment_id)
-                .cloned()
-                .ok_or(ProviderFailure {
-                    retryable: false,
-                    may_have_mutated: false,
-                })?;
-            let runtime = crate::CodexRuntimeIdentity {
-                primary_container_id: resources.container_ownership.resource_id.clone(),
-                installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
-                release: "0.153.2".to_owned(),
-                architecture: crate::DockerHostArchitecture::Arm64,
-                runtime_digest: process.runtime_digest,
-            };
-            let process =
-                self.discover_app_server(resources, instance_id, &runtime.runtime_digest)?;
-            Ok((runtime, process))
-        }
-
-        fn observe_cleanup_resources(
-            &mut self,
-            resources: &DockerResourceSet,
-        ) -> Result<DockerResourceSet, ProviderFailure> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("cleanup-observe");
-            if state.fresh_absence_error {
-                return Err(ProviderFailure {
-                    retryable: true,
-                    may_have_mutated: false,
-                });
-            }
-            match state.environments.get(&resources.environment_id) {
-                Some(observed)
-                    if DockerRuntimeRealization::fingerprint_imported_resources(observed)
-                        .unwrap()
-                        == DockerRuntimeRealization::fingerprint_imported_resources(resources)
-                            .unwrap() =>
-                {
-                    Ok(observed.clone())
-                }
-                Some(_) => Err(ProviderFailure {
-                    retryable: false,
-                    may_have_mutated: false,
-                }),
-                None => {
-                    let mut absent = resources.clone();
-                    absent.running = false;
-                    Ok(absent)
-                }
-            }
-        }
         fn fresh_resources_absent(
             &mut self,
             project: &Id,
@@ -8500,13 +8356,266 @@ mod tests {
             Ok(!state.environments.contains_key(environment)
                 && state.fresh_partial_resources.is_empty())
         }
+        fn capture_codex_drain(
+            &mut self,
+            resources: &DockerResourceSet,
+            process: &AppServerProcess,
+        ) -> Result<spacesuit_core::codex::DrainIdentity, ProviderFailure> {
+            let state = self.state.lock().unwrap();
+            assert_eq!(
+                state.app_servers.get(&resources.environment_id),
+                Some(process)
+            );
+            Ok(spacesuit_core::codex::DrainIdentity {
+                process: process.clone(),
+                listener: spacesuit_core::codex::ProcessLifetime {
+                    pid: process.pid.unwrap(),
+                    start_time: 100,
+                },
+                proxies: Vec::new(),
+            })
+        }
+        fn drain_codex(
+            &mut self,
+            resources: &DockerResourceSet,
+            _: &spacesuit_core::codex::DrainIdentity,
+        ) -> Result<bool, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("hup-codex");
+            if state.codex_drain_ticks > 0 {
+                state.codex_drain_ticks -= 1;
+                return Ok(false);
+            }
+            state.app_servers.remove(&resources.environment_id);
+            Ok(true)
+        }
+        fn activate_prepared_runtime(
+            &mut self,
+            resources: &DockerResourceSet,
+            package: &crate::codex_live_update::PreparedPackage,
+        ) -> Result<crate::CodexRuntimeIdentity, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            assert!(!state.app_servers.contains_key(&resources.environment_id));
+            assert_eq!(state.codex_runtime.as_ref(), Some(&package.current));
+            if state.fail_codex_before_publish {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            state.calls.push("publish-prepared-codex");
+            let updated = package.requested();
+            state.codex_runtime = Some(updated.clone());
+            if state.fail_codex_after_publish {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            Ok(updated)
+        }
+        fn process_lifetime(
+            &mut self,
+            _: &DockerResourceSet,
+            process: &AppServerProcess,
+        ) -> Result<spacesuit_core::codex::ProcessLifetime, ProviderFailure> {
+            Ok(spacesuit_core::codex::ProcessLifetime {
+                pid: process.pid.unwrap(),
+                start_time: 100,
+            })
+        }
+        fn prepare_runtime_package(
+            &mut self,
+            _: &DockerResourceSet,
+            _: &spacesuit_core::codex::PreparedPackage,
+            _: Vec<u8>,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected background package preparation")
+        }
+        fn inspect(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            resources: DockerResourceSet,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
+        {
+            self.resource_effect(effect, DockerFoundationRequest::Inspect(resources))
+        }
+        fn start_compute(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            resources: DockerResourceSet,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
+        {
+            self.resource_effect(effect, DockerFoundationRequest::Start(resources))
+        }
+        fn stop_compute(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            resources: DockerResourceSet,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
+        {
+            self.resource_effect(effect, DockerFoundationRequest::Stop(resources))
+        }
+        fn inspect_runtime(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            request: DockerResourceSet,
+        ) -> Result<
+            RuntimeEffectResponse<DockerResourceSet, crate::CodexRuntimeIdentity>,
+            ProviderFailure,
+        > {
+            self.typed_effect(
+                effect,
+                DockerFoundationRequest::InspectCodex(request),
+                |payload| match payload {
+                    DockerFoundationResponse::CodexRuntime(result) => Some(result),
+                    _ => None,
+                },
+            )
+        }
+
+        fn inspect_app_server(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            request: AppServerRequest,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, AppServerProcess>, ProviderFailure>
+        {
+            self.typed_effect(
+                effect,
+                DockerFoundationRequest::InspectAppServer(request),
+                |payload| match payload {
+                    DockerFoundationResponse::AppServer(result) => Some(result),
+                    _ => None,
+                },
+            )
+        }
+
+        fn start_app_server(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            request: AppServerRequest,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, AppServerProcess>, ProviderFailure>
+        {
+            self.typed_effect(
+                effect,
+                DockerFoundationRequest::StartAppServer(request),
+                |payload| match payload {
+                    DockerFoundationResponse::AppServer(result) => Some(result),
+                    _ => None,
+                },
+            )
+        }
+
+        fn stop_app_server(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            request: AppServerRequest,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, AppServerProcess>, ProviderFailure>
+        {
+            self.typed_effect(
+                effect,
+                DockerFoundationRequest::StopAppServer(request),
+                |payload| match payload {
+                    DockerFoundationResponse::AppServer(result) => Some(result),
+                    _ => None,
+                },
+            )
+        }
+
+        fn exec(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            request: crate::CapturedExecRequest,
+        ) -> Result<
+            RuntimeEffectResponse<DockerResourceSet, spacesuit_core::backend::CapturedExecResult>,
+            ProviderFailure,
+        > {
+            self.typed_effect(effect, DockerFoundationRequest::Exec(request), |payload| {
+                match payload {
+                    DockerFoundationResponse::Exec(result) => Some(result),
+                    _ => None,
+                }
+            })
+        }
+
+        fn activate_runtime_package(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            request: crate::CodexUpdateRequest,
+        ) -> Result<
+            RuntimeEffectResponse<
+                DockerResourceSet,
+                spacesuit_core::backend::RuntimePackageActivation,
+            >,
+            ProviderFailure,
+        > {
+            self.typed_effect(
+                effect,
+                DockerFoundationRequest::UpdateCodex(Box::new(request)),
+                |payload| match payload {
+                    DockerFoundationResponse::CodexRuntime(result) => Some(
+                        spacesuit_core::backend::RuntimePackageActivation::Active(result),
+                    ),
+                    _ => None,
+                },
+            )
+        }
+
+        fn remove_resources(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            resources: DockerResourceSet,
+            preview: &spacesuit_core::operations::DestructivePreview,
+            authorization: Id,
+        ) -> Result<
+            RuntimeEffectResponse<
+                DockerResourceSet,
+                Vec<spacesuit_core::backend::DeletionObservation>,
+            >,
+            ProviderFailure,
+        > {
+            let cleanup = crate::RemoveWorkspaceRequest::new(
+                resources,
+                authorization,
+                spacesuit_provider_docker::lifecycle::docker_cleanup_scopes(preview).unwrap(),
+            )
+            .unwrap();
+            let response = self.typed_effect(
+                effect,
+                DockerFoundationRequest::Remove(cleanup),
+                |payload| match payload {
+                    DockerFoundationResponse::Cleanup(receipt) => Some(receipt.removed_resources),
+                    _ => None,
+                },
+            )?;
+            let observed_at = response.envelope.observed_at.clone();
+            Ok(spacesuit_core::backend::ProviderResponse {
+                envelope: response.envelope,
+                extension: response.extension,
+                payload: response.payload.map(|removed| {
+                    removed
+                        .into_iter()
+                        .map(|ownership| spacesuit_core::backend::DeletionObservation {
+                            ownership,
+                            outcome: spacesuit_core::backend::DeletionOutcome::Absent,
+                            observed_at: observed_at.clone(),
+                        })
+                        .collect()
+                }),
+            })
+        }
+    }
+
+    impl FakeDockerLifecycle {
         fn invoke(
             &mut self,
             request: ProviderRequest<DockerFoundationRequest>,
         ) -> Result<ProviderResponse<DockerFoundationResponse>, ProviderFailure> {
+            request.validate().unwrap();
+            let prior = request.payload.resources().cloned();
             let ProviderRequest {
-                operation_id,
-                idempotency_key,
+                envelope,
+                extension,
                 payload,
                 ..
             } = request;
@@ -8604,62 +8713,133 @@ mod tests {
                         .insert(request.resources.environment_id.clone(), process.clone());
                     DockerFoundationResponse::AppServer(process)
                 }
+                DockerFoundationRequest::InspectCodex(_) => {
+                    state.calls.push("inspect-codex");
+                    let current = state.codex_runtime.clone().expect("explicit Codex fixture");
+                    if state.fail_codex_after_publish && current.release != "1.0.0" {
+                        return Err(ProviderFailure {
+                            retryable: true,
+                            may_have_mutated: true,
+                        });
+                    }
+                    DockerFoundationResponse::CodexRuntime(current)
+                }
+                DockerFoundationRequest::UpdateCodex(request) => {
+                    assert!(
+                        !state
+                            .app_servers
+                            .contains_key(&request.resources.environment_id)
+                    );
+                    assert_eq!(state.codex_runtime.as_ref(), Some(&request.previous));
+                    if state.fail_codex_before_publish {
+                        return Err(ProviderFailure {
+                            retryable: true,
+                            may_have_mutated: true,
+                        });
+                    }
+                    assert_eq!(Digest::of_bytes(&request.archive), request.package_digest);
+                    state.calls.push("publish-codex");
+                    let updated = crate::CodexRuntimeIdentity {
+                        release: request.release,
+                        runtime_digest: request.package_digest,
+                        architecture: request.architecture,
+                        ..request.previous
+                    };
+                    state.codex_runtime = Some(updated.clone());
+                    if state.fail_codex_after_publish {
+                        return Err(ProviderFailure {
+                            retryable: true,
+                            may_have_mutated: true,
+                        });
+                    }
+                    DockerFoundationResponse::CodexRuntime(updated)
+                }
                 _ => panic!("runtime backend emitted an unapproved Docker operation"),
             };
-            Ok(ProviderResponse {
-                operation_id,
-                idempotency_key,
-                status,
-                receipt_digest: Some(Digest::of_text("fake-docker-receipt")),
+            let payload = if status == ProviderStatus::Failed {
+                DockerFoundationResponse::Rejected(crate::FoundationRejection {
+                    code: crate::FoundationRejectionCode::DkrOwnershipMismatch,
+                    message: "recorded resources could not be observed".to_owned(),
+                })
+            } else {
+                payload
+            };
+            Ok(payload
+                .bind(&envelope, &extension.target, prior.as_ref(), status)
+                .unwrap())
+        }
+
+        fn typed_effect<T>(
+            &mut self,
+            effect: &RuntimeEffect<'_>,
+            payload: DockerFoundationRequest,
+            select: impl FnOnce(DockerFoundationResponse) -> Option<T>,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, T>, ProviderFailure> {
+            let request = payload
+                .bind(
+                    &target(),
+                    effect.plan,
+                    effect.operation_id.clone(),
+                    effect.idempotency_key.clone(),
+                )
+                .unwrap();
+            let response = self.invoke(request)?;
+            let payload = match response.payload {
+                DockerFoundationResponse::Rejected(_) => None,
+                payload => Some(select(payload).expect("unexpected physical-effect response")),
+            };
+            Ok(spacesuit_core::backend::ProviderResponse {
+                envelope: response.envelope,
+                extension: response.extension,
                 payload,
             })
         }
-
-        fn restore_environment_ssh(
+        fn resource_effect(
             &mut self,
-            resources: &DockerResourceSet,
-            process: &AppServerProcess,
-            readiness: &DockerEnvironmentReadinessRegistration,
-            _environment_generation: u64,
-        ) -> Result<DockerDesktopSshReady, ProviderFailure> {
-            let mut state = self.state.lock().unwrap();
-            state.calls.push("restore-ssh");
-            assert_eq!(
-                state.environments.get(&resources.environment_id),
-                Some(resources)
-            );
-            assert_eq!(
-                state.app_servers.get(&resources.environment_id),
-                Some(process)
-            );
-            if state.fail_next_ssh || state.ssh_failures_remaining > 0 {
-                state.fail_next_ssh = false;
-                state.ssh_failures_remaining = state.ssh_failures_remaining.saturating_sub(1);
-                return Err(ProviderFailure {
-                    retryable: true,
-                    may_have_mutated: true,
-                });
-            }
-            Ok(DockerDesktopSshReady {
-                endpoint: readiness.ssh_endpoint.clone(),
-                radio_endpoint: None,
-                host_public_key: readiness.ssh_host_public_key.clone(),
+            effect: &RuntimeEffect<'_>,
+            payload: DockerFoundationRequest,
+        ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
+        {
+            self.typed_effect(effect, payload, |payload| match payload {
+                DockerFoundationResponse::Workspace(resources) => Some(*resources),
+                _ => None,
             })
         }
     }
 
+    mod plan_fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/support/plan.rs"
+        ));
+    }
+
+    fn test_plan(evidence: &str) -> ResolvedPlan {
+        let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: '1'\nproject: {name: project-1}\nworkspace: {mode: local-only}\ncontainer: {engine: {host: deny}}\n",
+        ).unwrap();
+        plan_fixture::compile_with_evidence(&configuration, evidence)
+    }
+
     fn register_native_project(
-        service: &mut DockerRuntimeControllerService,
+        service: &mut RuntimeControllerService,
         root: &Path,
     ) -> spacesuit_core::runtime_control::FreshTemplateCapability {
+        service
+            .register_project(native_project(root, service.installation_quota()))
+            .unwrap()
+    }
+
+    fn native_project(root: &Path, project_quota: RuntimeControllerQuota) -> PreparedProject {
         let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
             b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
         ).unwrap();
-        let project = DockerPreparedProject {
+        let plan = plan_fixture::compile(&configuration);
+        PreparedProject {
             codex_image_refresh_allowed: false,
             runtime_id: Id::new("runtime-1").unwrap(),
             target_fingerprint: target().fingerprint().clone(), configuration,
-            plan_fingerprint: Digest::of_text("prepared-plan"),
+            plan_fingerprint: plan.fingerprint().clone(), plan,
             image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
             workspace: serde_json::from_value(serde_json::json!({
                 "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
@@ -8672,9 +8852,58 @@ mod tests {
             },
             authentication: None,
             dev_container_attach: crate::DevContainerAttachIdentity::for_project_root(root).unwrap(),
-            project_quota: service.installation_quota(),
+            project_quota,
+        }
+    }
+
+    #[test]
+    fn project_preparation_checks_the_image_before_provisioning() {
+        // TC-CON-CONFIGURATION-POLICY-001: unavailable images have no provisioning effects.
+        let (root, mut service, fake) = recovery_fixture(false);
+        let runtime = spacesuit_core::operations::NamedRuntime {
+            name: Id::new("docker").unwrap(),
+            runtime_id: Id::new("runtime-1").unwrap(),
+            target: target(),
         };
-        service.register_project(project).unwrap()
+        let quota = service.installation_quota();
+        for available in [false, true] {
+            fake.lock().unwrap().calls.clear();
+            let checked = std::cell::Cell::new(false);
+            let connected = std::cell::Cell::new(false);
+            let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                b"schema_version: '1'\nproject: {name: preparation}\nworkspace: {mode: local-only}\ncontainer: {engine: {host: deny}}\n",
+            ).unwrap();
+            let result = crate::preparation::prepare_project::<_, (), Box<dyn std::error::Error>>(
+                &root,
+                configuration,
+                &runtime,
+                service.backend.provider.as_mut(),
+                |architecture| {
+                    assert_eq!(architecture, crate::TargetArchitecture::Arm64);
+                    checked.set(true);
+                    if !available {
+                        return Err(
+                            HostControlError::invalid("selected image is unavailable").into()
+                        );
+                    }
+                    Ok((
+                        ContainerImage::new(format!("sha256:{}", "a".repeat(64)))?,
+                        false,
+                    ))
+                },
+                || {
+                    assert!(checked.get());
+                    connected.set(true);
+                    Ok((quota, ()))
+                },
+            );
+            assert!(checked.get());
+            assert_eq!(connected.get(), available);
+            assert_eq!(result.is_ok(), available, "{result:?}");
+            assert_eq!(fake.lock().unwrap().calls, ["observe-engine"]);
+        }
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     // TC-ACC-HOST-CONTROL-002: registration refresh selects saved inputs without
@@ -8711,14 +8940,31 @@ mod tests {
             };
             let mut original = service.prepared_project(&project_id).unwrap();
             original.configuration = configuration(true);
+            original.plan = plan_fixture::compile(&original.configuration);
+            original.plan_fingerprint = original.plan.fingerprint().clone();
             service.register_project(original.clone()).unwrap();
             let before = serde_json::to_value(&service.backend.state).unwrap();
+            let existing_resources = service
+                .backend
+                .state
+                .environments
+                .get(&Id::new("env-project-1").unwrap())
+                .unwrap()
+                .resources
+                .clone();
+            let existing_plan = service
+                .backend
+                .environment_plan(&existing_resources)
+                .unwrap();
             let running = {
                 let state = fake.lock().unwrap();
                 (state.environments.clone(), state.app_servers.clone())
             };
             let mut selected = original.clone();
             selected.configuration = configuration(auto_update);
+            selected.plan =
+                plan_fixture::compile_with_evidence(&selected.configuration, "refreshed-discovery");
+            selected.plan_fingerprint = selected.plan.fingerprint().clone();
             selected.image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
             // TC-ACC-HOST-CONTROL-002: a different root may neither replace
             // the registration nor bypass it with autoUpdate disabled.
@@ -8744,7 +8990,7 @@ mod tests {
                 spacesuit_core::host_control::HostControlErrorCode::Conflict
             );
             let error = service
-                .launch_prepared(crate::DockerPreparedLaunch {
+                .launch_prepared(crate::PreparedLaunch {
                     project: conflicting,
                     environment_instance: spacesuit_core::environment::EnvironmentInstanceId::new(
                         "conflicting-work",
@@ -8770,7 +9016,7 @@ mod tests {
                 .check_project_name(&project_id, &selected.dev_container_attach)
                 .unwrap();
             let receipt = service
-                .launch_prepared(crate::DockerPreparedLaunch {
+                .launch_prepared(crate::PreparedLaunch {
                     project: selected.clone(),
                     environment_instance: spacesuit_core::environment::EnvironmentInstanceId::new(
                         "new-work",
@@ -8806,6 +9052,29 @@ mod tests {
                 serde_json::to_value(&service.backend.state).unwrap(),
                 before
             );
+            assert_ne!(selected.plan.fingerprint(), existing_plan.fingerprint());
+            assert_eq!(
+                service
+                    .backend
+                    .environment_plan(&existing_resources)
+                    .unwrap(),
+                existing_plan
+            );
+            // Read-only provider calls after a registration refresh keep the
+            // environment's accepted component plans and still inspect it.
+            assert!(
+                service
+                    .backend
+                    .inspect(
+                        &request(
+                            RuntimeControllerOperation::ObserveEnvironment,
+                            "inspect-after-refresh",
+                            Some(1)
+                        ),
+                        existing_resources,
+                    )
+                    .is_ok()
+            );
             {
                 let state = fake.lock().unwrap();
                 assert_eq!(
@@ -8820,7 +9089,7 @@ mod tests {
 
     struct FreshFixture {
         root: PathBuf,
-        service: DockerRuntimeControllerService,
+        service: RuntimeControllerService,
         fake: Arc<Mutex<FakeDockerState>>,
         claim: FreshClaim,
         _wait: spacesuit_core::runtime_control::FreshWaitLease,
@@ -8842,7 +9111,7 @@ mod tests {
             };
             let runtime = Id::new("runtime-1").unwrap();
             let host = Id::new("host-1").unwrap();
-            let mut service = DockerRuntimeControllerService {
+            let mut service = RuntimeControllerService {
                 projects: BTreeMap::new(),
                 package_worker: crate::codex_preparation::PackageWorker::default(),
                 live_worker: crate::codex_live_update::Worker::default(),
@@ -8852,7 +9121,7 @@ mod tests {
                     quota,
                 )
                 .unwrap(),
-                backend: DockerRuntimeBackend::open_with_provider(
+                backend: SharedRuntimeBackend::open_with_provider(
                     root.join("docker"),
                     target(),
                     Box::new(FakeDockerLifecycle {
@@ -8910,7 +9179,7 @@ mod tests {
                 quota,
             )
             .unwrap();
-            self.service = DockerRuntimeControllerService {
+            self.service = RuntimeControllerService {
                 projects: BTreeMap::new(),
                 package_worker: crate::codex_preparation::PackageWorker::default(),
                 live_worker: crate::codex_live_update::Worker::default(),
@@ -8920,7 +9189,7 @@ mod tests {
                     self.service.installation_quota(),
                 )
                 .unwrap(),
-                backend: DockerRuntimeBackend::open_with_provider(
+                backend: SharedRuntimeBackend::open_with_provider(
                     self.root.join("docker"),
                     target(),
                     Box::new(FakeDockerLifecycle {
@@ -8932,7 +9201,7 @@ mod tests {
             self.service.load_project_capabilities().unwrap();
         }
 
-        fn imported_resources(&self) -> DockerFreshEnvironmentImport {
+        fn imported_resources(&self) -> FreshEnvironmentImport {
             let mut resources = fake_resources_for(
                 &target(),
                 self.claim.environment_id.as_str(),
@@ -8951,7 +9220,7 @@ mod tests {
                 .insert(resources.environment_id.clone(), resources.clone());
             fake.app_servers
                 .insert(resources.environment_id.clone(), process);
-            DockerFreshEnvironmentImport {
+            FreshEnvironmentImport {
                 profile: profile(&target(), &resources),
                 realization: realization(&target(), &resources),
                 environment_generation: 1,
@@ -8973,11 +9242,11 @@ mod tests {
 
         fn finish(
             &mut self,
-            import: DockerFreshEnvironmentImport,
+            import: FreshEnvironmentImport,
         ) -> Result<FreshReceipt, HostControlError> {
             self.service.complete_fresh_launch(
                 self.claim.fence(),
-                DockerFreshHostResult::Created {
+                FreshHostResult::Created {
                     import: Box::new(import),
                 },
             )
@@ -8996,10 +9265,10 @@ mod tests {
         let mut fixture = FreshFixture::new();
         let import = fixture.imported_resources();
         fixture.finish(import.clone()).unwrap();
-        let reconcile = |service: &mut DockerRuntimeControllerService, plan: &str| {
+        let reconcile = |service: &mut RuntimeControllerService, plan: &str| {
             service
                 .reconcile_environment(
-                    Digest::of_text(plan),
+                    test_plan(plan),
                     import.profile.project_quota,
                     1,
                     import.readiness.clone(),
@@ -9019,7 +9288,8 @@ mod tests {
         // Crash after the provider's durable write but before core publication.
         let mut realization = import.realization.clone();
         realization.profile_generation = 3;
-        realization.plan_fingerprint = Digest::of_text("interrupted-observation");
+        realization.plan = test_plan("interrupted-observation");
+        realization.plan_fingerprint = realization.plan.fingerprint().clone();
         let pending = RegisteredEnvironmentProfile {
             generation: 3,
             realization_digest: realization.digest().unwrap(),
@@ -9073,7 +9343,7 @@ mod tests {
         fixture
             .service
             .reconcile_environment(
-                Digest::of_text("after-stop"),
+                test_plan("after-stop"),
                 import.profile.project_quota,
                 1,
                 import.readiness.clone(),
@@ -9126,7 +9396,7 @@ mod tests {
         let result = fixture
             .service
             .reconcile_environment(
-                Digest::of_text("current-plan"),
+                test_plan("current-plan"),
                 changed.profile.project_quota,
                 2,
                 changed.readiness.clone(),
@@ -9148,7 +9418,7 @@ mod tests {
             fixture
                 .service
                 .reconcile_environment(
-                    Digest::of_text("current-plan"),
+                    test_plan("current-plan"),
                     changed.profile.project_quota,
                     1,
                     changed.readiness,
@@ -9187,7 +9457,7 @@ mod tests {
                 .unwrap()
                 .environments
                 .insert(id.clone(), resources.clone());
-            let plan = Digest::of_text(&format!("radio-enabled-{enabled}"));
+            let plan = test_plan(&format!("radio-enabled-{enabled}"));
             let profile = service
                 .reconcile_environment(
                     plan.clone(),
@@ -9271,7 +9541,7 @@ mod tests {
             assert!(
                 service
                     .reconcile_environment(
-                        Digest::of_text("changed-radio-plan"),
+                        test_plan("changed-radio-plan"),
                         service.installation_quota(),
                         initial.environment_generation,
                         readiness,
@@ -9323,7 +9593,7 @@ mod tests {
             fake.lock().unwrap().calls.clear();
             let imported = service
                 .reconcile_environment(
-                    Digest::of_text("current-local-plan"),
+                    test_plan("current-local-plan"),
                     RuntimeControllerQuota {
                         max_environments: 2,
                         max_running_environments: 2,
@@ -9351,7 +9621,7 @@ mod tests {
             assert_eq!(
                 service
                     .reconcile_environment(
-                        Digest::of_text("current-local-plan"),
+                        test_plan("current-local-plan"),
                         imported.project_quota,
                         local_generation,
                         current,
@@ -9396,7 +9666,7 @@ mod tests {
         let current = fixture
             .service
             .reconcile_environment(
-                import.realization.plan_fingerprint.clone(),
+                import.realization.plan.clone(),
                 import.profile.project_quota,
                 1,
                 import.readiness.clone(),
@@ -9440,7 +9710,7 @@ mod tests {
         let result = fixture
             .service
             .reconcile_environment(
-                import.realization.plan_fingerprint.clone(),
+                import.realization.plan.clone(),
                 import.profile.project_quota,
                 1,
                 repaired.clone(),
@@ -9461,7 +9731,7 @@ mod tests {
             fixture
                 .service
                 .reconcile_environment(
-                    import.realization.plan_fingerprint,
+                    import.realization.plan,
                     import.profile.project_quota,
                     1,
                     repaired,
@@ -9481,7 +9751,7 @@ mod tests {
             fixture
                 .service
                 .reconcile_environment(
-                    import.realization.plan_fingerprint.clone(),
+                    import.realization.plan.clone(),
                     import.profile.project_quota,
                     1,
                     import.readiness.clone(),
@@ -9515,7 +9785,7 @@ mod tests {
                 fixture
                     .service
                     .reconcile_environment(
-                        Digest::of_text("new-plan"),
+                        test_plan("new-plan"),
                         quota,
                         generation,
                         import.readiness.clone(),
@@ -9539,7 +9809,8 @@ mod tests {
         fixture.finish(import.clone()).unwrap();
         let mut realization = import.realization.clone();
         realization.profile_generation = 2;
-        realization.plan_fingerprint = Digest::of_text("interrupted");
+        realization.plan = test_plan("interrupted");
+        realization.plan_fingerprint = realization.plan.fingerprint().clone();
         let profile = RegisteredEnvironmentProfile {
             generation: 2,
             realization_digest: realization.digest().unwrap(),
@@ -9557,8 +9828,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        let release = |service: &mut DockerRuntimeControllerService,
-                       resources: &DockerResourceSet| {
+        let release = |service: &mut RuntimeControllerService, resources: &DockerResourceSet| {
             service.release_environment(
                 &import.profile.runtime_id,
                 &resources.owner_id,
@@ -9614,17 +9884,16 @@ mod tests {
         fixture.finish(import.clone()).unwrap();
         let mut replacement = *import.resources.clone();
         replacement.container_ownership.resource_id = Id::new("replacement-compute").unwrap();
-        let release = |service: &mut DockerRuntimeControllerService,
-                       resources: &DockerResourceSet,
-                       generation| {
-            service.release_environment(
-                &import.profile.runtime_id,
-                &resources.owner_id,
-                &resources.environment_id,
-                generation,
-                resources,
-            )
-        };
+        let release =
+            |service: &mut RuntimeControllerService, resources: &DockerResourceSet, generation| {
+                service.release_environment(
+                    &import.profile.runtime_id,
+                    &resources.owner_id,
+                    &resources.environment_id,
+                    generation,
+                    resources,
+                )
+            };
         assert!(release(&mut fixture.service, &replacement, 1).is_err());
         assert!(release(&mut fixture.service, &replacement, 3).is_err());
         let mut foreign = replacement.clone();
@@ -9653,7 +9922,7 @@ mod tests {
     fn compute_recreation_accepts_only_its_selected_network_replacement() {
         use spacesuit_core::operations::{DestructiveOperation, DurabilityScope};
         let current = fake_resources(&target(), false);
-        let preview = crate::lifecycle::removal_preview(
+        let preview = spacesuit_core::backend::removal_preview(
             DestructiveOperation::Recreate,
             &current,
             &Digest::of_text("plan"),
@@ -9666,16 +9935,8 @@ mod tests {
             .as_mut()
             .unwrap()
             .receipt_digest = Digest::of_text("new-network");
-        assert!(!super::resource_lineage_matches(
-            &current,
-            &replacement,
-            None
-        ));
-        assert!(super::resource_lineage_matches(
-            &current,
-            &replacement,
-            Some(&preview)
-        ));
+        assert!(!current.lineage_matches(&replacement, None));
+        assert!(current.lineage_matches(&replacement, Some(&preview)));
         for field in ["owner", "resource", "provider", "nonce"] {
             let mut foreign = replacement.clone();
             let proof = foreign.network_ownership.as_mut().unwrap();
@@ -9687,7 +9948,7 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(
-                !super::resource_lineage_matches(&current, &foreign, Some(&preview)),
+                !current.lineage_matches(&foreign, Some(&preview)),
                 "{field}"
             );
         }
@@ -9718,7 +9979,7 @@ mod tests {
             let mut replacement = *import.resources.clone();
             replacement.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
             replacement.container_ownership.receipt_digest = Digest::of_text("replacement-receipt");
-            let release = |service: &mut DockerRuntimeControllerService,
+            let release = |service: &mut RuntimeControllerService,
                            resources: &DockerResourceSet,
                            generation| {
                 service.release_environment(
@@ -9838,23 +10099,21 @@ mod tests {
             "RTC_RUNTIME",
         ] {
             assert!(
-                serde_json::from_value::<DockerFreshHostResult>(
+                serde_json::from_value::<FreshHostResult>(
                     serde_json::json!({"kind":"no-effect", "errorCode":code})
                 )
                 .is_ok()
             );
         }
         assert!(
-            serde_json::from_value::<DockerFreshHostResult>(
+            serde_json::from_value::<FreshHostResult>(
                 serde_json::json!({"kind":"no-effect", "errorCode":"RTC_UNCERTAIN"})
             )
             .is_err()
         );
         assert!(
-            serde_json::from_value::<DockerFreshHostResult>(
-                serde_json::json!({"kind":"uncertain"})
-            )
-            .is_ok()
+            serde_json::from_value::<FreshHostResult>(serde_json::json!({"kind":"uncertain"}))
+                .is_ok()
         );
     }
 
@@ -9862,15 +10121,12 @@ mod tests {
     fn fresh_host_acknowledgements_require_exact_camel_case_identity_fields() {
         for kind in ["fresh-host-registered", "fresh-host-revoked"] {
             let value = serde_json::json!({"kind":kind, "runtimeId":"runtime-1", "hostId":"host-1", "hostGeneration":2});
-            let response: DockerControllerAdminResponse =
-                serde_json::from_value(value.clone()).unwrap();
+            let response: ControllerAdminResponse = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(response).unwrap(), value);
             for field in ["runtimeId", "hostId", "hostGeneration"] {
                 let mut incomplete = value.clone();
                 incomplete.as_object_mut().unwrap().remove(field);
-                assert!(
-                    serde_json::from_value::<DockerControllerAdminResponse>(incomplete).is_err()
-                );
+                assert!(serde_json::from_value::<ControllerAdminResponse>(incomplete).is_err());
             }
         }
     }
@@ -9916,7 +10172,7 @@ mod tests {
                 .service
                 .complete_fresh_launch(
                     fixture.claim.fence(),
-                    DockerFreshHostResult::NoEffect {
+                    FreshHostResult::NoEffect {
                         error_code: RuntimeControllerErrorCode::Runtime,
                     },
                 )
@@ -10220,7 +10476,7 @@ mod tests {
     fn readiness(
         resources: &DockerResourceSet,
         process_generation: u64,
-    ) -> DockerEnvironmentReadinessRegistration {
+    ) -> EnvironmentReadinessRegistration {
         readiness_for(resources, process_generation, 1, 22022)
     }
 
@@ -10229,13 +10485,13 @@ mod tests {
         process_generation: u64,
         key_seed: u8,
         port: u16,
-    ) -> DockerEnvironmentReadinessRegistration {
-        DockerEnvironmentReadinessRegistration {
+    ) -> EnvironmentReadinessRegistration {
+        EnvironmentReadinessRegistration {
             app_server_instance_id: Id::new(format!("app-server-{}", resources.environment_id))
                 .unwrap(),
             app_server_process_generation: process_generation,
             app_server_runtime_digest: Digest::of_text("codex-runtime-1"),
-            ssh_endpoint: DockerDesktopSshEndpoint {
+            ssh_endpoint: RuntimeSshEndpoint {
                 host_address: "127.0.0.1".to_owned(),
                 host_port: port,
                 runtime_user: resources.runtime_user.clone(),
@@ -10249,8 +10505,8 @@ mod tests {
     fn open_recovery_service(
         root: &Path,
         fake: &Arc<Mutex<FakeDockerState>>,
-    ) -> DockerRuntimeControllerService {
-        DockerRuntimeControllerService {
+    ) -> RuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -10263,7 +10519,7 @@ mod tests {
                 },
             )
             .unwrap(),
-            backend: DockerRuntimeBackend::open_with_provider(
+            backend: SharedRuntimeBackend::open_with_provider(
                 root.join("docker"),
                 target(),
                 Box::new(FakeDockerLifecycle {
@@ -10271,14 +10527,16 @@ mod tests {
                 }),
             )
             .unwrap(),
-        }
+        };
+        service.load_project_capabilities().unwrap();
+        service
     }
 
     fn recovery_fixture(
         radio: bool,
     ) -> (
         PathBuf,
-        DockerRuntimeControllerService,
+        RuntimeControllerService,
         Arc<Mutex<FakeDockerState>>,
     ) {
         static FIXTURE_SEQUENCE: std::sync::atomic::AtomicU64 =
@@ -10300,6 +10558,7 @@ mod tests {
             ..FakeDockerState::default()
         }));
         let mut service = open_recovery_service(&root, &fake);
+        register_native_project(&mut service, &root);
         service
             .import_environment(
                 profile(&target(), &resources),
@@ -10313,7 +10572,7 @@ mod tests {
         (root, service, fake)
     }
 
-    fn codex_policy(service: &mut DockerRuntimeControllerService, enabled: bool, activation: &str) {
+    fn codex_policy(service: &mut RuntimeControllerService, enabled: bool, activation: &str) {
         let mut project = service
             .prepared_project(&Id::new("project-1").unwrap())
             .unwrap();
@@ -10328,11 +10587,13 @@ mod tests {
                 &serde_json::to_vec(&value).unwrap(),
             )
             .unwrap();
+        project.plan = plan_fixture::compile(&project.configuration);
+        project.plan_fingerprint = project.plan.fingerprint().clone();
         service.register_project(project).unwrap();
     }
 
     fn stage_codex_test_package(
-        service: &mut DockerRuntimeControllerService,
+        service: &mut RuntimeControllerService,
         fake: &Arc<Mutex<FakeDockerState>>,
     ) -> crate::codex_update::OfficialCodexRelease {
         let release = crate::codex_preparation::test_release("1.2.3", b"package");
@@ -10362,7 +10623,7 @@ mod tests {
                 .clone(),
             installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
             release: "1.0.0".to_owned(),
-            architecture: crate::DockerHostArchitecture::Amd64,
+            architecture: crate::TargetArchitecture::Amd64,
             runtime_digest: environment.readiness.app_server_runtime_digest.clone(),
         });
         release
@@ -10458,7 +10719,7 @@ mod tests {
 
     fn live_codex_fixture() -> (
         PathBuf,
-        DockerRuntimeControllerService,
+        RuntimeControllerService,
         Arc<Mutex<FakeDockerState>>,
         crate::codex_live_update::Activity,
     ) {
@@ -10475,9 +10736,13 @@ mod tests {
             .unwrap();
         let mut state = fake.lock().unwrap();
         let process = state.app_servers.values().next().unwrap().clone();
+        let fingerprint = Digest::of_json(&serde_json::json!({
+            "activity": Digest::of_json(&serde_json::json!({"process":process,"threads":[["thread-1",1]]})).unwrap(),
+            "lifetime": spacesuit_core::codex::ProcessLifetime { pid: process.pid.unwrap(), start_time: 100 },
+        })).unwrap();
         let activity = crate::codex_live_update::Activity {
             process,
-            fingerprint: Digest::of_text("observed-idle"),
+            fingerprint,
             threads: vec!["thread-1".into()],
         };
         state.codex_activity = Some(activity.clone());
@@ -10501,7 +10766,7 @@ mod tests {
     }
 
     fn idle_event(
-        service: &mut DockerRuntimeControllerService,
+        service: &mut RuntimeControllerService,
         activity: &crate::codex_live_update::Activity,
         now: std::time::Instant,
     ) {
@@ -10953,15 +11218,39 @@ mod tests {
         applied.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
             b"schema_version: '1'\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-allow\n",
         ).unwrap();
-        applied.plan_fingerprint = service
-            .environment_plan(&Id::new("profile-1").unwrap())
+        applied.plan = plan_fixture::compile(&applied.configuration);
+        applied.plan_fingerprint = applied.plan.fingerprint().clone();
+        let registered = service.backend.state.environments[&environment].clone();
+        let process = fake_app_server(
+            &registered
+                .readiness
+                .app_server_request(
+                    registered.resources.clone(),
+                    registered.readiness.app_server_process_generation,
+                )
+                .unwrap(),
+            true,
+        );
+        fake.lock()
+            .unwrap()
+            .app_servers
+            .insert(environment.clone(), process);
+        let observed_resources = fake.lock().unwrap().environments[&environment].clone();
+        service
+            .reconcile_environment(
+                applied.plan.clone(),
+                applied.project_quota,
+                registered.environment_generation,
+                registered.readiness,
+                observed_resources,
+            )
             .unwrap();
         let configuration_digest = applied.configuration.configuration_digest().clone();
         let inputs = service.backend.store.root.join("environment-inputs");
         ensure_private_directory(&inputs).unwrap();
         crate::project::write(
             &inputs.join(format!("{environment}.json")),
-            &crate::DockerPreparedLaunch {
+            &crate::PreparedLaunch {
                 project: applied,
                 environment_instance: fake.lock().unwrap().environments[&environment]
                     .environment_instance_id
@@ -11346,7 +11635,7 @@ mod tests {
         let encoded = serde_json::to_value(&original).unwrap();
         assert!(encoded["radioAuthorizedPublicKey"].is_string());
         assert_eq!(
-            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(encoded).unwrap(),
+            serde_json::from_value::<EnvironmentReadinessRegistration>(encoded).unwrap(),
             original
         );
         let mut remote_only = original.clone();
@@ -11357,7 +11646,7 @@ mod tests {
         let encoded = serde_json::to_value(&remote_only).unwrap();
         assert!(encoded.get("radioAuthorizedPublicKey").is_none());
         assert_eq!(
-            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(encoded).unwrap(),
+            serde_json::from_value::<EnvironmentReadinessRegistration>(encoded).unwrap(),
             remote_only
         );
         for key in [
@@ -11388,7 +11677,7 @@ mod tests {
             ]),
             ..FakeDockerState::default()
         }));
-        let reopen = || DockerRuntimeControllerService {
+        let reopen = || RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -11401,7 +11690,7 @@ mod tests {
                 },
             )
             .unwrap(),
-            backend: DockerRuntimeBackend::open_with_provider(
+            backend: SharedRuntimeBackend::open_with_provider(
                 root.join("docker"),
                 target.clone(),
                 Box::new(FakeDockerLifecycle {
@@ -11411,6 +11700,7 @@ mod tests {
             .unwrap(),
         };
         let mut service = reopen();
+        register_native_project(&mut service, &root);
         let mut first_realization = realization(&target, &first);
         first_realization.profile_generation = 2;
         let mut first_profile = profile(&target, &first);
@@ -11429,7 +11719,8 @@ mod tests {
 
         let mut second_realization = realization(&target, &second);
         second_realization.profile_id = Id::new("profile-2").unwrap();
-        second_realization.plan_fingerprint = Digest::of_text("resolved-project-plan-2");
+        second_realization.plan = test_plan("resolved-project-plan-2");
+        second_realization.plan_fingerprint = second_realization.plan.fingerprint().clone();
         let mut second_profile = profile(&target, &second);
         second_profile.profile_id = second_realization.profile_id.clone();
         second_profile.realization_digest = second_realization.digest().unwrap();
@@ -11642,7 +11933,7 @@ mod tests {
             environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
+        let backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle {
@@ -11650,7 +11941,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -11665,6 +11956,7 @@ mod tests {
             .unwrap(),
             backend,
         };
+        register_native_project(&mut service, &root);
         service
             .import_environment(
                 profile(&target, &resources),
@@ -11677,7 +11969,8 @@ mod tests {
 
         let mut next_realization = realization(&target, &resources);
         next_realization.profile_generation = 2;
-        next_realization.plan_fingerprint = Digest::of_text("resolved-project-plan-2");
+        next_realization.plan = test_plan("resolved-project-plan-2");
+        next_realization.plan_fingerprint = next_realization.plan.fingerprint().clone();
         let mut next_profile = profile(&target, &resources);
         next_profile.generation = 2;
         next_profile.realization_digest = next_realization.digest().unwrap();
@@ -11710,13 +12003,13 @@ mod tests {
                 .profile_generation,
             2
         );
-        let fences = DockerControllerUnregistrationFences {
-            previous: Some(DockerControllerEnvironmentFence {
+        let fences = ControllerUnregistrationFences {
+            previous: Some(ControllerEnvironmentFence {
                 profile_id: Id::new("profile-1").unwrap(),
                 profile_generation: 1,
                 environment_generation: 1,
             }),
-            current: DockerControllerEnvironmentFence {
+            current: ControllerEnvironmentFence {
                 profile_id: Id::new("profile-1").unwrap(),
                 profile_generation: 2,
                 environment_generation: 1,
@@ -11766,13 +12059,13 @@ mod tests {
             environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
+        let backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle { state: fake }),
         )
         .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -11787,6 +12080,7 @@ mod tests {
             .unwrap(),
             backend,
         };
+        register_native_project(&mut service, &root);
         let initial_profile = profile(&target, &resources);
         service
             .backend
@@ -11833,7 +12127,7 @@ mod tests {
 
     #[test]
     fn controller_admin_unregistration_has_a_closed_typed_wire_contract() {
-        let request = DockerControllerAdminRequest::UnregisterEnvironment {
+        let request = ControllerAdminRequest::UnregisterEnvironment {
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Id::new("project-1").unwrap(),
             environment_id: Id::new("environment-1").unwrap(),
@@ -11844,20 +12138,18 @@ mod tests {
         assert_eq!(encoded["fences"]["current"]["profileId"], "profile-1");
         assert_eq!(encoded["fences"]["current"]["profileGeneration"], 3);
         assert_eq!(encoded["fences"]["current"]["environmentGeneration"], 4);
-        assert!(serde_json::from_value::<DockerControllerAdminRequest>(encoded.clone()).is_ok());
+        assert!(serde_json::from_value::<ControllerAdminRequest>(encoded.clone()).is_ok());
         let mut missing_profile_fence = encoded.clone();
         missing_profile_fence["fences"]["current"]
             .as_object_mut()
             .unwrap()
             .remove("profileGeneration");
-        assert!(
-            serde_json::from_value::<DockerControllerAdminRequest>(missing_profile_fence).is_err()
-        );
+        assert!(serde_json::from_value::<ControllerAdminRequest>(missing_profile_fence).is_err());
         let mut crossed = encoded;
         crossed["unknownField"] = serde_json::json!(true);
-        assert!(serde_json::from_value::<DockerControllerAdminRequest>(crossed).is_err());
+        assert!(serde_json::from_value::<ControllerAdminRequest>(crossed).is_err());
 
-        let response = DockerControllerAdminResponse::Unregistered {
+        let response = ControllerAdminResponse::Unregistered {
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Id::new("project-1").unwrap(),
             environment_id: Id::new("environment-1").unwrap(),
@@ -11867,7 +12159,7 @@ mod tests {
         let encoded = serde_json::to_value(response).unwrap();
         assert_eq!(encoded["fences"]["current"]["profileId"], "profile-1");
         assert_eq!(encoded["fences"]["current"]["profileGeneration"], 3);
-        assert!(serde_json::from_value::<DockerControllerAdminResponse>(encoded).is_ok());
+        assert!(serde_json::from_value::<ControllerAdminResponse>(encoded).is_ok());
     }
 
     #[test]
@@ -11888,7 +12180,7 @@ mod tests {
             )]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
+        let backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle {
@@ -11896,7 +12188,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -11911,6 +12203,7 @@ mod tests {
             .unwrap(),
             backend,
         };
+        register_native_project(&mut service, &root);
         service
             .import_environment(
                 profile(&target, &first_resources),
@@ -11936,8 +12229,8 @@ mod tests {
         let successor_contract = |resources: &DockerResourceSet, generation| {
             let mut realization = realization(&target, resources);
             realization.profile_generation = generation;
-            realization.plan_fingerprint =
-                Digest::of_text(&format!("resolved-project-plan-{generation}"));
+            realization.plan = test_plan(&format!("resolved-project-plan-{generation}"));
+            realization.plan_fingerprint = realization.plan.fingerprint().clone();
             let mut profile = profile(&target, resources);
             profile.generation = generation;
             profile.realization_digest = realization.digest().unwrap();
@@ -12095,9 +12388,9 @@ mod tests {
                     &runtime_id,
                     &project_id,
                     &environment_id,
-                    &DockerControllerUnregistrationFences {
+                    &ControllerUnregistrationFences {
                         previous: None,
-                        current: DockerControllerEnvironmentFence {
+                        current: ControllerEnvironmentFence {
                             profile_id: profile_id.clone(),
                             profile_generation: 2,
                             environment_generation: 2,
@@ -12134,7 +12427,7 @@ mod tests {
             )]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
+        let backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle {
@@ -12142,7 +12435,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -12157,6 +12450,7 @@ mod tests {
             .unwrap(),
             backend,
         };
+        register_native_project(&mut service, &root);
         service
             .import_environment(
                 profile(&target, &imported_resources),
@@ -12255,7 +12549,7 @@ mod tests {
             app_servers: BTreeMap::from([(resources.environment_id.clone(), app_server)]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
+        let backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle {
@@ -12263,7 +12557,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -12278,6 +12572,7 @@ mod tests {
             .unwrap(),
             backend,
         };
+        register_native_project(&mut service, &root);
         let strong_profile = profile(&target, &resources);
         service
             .import_environment(
@@ -12406,7 +12701,7 @@ mod tests {
             ]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
+        let backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target,
             Box::new(FakeDockerLifecycle {
@@ -12414,7 +12709,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let mut service = RuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
@@ -12429,6 +12724,7 @@ mod tests {
             .unwrap(),
             backend,
         };
+        register_native_project(&mut service, &root);
         service
             .import_environment(
                 first_profile,
@@ -12537,7 +12833,8 @@ mod tests {
             std::process::id(),
             jiff::Timestamp::now().as_nanosecond()
         ));
-        let (store, state) = DockerBackendStore::open(&root, target.clone()).unwrap();
+        let (store, state) =
+            RuntimeBackendStore::open::<DockerResourceSet>(&root, target.clone()).unwrap();
         store.save(&state).unwrap();
         let state_path = root.join("docker-runtime-state.json");
         let original = fs::read(&state_path).unwrap();
@@ -12555,7 +12852,8 @@ mod tests {
 
         fs::remove_file(&state_path).unwrap();
         drop(store);
-        let (reopened, recovered) = DockerBackendStore::open(&root, target).unwrap();
+        let (reopened, recovered) =
+            RuntimeBackendStore::open::<DockerResourceSet>(&root, target).unwrap();
         assert_eq!(serde_json::to_vec(&recovered).unwrap(), original);
         drop(reopened);
         fs::remove_dir_all(root).unwrap();
@@ -12576,7 +12874,7 @@ mod tests {
             environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
             ..FakeDockerState::default()
         }));
-        let mut backend = DockerRuntimeBackend::open_with_provider(
+        let mut backend = SharedRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle {
@@ -12584,6 +12882,15 @@ mod tests {
             }),
         )
         .unwrap();
+        let project = native_project(
+            &root,
+            RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            },
+        );
+        ensure_private_directory(&root.join("docker/projects")).unwrap();
+        crate::project::write(&root.join("docker/projects/project-1.json"), &project).unwrap();
         backend
             .import_environment(
                 &profile(&target, &resources),

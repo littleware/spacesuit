@@ -29,3 +29,5 @@ pub use prepare::{
 pub use source::{
     capture_authentication, inspect_authentication_source, prepare_authentication_mount,
 };
+
+pub use contract::ProjectionFileRecord;

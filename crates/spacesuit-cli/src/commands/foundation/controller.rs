@@ -26,8 +26,9 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, CodexRuntimeIdentity, DockerFoundationProvider, DockerNetworkAdmissionRecord,
-    DockerResourceSet, RemoteTunnel,
+    DockerResourceSet,
 };
+use spacesuit_runtime::RemoteTunnel;
 
 use crate::commands::{CommandError, extensions::operations, runtime};
 

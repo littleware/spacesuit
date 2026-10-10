@@ -6,6 +6,7 @@ members = [
     "crates/spacesuit-collaboration-protocol",
     "crates/spacesuit-collaboration",
     "crates/spacesuit-provider-docker",
+    "crates/spacesuit-runtime",
     "crates/spacesuit-radio",
 ]
 resolver = "3"

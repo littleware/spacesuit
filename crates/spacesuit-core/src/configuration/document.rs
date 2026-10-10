@@ -369,6 +369,15 @@ impl ConfigurationDocument {
             .expect("validated configuration has a project name")
     }
 
+    /// Installation name selected by the project, before private binding.
+    #[must_use]
+    pub fn runtime_name(&self) -> &str {
+        self.authored_value
+            .get("runtime")
+            .and_then(Value::as_str)
+            .unwrap_or("docker")
+    }
+
     /// Launch refreshes the saved remote definition unless explicitly disabled.
     #[must_use]
     pub fn project_registration_auto_update(&self) -> bool {
@@ -671,10 +680,19 @@ impl ConfigurationDocument {
             schema::validate_configuration(&authored_value)?;
             schema::validate_internal_configuration(&value)?;
             semantics::validate_configuration(&value)?;
-            if authored_value.pointer("/project/name") != value.pointer("/project/id") {
+            if authored_value.pointer("/project/name") != value.pointer("/project/id")
+                || authored_value
+                    .get("runtime")
+                    .and_then(Value::as_str)
+                    .unwrap_or("docker")
+                    != value
+                        .get("runtime")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+            {
                 return Err(ConfigurationError::schema(
                     "/project",
-                    "prepared project identity differs",
+                    "prepared project or runtime identity differs",
                 ));
             }
             let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&authored_value)?);

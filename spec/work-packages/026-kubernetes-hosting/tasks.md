@@ -5,7 +5,7 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-10'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
@@ -38,6 +38,7 @@ complete, so production work is open from T002.
   3. Shared runtime. Move the Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates into the shared boundary. Unify provider envelopes and inventory. Implement project runtime selection at registration from the published `runtime` field and update the CLI reference for the single list format. Docker registration keeps its existing project-image build rule.
 - Definition of done:
   - One shared implementation passes Docker conformance, including no launch probes, exact rule read-back, hostname barrier, non-TLS/server-first/UDP compatibility, timing and real same-boot remote control during observation loss with no authority expansion. Each step is a separate reviewable result before Kubernetes effects; step 1 needs no later step.
+- Status: complete. The separately reviewable [admission](../../reports/work-packages/WP-026/docker-admission.md), [continuation](../../reports/work-packages/WP-026/docker-continuation.md), and [shared runtime](../../reports/work-packages/WP-026/shared-runtime.md) results record the changes and bounded qualification. Kubernetes acceptance and G12 remain open.
 
 ### T003 - Deliver installation and the physical provider
 - Depends on: [T002]

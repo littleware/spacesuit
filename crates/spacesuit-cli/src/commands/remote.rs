@@ -14,8 +14,8 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, DockerFoundationProvider, DockerNetworkAccess, DockerResourceSet,
-    app_server_requests, pair_remote,
 };
+use spacesuit_runtime::{app_server_requests, pair_remote};
 
 use super::{
     CommandError,

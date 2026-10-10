@@ -46,7 +46,7 @@ pub struct TargetClaim {
     pub case_mode: Option<CaseMode>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedactedTargetClaim {
     pub claim_id_digest: Digest,
@@ -59,7 +59,7 @@ pub struct RedactedTargetClaim {
     pub case_mode: Option<CaseMode>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TargetClass {
     EnvironmentOrPublic,

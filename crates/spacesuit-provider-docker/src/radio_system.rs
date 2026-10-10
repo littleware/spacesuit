@@ -22,8 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::provider::DockerRadioHubAttachmentRestoreOutcome;
 use crate::{
-    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerEndpointKind,
-    DockerFoundationProvider, DockerProduct, DockerResourceSet, DockerTarget,
+    DockerEndpointKind, DockerFoundationProvider, DockerProduct, DockerResourceSet, DockerTarget,
 };
 
 const SYSTEM_PROJECT: &str = "spacesuit-system";
@@ -283,7 +282,7 @@ impl DockerRadioSystem {
         if let Some(image) = image {
             publish_configured_image(&self.root.join(RUNTIME_CONTROLLER_IMAGE_FILE), image)?;
         }
-        if let Ok(builder) = std::env::var(crate::codex_preparation::BUILDER_IMAGE_ENV) {
+        if let Ok(builder) = std::env::var(crate::codex_image_job::BUILDER_IMAGE_ENV) {
             let path = self.root.join(CODEX_BUILDER_IMAGE_FILE);
             if builder.is_empty() {
                 remove_regular_file_if_present(&path, "configured optional builder image")?;
@@ -390,30 +389,26 @@ impl DockerRadioSystem {
         self.container_status(RUNTIME_CONTROLLER_CONTAINER)
     }
 
-    /// Send one typed local-administration request to the Runtime Controller's
-    /// private in-container client. Request bytes travel only through bounded
-    /// stdin; no request field is placed in the process argument vector.
-    pub fn controller_admin(
+    /// Fixed private administration transport. The runtime owns typed requests
+    /// and response validation; no request data enters the process arguments.
+    pub fn exchange_controller_admin(
         &self,
-        request: &DockerControllerAdminRequest,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
-        let body = encode_controller_admin(request)?;
-        let outcome = run(
-            self.docker_command(RUNTIME_CONTROLLER_ADMIN_ARGUMENTS)?,
-            Some(body),
-        )?;
-        decode_controller_admin_response(outcome)
-    }
-
-    /// Execute one bounded administrative request against retained Controller
-    /// state without starting its long-lived, engine-authorized service.
-    pub fn controller_admin_once(
-        &self,
-        request: &DockerControllerAdminRequest,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
-        let body = encode_controller_admin(request)?;
-        let outcome = run(self.controller_one_shot_command("admin-once")?, Some(body))?;
-        decode_controller_admin_response(outcome)
+        body: Zeroizing<Vec<u8>>,
+        one_shot: bool,
+    ) -> Result<SupervisedProcessOutcome, HostControlError> {
+        if body.is_empty()
+            || body.len() > spacesuit_core::runtime_control::MAX_PREPARED_PROJECT_BYTES
+        {
+            return Err(HostControlError::invalid(
+                "Runtime Controller administration exceeds its transport bound",
+            ));
+        }
+        let command = if one_shot {
+            self.controller_one_shot_command("admin-once")?
+        } else {
+            self.docker_command(RUNTIME_CONTROLLER_ADMIN_ARGUMENTS)?
+        };
+        run(command, Some(body))
     }
 
     /// Send one typed request through the Controller's private socket client.
@@ -612,7 +607,7 @@ fn container_observation(
 
 /// Reconcile retained Hub state without requiring its provider-facing process.
 /// A concurrent start is serialized by the Hub's existing exclusive state lease.
-pub(crate) fn hub_reconcile_for_context(
+pub fn hub_reconcile_for_context(
     context: &str,
     arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
     body: Zeroizing<Vec<u8>>,
@@ -694,7 +689,7 @@ fn hub_one_shot_command(context: &str, image: &str) -> Result<NativeCommand, Hos
 
 /// The same private Hub admin client from a native target or mounted engine.
 /// It neither opens host configuration nor provisions another system stack.
-pub(crate) fn hub_admin_for_context(
+pub fn hub_admin_for_context(
     context: &str,
     arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
     body: Zeroizing<Vec<u8>>,
@@ -764,29 +759,6 @@ const fn docker_endpoint_kind_name(kind: DockerEndpointKind) -> &'static str {
     }
 }
 
-fn decode_controller_admin_response(
-    outcome: SupervisedProcessOutcome,
-) -> Result<DockerControllerAdminResponse, HostControlError> {
-    if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
-        return Err(HostControlError::backend_failure(false));
-    }
-    let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
-        .map_err(|_| HostControlError::backend_failure(false))?;
-    let response_succeeded = !matches!(
-        response,
-        DockerControllerAdminResponse::Failed { .. }
-            | DockerControllerAdminResponse::ProjectNameConflict
-    );
-    if response_succeeded == success(&outcome) {
-        if matches!(response, DockerControllerAdminResponse::ProjectNameConflict) {
-            return Err(crate::runtime_control::project_name_conflict());
-        }
-        Ok(response)
-    } else {
-        Err(HostControlError::backend_failure(false))
-    }
-}
-
 fn decode_controller_response(
     outcome: SupervisedProcessOutcome,
 ) -> Result<RuntimeControllerControlResponse, HostControlError> {
@@ -816,36 +788,6 @@ fn natural_bounded_output(
     } else {
         Ok(outcome.stdout)
     }
-}
-
-fn encode_controller_admin(
-    request: &DockerControllerAdminRequest,
-) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
-    let body = Zeroizing::new(
-        serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?,
-    );
-    let maximum = if matches!(
-        request,
-        DockerControllerAdminRequest::ConfigureCollaboration { .. }
-    ) {
-        spacesuit_collaboration_protocol::payload::MAX_BUNDLE_BYTES + 1024
-    } else if matches!(
-        request,
-        DockerControllerAdminRequest::RegisterProject { .. }
-            | DockerControllerAdminRequest::LaunchPrepared { .. }
-            | DockerControllerAdminRequest::SyncGenerated { .. }
-            | DockerControllerAdminRequest::RefreshAuthentication { .. }
-    ) {
-        crate::MAX_PREPARED_PROJECT_BYTES
-    } else {
-        MAX_RUNTIME_CONTROLLER_FRAME_BYTES
-    };
-    if body.is_empty() || body.len() > maximum {
-        return Err(HostControlError::invalid(
-            "Runtime Controller admin request exceeds its bounded transport",
-        ));
-    }
-    Ok(body)
 }
 
 fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
@@ -932,7 +874,7 @@ fn configured_image_environment(
             "Runtime Controller",
         ),
         (
-            crate::codex_preparation::BUILDER_IMAGE_ENV,
+            crate::codex_image_job::BUILDER_IMAGE_ENV,
             root.join(CODEX_BUILDER_IMAGE_FILE),
             "Codex image builder",
         ),
@@ -1290,15 +1232,14 @@ mod tests {
         RUNTIME_CONTROLLER_DISABLE_ARGUMENTS, RUNTIME_CONTROLLER_IMAGE_ENV,
         RUNTIME_CONTROLLER_IMAGE_FILE, RUNTIME_CONTROLLER_REMOVE_ARGUMENTS,
         RUNTIME_CONTROLLER_UP_ARGUMENTS, bounded_controller_admin_body,
-        configured_image_environment, decode_controller_admin_response, hub_ensure_outcome,
-        natural_bounded_output, parse_container_status, parse_named_resource_listing,
-        publish_compose_file, publish_configured_image, publish_project_control_checkpoint,
+        configured_image_environment, hub_ensure_outcome, natural_bounded_output,
+        parse_container_status, parse_named_resource_listing, publish_compose_file,
+        publish_configured_image, publish_project_control_checkpoint,
         read_project_control_checkpoint, sidecar_path, validate_image_reference,
     };
-    use crate::DockerControllerAdminResponse;
     use spacesuit_core::{
         process::{NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination},
-        runtime_control::{MAX_RUNTIME_CONTROLLER_FRAME_BYTES, RuntimeControllerControlFailure},
+        runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES,
     };
 
     #[test]
@@ -1594,57 +1535,6 @@ mod tests {
     }
 
     #[test]
-    fn private_maintenance_transports_captured_files() {
-        use crate::DockerControllerAdminRequest;
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
-        use spacesuit_core::{
-            configuration::Digest, runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION,
-        };
-
-        let content = vec![b'x'; 2 * 1024 * 1024];
-        let encoded = STANDARD.encode(&content);
-        let digest = Digest::of_bytes(&content);
-        let file = serde_json::json!({
-            "projectionId": "selected-file", "targetClaimIdDigest": digest,
-            "targetPath": "/workspace/generated.txt", "permissions": 384,
-            "sourceVersion": "auth-source-00000000000000000000000000000000",
-            "integrityDigest": digest, "content": encoded,
-        });
-        let authentication = serde_json::json!({
-            "projectionId": "selected-auth", "targetClaimIdDigest": digest,
-            "targetPath": "/home/developer/.codex/auth.json", "planFingerprint": digest,
-            "sourceVersion": "auth-source-00000000000000000000000000000000",
-            "priorSourceVersion": null, "integrityDigest": digest, "secret": encoded,
-        });
-        for operation in ["sync-generated", "refresh-authentication"] {
-            let request = serde_json::json!({
-                "contractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
-                "operation": operation, "runtimeId": "runtime", "projectId": "project",
-                "environmentId": "environment", "registrationGeneration": 1,
-                "expectedEnvironmentGeneration": 1, "idempotencyKey": "maintenance",
-            });
-            let value = if operation == "sync-generated" {
-                serde_json::json!({"kind":operation, "request":request,
-                    "configuration_digest":digest, "files":[file]})
-            } else {
-                serde_json::json!({"kind":operation, "request":request,
-                    "authentication":authentication})
-            };
-            let request: DockerControllerAdminRequest = serde_json::from_value(value).unwrap();
-            let body = super::encode_controller_admin(&request).unwrap();
-            let decoded: DockerControllerAdminRequest =
-                spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
-                    body.as_slice(),
-                )
-                .unwrap();
-            assert_eq!(
-                serde_json::to_value(decoded).unwrap(),
-                serde_json::to_value(request).unwrap()
-            );
-        }
-    }
-
-    #[test]
     fn controller_one_shot_admin_uses_an_ephemeral_no_dependency_compose_run() {
         assert_eq!(
             CONTROLLER_ONE_SHOT_ARGUMENTS,
@@ -1678,103 +1568,6 @@ mod tests {
             )
             .unwrap_err()
             .retryable
-        );
-    }
-
-    #[test]
-    fn controller_admin_accepts_successful_environment_release() {
-        let body = br#"{"kind":"released","runtime_id":"local-runtime","project_id":"project-1","environment_id":"environment-1","environment_generation":1}"#;
-        let response = decode_controller_admin_response(process_outcome(
-            SupervisedTermination::Natural,
-            0,
-            body.to_vec(),
-        ))
-        .unwrap();
-        let DockerControllerAdminResponse::Released {
-            runtime_id,
-            project_id,
-            environment_id,
-            environment_generation,
-        } = response
-        else {
-            panic!("expected the exact environment release response");
-        };
-        assert_eq!(runtime_id.as_str(), "local-runtime");
-        assert_eq!(project_id.as_str(), "project-1");
-        assert_eq!(environment_id.as_str(), "environment-1");
-        assert_eq!(environment_generation, 1);
-
-        for (termination, exit_code) in [
-            (SupervisedTermination::Natural, 1),
-            (SupervisedTermination::TimedOut, 0),
-        ] {
-            assert!(
-                decode_controller_admin_response(process_outcome(
-                    termination,
-                    exit_code,
-                    body.to_vec(),
-                ))
-                .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn project_name_conflict_reaches_the_native_user_without_private_paths() {
-        let body = serde_json::to_vec(&DockerControllerAdminResponse::ProjectNameConflict).unwrap();
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({"kind":"project-name-conflict"})
-        );
-        let error = decode_controller_admin_response(process_outcome(
-            SupervisedTermination::Natural,
-            1,
-            body.clone(),
-        ))
-        .unwrap_err();
-        assert_eq!(
-            error.code,
-            spacesuit_core::host_control::HostControlErrorCode::Conflict
-        );
-        assert_eq!(
-            error.message,
-            "Project name is already registered to another project root; choose a different project.name."
-        );
-        assert!(!error.retryable);
-        assert!(
-            decode_controller_admin_response(process_outcome(
-                SupervisedTermination::Natural,
-                0,
-                body
-            ))
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn controller_admin_requires_failure_output_to_match_process_failure() {
-        let body = serde_json::to_vec(&DockerControllerAdminResponse::Failed {
-            failure: RuntimeControllerControlFailure::Invalid,
-        })
-        .unwrap();
-        assert!(matches!(
-            decode_controller_admin_response(process_outcome(
-                SupervisedTermination::Natural,
-                1,
-                body.clone(),
-            ))
-            .unwrap(),
-            DockerControllerAdminResponse::Failed {
-                failure: RuntimeControllerControlFailure::Invalid,
-            }
-        ));
-        assert!(
-            decode_controller_admin_response(process_outcome(
-                SupervisedTermination::Natural,
-                0,
-                body,
-            ))
-            .is_err()
         );
     }
 

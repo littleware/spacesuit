@@ -1,4 +1,10 @@
-use std::{collections::BTreeSet, path::Path};
+pub use spacesuit_core::backend::{
+    CapturedExecResult, ContainerImage, DevContainerAttachIdentity, RuntimeRadioSshEndpoint,
+    RuntimeSshEndpoint, RuntimeSshReady,
+};
+use spacesuit_core::codex::{AppServerProcess, CodexRuntimeIdentity};
+use spacesuit_core::operations::TargetArchitecture;
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +19,6 @@ use spacesuit_core::{
     projections::{ProjectionEnvironment, ProjectionMount},
     workspace::PreparedWorkspace,
 };
-
-const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum DockerProduct {
@@ -36,13 +40,6 @@ pub enum DockerEndpointKind {
 pub enum DockerHostOperatingSystem {
     Macos,
     Windows,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DockerHostArchitecture {
-    Arm64,
-    Amd64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -335,57 +332,6 @@ impl DockerTarget {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct ContainerImage(String);
-
-impl ContainerImage {
-    pub fn new(value: impl Into<String>) -> Result<Self, HostControlError> {
-        let value = value.into();
-        let digest = match value.split_once('@') {
-            Some((name, digest)) if !name.is_empty() && !digest.contains('@') => digest,
-            Some(_) => "",
-            None => value.as_str(),
-        };
-        let valid = Digest::try_from(digest.to_owned()).is_ok()
-            && value.len() <= 2048
-            && !value
-                .chars()
-                .any(|character| character.is_control() || character.is_whitespace());
-        if valid {
-            Ok(Self(value))
-        } else {
-            Err(HostControlError::invalid(
-                "container image must be an immutable digest or digest-qualified reference",
-            ))
-        }
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn digest(&self) -> Digest {
-        let value = self
-            .0
-            .rsplit_once('@')
-            .map_or(self.0.as_str(), |(_, digest)| digest);
-        Digest::try_from(value.to_owned()).expect("container image was validated at construction")
-    }
-
-    /// Identity of the immutable supervisor command bound by this image.
-    pub fn admission_supervisor_identity(&self) -> Digest {
-        Digest::of_json(&serde_json::json!({
-            "imageDigest": self.digest(),
-            "entrypoint": ["/usr/bin/tini", "--"],
-            "command": [ADMISSION_SUPERVISOR_PATH],
-            "contractVersion": 2,
-        }))
-        .expect("a validated image and fixed supervisor command are canonical JSON")
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DockerHostEngineAccess {
@@ -549,6 +495,7 @@ pub struct DockerPrivateEnginePlan {
     pub image: ContainerImage,
     pub daemon_mode: DockerDaemonMode,
     pub storage_driver: String,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub snapshotter: Option<String>,
     pub requirements: DockerPrivateEngineRuntimeRequirements,
     pub mechanism: Id,
@@ -731,168 +678,6 @@ impl DockerEngineAuthorityRequest {
                 "private-engine access and durability do not agree",
             ))
         }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DevContainerAttachIdentity {
-    local_folder: String,
-    config_file: String,
-}
-
-impl DevContainerAttachIdentity {
-    pub fn for_project_root(project_root: &Path) -> Result<Self, HostControlError> {
-        if !project_root.is_absolute() {
-            return Err(HostControlError::invalid(
-                "the Dev Containers project root must be absolute",
-            ));
-        }
-        let config_file = project_root.join(".devcontainer").join("devcontainer.json");
-        Self::new(
-            upstream_label_path(project_root)?,
-            upstream_label_path(&config_file)?,
-        )
-    }
-
-    pub(crate) fn from_label_values(
-        local_folder: String,
-        config_file: String,
-    ) -> Result<Self, HostControlError> {
-        let Some(dialect) = normalized_absolute_label_path(&local_folder) else {
-            return Err(HostControlError::invalid(
-                "the Dev Containers attach identity contains an invalid host path",
-            ));
-        };
-        if normalized_absolute_label_path(&config_file) != Some(dialect)
-            || config_file != dialect.devcontainer_config_path(&local_folder)
-        {
-            return Err(HostControlError::invalid(
-                "the Dev Containers attach identity contains an invalid host path",
-            ));
-        }
-        Ok(Self {
-            local_folder,
-            config_file,
-        })
-    }
-
-    fn new(local_folder: String, config_file: String) -> Result<Self, HostControlError> {
-        let valid = [local_folder.as_str(), config_file.as_str()]
-            .into_iter()
-            .all(|value| !value.is_empty() && !value.chars().any(char::is_control));
-        let expected_config = Path::new(&local_folder)
-            .join(".devcontainer")
-            .join("devcontainer.json");
-        if !valid || expected_config != Path::new(&config_file) {
-            return Err(HostControlError::invalid(
-                "the Dev Containers attach identity contains an invalid host path",
-            ));
-        }
-        Ok(Self {
-            local_folder,
-            config_file,
-        })
-    }
-
-    #[must_use]
-    pub fn local_folder(&self) -> &str {
-        &self.local_folder
-    }
-
-    #[must_use]
-    pub fn config_file(&self) -> &str {
-        &self.config_file
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum LabelPathDialect {
-    Posix,
-    Windows,
-}
-
-impl LabelPathDialect {
-    fn devcontainer_config_path(self, root: &str) -> String {
-        let separator = match self {
-            Self::Posix => '/',
-            Self::Windows => '\\',
-        };
-        let root = root.trim_end_matches(separator);
-        format!("{root}{separator}.devcontainer{separator}devcontainer.json")
-    }
-}
-
-fn normalized_absolute_label_path(value: &str) -> Option<LabelPathDialect> {
-    if value.is_empty() || value.chars().any(char::is_control) {
-        return None;
-    }
-    if let Some(value_without_root) = value.strip_prefix('/') {
-        if value.contains('\\') {
-            return None;
-        }
-        return normalized_path_segments(value_without_root, '/', value == "/")
-            .then_some(LabelPathDialect::Posix);
-    }
-    if value.contains('/') {
-        return None;
-    }
-    let bytes = value.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' && bytes[2] == b'\\' {
-        return normalized_path_segments(&value[3..], '\\', value.len() == 3)
-            .then_some(LabelPathDialect::Windows);
-    }
-    let unc = value.strip_prefix(r"\\")?;
-    if unc.starts_with("?\\") {
-        return None;
-    }
-    let mut components = unc.split('\\');
-    let server = components.next()?;
-    let share = components.next()?;
-    if invalid_label_path_segment(server) || invalid_label_path_segment(share) {
-        return None;
-    }
-    components
-        .all(|component| !invalid_label_path_segment(component))
-        .then_some(LabelPathDialect::Windows)
-}
-
-fn normalized_path_segments(value: &str, separator: char, root: bool) -> bool {
-    root || (!value.is_empty()
-        && !value.ends_with(separator)
-        && value
-            .split(separator)
-            .all(|component| !invalid_label_path_segment(component)))
-}
-
-fn invalid_label_path_segment(value: &str) -> bool {
-    value.is_empty() || matches!(value, "." | "..")
-}
-
-fn upstream_label_path(path: &Path) -> Result<String, HostControlError> {
-    let value = path.to_str().ok_or_else(|| {
-        HostControlError::invalid("the Dev Containers host path is not valid Unicode")
-    })?;
-    #[cfg(target_os = "windows")]
-    {
-        let value = value
-            .strip_prefix(r"\\?\UNC\")
-            .map(|suffix| format!(r"\\{suffix}"))
-            .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
-            .unwrap_or_else(|| value.to_owned());
-        let bytes = value.as_bytes();
-        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-            return Ok(format!(
-                "{}{}",
-                char::from(bytes[0].to_ascii_lowercase()),
-                &value[1..]
-            ));
-        }
-        Ok(value)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Ok(value.to_owned())
     }
 }
 
@@ -1199,102 +984,9 @@ impl EnsureWorkspaceRequest {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CapturedExecRequest {
-    pub resources: DockerResourceSet,
-    pub argv: Vec<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AppServerRequest {
-    pub resources: DockerResourceSet,
-    pub instance_id: Id,
-    pub process_generation: u64,
-    pub runtime_digest: Digest,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CodexUpdateRequest {
-    pub resources: DockerResourceSet,
-    pub previous: CodexRuntimeIdentity,
-    pub release: String,
-    pub architecture: DockerHostArchitecture,
-    pub package_digest: Digest,
-    pub archive: Vec<u8>,
-}
-
-impl CodexUpdateRequest {
-    pub fn new(
-        resources: DockerResourceSet,
-        previous: CodexRuntimeIdentity,
-        release: String,
-        architecture: DockerHostArchitecture,
-        package_digest: Digest,
-        archive: Vec<u8>,
-    ) -> Result<Self, HostControlError> {
-        let release_is_valid = !release.is_empty()
-            && release.len() <= 64
-            && release
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
-        if !release_is_valid
-            || archive.is_empty()
-            || archive.len() > 256 * 1024 * 1024
-            || previous.architecture != architecture
-            || previous.primary_container_id != resources.container_ownership.resource_id
-        {
-            return Err(HostControlError::invalid(
-                "the official Codex update package is outside its bounded contract",
-            ));
-        }
-        Ok(Self {
-            resources,
-            previous,
-            release,
-            architecture,
-            package_digest,
-            archive,
-        })
-    }
-}
-
-impl AppServerRequest {
-    pub fn new(
-        resources: DockerResourceSet,
-        instance_id: Id,
-        process_generation: u64,
-        runtime_digest: Digest,
-    ) -> Result<Self, HostControlError> {
-        if process_generation == 0 {
-            return Err(HostControlError::invalid(
-                "app-server process generation must be positive",
-            ));
-        }
-        Ok(Self {
-            resources,
-            instance_id,
-            process_generation,
-            runtime_digest,
-        })
-    }
-}
-
-impl CapturedExecRequest {
-    pub fn new(resources: DockerResourceSet, argv: Vec<String>) -> Result<Self, HostControlError> {
-        let valid = !argv.is_empty()
-            && argv.len() <= 256
-            && argv
-                .iter()
-                .all(|argument| argument.len() <= 32 * 1024 && !argument.contains('\0'));
-        if valid {
-            Ok(Self { resources, argv })
-        } else {
-            Err(HostControlError::invalid(
-                "captured exec argv is empty or outside its bounded contract",
-            ))
-        }
-    }
-}
+pub type CapturedExecRequest = spacesuit_core::backend::CapturedExecRequest<DockerResourceSet>;
+pub type AppServerRequest = spacesuit_core::backend::AppServerRequest<DockerResourceSet>;
+pub type CodexUpdateRequest = spacesuit_core::backend::CodexUpdateRequest<DockerResourceSet>;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1387,14 +1079,33 @@ pub struct DockerRuntimeIdentity {
     pub product: DockerProduct,
     pub version: String,
     pub host_os: DockerHostOperatingSystem,
-    pub host_architecture: DockerHostArchitecture,
+    pub host_architecture: TargetArchitecture,
     pub context_id: Id,
     pub engine_api: String,
     pub endpoint_kind: DockerEndpointKind,
     pub daemon_mode: DockerDaemonMode,
     pub storage_driver: String,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub snapshotter: Option<String>,
-    pub nvidia_gpu_support: bool,
+}
+
+impl DockerRuntimeIdentity {
+    pub fn validate_for(&self, target: &DockerTarget) -> Result<(), HostControlError> {
+        if self.target_fingerprint != *target.fingerprint()
+            || self.product != target.product()
+            || self.context_id.as_str() != target.context()
+            || self.endpoint_kind != target.endpoint_kind()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        for value in [&self.version, &self.engine_api, &self.storage_driver]
+            .into_iter()
+            .chain(self.snapshotter.iter())
+        {
+            Id::new(value.clone()).map_err(|_| HostControlError::provider_contract_mismatch())?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1402,6 +1113,7 @@ pub struct DockerRuntimeIdentity {
 pub struct DockerDiscovery {
     pub target: DockerTarget,
     pub runtime: DockerRuntimeIdentity,
+    pub nvidia_gpu_support: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1519,33 +1231,6 @@ impl DockerResourceSet {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerDesktopSshEndpoint {
-    pub host_address: String,
-    pub host_port: u16,
-    pub runtime_user: Id,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerDesktopSshReady {
-    pub endpoint: DockerDesktopSshEndpoint,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub radio_endpoint: Option<DockerRadioSshEndpoint>,
-    pub host_public_key: String,
-}
-
-/// The environment SSH endpoint visible only from the installation Radio Hub
-/// on the environment's owned Docker network.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerRadioSshEndpoint {
-    pub host: String,
-    pub port: u16,
-    pub runtime_user: Id,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerPrivateEngineResources {
     pub plan: DockerPrivateEnginePlan,
     pub durability: DockerEngineDurability,
@@ -1558,25 +1243,7 @@ pub struct DockerPrivateEngineResources {
     pub running: bool,
 }
 
-/// The safe descriptor retained in the existing environment operation record
-/// so reconnect can remove only a formerly managed, unchanged target.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerProjectionFileRecord {
-    pub target_path: String,
-    pub permissions: u32,
-    pub integrity_digest: Digest,
-}
-
-impl From<&spacesuit_core::projections::ProjectionFile> for DockerProjectionFileRecord {
-    fn from(file: &spacesuit_core::projections::ProjectionFile) -> Self {
-        Self {
-            target_path: file.target_path().to_owned(),
-            permissions: file.permissions(),
-            integrity_digest: file.integrity_digest().clone(),
-        }
-    }
-}
+pub use spacesuit_core::projections::ProjectionFileRecord;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1596,40 +1263,6 @@ pub struct DockerCleanupReceipt {
 pub struct DockerNetworkedWorkspace {
     pub resources: DockerResourceSet,
     pub receipt: NetworkReceipt,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CapturedExecResult {
-    pub exit_code: Option<i32>,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-    pub stdout_digest: Digest,
-    pub stderr_digest: Digest,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexRuntimeIdentity {
-    pub primary_container_id: Id,
-    pub installed_path: String,
-    pub release: String,
-    pub architecture: DockerHostArchitecture,
-    /// Official package identity from the accepted release metadata. This is
-    /// deliberately not a checksum of the installed executable or its schemas.
-    pub runtime_digest: Digest,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppServerProcess {
-    pub app_server_instance_id: Id,
-    pub process_generation: u64,
-    pub primary_container_id: Id,
-    pub socket_path: String,
-    pub pid: Option<u32>,
-    pub running: bool,
-    pub runtime_digest: Digest,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -1319,3 +1319,23 @@ mod private_text {
         Ok(value)
     }
 }
+
+/// The safe descriptor retained in the existing environment operation record
+/// so reconnect can remove only a formerly managed, unchanged target.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectionFileRecord {
+    pub target_path: String,
+    pub permissions: u32,
+    pub integrity_digest: Digest,
+}
+
+impl From<&ProjectionFile> for ProjectionFileRecord {
+    fn from(file: &ProjectionFile) -> Self {
+        Self {
+            target_path: file.target_path().to_owned(),
+            permissions: file.permissions(),
+            integrity_digest: file.integrity_digest().clone(),
+        }
+    }
+}

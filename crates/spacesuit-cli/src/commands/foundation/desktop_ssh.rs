@@ -1,3 +1,5 @@
+#[cfg(test)]
+use spacesuit_runtime::ControllerAdministration;
 use std::{
     env,
     ffi::OsString,
@@ -18,9 +20,7 @@ use spacesuit_core::{
         SupervisionLimits,
     },
 };
-use spacesuit_provider_docker::{
-    DockerDesktopSshEndpoint, DockerDesktopSshReady, DockerFoundationProvider,
-};
+use spacesuit_provider_docker::{DockerFoundationProvider, RuntimeSshEndpoint, RuntimeSshReady};
 
 use crate::commands::{
     CommandError,
@@ -57,7 +57,7 @@ struct ConnectionContainer {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DesktopSshRegistration {
     host_alias: String,
-    endpoint: DockerDesktopSshEndpoint,
+    endpoint: RuntimeSshEndpoint,
 }
 
 impl DesktopSshRegistration {
@@ -65,7 +65,7 @@ impl DesktopSshRegistration {
         &self.host_alias
     }
 
-    pub(super) fn endpoint(&self) -> &DockerDesktopSshEndpoint {
+    pub(super) fn endpoint(&self) -> &RuntimeSshEndpoint {
         &self.endpoint
     }
 }
@@ -478,7 +478,7 @@ fn identity_names(
 
 pub(super) fn register(
     identity: &DesktopSshIdentity,
-    ready: DockerDesktopSshReady,
+    ready: RuntimeSshReady,
     selector: Option<&ConnectionSelector>,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
@@ -566,7 +566,7 @@ fn client_registration_prefix(previous: Option<&[u8]>) -> Result<String, Command
 
 pub(super) fn verify_connection(
     alias: &str,
-    endpoint: &DockerDesktopSshEndpoint,
+    endpoint: &RuntimeSshEndpoint,
     configuration: &Path,
 ) -> Result<(), CommandError> {
     super::ssh_prepare::socket_address(endpoint)?;
@@ -632,7 +632,7 @@ pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {
 
 pub(super) fn saved_endpoint(
     selector: &ConnectionSelector,
-) -> Result<Option<DockerDesktopSshEndpoint>, CommandError> {
+) -> Result<Option<RuntimeSshEndpoint>, CommandError> {
     let path = endpoint_configuration(selector)?;
     let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
         return Ok(None);
@@ -654,7 +654,7 @@ pub(super) fn saved_endpoint(
         }
         Ok(value.trim())
     };
-    Ok(Some(DockerDesktopSshEndpoint {
+    Ok(Some(RuntimeSshEndpoint {
         host_address: field("HostName ")?.to_owned(),
         host_port: field("Port ")?
             .parse()
@@ -1476,9 +1476,7 @@ mod tests {
     #[ignore = "requires SPACESUIT_DESKTOP_CLEANUP_PROJECT and SPACESUIT_DESKTOP_CLEANUP_EXE"]
     fn removal_retires_registrations_after_stop_component_and_external_deletion() {
         use spacesuit_core::configuration::ConfigurationDocument;
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
 
         let root = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_PROJECT").unwrap());
         let executable = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_EXE").unwrap());
@@ -1495,12 +1493,12 @@ mod tests {
                 .unwrap();
         let registered = || {
             let system = crate::commands::radio::radio_system().unwrap();
-            let DockerControllerAdminResponse::Inventory {
+            let ControllerAdminResponse::Inventory {
                 environments,
                 unfinished_environment,
                 ..
             } = system
-                .controller_admin(&DockerControllerAdminRequest::Inventory)
+                .controller_admin(&ControllerAdminRequest::Inventory)
                 .unwrap()
             else {
                 panic!("Controller inventory is unavailable");

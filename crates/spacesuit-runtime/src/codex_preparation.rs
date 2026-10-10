@@ -17,7 +17,7 @@ use spacesuit_core::{
 use crate::codex_image_job::{CodexImageJob, CodexImageResult};
 use crate::codex_update::{self, MAXIMUM_PACKAGE_BYTES, OfficialCodexRelease};
 
-pub(crate) const BUILDER_IMAGE_ENV: &str = "SPACESUIT_CODEX_IMAGE_BUILDER_IMAGE";
+pub(crate) use spacesuit_provider_docker::codex_image_job::BUILDER_IMAGE_ENV;
 
 const MAX_RETAINED_PACKAGES: usize = 2;
 
@@ -250,10 +250,7 @@ pub(crate) struct PackageWorker {
 }
 
 impl PackageWorker {
-    pub fn register(
-        &mut self,
-        project: &crate::DockerPreparedProject,
-    ) -> Result<(), HostControlError> {
+    pub fn register(&mut self, project: &crate::PreparedProject) -> Result<(), HostControlError> {
         let id = Id::new(project.configuration.project_id())?;
         self.baselines.insert(id.clone(), project.image.digest());
         if project.configuration.codex_auto_update_enabled() {
@@ -359,20 +356,21 @@ impl PackageWorker {
         self.receiver.is_some()
     }
 
-    pub fn start(
+    pub fn start<R: spacesuit_core::backend::RuntimeResources>(
         &mut self,
         root: PathBuf,
-        target: crate::DockerTarget,
+        mut provider: Box<dyn spacesuit_core::backend::RuntimeProvider<ResourceSet = R>>,
         retained: Vec<OfficialCodexRelease>,
     ) -> Result<(), HostControlError> {
         self.start_using(
             root,
             retained,
             move || {
-                let architecture = crate::DockerFoundationProvider::new_for_mounted_engine(target)
-                    .observe_engine()
+                use spacesuit_core::backend::RuntimeDiscovery;
+                let architecture = provider
+                    .discover()
                     .map_err(|_| codex_update::CodexUpdateCheckError::EngineUnavailable)?
-                    .architecture;
+                    .architecture();
                 codex_update::latest(architecture)
             },
             codex_update::download,
@@ -563,7 +561,7 @@ pub(crate) fn test_release(release: &str, bytes: &[u8]) -> OfficialCodexRelease 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DockerHostArchitecture;
+    use crate::TargetArchitecture;
 
     fn job(release: &OfficialCodexRelease) -> CodexImageJob {
         CodexImageJob {
@@ -620,7 +618,7 @@ mod tests {
             match index {
                 0 => state.images[0].input.release = "1.2.4".to_owned(),
                 1 => state.images[0].input.package_digest = Digest::of_text("changed"),
-                2 => state.images[0].input.architecture = DockerHostArchitecture::Arm64,
+                2 => state.images[0].input.architecture = TargetArchitecture::Arm64,
                 _ => state.images[0].input.recipe_version = 2,
             }
             assert!(state.matching_image(&request.parent).is_none());

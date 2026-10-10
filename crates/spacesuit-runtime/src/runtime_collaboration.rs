@@ -222,14 +222,14 @@ fn read_bundle(path: &Path) -> Result<Bundle, HostControlError> {
     Ok(bundle)
 }
 
-impl DockerRuntimeControllerService {
+impl<R: RuntimeResources> RuntimeControllerService<R> {
     pub fn configure_collaboration(
         &mut self,
         project: &Id,
         digest: &Digest,
         configuration: &wire::Configuration,
         incoming: Option<&Bundle>,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         configuration.validate().map_err(|_| invalid())?;
         if self
             .backend
@@ -243,7 +243,7 @@ impl DockerRuntimeControllerService {
                     "retained unsupported collaboration data requires explicit disposition before activation",
                 ));
             }
-            return Ok(DockerControllerAdminResponse::CollaborationConfigured {
+            return Ok(ControllerAdminResponse::CollaborationConfigured {
                 enabled: false,
                 generation: 0,
                 ready_environments: 0,
@@ -266,7 +266,7 @@ impl DockerRuntimeControllerService {
                 .state
                 .environments
                 .values()
-                .any(|e| &e.resources.owner_id == project)
+                .any(|e| &e.resources.project_id().clone() == project)
         {
             return Err(invalid());
         }
@@ -278,7 +278,7 @@ impl DockerRuntimeControllerService {
                         .is_none_or(|p| &p.project != project)
             })
         {
-            return Ok(DockerControllerAdminResponse::CollaborationConfigured {
+            return Ok(ControllerAdminResponse::CollaborationConfigured {
                 enabled: false,
                 generation: 0,
                 ready_environments: 0,
@@ -348,7 +348,7 @@ impl DockerRuntimeControllerService {
             .backend
             .provider
             .collaboration_payload(None, &bundle, &hub_configuration, 0)
-            .map_err(crate::lifecycle::effect_failure)?;
+            .map_err(spacesuit_core::backend::effect_failure)?;
         if previous.as_ref() != Some(&release) {
             self.backend
                 .provider
@@ -401,7 +401,7 @@ impl DockerRuntimeControllerService {
         self.collect_collaboration_bundle()?;
         if remove_empty {
             self.finish_collaboration_removal()?;
-            return Ok(DockerControllerAdminResponse::CollaborationConfigured {
+            return Ok(ControllerAdminResponse::CollaborationConfigured {
                 enabled: false,
                 generation: 0,
                 ready_environments: 0,
@@ -415,7 +415,7 @@ impl DockerRuntimeControllerService {
             .state
             .environments
             .iter()
-            .filter(|(_, e)| &e.resources.owner_id == project)
+            .filter(|(_, e)| &e.resources.project_id().clone() == project)
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         for environment in environments {
@@ -558,7 +558,7 @@ impl DockerRuntimeControllerService {
                 self.backend
                     .provider
                     .collaboration_payload(None, &bundle, &wire::Configuration::default(), 0)
-                    .map_err(crate::lifecycle::effect_failure)?;
+                    .map_err(spacesuit_core::backend::effect_failure)?;
             }
             self.remove_collaboration_bundle(&release)?;
         }
@@ -580,7 +580,7 @@ impl DockerRuntimeControllerService {
         let Some(environment) = self.backend.state.environments.get(environment_id).cloned() else {
             return Ok(());
         };
-        let project_id = environment.resources.owner_id.clone();
+        let project_id = environment.resources.project_id().clone().clone();
         let Some(mut project) = self
             .backend
             .state
@@ -614,7 +614,7 @@ impl DockerRuntimeControllerService {
                 &project.configuration,
                 project.generation,
             )
-            .map_err(crate::lifecycle::effect_failure)?;
+            .map_err(spacesuit_core::backend::effect_failure)?;
         self.backend.provider.collaboration_hub("register-collaboration-environment", json!({
             "projectId": project_id, "environmentId": environment_id, "environmentGeneration": environment.environment_generation,
             "configurationGeneration": project.generation, "descriptor": descriptor, "ready": project.configuration.enabled, "cleanupPending": false,
@@ -638,7 +638,7 @@ impl DockerRuntimeControllerService {
     fn collaboration_status(
         &mut self,
         project_id: &Id,
-    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         let status = self
             .backend
             .provider
@@ -649,7 +649,7 @@ impl DockerRuntimeControllerService {
             .environments
             .iter()
             .filter(|(id, e)| {
-                &e.resources.owner_id == project_id
+                &e.resources.project_id().clone() == project_id
                     && self
                         .backend
                         .state
@@ -659,7 +659,7 @@ impl DockerRuntimeControllerService {
                         .is_some_and(|p| p.environments.get(*id) != Some(&e.environment_generation))
             })
             .count();
-        Ok(DockerControllerAdminResponse::CollaborationConfigured {
+        Ok(ControllerAdminResponse::CollaborationConfigured {
             enabled: status
                 .get("enabled")
                 .and_then(serde_json::Value::as_bool)
@@ -689,7 +689,7 @@ impl DockerRuntimeControllerService {
                         && (all_disabled
                             || self.backend.state.environments.iter().any(
                                 |(environment, state)| {
-                                    &state.resources.owner_id == id
+                                    &state.resources.project_id().clone() == id
                                         && project.environments.get(environment)
                                             != Some(&state.environment_generation)
                                 },
@@ -856,7 +856,7 @@ impl DockerRuntimeControllerService {
             .filter(|(id, e)| {
                 deployment
                     .projects
-                    .get(&e.resources.owner_id)
+                    .get(&e.resources.project_id().clone())
                     .is_some_and(|p| p.environments.get(*id) != Some(&e.environment_generation))
             })
             .map(|(id, _)| id.clone())
@@ -943,7 +943,7 @@ impl DockerRuntimeControllerService {
         self.backend
             .provider
             .collaboration_payload(None, &bundle, &wire::Configuration::default(), 0)
-            .map_err(crate::lifecycle::effect_failure)?;
+            .map_err(spacesuit_core::backend::effect_failure)?;
         let mut state = self.backend.state.clone();
         state
             .collaboration

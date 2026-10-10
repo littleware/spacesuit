@@ -3,7 +3,6 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::ChildStdin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -29,7 +28,11 @@ use tungstenite::{
 };
 use zeroize::Zeroize;
 
-use crate::{AppServerProcess, DockerFoundationProvider, DockerProxyConnection, DockerResourceSet};
+use spacesuit_core::{
+    backend::{RuntimeConnection, RuntimeProvider, RuntimeResources, RuntimeTransportAccess},
+    codex::AppServerProcess,
+};
+use spacesuit_provider_docker::DockerResourceSet;
 
 pub const REMOTE_AUTH_TOKEN_ENV: &str = "SPACESUIT_CODEX_REMOTE_TOKEN";
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -37,9 +40,9 @@ const MAX_CONCURRENT_REMOTE_CLIENTS: usize = 16;
 
 /// Perform a bounded sequence on the already running authoritative app-server.
 /// Responses can contain credentials: callers must only display explicitly selected fields.
-pub fn app_server_requests(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+pub fn app_server_requests<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
     requests: &[(&str, Value)],
 ) -> Result<Vec<Value>, CodexError> {
@@ -55,9 +58,9 @@ pub fn app_server_requests(
 /// A bounded group of official administrative requests over one connection.
 /// The caller consumes only selected metadata; no general protocol proxy or
 /// model turn is introduced for Controller update observations.
-pub(crate) fn app_server_session<T>(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+pub fn app_server_session<P: RuntimeProvider + ?Sized, T>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
     operation: impl FnOnce(
         &mut dyn FnMut(&str, &Value) -> Result<Value, CodexError>,
@@ -75,9 +78,9 @@ pub(crate) fn app_server_session<T>(
 
 /// Drive guided setup on one connection so login notifications cannot be lost
 /// between requests. Only selected private updates are passed to the owner UI.
-pub fn pair_remote(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+pub fn pair_remote<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
     new_device: bool,
     mut display: impl FnMut(RemoteSetupUpdate) -> Result<(), CodexError>,
@@ -154,14 +157,14 @@ fn drive_remote_setup(
     }
 }
 
-fn with_app_server_socket<T>(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+fn with_app_server_socket<P: RuntimeProvider + ?Sized, T>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
     operation: impl FnOnce(&mut tungstenite::WebSocket<ProxyStream>) -> Result<T, CodexError>,
 ) -> Result<T, CodexError> {
     let mut connection = provider
-        .open_app_server_proxy(resources, process)
+        .open_transport(resources, process, RuntimeTransportAccess::New)
         .map_err(|_| transport_error("the running app-server is unavailable"))?;
     let stdin = connection
         .take_stdin()
@@ -277,27 +280,24 @@ impl Drop for SecretToken {
     }
 }
 
-pub struct RemoteTunnel {
+pub struct RemoteTunnel<R: RuntimeResources = DockerResourceSet> {
     endpoint: String,
     token: Arc<SecretToken>,
     host_workspace: PathBuf,
     shutdown: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<CodexError>>>,
     worker: Option<JoinHandle<()>>,
-    provider: Arc<Mutex<DockerFoundationProvider>>,
-    resources: Arc<DockerResourceSet>,
+    provider: Arc<Mutex<Box<dyn RuntimeProvider<ResourceSet = R>>>>,
+    resources: Arc<R>,
     process: Arc<Mutex<AppServerProcess>>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RemoteClientExit {
-    pub exit_code: Option<i32>,
-}
+pub use spacesuit_core::backend::RuntimeExit as RemoteClientExit;
 
-impl RemoteTunnel {
+impl<R: RuntimeResources> RemoteTunnel<R> {
     pub fn start(
-        mut provider: DockerFoundationProvider,
-        resources: DockerResourceSet,
+        mut provider: impl RuntimeProvider<ResourceSet = R> + 'static,
+        resources: R,
         process: AppServerProcess,
         host_workspace: PathBuf,
     ) -> Result<Self, CodexError> {
@@ -312,7 +312,7 @@ impl RemoteTunnel {
             ));
         }
         provider
-            .validate_app_server_proxy_target(&resources, &process)
+            .validate_transport(&resources, &process)
             .map_err(|_| transport_error("the app-server Remote target is not verified"))?;
         Self::bind(provider, resources, process, host_workspace, None)
     }
@@ -320,15 +320,15 @@ impl RemoteTunnel {
     /// Rebind an existing authenticated route. The provider authenticates the
     /// recorded boot again on each connection; this never opens an admission.
     pub fn resume(
-        provider: DockerFoundationProvider,
-        resources: DockerResourceSet,
+        provider: impl RuntimeProvider<ResourceSet = R> + 'static,
+        resources: R,
         process: AppServerProcess,
         host_workspace: PathBuf,
         endpoint: &str,
         token: &str,
     ) -> Result<Self, CodexError> {
         validate_remote_endpoint(endpoint)?;
-        if !provider.admitted_proxy_target_matches(&resources, &process)
+        if !provider.retained_transport_matches(&resources, &process)
             || !host_workspace.is_absolute()
             || !host_workspace.is_dir()
             || token.len() < 32
@@ -349,8 +349,8 @@ impl RemoteTunnel {
     }
 
     fn bind(
-        provider: DockerFoundationProvider,
-        resources: DockerResourceSet,
+        provider: impl RuntimeProvider<ResourceSet = R> + 'static,
+        resources: R,
         process: AppServerProcess,
         host_workspace: PathBuf,
         recorded: Option<(&str, &str)>,
@@ -385,7 +385,9 @@ impl RemoteTunnel {
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_failure = Arc::clone(&failure);
         let worker_host_workspace = host_workspace.clone();
-        let provider = Arc::new(Mutex::new(provider));
+        let provider = Arc::new(Mutex::new(
+            Box::new(provider) as Box<dyn RuntimeProvider<ResourceSet = R>>
+        ));
         let resources = Arc::new(resources);
         let process = Arc::new(Mutex::new(process));
         let worker_provider = Arc::clone(&provider);
@@ -450,7 +452,7 @@ impl RemoteTunnel {
         self.provider
             .lock()
             .map_err(|_| transport_error("the Remote provider is unavailable"))?
-            .validate_app_server_proxy_target(&self.resources, &successor)
+            .validate_transport(&self.resources, &successor)
             .map_err(|_| transport_error("the successor Remote target is not verified"))?;
         *current = successor;
         Ok(())
@@ -573,7 +575,7 @@ fn validate_remote_endpoint(endpoint: &str) -> Result<(), CodexError> {
     }
 }
 
-impl Drop for RemoteTunnel {
+impl<R: RuntimeResources> Drop for RemoteTunnel<R> {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
         if let Some(address) = self.endpoint.strip_prefix("ws://") {
@@ -586,10 +588,10 @@ impl Drop for RemoteTunnel {
 }
 
 #[allow(clippy::result_large_err)] // Required by tungstenite's server callback signature.
-fn accept_loop(
+fn accept_loop<R: RuntimeResources>(
     listener: TcpListener,
-    provider: Arc<Mutex<DockerFoundationProvider>>,
-    resources: Arc<DockerResourceSet>,
+    provider: Arc<Mutex<Box<dyn RuntimeProvider<ResourceSet = R>>>>,
+    resources: Arc<R>,
     process: Arc<Mutex<AppServerProcess>>,
     host_workspace: PathBuf,
     token: Arc<SecretToken>,
@@ -644,7 +646,11 @@ fn accept_loop(
                             "app-server proxy provider is unavailable",
                         ))
                     })?
-                    .reopen_app_server_proxy(&resources, &attached_process)
+                    .open_transport(
+                        &resources,
+                        &attached_process,
+                        RuntimeTransportAccess::Retained,
+                    )
                     .map_err(|_| ConnectionWorkerFailure::Local)?;
                 bridge(websocket, connection, &worker_workspace, || {
                     worker_shutdown.load(Ordering::Acquire)
@@ -740,7 +746,7 @@ fn join_connection_worker(worker: ConnectionWorker) -> Result<(), CodexError> {
 
 fn bridge(
     mut websocket: tungstenite::WebSocket<TcpStream>,
-    mut connection: DockerProxyConnection,
+    mut connection: Box<dyn RuntimeConnection>,
     host_workspace: &Path,
     should_close: impl Fn() -> bool,
 ) -> Result<(), CodexError> {
@@ -1531,7 +1537,7 @@ fn read_chunks(mut input: impl Read, sender: SyncSender<Result<Vec<u8>, ()>>) {
 }
 
 struct ProxyStream {
-    stdin: ChildStdin,
+    stdin: Box<dyn Write + Send>,
     stdout: Receiver<Result<Vec<u8>, ()>>,
     buffered: Vec<u8>,
     offset: usize,
@@ -1540,7 +1546,7 @@ struct ProxyStream {
 }
 
 impl ProxyStream {
-    fn new(stdin: ChildStdin, stdout: Receiver<Result<Vec<u8>, ()>>) -> Self {
+    fn new(stdin: Box<dyn Write + Send>, stdout: Receiver<Result<Vec<u8>, ()>>) -> Self {
         Self {
             stdin,
             stdout,
@@ -1683,6 +1689,33 @@ fn transport_error(message: &'static str) -> CodexError {
 
 fn integrity_error(message: &'static str) -> CodexError {
     CodexError::new(CodexErrorCode::IntegrityFailed, false, message)
+}
+
+/// Register the selected workspace through the existing Remote bootstrap
+/// connection. The app-server owns the project; no local catalog is retained.
+pub fn register_remote_project<P: spacesuit_core::backend::RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
+    process: &crate::AppServerProcess,
+    label: &str,
+) -> Result<(), spacesuit_core::host_control::HostControlError> {
+    spacesuit_core::codex::ensure_workspace_project(
+        resources.environment_id(),
+        label,
+        |method, params| {
+            crate::app_server_requests(provider, resources, process, &[(method, params)])
+                .map_err(|error| spacesuit_core::host_control::HostControlError {
+                    message: error.message().to_owned(),
+                    ..spacesuit_core::host_control::HostControlError::backend_failure(
+                        error.retryable,
+                    )
+                })?
+                .pop()
+                .ok_or_else(
+                    spacesuit_core::host_control::HostControlError::provider_contract_mismatch,
+                )
+        },
+    )
 }
 
 #[cfg(test)]

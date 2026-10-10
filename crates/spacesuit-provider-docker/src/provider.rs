@@ -1,3 +1,4 @@
+pub use spacesuit_core::backend::normalize_ed25519_public_key;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
-    backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
+    backend::{Provider, ProviderFailure, ProviderStatus},
     configuration::{Digest, StorageConfiguration, StorageMode},
     environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{
@@ -66,16 +67,17 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
     CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage, DevContainerAttachIdentity,
-    DockerCleanupReceipt, DockerCleanupScope, DockerDaemonMode, DockerDesktopSshEndpoint,
-    DockerDesktopSshReady, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
-    DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace,
-    DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
+    DockerCleanupReceipt, DockerCleanupScope, DockerDaemonMode, DockerDiscovery,
+    DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent, DockerHostEngineAccess,
+    DockerHostNamespace, DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
-    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionFileRecord,
-    DockerProjectionMountRecord, DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
-    FoundationRejectionCode, RemoveWorkspaceRequest,
+    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionMountRecord,
+    DockerProviderRequest as ProviderRequest, DockerProviderResponse as ProviderResponse,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, ProjectionFileRecord,
+    RemoveWorkspaceRequest, RuntimeRadioSshEndpoint, RuntimeSshEndpoint, RuntimeSshReady,
+    TargetArchitecture,
     codex_image::{
         CODEX_RUNTIME_CONTRACT_PATH, CodexPackageManifest, CodexRuntimeContract,
         IMAGE_CONTRACT_PATH, ImageContract,
@@ -93,6 +95,9 @@ use crate::{
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
+
+#[path = "runtime.rs"]
+mod runtime;
 
 #[path = "provider_collaboration.rs"]
 mod collaboration;
@@ -1275,7 +1280,7 @@ pub struct DockerFoundationProvider {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DockerRadioHubAttachmentRestoreOutcome {
+pub enum DockerRadioHubAttachmentRestoreOutcome {
     Complete,
     Stale,
 }
@@ -1778,6 +1783,12 @@ impl DockerFoundationProvider {
         }
     }
 
+    pub(crate) fn fork_for_effects(&self) -> Self {
+        let mut provider = Self::new(self.target.clone());
+        provider.execution_context = self.execution_context.clone();
+        provider
+    }
+
     /// Use a controller-mounted engine socket while retaining the logical
     /// host target identity embedded in provisioned resources.
     #[must_use]
@@ -1801,6 +1812,14 @@ impl DockerFoundationProvider {
         recorded: Option<&WorkspacePlan>,
         networked: bool,
     ) -> Result<WorkspacePlan, ProviderFailure> {
+        let validation = ProviderRequest {
+            envelope: request.envelope.clone(),
+            extension: request.extension.clone(),
+            plan: request.plan.clone(),
+            payload: DockerFoundationRequest::EnsureWorkspace(request.payload.clone()),
+        };
+        self.validate_request(&validation)
+            .map_err(|_| provider_contract())?;
         if let Some(recorded) = recorded {
             if self
                 .workspace_checkpoint
@@ -1812,9 +1831,14 @@ impl DockerFoundationProvider {
             self.workspace_checkpoint = Some(recorded.clone());
         }
         let metadata = RequestMetadata {
-            operation_id: request.operation_id.clone(),
-            idempotency_key: request.idempotency_key.clone(),
-            intent_digest: request.intent_digest.clone(),
+            operation_id: request.envelope.operation_id.clone(),
+            idempotency_key: request.envelope.idempotency_key.clone(),
+            intent_digest: crate::envelope::workspace_intent(
+                request.plan.as_ref().ok_or_else(provider_contract)?,
+                &self.target,
+                &request.payload,
+            )
+            .map_err(|_| provider_contract())?,
         };
         let plan =
             match self.prepare_workspace_for_ensure(&metadata, &request.payload, networked)? {
@@ -3339,7 +3363,7 @@ impl DockerFoundationProvider {
         Ok(true)
     }
 
-    pub(crate) fn codex_authentication_seed_required(
+    pub fn codex_authentication_seed_required(
         &mut self,
         recorded: &DockerResourceSet,
         snapshot: &AuthenticationSnapshot,
@@ -3350,7 +3374,7 @@ impl DockerFoundationProvider {
     }
 
     /// Inspect only metadata; container-managed refreshed credentials never leave it.
-    fn has_codex_authentication(
+    pub(crate) fn has_codex_authentication(
         &mut self,
         recorded: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
@@ -3532,10 +3556,10 @@ impl DockerFoundationProvider {
     pub fn reconcile_projection_files(
         &mut self,
         recorded: &DockerResourceSet,
-        prior: &[DockerProjectionFileRecord],
+        prior: &[ProjectionFileRecord],
         files: Vec<ProjectionFile>,
-    ) -> Result<Vec<DockerProjectionFileRecord>, ProviderFailure> {
-        let current: Vec<_> = files.iter().map(DockerProjectionFileRecord::from).collect();
+    ) -> Result<Vec<ProjectionFileRecord>, ProviderFailure> {
+        let current: Vec<_> = files.iter().map(ProjectionFileRecord::from).collect();
         let removed: Vec<_> = prior
             .iter()
             .filter(|prior| {
@@ -3558,7 +3582,7 @@ impl DockerFoundationProvider {
     pub fn projection_files_match(
         &mut self,
         recorded: &DockerResourceSet,
-        files: &[DockerProjectionFileRecord],
+        files: &[ProjectionFileRecord],
     ) -> Result<bool, ProviderFailure> {
         // Callers first verify that the authored sources are unchanged. Codex
         // maintains this file at runtime; its path, owner and mode still matter,
@@ -3570,7 +3594,7 @@ impl DockerFoundationProvider {
     fn check_projection_targets(
         &mut self,
         recorded: &DockerResourceSet,
-        files: &[DockerProjectionFileRecord],
+        files: &[ProjectionFileRecord],
         allow_missing: bool,
         remove: bool,
         mutable_content_target: Option<&str>,
@@ -4000,7 +4024,7 @@ done
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
         authorized_public_key: &[u8],
-    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+    ) -> Result<RuntimeSshReady, ProviderFailure> {
         self.start_environment_ssh(recorded, process, Some(authorized_public_key), None)
     }
 
@@ -4014,7 +4038,7 @@ done
         process: &AppServerProcess,
         desktop_authorized_public_key: Option<&[u8]>,
         radio_session: Option<(&[u8], u64)>,
-    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+    ) -> Result<RuntimeSshReady, ProviderFailure> {
         self.ensure_environment_ssh(
             recorded,
             process,
@@ -4031,7 +4055,7 @@ done
         desktop_authorized_public_key: Option<&[u8]>,
         radio_session: Option<(&[u8], u64)>,
         expected_host_public_key: Option<&str>,
-    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+    ) -> Result<RuntimeSshReady, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources, WorkloadGate::Authority)?
             || !process.running
@@ -4291,15 +4315,15 @@ done
                 publication.environment_port,
                 &host_public_key,
             )? {
-                return Ok(DockerDesktopSshReady {
+                return Ok(RuntimeSshReady {
                     endpoint,
-                    radio_endpoint: radio_hub_attachment
-                        .as_ref()
-                        .map(|_| DockerRadioSshEndpoint {
+                    radio_endpoint: radio_hub_attachment.as_ref().map(|_| {
+                        RuntimeRadioSshEndpoint {
                             host: resources.container_name.clone(),
                             port: publication.environment_port,
                             runtime_user: resources.runtime_user.clone(),
-                        }),
+                        }
+                    }),
                     host_public_key,
                 });
             }
@@ -4310,7 +4334,7 @@ done
         }
     }
 
-    pub(crate) fn restore_environment_ssh(
+    pub fn restore_environment_ssh(
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
@@ -4318,7 +4342,7 @@ done
         radio_authorized_public_key: Option<&[u8]>,
         environment_generation: u64,
         expected_host_public_key: &str,
-    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+    ) -> Result<RuntimeSshReady, ProviderFailure> {
         self.ensure_environment_ssh(
             recorded,
             process,
@@ -4421,7 +4445,7 @@ done
         self.spawn_app_server_proxy(&resources, process)
     }
 
-    pub(crate) fn validate_app_server_proxy_target(
+    pub fn validate_app_server_proxy_target(
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
@@ -4787,7 +4811,7 @@ done
 
     /// Observe the selected engine without identifying the calling process as
     /// its native host. The Controller runs inside Linux on every host platform.
-    pub(crate) fn observe_engine(&mut self) -> Result<DockerEngineObservation, ProviderFailure> {
+    pub fn observe_engine(&mut self) -> Result<DockerEngineObservation, ProviderFailure> {
         let version_output = self.successful_docker(
             vec![
                 "version".to_owned(),
@@ -4892,8 +4916,8 @@ done
                 daemon_mode: engine.daemon_mode,
                 storage_driver: engine.storage_driver,
                 snapshotter: engine.snapshotter,
-                nvidia_gpu_support,
             },
+            nvidia_gpu_support,
         }))
     }
 
@@ -5349,6 +5373,16 @@ done
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
                 "the selected Docker provider cannot realize and inspect the requested runtime-security combination exactly",
+            ));
+        }
+        if request
+            .runtime_security
+            .host_namespaces
+            .contains(&DockerHostNamespace::Uts)
+        {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "the host UTS namespace is incompatible with the required project/session hostname",
             ));
         }
         if matches!(
@@ -6021,10 +6055,37 @@ done
             Ok(resources) => {
                 Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)))
             }
-            Err(ObservationIssue::Mismatch) => Ok(Handled::rejected(
-                FoundationRejectionCode::DkrOwnershipMismatch,
-                "recorded and observed Docker ownership do not exactly agree",
-            )),
+            Err(ObservationIssue::Mismatch) => {
+                let mut handled = Handled::rejected(
+                    FoundationRejectionCode::DkrOwnershipMismatch,
+                    "recorded and observed Docker ownership do not exactly agree",
+                );
+                // A mismatch never becomes readiness. When the exact owned
+                // primary is still observable, retain its security differences
+                // so callers can distinguish policy drift from unknown facts.
+                if let Some(primary) = self
+                    .observe_container(&recorded.container_name)
+                    .map_err(observation_failure)?
+                    && recorded
+                        .compute_instance_id
+                        .as_ref()
+                        .is_none_or(|id| id.as_str() == primary.id)
+                    && require_fresh_ownership(
+                        &self.target,
+                        &recorded.container_name,
+                        &primary.config.labels,
+                        &recorded.container_ownership,
+                    )
+                    .is_ok()
+                {
+                    handled.security_inspection = Some(
+                        primary
+                            .host_config
+                            .runtime_security_fact(&recorded.runtime_security)?,
+                    );
+                }
+                Ok(handled)
+            }
             Err(ObservationIssue::Failure(failure)) => Err(failure),
         }
     }
@@ -6538,8 +6599,8 @@ done
             .expect("a validated digest has the sha256 prefix");
         let target_name = format!("{CODEX_RUNTIME_PACKAGE_PREFIX}{}", &digest[..24]);
         let (target_triple, architecture) = match request.architecture {
-            DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
-            DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
+            TargetArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
+            TargetArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
         };
         let suffix = random_suffix()?;
         let script = [CODEX_PACKAGE_INSPECTION_SCRIPT, CODEX_UPDATE_SCRIPT].concat();
@@ -6627,14 +6688,14 @@ done
 
     /// Prepare only an inactive root-owned package. The worker cannot publish
     /// it or stop a serving process through this entry point.
-    pub(crate) fn prepare_codex_package(
+    pub fn prepare_codex_package(
         &mut self,
         recorded: &DockerResourceSet,
-        package: &crate::codex_live_update::PreparedPackage,
+        package: &spacesuit_core::codex::PreparedPackage,
         archive: Vec<u8>,
     ) -> Result<(), ProviderFailure> {
         if archive.is_empty()
-            || archive.len() > crate::codex_update::MAXIMUM_PACKAGE_BYTES
+            || archive.len() > spacesuit_core::codex::MAXIMUM_PACKAGE_BYTES
             || Digest::of_bytes(&archive) != package.release.package_digest
         {
             return Err(provider_contract());
@@ -6642,10 +6703,10 @@ done
         self.execute_prepared_codex_package(recorded, package, archive, "stage")
     }
 
-    pub(crate) fn publish_codex_package(
+    pub fn publish_codex_package(
         &mut self,
         recorded: &DockerResourceSet,
-        package: &crate::codex_live_update::PreparedPackage,
+        package: &spacesuit_core::codex::PreparedPackage,
     ) -> Result<CodexRuntimeIdentity, ProviderFailure> {
         self.execute_prepared_codex_package(recorded, package, Vec::new(), "publish")?;
         Ok(package.requested())
@@ -6654,7 +6715,7 @@ done
     fn execute_prepared_codex_package(
         &mut self,
         recorded: &DockerResourceSet,
-        package: &crate::codex_live_update::PreparedPackage,
+        package: &spacesuit_core::codex::PreparedPackage,
         archive: Vec<u8>,
         mode: &str,
     ) -> Result<(), ProviderFailure> {
@@ -6680,8 +6741,8 @@ done
         let digest = &package.release.package_digest.as_str()[7..];
         let target_name = format!("{CODEX_RUNTIME_PACKAGE_PREFIX}{}", &digest[..24]);
         let (target, architecture) = match package.release.architecture {
-            DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
-            DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
+            TargetArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
+            TargetArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
         };
         let suffix = random_suffix()?;
         let script = [CODEX_PACKAGE_INSPECTION_SCRIPT, CODEX_UPDATE_SCRIPT].concat();
@@ -6730,11 +6791,11 @@ done
         Ok(())
     }
 
-    pub(crate) fn codex_process_lifetime(
+    pub fn codex_process_lifetime(
         &mut self,
         resources: &DockerResourceSet,
         process: &AppServerProcess,
-    ) -> Result<crate::codex_live_update::ProcessLifetime, ProviderFailure> {
+    ) -> Result<spacesuit_core::codex::ProcessLifetime, ProviderFailure> {
         let pid = process.pid.ok_or_else(provider_contract)?;
         self.checked_codex_process(
             resources,
@@ -6754,7 +6815,7 @@ done
         role: &str,
         socket: &str,
         action: &str,
-    ) -> Result<crate::codex_live_update::ProcessLifetime, ProviderFailure> {
+    ) -> Result<spacesuit_core::codex::ProcessLifetime, ProviderFailure> {
         let expected = start_time
             .map(|value| value.to_string())
             .unwrap_or_default();
@@ -6780,14 +6841,14 @@ done
             .and_then(|value| value.trim().parse::<u64>().ok())
             .filter(|value| *value > 0)
             .ok_or_else(provider_contract)?;
-        Ok(crate::codex_live_update::ProcessLifetime { pid, start_time })
+        Ok(spacesuit_core::codex::ProcessLifetime { pid, start_time })
     }
 
-    pub(crate) fn capture_codex_drain(
+    pub fn capture_codex_drain(
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
-    ) -> Result<crate::codex_live_update::DrainIdentity, ProviderFailure> {
+    ) -> Result<spacesuit_core::codex::DrainIdentity, ProviderFailure> {
         let resources = self.validate_app_server_proxy_target(recorded, process)?;
         let (listeners, proxies) = self.observe_codex_process_inventory(&resources)?;
         if listeners.as_slice()
@@ -6813,7 +6874,7 @@ done
                 )
             })
             .collect::<Result<_, _>>()?;
-        Ok(crate::codex_live_update::DrainIdentity {
+        Ok(spacesuit_core::codex::DrainIdentity {
             process: process.clone(),
             listener,
             proxies,
@@ -6823,10 +6884,10 @@ done
     /// Repeated HUP remains non-escalating. Once the listener has exited, close
     /// only captured proxies whose exact executable, UID and lifetime still
     /// match; never signal an unrecognized process or a replacement listener.
-    pub(crate) fn drain_codex(
+    pub fn drain_codex(
         &mut self,
         recorded: &DockerResourceSet,
-        drain: &crate::codex_live_update::DrainIdentity,
+        drain: &spacesuit_core::codex::DrainIdentity,
     ) -> Result<bool, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if resources.container_ownership.resource_id != drain.process.primary_container_id {
@@ -6883,8 +6944,8 @@ done
         expected: &CodexRuntimeIdentity,
     ) -> Result<bool, ProviderFailure> {
         let (target, architecture) = match expected.architecture {
-            DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
-            DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
+            TargetArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
+            TargetArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
         };
         let script = [
             CODEX_PACKAGE_INSPECTION_SCRIPT,
@@ -7099,7 +7160,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
     fn container_image_architecture(
         &mut self,
         image: &ContainerImage,
-    ) -> Result<DockerHostArchitecture, ProviderFailure> {
+    ) -> Result<TargetArchitecture, ProviderFailure> {
         let mut outcome = self.successful_docker(
             strings([
                 "image",
@@ -7239,7 +7300,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
 
     /// Observe the package and its listener together. This result belongs only
     /// to this read-only inspection; callers reobserve after package mutation.
-    pub(crate) fn inspect_app_server_runtime(
+    pub fn inspect_app_server_runtime(
         &mut self,
         recorded: &DockerResourceSet,
         instance_id: &Id,
@@ -8561,7 +8622,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         )
     }
 
-    pub(crate) fn restore_radio_hub_attachment(
+    pub fn restore_radio_hub_attachment(
         &mut self,
         recorded: &DockerResourceSet,
     ) -> Result<DockerRadioHubAttachmentRestoreOutcome, ProviderFailure> {
@@ -11270,7 +11331,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         })
     }
 
-    pub(crate) fn preview_creation_resources(
+    pub fn preview_creation_resources(
         &mut self,
         project: &Id,
         instance: &EnvironmentInstanceId,
@@ -11289,7 +11350,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
     }
 
     /// An interrupted Ensure may not have returned a complete DockerResourceSet.
-    pub(crate) fn remove_creation_resources(
+    pub fn remove_creation_resources(
         &mut self,
         project: &Id,
         instance: &EnvironmentInstanceId,
@@ -11347,7 +11408,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         .map_err(cleanup_uncertain)
     }
 
-    pub(crate) fn fresh_resources_absent(
+    pub fn fresh_resources_absent(
         &mut self,
         _project: &Id,
         environment: &Id,
@@ -12249,15 +12310,55 @@ fn id_from_digest(prefix: &str, digest: &Digest) -> Result<Id, ProviderFailure> 
 impl Provider for DockerFoundationProvider {
     type Request = DockerFoundationRequest;
     type Response = DockerFoundationResponse;
+    type RequestExtension = crate::DockerProviderRequestExtension;
+    type ResponseExtension = crate::DockerProviderResponseExtension;
+
+    fn validate_request(
+        &self,
+        request: &ProviderRequest<Self::Request>,
+    ) -> Result<(), HostControlError> {
+        crate::envelope::validate_request(request, &self.target)
+    }
+
+    fn validate_response(
+        &self,
+        request: &spacesuit_core::backend::ProviderRequestEnvelope,
+        response: &ProviderResponse<Self::Response>,
+    ) -> Result<(), HostControlError> {
+        crate::envelope::validate_response(request, response)
+    }
 
     fn invoke(
         &mut self,
         request: ProviderRequest<Self::Request>,
     ) -> Result<ProviderResponse<Self::Response>, ProviderFailure> {
+        self.validate_request(&request)
+            .map_err(|_| provider_contract())?;
+        let prior = request.payload.resources().cloned();
+        // Resource identity stays stable across attempts; the common envelope
+        // separately binds each invocation to its operation and idempotency key.
+        let intent_digest = match &request.payload {
+            DockerFoundationRequest::EnsureWorkspace(workspace) => {
+                crate::envelope::workspace_intent(
+                    request.plan.as_ref().ok_or_else(provider_contract)?,
+                    &self.target,
+                    workspace,
+                )
+            }
+            DockerFoundationRequest::EnsureNetworkedWorkspace(workspace) => {
+                crate::envelope::workspace_intent(
+                    request.plan.as_ref().ok_or_else(provider_contract)?,
+                    &self.target,
+                    &workspace.workspace,
+                )
+            }
+            _ => Ok(request.envelope.request_fingerprint.clone()),
+        }
+        .map_err(|_| provider_contract())?;
         let metadata = RequestMetadata {
-            operation_id: request.operation_id.clone(),
-            idempotency_key: request.idempotency_key.clone(),
-            intent_digest: request.intent_digest,
+            operation_id: request.envelope.operation_id.clone(),
+            idempotency_key: request.envelope.idempotency_key.clone(),
+            intent_digest,
         };
         let handled = match request.payload {
             DockerFoundationRequest::Discover => self.discover(),
@@ -12278,13 +12379,28 @@ impl Provider for DockerFoundationProvider {
             DockerFoundationRequest::InspectAppServer(payload) => self.inspect_app_server(payload),
             DockerFoundationRequest::StopAppServer(payload) => self.stop_app_server(payload),
         }?;
-        Ok(ProviderResponse {
-            operation_id: metadata.operation_id,
-            idempotency_key: metadata.idempotency_key,
-            status: handled.status,
-            receipt_digest: handled.receipt_digest,
-            payload: handled.payload,
-        })
+        let mut response = handled
+            .payload
+            .bind(
+                &request.envelope,
+                &self.target,
+                prior.as_ref(),
+                handled.status,
+            )
+            .map_err(|_| ProviderFailure {
+                retryable: false,
+                may_have_mutated: true,
+            })?;
+        if let Some(security) = handled.security_inspection {
+            crate::envelope::attach_failed_inspection(
+                &request.envelope,
+                &mut response,
+                prior.as_ref().ok_or_else(provider_contract)?,
+                security,
+            )
+            .map_err(|_| provider_contract())?;
+        }
+        Ok(response)
     }
 }
 
@@ -12296,50 +12412,38 @@ struct RequestMetadata {
 
 struct Handled {
     status: ProviderStatus,
-    receipt_digest: Option<Digest>,
     payload: DockerFoundationResponse,
+    security_inspection: Option<crate::envelope::DockerRuntimeSecurityFact>,
 }
 
 impl Handled {
     fn success(payload: DockerFoundationResponse) -> Result<Self, ProviderFailure> {
-        let value = match &payload {
-            DockerFoundationResponse::Discovery(value) => serde_json::to_value(value),
-            DockerFoundationResponse::Workspace(value) => serde_json::to_value(value),
-            DockerFoundationResponse::NetworkedWorkspace(value) => serde_json::to_value(value),
-            DockerFoundationResponse::Exec(value) => serde_json::to_value(value),
-            DockerFoundationResponse::CodexRuntime(value) => serde_json::to_value(value),
-            DockerFoundationResponse::AppServer(value) => serde_json::to_value(value),
-            DockerFoundationResponse::Cleanup(value) => serde_json::to_value(value),
-            DockerFoundationResponse::Rejected(_) => unreachable!("rejections are not receipts"),
-        }
-        .map_err(|_| provider_contract())?;
-        let receipt_digest = Digest::of_json(&value).map_err(|_| provider_contract())?;
         Ok(Self {
             status: ProviderStatus::Succeeded,
-            receipt_digest: Some(receipt_digest),
             payload,
+            security_inspection: None,
         })
     }
 
     fn rejected(code: FoundationRejectionCode, message: impl Into<String>) -> Self {
         Self {
             status: ProviderStatus::Failed,
-            receipt_digest: None,
             payload: DockerFoundationResponse::Rejected(FoundationRejection {
                 code,
                 message: message.into(),
             }),
+            security_inspection: None,
         }
     }
 
     fn unsupported(code: FoundationRejectionCode, message: impl Into<String>) -> Self {
         Self {
             status: ProviderStatus::Unsupported,
-            receipt_digest: None,
             payload: DockerFoundationResponse::Rejected(FoundationRejection {
                 code,
                 message: message.into(),
             }),
+            security_inspection: None,
         }
     }
 }
@@ -14928,7 +15032,7 @@ fn desktop_ssh_endpoint(
     resources: &DockerResourceSet,
     publication: &RequestedPublication,
     observed: &ContainerObservation,
-) -> Result<DockerDesktopSshEndpoint, ProviderFailure> {
+) -> Result<RuntimeSshEndpoint, ProviderFailure> {
     if publication.protocol != PublicationProtocol::Tcp
         || !publication.requested_host_address.is_loopback()
     {
@@ -14954,32 +15058,11 @@ fn desktop_ssh_endpoint(
         IpAddress::Ipv4 { address } => address.to_string(),
         IpAddress::Ipv6 { address } => address.to_string(),
     };
-    Ok(DockerDesktopSshEndpoint {
+    Ok(RuntimeSshEndpoint {
         host_address,
         host_port,
         runtime_user: resources.runtime_user.clone(),
     })
-}
-
-pub(crate) fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || bytes.len() > 1024 {
-        return None;
-    }
-    let text = std::str::from_utf8(bytes).ok()?.trim();
-    if text.is_empty() || text.chars().any(char::is_control) {
-        return None;
-    }
-    let mut fields = text.split_ascii_whitespace();
-    if fields.next()? != "ssh-ed25519" {
-        return None;
-    }
-    let encoded = fields.next()?;
-    let decoded = general_purpose::STANDARD.decode(encoded).ok()?;
-    let exact = decoded.len() == 51
-        && decoded.get(..4) == Some(&[0, 0, 0, 11])
-        && decoded.get(4..15) == Some(b"ssh-ed25519")
-        && decoded.get(15..19) == Some(&[0, 0, 0, 32]);
-    exact.then(|| format!("ssh-ed25519 {encoded}"))
 }
 
 fn restricted_radio_authorized_key(
@@ -15655,10 +15738,10 @@ fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
     }
 }
 
-fn docker_host_architecture(value: &str) -> Option<DockerHostArchitecture> {
+fn docker_host_architecture(value: &str) -> Option<TargetArchitecture> {
     match normalize_engine_architecture(value)? {
-        "amd64" => Some(DockerHostArchitecture::Amd64),
-        "arm64" => Some(DockerHostArchitecture::Arm64),
+        "amd64" => Some(TargetArchitecture::Amd64),
+        "arm64" => Some(TargetArchitecture::Arm64),
         _ => None,
     }
 }
@@ -15675,8 +15758,7 @@ fn same_engine_platform(
         })
 }
 
-fn native_host_cell() -> Result<(DockerHostOperatingSystem, DockerHostArchitecture), ProviderFailure>
-{
+fn native_host_cell() -> Result<(DockerHostOperatingSystem, TargetArchitecture), ProviderFailure> {
     let operating_system = if cfg!(target_os = "windows") {
         DockerHostOperatingSystem::Windows
     } else if cfg!(target_os = "macos") {
@@ -15685,9 +15767,9 @@ fn native_host_cell() -> Result<(DockerHostOperatingSystem, DockerHostArchitectu
         return Err(provider_contract());
     };
     let architecture = if cfg!(target_arch = "x86_64") {
-        DockerHostArchitecture::Amd64
+        TargetArchitecture::Amd64
     } else if cfg!(target_arch = "aarch64") {
-        DockerHostArchitecture::Arm64
+        TargetArchitecture::Arm64
     } else {
         return Err(provider_contract());
     };
@@ -15784,10 +15866,10 @@ enum ObservationIssue {
 /// This is not a wire format or a claim about the native host operating system.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct DockerEngineObservation {
+pub struct DockerEngineObservation {
     pub target: DockerTarget,
     pub version: String,
-    pub architecture: DockerHostArchitecture,
+    pub architecture: TargetArchitecture,
     pub engine_api: String,
     pub daemon_mode: DockerDaemonMode,
     pub storage_driver: String,
@@ -16079,48 +16161,120 @@ impl ContainerHostConfig {
         intent: &DockerRuntimeSecurityIntent,
         expected_network_mode: &str,
     ) -> bool {
-        let mut expected_capability_add = intent.capability_add.clone();
-        if intent.sys_ptrace {
-            expected_capability_add.insert("SYS_PTRACE".to_owned());
-        }
-        let Some(observed_capability_add) = normalized_capabilities(&self.cap_add) else {
-            return false;
-        };
-        let Some(observed_capability_drop) = normalized_capabilities(&self.cap_drop) else {
-            return false;
-        };
-        let expected_security_options = expected_security_options(intent);
-        let Some(observed_security_options) =
-            normalized_security_options(&self.security_opt, intent.privileged)
-        else {
-            return false;
-        };
         self.network_mode == expected_network_mode
-            && self.privileged == intent.privileged
+            && self.runtime_security_values().as_ref() == Some(intent)
             && !self.readonly_rootfs
-            && observed_capability_add == expected_capability_add
-            && observed_capability_drop == intent.capability_drop
-            && is_host_namespace(&self.pid_mode)
-                == intent.host_namespaces.contains(&DockerHostNamespace::Pid)
-            && is_host_namespace(&self.ipc_mode)
-                == intent.host_namespaces.contains(&DockerHostNamespace::Ipc)
-            && is_host_namespace(&self.uts_mode)
-                == intent.host_namespaces.contains(&DockerHostNamespace::Uts)
-            && match intent.user_namespace {
-                DockerUserNamespaceIntent::RuntimeDefault => !is_host_namespace(&self.userns_mode),
-                DockerUserNamespaceIntent::Host => is_host_namespace(&self.userns_mode),
-                DockerUserNamespaceIntent::Private => false,
-            }
-            && is_host_namespace(&self.cgroupns_mode)
-                == intent
-                    .host_namespaces
-                    .contains(&DockerHostNamespace::Cgroup)
             && self.devices.is_empty()
             && self.device_cgroup_rules.is_empty()
             && self.links.is_empty()
-            && observed_security_options == expected_security_options
             && !self.auto_remove
             && (self.restart_policy.is_disabled() || self.restart_policy.is_unless_stopped())
+    }
+
+    fn runtime_security_values(&self) -> Option<DockerRuntimeSecurityIntent> {
+        let mut capability_add = normalized_capabilities(&self.cap_add)?;
+        let capability_drop = normalized_capabilities(&self.cap_drop)?;
+        let sys_ptrace = capability_add.remove("SYS_PTRACE");
+        let mut options = normalized_security_options(&self.security_opt, self.privileged)?;
+        let no_new_privileges = options.remove("no-new-privileges");
+        let seccomp = if options.remove("seccomp=unconfined") {
+            DockerSeccompIntent::Unconfined { acknowledged: true }
+        } else if let Some(option) = options.pop_first() {
+            DockerSeccompIntent::Custom {
+                profile_digest: serde_json::from_value(json!(option.strip_prefix("seccomp=")?))
+                    .ok()?,
+            }
+        } else {
+            DockerSeccompIntent::RuntimeDefault
+        };
+        if !options.is_empty() {
+            return None;
+        }
+        let host_namespaces = [
+            (DockerHostNamespace::Network, &self.network_mode),
+            (DockerHostNamespace::Pid, &self.pid_mode),
+            (DockerHostNamespace::Ipc, &self.ipc_mode),
+            (DockerHostNamespace::Uts, &self.uts_mode),
+            (DockerHostNamespace::Cgroup, &self.cgroupns_mode),
+        ]
+        .into_iter()
+        .filter_map(|(kind, value)| is_host_namespace(value).then_some(kind))
+        .collect();
+        Some(DockerRuntimeSecurityIntent {
+            privileged: self.privileged,
+            no_new_privileges,
+            capability_add,
+            capability_drop,
+            seccomp,
+            host_namespaces,
+            sys_ptrace,
+            user_namespace: if is_host_namespace(&self.userns_mode) {
+                DockerUserNamespaceIntent::Host
+            } else {
+                DockerUserNamespaceIntent::RuntimeDefault
+            },
+        })
+    }
+
+    fn runtime_security_fact(
+        &self,
+        requested: &DockerRuntimeSecurityIntent,
+    ) -> Result<crate::envelope::DockerRuntimeSecurityFact, ProviderFailure> {
+        use crate::envelope::{
+            DockerFactVerdict, DockerRuntimeSecurityFact, DockerRuntimeSecurityIncompatibility as I,
+        };
+        let values = self.runtime_security_values();
+        let incompatibilities = values
+            .as_ref()
+            .map(|realized| {
+                [
+                    (I::Privileged, requested.privileged != realized.privileged),
+                    (
+                        I::NoNewPrivileges,
+                        requested.no_new_privileges != realized.no_new_privileges,
+                    ),
+                    (
+                        I::LinuxCapabilities,
+                        requested.capability_add != realized.capability_add
+                            || requested.capability_drop != realized.capability_drop,
+                    ),
+                    (I::Seccomp, requested.seccomp != realized.seccomp),
+                    (
+                        I::UserNamespace,
+                        requested.user_namespace != realized.user_namespace,
+                    ),
+                    (
+                        I::HostNamespace,
+                        requested.host_namespaces != realized.host_namespaces,
+                    ),
+                    (I::SysPtrace, requested.sys_ptrace != realized.sys_ptrace),
+                ]
+                .into_iter()
+                .filter_map(|(kind, differs)| differs.then_some(kind))
+                .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let evidence_digest = digest_json(&json!({
+            "privileged":self.privileged,"capAdd":self.cap_add,"capDrop":self.cap_drop,
+            "securityOptions":self.security_opt,"userNamespace":self.userns_mode,
+            "network":self.network_mode,"pid":self.pid_mode,"ipc":self.ipc_mode,
+            "uts":self.uts_mode,"cgroup":self.cgroupns_mode,
+        }))?;
+        let realized = values.filter(|value| value.validate().is_ok());
+        let verdict = if !incompatibilities.is_empty() {
+            DockerFactVerdict::Failed
+        } else if realized.is_some() {
+            DockerFactVerdict::Verified
+        } else {
+            DockerFactVerdict::Unverifiable
+        };
+        Ok(DockerRuntimeSecurityFact {
+            requested: requested.clone(),
+            realized,
+            verdict,
+            incompatibilities,
+            evidence_digest,
+        })
     }
 
     fn is_restricted_networked_primary(
@@ -16492,7 +16646,7 @@ mod tests {
     use base64::Engine as _;
     use serde_json::json;
     use spacesuit_core::{
-        backend::{Provider, ProviderRequest, ProviderStatus},
+        backend::{Provider, ProviderStatus},
         configuration::Digest,
         environment::{EnvironmentInstanceId, ResourceLimits},
         host_control::Id,
@@ -16508,11 +16662,11 @@ mod tests {
         ContainerImage, DevContainerAttachIdentity, DockerCleanupScope, DockerEndpointKind,
         DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationRequest,
         DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
-        DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
-        DockerHostEngineRequest, DockerHostNamespace, DockerNetworkAccess, DockerPrivateEnginePlan,
+        DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+        DockerHostNamespace, DockerNetworkAccess, DockerPrivateEnginePlan,
         DockerPrivateEngineRequest, DockerProduct, DockerRuntimeSecurityIntent,
         DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
-        FoundationRejectionCode, RemoveWorkspaceRequest,
+        FoundationRejectionCode, RemoveWorkspaceRequest, TargetArchitecture,
     };
 
     use super::{
@@ -16529,6 +16683,309 @@ mod tests {
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
         same_engine_platform, target_product_matches,
     };
+
+    use crate::DockerProviderRequest as ProviderRequest;
+
+    mod plan_fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/support/plan.rs"
+        ));
+    }
+
+    fn request_plan(project: &Id) -> spacesuit_core::configuration::ResolvedPlan {
+        let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            format!("schema_version: \"1\"\nproject: {{name: {project}}}\nworkspace: {{mode: local-only}}\n").as_bytes(),
+        ).unwrap();
+        plan_fixture::compile(&configuration)
+    }
+
+    fn test_request(
+        operation: Id,
+        key: Id,
+        payload: DockerFoundationRequest,
+    ) -> ProviderRequest<DockerFoundationRequest> {
+        match payload {
+            DockerFoundationRequest::Discover => DockerFoundationRequest::discovery(
+                &target(),
+                Id::new("owner-1").unwrap(),
+                Id::new("environment-1").unwrap(),
+                operation,
+                key,
+            )
+            .unwrap(),
+            payload => {
+                let plan = request_plan(payload.owner().unwrap().0);
+                payload.bind(&target(), &plan, operation, key).unwrap()
+            }
+        }
+    }
+
+    fn test_workspace_request(
+        operation: Id,
+        key: Id,
+        payload: EnsureWorkspaceRequest,
+    ) -> ProviderRequest<EnsureWorkspaceRequest> {
+        let plan = request_plan(&payload.owner_id);
+        payload.bind(&target(), &plan, operation, key).unwrap()
+    }
+
+    // TC-CON-BACKEND-DOCKER-001: validate the actual typed boundary against
+    // the independently published provider bundle, including partial receipts.
+    #[test]
+    fn provider_envelopes_conform_and_bind_physical_results() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../spec/system/interfaces/backend-docker/schema.json"
+        ))
+        .unwrap();
+        let validator = jsonschema::options()
+            .should_validate_formats(true)
+            .build(&schema)
+            .unwrap();
+        let (resources, ..) = recorded_resources();
+        let request = test_request(
+            Id::new("inspect-envelope").unwrap(),
+            Id::new("inspect-envelope-key").unwrap(),
+            DockerFoundationRequest::Inspect(resources.clone()),
+        );
+        let request_json = serde_json::to_value(&request).unwrap();
+        assert!(
+            validator.is_valid(&request_json),
+            "{:?}",
+            validator.iter_errors(&request_json).collect::<Vec<_>>()
+        );
+        let mut missing = request_json["extension"].clone();
+        missing.as_object_mut().unwrap().remove("runtimeIdentity");
+        assert!(serde_json::from_value::<crate::DockerProviderRequestExtension>(missing).is_err());
+        let discovery = DockerFoundationRequest::discovery(
+            &target(),
+            resources.owner_id.clone(),
+            resources.environment_id.clone(),
+            Id::new("discover-envelope").unwrap(),
+            Id::new("discover-envelope-key").unwrap(),
+        )
+        .unwrap();
+        assert!(validator.is_valid(&serde_json::to_value(&discovery).unwrap()));
+        let discovery_response = DockerFoundationResponse::Discovery(crate::DockerDiscovery {
+            target: target(),
+            runtime: crate::DockerRuntimeIdentity {
+                target_fingerprint: target().fingerprint().clone(),
+                product: target().product(),
+                version: "28.0.0".to_owned(),
+                host_os: super::DockerHostOperatingSystem::Windows,
+                host_architecture: crate::TargetArchitecture::Amd64,
+                context_id: Id::new(target().context()).unwrap(),
+                engine_api: "1.48".to_owned(),
+                endpoint_kind: target().endpoint_kind(),
+                daemon_mode: crate::DockerDaemonMode::Rootful,
+                storage_driver: "overlay2".to_owned(),
+                snapshotter: None,
+            },
+            nvidia_gpu_support: false,
+        })
+        .bind(
+            &discovery.envelope,
+            &target(),
+            None,
+            ProviderStatus::Succeeded,
+        )
+        .unwrap();
+        assert!(validator.is_valid(&serde_json::to_value(&discovery_response).unwrap()));
+        let report = discovery_response
+            .extension
+            .capability_report
+            .as_ref()
+            .unwrap();
+        assert_eq!(report.target_fingerprint, *target().fingerprint());
+        assert!(matches!(
+            report.private_engine,
+            crate::envelope::DockerPrivateEngineDiscovery::Unverifiable { .. }
+        ));
+        assert!(!report.network_enforcement.atomic_nftables_install);
+        for status in [ProviderStatus::Succeeded, ProviderStatus::Partial] {
+            let response = DockerFoundationResponse::Workspace(Box::new(resources.clone()))
+                .bind(&request.envelope, &target(), None, status)
+                .unwrap();
+            let value = serde_json::to_value(&response).unwrap();
+            assert!(
+                validator.is_valid(&value),
+                "{:?}",
+                validator.iter_errors(&value).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                response.envelope.receipts.len(),
+                crate::lifecycle::resource_observations(&resources)
+                    .unwrap()
+                    .len()
+            );
+            assert_eq!(
+                response.envelope.error.is_some(),
+                status == ProviderStatus::Partial
+            );
+            crate::validate_provider_response(&request.envelope, &response).unwrap();
+            if status == ProviderStatus::Succeeded {
+                let facts = response.extension.inspection_facts.as_ref().unwrap();
+                assert_eq!(facts.runtime_security.requested, resources.runtime_security);
+                assert_eq!(
+                    facts.runtime_security.realized.as_ref(),
+                    Some(&resources.runtime_security)
+                );
+                assert_eq!(
+                    facts.enforcement_verdict,
+                    crate::envelope::DockerFactVerdict::Unverifiable
+                );
+            }
+        }
+        let response = DockerFoundationResponse::Rejected(crate::FoundationRejection {
+            code: FoundationRejectionCode::DkrCapabilityUnsupported,
+            message: "selected capability is unsupported".to_owned(),
+        })
+        .bind(
+            &request.envelope,
+            &target(),
+            None,
+            ProviderStatus::Unsupported,
+        )
+        .unwrap();
+        assert!(validator.is_valid(&serde_json::to_value(&response).unwrap()));
+        assert!(response.envelope.receipts.is_empty());
+    }
+
+    // TC-CON-BACKEND-DOCKER-001 INV-15: report the actual difference without
+    // claiming readiness or a verified resource receipt after inspection fails.
+    #[test]
+    fn provider_inspection_reports_security_drift_on_the_owned_primary() {
+        use crate::envelope::{DockerFactVerdict, DockerRuntimeSecurityIncompatibility};
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
+        let mut changed: serde_json::Value = serde_json::from_slice(&container_output).unwrap();
+        changed["HostConfig"]["CapAdd"] = json!(["SYS_PTRACE"]);
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                volume_output,
+                codex_session_volume_output,
+                container_output: serde_json::to_vec(&changed).unwrap(),
+                network_output,
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            }),
+        );
+        let response = provider
+            .invoke(test_request(
+                Id::new("inspect-security").unwrap(),
+                Id::new("inspect-security-key").unwrap(),
+                DockerFoundationRequest::Inspect(resources),
+            ))
+            .unwrap();
+        assert_eq!(response.envelope.status, ProviderStatus::Failed);
+        assert!(response.envelope.receipts.is_empty());
+        let fact = &response
+            .extension
+            .inspection_facts
+            .as_ref()
+            .unwrap()
+            .runtime_security;
+        assert_eq!(fact.verdict, DockerFactVerdict::Failed);
+        assert_eq!(
+            fact.incompatibilities,
+            [DockerRuntimeSecurityIncompatibility::SysPtrace]
+        );
+        assert!(!fact.requested.sys_ptrace);
+        assert!(fact.realized.as_ref().unwrap().sys_ptrace);
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../spec/system/interfaces/backend-docker/schema.json"
+        ))
+        .unwrap();
+        assert!(jsonschema::is_valid(
+            &schema,
+            &serde_json::to_value(response).unwrap()
+        ));
+    }
+
+    #[test]
+    fn changed_provider_arguments_are_rejected_before_engine_io() {
+        let (resources, ..) = recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        let mut request = test_request(
+            Id::new("exec-envelope").unwrap(),
+            Id::new("exec-envelope-key").unwrap(),
+            DockerFoundationRequest::Exec(
+                crate::CapturedExecRequest::new(resources.clone(), vec!["true".to_owned()])
+                    .unwrap(),
+            ),
+        );
+        let DockerFoundationRequest::Exec(exec) = &mut request.payload else {
+            unreachable!()
+        };
+        exec.argv = vec!["changed-command".to_owned()];
+        assert!(provider.invoke(request).is_err());
+        let mut request = test_request(
+            Id::new("inspect-envelope").unwrap(),
+            Id::new("inspect-envelope-key").unwrap(),
+            DockerFoundationRequest::Inspect(resources),
+        );
+        request.extension.target =
+            DockerTarget::new(DockerProduct::DockerDesktop, "other-context").unwrap();
+        request.envelope.seal(&request.extension).unwrap();
+        assert!(provider.invoke(request).is_err());
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn provider_response_rejects_missing_receipts_and_crossed_durability() {
+        let (resources, ..) = recorded_resources();
+        let request = test_request(
+            Id::new("inspect-envelope").unwrap(),
+            Id::new("inspect-envelope-key").unwrap(),
+            DockerFoundationRequest::Inspect(resources.clone()),
+        );
+        for missing in [true, false] {
+            let mut response = DockerFoundationResponse::Workspace(Box::new(resources.clone()))
+                .bind(&request.envelope, &target(), None, ProviderStatus::Partial)
+                .unwrap();
+            if missing {
+                response.extension.resources.clear();
+                response.envelope.receipts.clear();
+            } else {
+                response.extension.resources[0].durability_disposition =
+                    spacesuit_core::operations::DurabilityDisposition::Ephemeral;
+            }
+            response.envelope = spacesuit_core::backend::ProviderResponseEnvelope::new(
+                &request.envelope,
+                response.envelope.status,
+                response.envelope.receipts,
+                response.envelope.observed_at,
+                response.envelope.error,
+                &response.extension,
+            )
+            .unwrap();
+            assert!(crate::validate_provider_response(&request.envelope, &response).is_err());
+        }
+        let mut foreign = resources;
+        foreign.environment_id = Id::new("foreign-environment").unwrap();
+        assert!(
+            DockerFoundationResponse::Workspace(Box::new(foreign))
+                .bind(
+                    &request.envelope,
+                    &target(),
+                    None,
+                    ProviderStatus::Succeeded
+                )
+                .is_err()
+        );
+    }
 
     // TC-ACC-HOST-CONTROL-002: surrounding state survives live projection binds.
     #[test]
@@ -16760,7 +17217,7 @@ mod tests {
             primary_container_id: resources.container_ownership.resource_id.clone(),
             installed_path: super::CODEX_INSTALL_PATH.to_owned(),
             release: "0.160.0".to_owned(),
-            architecture: DockerHostArchitecture::Amd64,
+            architecture: TargetArchitecture::Amd64,
             runtime_digest: Digest::of_text("requested official package"),
         };
         for exit in [Some(0), Some(1), Some(2), Some(75), Some(125), None] {
@@ -16846,7 +17303,7 @@ mod tests {
 
         assert_eq!(
             provider.container_image_architecture(&image).unwrap(),
-            DockerHostArchitecture::Arm64
+            TargetArchitecture::Arm64
         );
         let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
@@ -17069,7 +17526,7 @@ mod tests {
             assert!(*calls.lock().unwrap() <= 3);
             if let Some(runtime) = runtime {
                 assert_eq!(runtime.release, release);
-                assert_eq!(runtime.architecture, DockerHostArchitecture::Amd64);
+                assert_eq!(runtime.architecture, TargetArchitecture::Amd64);
                 assert_eq!(
                     runtime.runtime_digest.as_str(),
                     format!("sha256:{}", "a".repeat(64))
@@ -19998,16 +20455,15 @@ mod tests {
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
         let response = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-1").unwrap(),
-                idempotency_key: Id::new("idempotency-1").unwrap(),
-                intent_digest: Digest::of_text("intent"),
-                payload: DockerFoundationRequest::EnsureWorkspace(ensure_request(
-                    PreparedWorkspace::Local(remote_plan()),
-                )),
-            })
+            .invoke(test_request(
+                Id::new("operation-1").unwrap(),
+                Id::new("idempotency-1").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(ensure_request(PreparedWorkspace::Local(
+                    remote_plan(),
+                ))),
+            ))
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Failed);
+        assert_eq!(response.envelope.status, ProviderStatus::Failed);
         assert!(matches!(
             response.payload,
             DockerFoundationResponse::Rejected(value)
@@ -20035,14 +20491,13 @@ mod tests {
         let mut request = ensure_request(PreparedWorkspace::Remote(intent));
         request.network_access = DockerNetworkAccess::Isolated;
         let response = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-1").unwrap(),
-                idempotency_key: Id::new("idempotency-1").unwrap(),
-                intent_digest: Digest::of_text("intent"),
-                payload: DockerFoundationRequest::EnsureWorkspace(request),
-            })
+            .invoke(test_request(
+                Id::new("operation-1").unwrap(),
+                Id::new("idempotency-1").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(request),
+            ))
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Unsupported);
+        assert_eq!(response.envelope.status, ProviderStatus::Unsupported);
         assert!(matches!(
             response.payload,
             DockerFoundationResponse::Rejected(value)
@@ -20069,14 +20524,13 @@ mod tests {
         .unwrap();
         let request = ensure_request(PreparedWorkspace::Remote(intent)).with_unrestricted_network();
         let response = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-1").unwrap(),
-                idempotency_key: Id::new("idempotency-1").unwrap(),
-                intent_digest: Digest::of_text("intent"),
-                payload: DockerFoundationRequest::EnsureWorkspace(request),
-            })
+            .invoke(test_request(
+                Id::new("operation-1").unwrap(),
+                Id::new("idempotency-1").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(request),
+            ))
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Unsupported);
+        assert_eq!(response.envelope.status, ProviderStatus::Unsupported);
         assert!(matches!(
             response.payload,
             DockerFoundationResponse::Rejected(value)
@@ -20320,13 +20774,12 @@ mod tests {
                     } else {
                         intent.clone()
                     };
-                    let request = ProviderRequest {
-                        operation_id: Id::new("fresh-operation").unwrap(),
-                        idempotency_key: Id::new("fresh-key").unwrap(),
-                        intent_digest: Digest::of_text("fresh"),
-                        payload: ensure_request(PreparedWorkspace::Remote(selected))
+                    let request = test_workspace_request(
+                        Id::new("fresh-operation").unwrap(),
+                        Id::new("fresh-key").unwrap(),
+                        ensure_request(PreparedWorkspace::Remote(selected))
                             .with_prior_resources(resources),
-                    };
+                    );
                     let mut provider = DockerFoundationProvider::with_runner(
                         target(),
                         Box::new(Observations {
@@ -20407,12 +20860,11 @@ mod tests {
             false,
         )
         .unwrap();
-        let request = ProviderRequest {
-            operation_id: Id::new("fresh-operation").unwrap(),
-            idempotency_key: Id::new("fresh-key").unwrap(),
-            intent_digest: Digest::of_bytes(b"fresh"),
-            payload: ensure_request(PreparedWorkspace::Remote(intent)),
-        };
+        let request = test_workspace_request(
+            Id::new("fresh-operation").unwrap(),
+            Id::new("fresh-key").unwrap(),
+            ensure_request(PreparedWorkspace::Remote(intent)),
+        );
         let original = remote_plan();
         assert_eq!(
             provider
@@ -20465,10 +20917,11 @@ mod tests {
             false,
         )
         .unwrap();
-        let changed_request = ProviderRequest {
-            payload: ensure_request(PreparedWorkspace::Remote(changed_intent)),
-            ..request
-        };
+        let changed_request = test_workspace_request(
+            request.envelope.operation_id.clone(),
+            request.envelope.idempotency_key.clone(),
+            ensure_request(PreparedWorkspace::Remote(changed_intent)),
+        );
         assert!(
             provider
                 .resolve_workspace_checkpoint(&changed_request, None, false)
@@ -20635,11 +21088,10 @@ mod tests {
         );
         let authorization = Id::new("cleanup-authorization-1").unwrap();
         let response = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("cleanup-operation-1").unwrap(),
-                idempotency_key: Id::new("cleanup-idempotency-1").unwrap(),
-                intent_digest: Digest::of_text("cleanup-intent-1"),
-                payload: DockerFoundationRequest::Remove(
+            .invoke(test_request(
+                Id::new("cleanup-operation-1").unwrap(),
+                Id::new("cleanup-idempotency-1").unwrap(),
+                DockerFoundationRequest::Remove(
                     RemoveWorkspaceRequest::new(
                         resources.clone(),
                         authorization.clone(),
@@ -20647,9 +21099,9 @@ mod tests {
                     )
                     .unwrap(),
                 ),
-            })
+            ))
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Succeeded);
+        assert_eq!(response.envelope.status, ProviderStatus::Succeeded);
         let DockerFoundationResponse::Cleanup(receipt) = response.payload else {
             panic!("provider did not return a cleanup receipt");
         };
@@ -20721,25 +21173,26 @@ mod tests {
                     network_present,
                 }),
             );
-            let request = || ProviderRequest {
-                operation_id: Id::new("delete-operation").unwrap(),
-                idempotency_key: Id::new("delete-key").unwrap(),
-                intent_digest: Digest::of_text("delete-intent"),
-                payload: DockerFoundationRequest::Remove(
-                    RemoveWorkspaceRequest::new(
-                        resources.clone(),
-                        Id::new("delete-authorization").unwrap(),
-                        [
-                            DockerCleanupScope::Compute,
-                            DockerCleanupScope::Workspace,
-                            DockerCleanupScope::CodexSession,
-                        ],
-                    )
-                    .unwrap(),
-                ),
+            let request = || {
+                test_request(
+                    Id::new("delete-operation").unwrap(),
+                    Id::new("delete-key").unwrap(),
+                    DockerFoundationRequest::Remove(
+                        RemoveWorkspaceRequest::new(
+                            resources.clone(),
+                            Id::new("delete-authorization").unwrap(),
+                            [
+                                DockerCleanupScope::Compute,
+                                DockerCleanupScope::Workspace,
+                                DockerCleanupScope::CodexSession,
+                            ],
+                        )
+                        .unwrap(),
+                    ),
+                )
             };
             let first = provider.invoke(request()).unwrap();
-            assert_eq!(first.status, ProviderStatus::Succeeded);
+            assert_eq!(first.envelope.status, ProviderStatus::Succeeded);
             let DockerFoundationResponse::Cleanup(first) = first.payload else {
                 panic!("cleanup receipt required")
             };
@@ -20825,12 +21278,10 @@ mod tests {
                 }),
             );
             let response = provider
-                .invoke(ProviderRequest {
-                    operation_id: Id::new(format!("cleanup-retained-{suffix}-operation")).unwrap(),
-                    idempotency_key: Id::new(format!("cleanup-retained-{suffix}-idempotency"))
-                        .unwrap(),
-                    intent_digest: Digest::of_text(&format!("cleanup-retained-{suffix}-intent")),
-                    payload: DockerFoundationRequest::Remove(
+                .invoke(test_request(
+                    Id::new(format!("cleanup-retained-{suffix}-operation")).unwrap(),
+                    Id::new(format!("cleanup-retained-{suffix}-idempotency")).unwrap(),
+                    DockerFoundationRequest::Remove(
                         RemoveWorkspaceRequest::new(
                             resources,
                             Id::new(format!("cleanup-retained-{suffix}-authorization")).unwrap(),
@@ -20838,9 +21289,9 @@ mod tests {
                         )
                         .unwrap(),
                     ),
-                })
+                ))
                 .unwrap();
-            assert_eq!(response.status, ProviderStatus::Succeeded);
+            assert_eq!(response.envelope.status, ProviderStatus::Succeeded);
             let DockerFoundationResponse::Cleanup(receipt) = response.payload else {
                 panic!("provider did not return a cleanup receipt");
             };
@@ -20901,12 +21352,10 @@ mod tests {
                 }),
             );
             let response = provider
-                .invoke(ProviderRequest {
-                    operation_id: Id::new(format!("cleanup-retained-{suffix}-operation")).unwrap(),
-                    idempotency_key: Id::new(format!("cleanup-retained-{suffix}-idempotency"))
-                        .unwrap(),
-                    intent_digest: Digest::of_text(&format!("cleanup-retained-{suffix}-intent")),
-                    payload: DockerFoundationRequest::Remove(
+                .invoke(test_request(
+                    Id::new(format!("cleanup-retained-{suffix}-operation")).unwrap(),
+                    Id::new(format!("cleanup-retained-{suffix}-idempotency")).unwrap(),
+                    DockerFoundationRequest::Remove(
                         RemoveWorkspaceRequest::new(
                             resources,
                             Id::new(format!("cleanup-retained-{suffix}-authorization")).unwrap(),
@@ -20914,9 +21363,9 @@ mod tests {
                         )
                         .unwrap(),
                     ),
-                })
+                ))
                 .unwrap();
-            assert_eq!(response.status, ProviderStatus::Failed);
+            assert_eq!(response.envelope.status, ProviderStatus::Failed);
             let DockerFoundationResponse::Rejected(rejection) = response.payload else {
                 panic!("provider did not reject unsafe retained-volume cleanup");
             };
@@ -20984,11 +21433,10 @@ mod tests {
             }),
         );
         let response = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("cleanup-operation-2").unwrap(),
-                idempotency_key: Id::new("cleanup-idempotency-2").unwrap(),
-                intent_digest: Digest::of_text("cleanup-intent-2"),
-                payload: DockerFoundationRequest::Remove(
+            .invoke(test_request(
+                Id::new("cleanup-operation-2").unwrap(),
+                Id::new("cleanup-idempotency-2").unwrap(),
+                DockerFoundationRequest::Remove(
                     RemoveWorkspaceRequest::new(
                         forged,
                         authorization,
@@ -20996,9 +21444,9 @@ mod tests {
                     )
                     .unwrap(),
                 ),
-            })
+            ))
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Failed);
+        assert_eq!(response.envelope.status, ProviderStatus::Failed);
         assert!(matches!(
             response.payload,
             DockerFoundationResponse::Rejected(value)
@@ -21337,7 +21785,6 @@ mod tests {
             host_namespaces: BTreeSet::from([
                 DockerHostNamespace::Pid,
                 DockerHostNamespace::Ipc,
-                DockerHostNamespace::Uts,
                 DockerHostNamespace::Cgroup,
             ]),
             sys_ptrace: true,
@@ -21374,7 +21821,6 @@ mod tests {
             ["--userns", "host"],
             ["--pid", "host"],
             ["--ipc", "host"],
-            ["--uts", "host"],
             ["--cgroupns", "host"],
         ] {
             assert!(create.windows(2).any(|actual| actual == pair));
@@ -21389,7 +21835,6 @@ mod tests {
             cap_drop: vec!["ALL".to_owned()],
             pid_mode: "host".to_owned(),
             ipc_mode: "host".to_owned(),
-            uts_mode: "host".to_owned(),
             userns_mode: "host".to_owned(),
             cgroupns_mode: "host".to_owned(),
             security_opt: vec!["seccomp=unconfined".to_owned(), "label=disable".to_owned()],
@@ -21571,7 +22016,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_custom_seccomp_and_gpu_fail_before_docker_mutation() {
+    fn unsupported_runtime_security_and_gpu_fail_before_docker_mutation() {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -21580,6 +22025,39 @@ mod tests {
             "pushPolicy": "disabled-until-user-configures"
         }))
         .unwrap();
+
+        // FR-BACKEND-DOCKER-001-REALIZE AC-4: the required project/session
+        // hostname and host UTS namespace cannot be realized together.
+        let mut host_uts = DockerRuntimeSecurityIntent::restrictive();
+        host_uts.host_namespaces.insert(DockerHostNamespace::Uts);
+        let host_uts_request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_runtime_security(host_uts)
+            .unwrap();
+        let host_uts_calls = Arc::new(Mutex::new(Vec::new()));
+        let mut host_uts_provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&host_uts_calls))),
+        );
+        let host_uts_response = host_uts_provider
+            .invoke(test_request(
+                Id::new("operation-host-uts").unwrap(),
+                Id::new("idempotency-host-uts").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(host_uts_request),
+            ))
+            .unwrap();
+        assert_eq!(
+            host_uts_response.envelope.status,
+            ProviderStatus::Unsupported
+        );
+        let DockerFoundationResponse::Rejected(rejection) = host_uts_response.payload else {
+            panic!("host UTS must be refused before mutation");
+        };
+        assert_eq!(
+            rejection.code,
+            FoundationRejectionCode::DkrCapabilityUnsupported
+        );
+        assert!(rejection.message.contains("host UTS namespace"));
+        assert!(host_uts_calls.lock().unwrap().is_empty());
 
         let mut custom_seccomp = DockerRuntimeSecurityIntent::restrictive();
         custom_seccomp.seccomp = DockerSeccompIntent::Custom {
@@ -21594,14 +22072,13 @@ mod tests {
             Box::new(RecordingRunner(Arc::clone(&custom_calls))),
         );
         let custom_response = custom_provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-custom-seccomp").unwrap(),
-                idempotency_key: Id::new("idempotency-custom-seccomp").unwrap(),
-                intent_digest: Digest::of_text("custom-seccomp"),
-                payload: DockerFoundationRequest::EnsureWorkspace(custom_request),
-            })
+            .invoke(test_request(
+                Id::new("operation-custom-seccomp").unwrap(),
+                Id::new("idempotency-custom-seccomp").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(custom_request),
+            ))
             .unwrap();
-        assert_eq!(custom_response.status, ProviderStatus::Unsupported);
+        assert_eq!(custom_response.envelope.status, ProviderStatus::Unsupported);
         assert!(custom_calls.lock().unwrap().is_empty());
 
         let gpu_request = ensure_request(PreparedWorkspace::Local(local_plan))
@@ -21618,14 +22095,13 @@ mod tests {
             Box::new(RecordingRunner(Arc::clone(&gpu_calls))),
         );
         let gpu_response = gpu_provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-gpu").unwrap(),
-                idempotency_key: Id::new("idempotency-gpu").unwrap(),
-                intent_digest: Digest::of_text("gpu"),
-                payload: DockerFoundationRequest::EnsureWorkspace(gpu_request),
-            })
+            .invoke(test_request(
+                Id::new("operation-gpu").unwrap(),
+                Id::new("idempotency-gpu").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(gpu_request),
+            ))
             .unwrap();
-        assert_eq!(gpu_response.status, ProviderStatus::Unsupported);
+        assert_eq!(gpu_response.envelope.status, ProviderStatus::Unsupported);
         assert!(gpu_calls.lock().unwrap().is_empty());
     }
 
@@ -21841,14 +22317,13 @@ mod tests {
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
         let response = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-1").unwrap(),
-                idempotency_key: Id::new("idempotency-1").unwrap(),
-                intent_digest: Digest::of_text("intent"),
-                payload: DockerFoundationRequest::EnsureWorkspace(request),
-            })
+            .invoke(test_request(
+                Id::new("operation-1").unwrap(),
+                Id::new("idempotency-1").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(request),
+            ))
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Failed);
+        assert_eq!(response.envelope.status, ProviderStatus::Failed);
         assert!(matches!(
             response.payload,
             DockerFoundationResponse::Rejected(value)
@@ -21937,9 +22412,9 @@ mod tests {
                 assert_eq!(
                     observation.architecture,
                     if case == "valid-arm64" {
-                        DockerHostArchitecture::Arm64
+                        TargetArchitecture::Arm64
                     } else {
-                        DockerHostArchitecture::Amd64
+                        TargetArchitecture::Amd64
                     }
                 );
                 assert_eq!(observation.daemon_mode, crate::DockerDaemonMode::Rootless);
@@ -22557,12 +23032,11 @@ mod tests {
         // stopped and removed only after its ownership and durable volumes
         // matched, and that the retained network allowed recreation to begin.
         let failure = provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("operation-restart-2").unwrap(),
-                idempotency_key: Id::new("idempotency-restart-2").unwrap(),
-                intent_digest: Digest::of_text("restart-2"),
-                payload: DockerFoundationRequest::EnsureWorkspace(request),
-            })
+            .invoke(test_request(
+                Id::new("operation-restart-2").unwrap(),
+                Id::new("idempotency-restart-2").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(request),
+            ))
             .err()
             .expect("the test runner refuses successor setup");
         assert!(failure.may_have_mutated);
@@ -22819,7 +23293,7 @@ mod tests {
                 resources.container_ownership.resource_id
             );
             assert!(process.running && process.pid.is_some());
-            let responses = crate::app_server_requests(
+            let responses = spacesuit_runtime::app_server_requests(
                 &mut provider,
                 &resources,
                 &process,

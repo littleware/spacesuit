@@ -51,11 +51,14 @@ impl CapabilityPath {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderKind {
-    Docker,
+impl<'de> Deserialize<'de> for CapabilityPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::from_name(&value).map_err(serde::de::Error::custom)
+    }
 }
+
+pub use crate::backend::ProviderKind;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -228,7 +231,7 @@ pub struct CompilationInputs<'a> {
     pub owner_command_consents: &'a [OwnerCommandConsent],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum AuthorityDecision {
     Absent,
@@ -245,19 +248,19 @@ impl AuthorityDecision {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 struct AuthorityState {
     decision: AuthorityDecision,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum SourceKind {
     Configuration,
     Derived,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RedactedProvenance {
     source_kind: SourceKind,
@@ -266,14 +269,14 @@ struct RedactedProvenance {
     value_digest: Digest,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RedactedSuppressionProvenance {
     ancestor_capability_digest: Digest,
     source_provenance: Vec<RedactedProvenance>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum RecordComponent {
     Configuration,
@@ -286,7 +289,7 @@ enum RecordComponent {
     Radio,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum RedactionClass {
     None,
@@ -294,7 +297,7 @@ enum RedactionClass {
     Mixed,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CapabilityPathAuthorityRecord {
     order: usize,
@@ -311,7 +314,7 @@ struct CapabilityPathAuthorityRecord {
     suppressing_ancestor_provenance: Option<RedactedSuppressionProvenance>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RedactedRequestedAuthority {
     configuration_digest: Digest,
@@ -320,14 +323,14 @@ struct RedactedRequestedAuthority {
     redacted: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedHostEngineEndpointIdentity {
     kind: String,
     target_digest: Digest,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedHostEngineDecision {
     requested_access: String,
@@ -340,7 +343,7 @@ struct ResolvedHostEngineDecision {
     suppressing_ancestor_digest: Option<Digest>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedPrivateEngineDecision {
     requested_access: String,
@@ -351,13 +354,13 @@ struct ResolvedPrivateEngineDecision {
     suppressing_ancestor_digest: Option<Digest>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 struct ResolvedEngineAuthority {
     host: ResolvedHostEngineDecision,
     private: ResolvedPrivateEngineDecision,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanScope {
     Configuration,
@@ -376,14 +379,14 @@ pub enum PlanScope {
     Backend,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum VerificationKind {
     Inspection,
     NegativeProbe,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationRequirement {
     requirement_id: String,
@@ -391,12 +394,12 @@ pub struct VerificationRequirement {
     scope: PlanScope,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComponentPlan {
-    component: &'static str,
-    interface_id: &'static str,
-    contract_version: &'static str,
+    component: String,
+    interface_id: String,
+    contract_version: String,
     plan_digest: Digest,
     capability_paths: Vec<CapabilityPath>,
     target_claim_digests: Vec<Digest>,
@@ -404,7 +407,7 @@ pub struct ComponentPlan {
     verification_requirements: Vec<VerificationRequirement>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ComponentPlans {
     workspace: ComponentPlan,
@@ -417,7 +420,8 @@ struct ComponentPlans {
 }
 
 /// One of the closed component bindings in a resolved plan.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ComponentKind {
     Workspace,
     Projections,
@@ -448,17 +452,17 @@ impl VerificationRequirement {
 impl ComponentPlan {
     #[must_use]
     pub fn component(&self) -> &str {
-        self.component
+        &self.component
     }
 
     #[must_use]
     pub fn interface_id(&self) -> &str {
-        self.interface_id
+        &self.interface_id
     }
 
     #[must_use]
     pub fn contract_version(&self) -> &str {
-        self.contract_version
+        &self.contract_version
     }
 
     #[must_use]
@@ -488,10 +492,10 @@ impl ComponentPlan {
 }
 
 /// The immutable public plan shared by every later Spacesuit component.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", try_from = "Value")]
 pub struct ResolvedPlan {
-    contract_version: &'static str,
+    contract_version: String,
     plan_id: String,
     fingerprint: Digest,
     requested: RedactedRequestedAuthority,
@@ -501,9 +505,68 @@ pub struct ResolvedPlan {
     redacted: bool,
 }
 
+impl TryFrom<Value> for ResolvedPlan {
+    type Error = ConfigurationError;
+
+    fn try_from(mut value: Value) -> Result<Self, Self::Error> {
+        schema::validate_resolved_plan(&value)?;
+        let claimed_fingerprint: Digest = serde_json::from_value(value["fingerprint"].clone())
+            .map_err(|_| {
+                ConfigurationError::schema("/resolvedPlan", "plan fingerprint is invalid")
+            })?;
+        value
+            .as_object_mut()
+            .expect("validated plan is an object")
+            .remove("fingerprint");
+        if Digest::of_json(&value)? != claimed_fingerprint {
+            return Err(ConfigurationError::schema(
+                "/resolvedPlan/fingerprint",
+                "plan fingerprint does not bind its fields",
+            ));
+        }
+        let decode = |_error: serde_json::Error| {
+            ConfigurationError::schema("/resolvedPlan", "plan fields are invalid")
+        };
+        Ok(Self {
+            contract_version: serde_json::from_value(value["contractVersion"].take())
+                .map_err(decode)?,
+            plan_id: serde_json::from_value(value["planId"].take()).map_err(decode)?,
+            fingerprint: claimed_fingerprint,
+            requested: serde_json::from_value(value["requested"].take()).map_err(decode)?,
+            engine_authority: serde_json::from_value(value["engineAuthority"].take())
+                .map_err(decode)?,
+            target_claims: serde_json::from_value(value["targetClaims"].take()).map_err(decode)?,
+            component_plans: serde_json::from_value(value["componentPlans"].take())
+                .map_err(decode)?,
+            redacted: serde_json::from_value(value["redacted"].take()).map_err(decode)?,
+        })
+    }
+}
+
 impl ResolvedPlan {
+    /// Registration may carry a project plan across its independently selected
+    /// sessions. An environment-scoped plan remains bound to that exact session.
+    #[must_use]
+    pub fn binds_environment(&self, project_id: &str, environment_id: &str) -> bool {
+        let scope = &self.requested.selector["scope"];
+        scope["projectIdDigest"] == serde_json::json!(Digest::of_text(project_id))
+            && match scope["kind"].as_str() {
+                Some("project") => true,
+                Some("environment") => {
+                    scope["environmentIdDigest"]
+                        == serde_json::json!(Digest::of_text(environment_id))
+                }
+                _ => false,
+            }
+    }
+
     /// True only when this immutable plan was compiled from this exact
     /// canonical configuration document.
+    #[must_use]
+    pub fn configuration_digest(&self) -> &Digest {
+        &self.requested.configuration_digest
+    }
+
     #[must_use]
     pub fn binds_configuration(&self, configuration: &ConfigurationDocument) -> bool {
         self.requested.configuration_digest == *configuration.configuration_digest()
@@ -511,7 +574,7 @@ impl ResolvedPlan {
 
     #[must_use]
     pub fn contract_version(&self) -> &str {
-        self.contract_version
+        &self.contract_version
     }
 
     #[must_use]
@@ -1204,7 +1267,7 @@ pub fn compile_resolved_plan(
         "redacted": true,
     }))?;
     let plan = ResolvedPlan {
-        contract_version: CONTRACT_VERSION,
+        contract_version: CONTRACT_VERSION.to_owned(),
         plan_id: prepared.plan_id,
         fingerprint,
         requested,
@@ -1903,9 +1966,9 @@ fn component_plan(
             serde_json::to_value(backend_binding_digest).expect("digest serialization cannot fail");
     }
     Ok(ComponentPlan {
-        component,
-        interface_id,
-        contract_version: CONTRACT_VERSION,
+        component: component.to_owned(),
+        interface_id: interface_id.to_owned(),
+        contract_version: CONTRACT_VERSION.to_owned(),
         plan_digest: Digest::of_json(&material)?,
         capability_paths,
         target_claim_digests,
@@ -2917,6 +2980,24 @@ mod tests {
             },
         )
         .expect("plan compiles")
+    }
+
+    #[test]
+    fn registered_plan_round_trip_preserves_bindings_and_rejects_changed_content() {
+        let configuration = fixture();
+        let plan = compile(&configuration);
+        let value = serde_json::to_value(&plan).unwrap();
+        let decoded: ResolvedPlan = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(decoded, plan);
+        assert!(decoded.binds_configuration(&configuration));
+        assert!(decoded.binds_environment(configuration.project_id(), "selected-session"));
+        assert!(!decoded.binds_environment("another-project", "selected-session"));
+        let mut changed = value.clone();
+        changed["componentPlans"]["workspace"]["planDigest"] = json!(Digest::of_text("changed"));
+        assert!(serde_json::from_value::<ResolvedPlan>(changed).is_err());
+        let mut extended = value;
+        extended["unrecognizedAuthority"] = json!(true);
+        assert!(serde_json::from_value::<ResolvedPlan>(extended).is_err());
     }
 
     fn compile_with_target(target: &str) -> ResolvedPlan {

@@ -6,6 +6,7 @@ mod diagnostics;
 mod export;
 mod logs;
 mod recovery;
+mod runtime;
 mod store;
 
 pub use contract::{
@@ -34,4 +35,5 @@ pub use logs::{
 pub use recovery::{
     RecoveryAction, RecoveryActionKind, RecoveryApplyResult, RecoveryInspection, RecoveryReason,
 };
+pub use runtime::{NamedRuntime, ProjectRuntimeBinding};
 pub use store::{EnvironmentSetGuard, MAX_CONTRACT_RECORD_BYTES, OperationsStore};

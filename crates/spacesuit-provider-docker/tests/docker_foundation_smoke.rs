@@ -1,3 +1,7 @@
+use spacesuit_provider_docker::{
+    DockerProviderRequest as ProviderRequest, DockerProviderResponse as ProviderResponse,
+};
+use spacesuit_runtime::RemoteTunnel;
 use std::{
     collections::BTreeSet,
     fs,
@@ -15,7 +19,7 @@ use spacesuit_agent_session::{
     AgentSessionIdentity, Identifier as SessionIdentifier, SessionClient,
 };
 use spacesuit_core::{
-    backend::{ProviderRequest, ProviderStatus, invoke},
+    backend::{ProviderStatus, invoke},
     configuration::{Digest, StorageConfiguration, StorageMode},
     environment::ResourceLimits,
     host_control::{AdmissionObservation, AdmissionSupervisor, Id, Journal, WorkloadGate},
@@ -42,15 +46,14 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage, DockerCleanupReceipt,
-    DockerCleanupScope, DockerDesktopSshReady, DockerEngineAuthorityRequest,
-    DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
-    DockerHostNamespace, DockerNetworkAdmissionRecord, DockerPrivateEnginePlan,
-    DockerPrivateEngineRequest, DockerProduct, DockerRadioHubStatus, DockerRadioSystem,
-    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    NetworkAdmissionEvidence, RemoteTunnel, RemoveWorkspaceRequest,
-    local_interface_inventory_digest,
+    DockerCleanupScope, DockerEngineAuthorityRequest, DockerEngineDurability,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
+    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
+    DockerNetworkAdmissionRecord, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
+    DockerProduct, DockerRadioHubStatus, DockerRadioSystem, DockerResourceSet,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, NetworkAdmissionEvidence,
+    RemoveWorkspaceRequest, RuntimeSshReady, local_interface_inventory_digest,
 };
 use tungstenite::{
     Message,
@@ -235,12 +238,12 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
                     &mut journal,
                     TIMESTAMP,
                     TIMESTAMP,
-                    ProviderRequest {
-                        operation_id: Id::new("interrupted-transfer").unwrap(),
-                        idempotency_key: Id::new("interrupted-transfer-key").unwrap(),
-                        intent_digest: Digest::of_text("interrupted-transfer"),
-                        payload: DockerFoundationRequest::EnsureWorkspace(request.clone()),
-                    },
+                    bind_request(
+                        &DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap(),
+                        Id::new("interrupted-transfer").unwrap(),
+                        Id::new("interrupted-transfer-key").unwrap(),
+                        DockerFoundationRequest::EnsureWorkspace(request.clone()),
+                    ),
                 )
                 .err()
                 .expect("an incomplete copy must not be ready");
@@ -767,18 +770,18 @@ fn native_storage_replacement_requires_fresh_network_admission() {
         &mut journal,
         TIMESTAMP,
         TIMESTAMP,
-        ProviderRequest {
-            operation_id: Id::new("before-admission").unwrap(),
-            idempotency_key: Id::new("before-admission-key").unwrap(),
-            intent_digest: Digest::of_text("before-admission"),
-            payload: DockerFoundationRequest::Exec(
+        bind_request(
+            &DockerTarget::new(DockerProduct::DockerDesktop, cleanup.context.clone()).unwrap(),
+            Id::new("before-admission").unwrap(),
+            Id::new("before-admission-key").unwrap(),
+            DockerFoundationRequest::Exec(
                 CapturedExecRequest::new(replacement.resources.clone(), vec!["true".to_owned()])
                     .unwrap(),
             ),
-        },
+        ),
     )
     .unwrap();
-    assert_eq!(denied.status, ProviderStatus::Failed);
+    assert_eq!(denied.envelope.status, ProviderStatus::Failed);
     let mut admission = AdmissionSupervisor::from_journal(journal.records());
     assert!(
         provider
@@ -1462,12 +1465,13 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
             &mut failed_journal,
             TIMESTAMP,
             TIMESTAMP,
-            ProviderRequest {
-                operation_id: Id::new("ensure-failed-remote").unwrap(),
-                idempotency_key: Id::new("ensure-failed-remote-key").unwrap(),
-                intent_digest: Digest::of_text("failed-public-remote"),
-                payload: DockerFoundationRequest::EnsureWorkspace(failed_request),
-            },
+            bind_request(
+                &DockerTarget::new(DockerProduct::DockerDesktop, failed_cleanup.context.clone())
+                    .unwrap(),
+                Id::new("ensure-failed-remote").unwrap(),
+                Id::new("ensure-failed-remote-key").unwrap(),
+                DockerFoundationRequest::EnsureWorkspace(failed_request)
+            ),
         )
         .is_err()
     );
@@ -1844,7 +1848,6 @@ fn native_docker_realizes_and_inspects_exact_runtime_security() {
         host_namespaces: BTreeSet::from([
             DockerHostNamespace::Pid,
             DockerHostNamespace::Ipc,
-            DockerHostNamespace::Uts,
             DockerHostNamespace::Cgroup,
         ]),
         sys_ptrace: true,
@@ -3087,18 +3090,18 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         &mut journal,
         TIMESTAMP,
         TIMESTAMP,
-        ProviderRequest {
-            operation_id: Id::new("exec-before-admission").unwrap(),
-            idempotency_key: Id::new("exec-before-admission-key").unwrap(),
-            intent_digest: Digest::of_text("exec-before-admission"),
-            payload: DockerFoundationRequest::Exec(
+        bind_request(
+            &DockerTarget::new(DockerProduct::DockerDesktop, cleanup.context.clone()).unwrap(),
+            Id::new("exec-before-admission").unwrap(),
+            Id::new("exec-before-admission-key").unwrap(),
+            DockerFoundationRequest::Exec(
                 CapturedExecRequest::new(networked.resources.clone(), vec!["true".to_owned()])
                     .unwrap(),
             ),
-        },
+        ),
     )
     .unwrap();
-    assert_eq!(before_admission.status, ProviderStatus::Failed);
+    assert_eq!(before_admission.envelope.status, ProviderStatus::Failed);
 
     let mut admission = AdmissionSupervisor::from_journal(journal.records());
     let mut crossed_inventory = networked.clone();
@@ -3824,28 +3827,60 @@ done) </dev/null >/dev/null 2>&1 &"#,
     fs::remove_dir_all(temporary).unwrap();
 }
 
+mod plan_fixture {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/support/plan.rs"
+    ));
+}
+
+fn bind_request(
+    target: &DockerTarget,
+    operation: Id,
+    key: Id,
+    payload: DockerFoundationRequest,
+) -> ProviderRequest<DockerFoundationRequest> {
+    if matches!(payload, DockerFoundationRequest::Discover) {
+        return DockerFoundationRequest::discovery(
+            target,
+            Id::new("discovery-project").unwrap(),
+            Id::new("discovery-environment").unwrap(),
+            operation,
+            key,
+        )
+        .unwrap();
+    }
+    let owner = payload.owner().unwrap().0;
+    let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+        format!(
+            "schema_version: \"1\"\nproject: {{name: {owner}}}\nworkspace: {{mode: local-only}}\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let plan = plan_fixture::compile(&configuration);
+    payload.bind(target, &plan, operation, key).unwrap()
+}
+
 fn invoke_operation(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
     operation: &str,
-    intent: &str,
+    _intent: &str,
     payload: DockerFoundationRequest,
-) -> spacesuit_core::backend::ProviderResponse<DockerFoundationResponse> {
-    let response = invoke(
-        provider,
-        journal,
-        TIMESTAMP,
-        TIMESTAMP,
-        ProviderRequest {
-            operation_id: Id::new(operation).unwrap(),
-            idempotency_key: Id::new(format!("{operation}-key")).unwrap(),
-            intent_digest: Digest::of_text(intent),
-            payload,
-        },
-    )
-    .unwrap_or_else(|error| panic!("operation {operation} failed before a response: {error:?}"));
+) -> ProviderResponse<DockerFoundationResponse> {
+    let request = bind_request(
+        provider.target(),
+        Id::new(operation).unwrap(),
+        Id::new(format!("{operation}-key")).unwrap(),
+        payload,
+    );
+    let response =
+        invoke(provider, journal, TIMESTAMP, TIMESTAMP, request).unwrap_or_else(|error| {
+            panic!("operation {operation} failed before a response: {error:?}")
+        });
     assert_eq!(
-        response.status,
+        response.envelope.status,
         ProviderStatus::Succeeded,
         "operation {operation} failed: {:?}",
         response.payload
@@ -3853,18 +3888,14 @@ fn invoke_operation(
     response
 }
 
-fn workspace_response(
-    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
-) -> DockerResourceSet {
+fn workspace_response(response: ProviderResponse<DockerFoundationResponse>) -> DockerResourceSet {
     match response.payload {
         DockerFoundationResponse::Workspace(resources) => *resources,
         _ => panic!("provider did not return workspace resources"),
     }
 }
 
-fn cleanup_response(
-    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
-) -> DockerCleanupReceipt {
+fn cleanup_response(response: ProviderResponse<DockerFoundationResponse>) -> DockerCleanupReceipt {
     match response.payload {
         DockerFoundationResponse::Cleanup(receipt) => receipt,
         _ => panic!("provider did not return a cleanup receipt"),
@@ -3872,7 +3903,7 @@ fn cleanup_response(
 }
 
 fn networked_workspace_response(
-    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
+    response: ProviderResponse<DockerFoundationResponse>,
 ) -> spacesuit_provider_docker::DockerNetworkedWorkspace {
     match response.payload {
         DockerFoundationResponse::NetworkedWorkspace(workspace) => *workspace,
@@ -3880,9 +3911,7 @@ fn networked_workspace_response(
     }
 }
 
-fn app_server_response(
-    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
-) -> AppServerProcess {
+fn app_server_response(response: ProviderResponse<DockerFoundationResponse>) -> AppServerProcess {
     match response.payload {
         DockerFoundationResponse::AppServer(process) => process,
         _ => panic!("provider did not return app-server state"),
@@ -4077,7 +4106,7 @@ impl HubEphemeralSshIdentity {
         }
     }
 
-    fn install_known_host(&self, ready: &DockerDesktopSshReady) {
+    fn install_known_host(&self, ready: &RuntimeSshReady) {
         let endpoint = ready
             .radio_endpoint
             .as_ref()
@@ -4236,7 +4265,7 @@ fn start_and_prove_hub_session(
     label: &str,
     environment_generation: u64,
     desktop_key_seed: u8,
-) -> (AppServerProcess, DockerDesktopSshReady) {
+) -> (AppServerProcess, RuntimeSshReady) {
     let runtime = match invoke_operation(
         provider,
         journal,
@@ -4289,7 +4318,7 @@ fn start_and_prove_hub_session(
 fn connect_agent_session_from_hub(
     context: &str,
     identity: &HubEphemeralSshIdentity,
-    ready: &DockerDesktopSshReady,
+    ready: &RuntimeSshReady,
     expected: AgentSessionIdentity,
 ) {
     let endpoint = ready
@@ -4364,7 +4393,7 @@ fn assert_same_hub_key_rejected_from_non_hub(
     context: &str,
     image: &ContainerImage,
     network: &str,
-    ready: &DockerDesktopSshReady,
+    ready: &RuntimeSshReady,
     identity: &HubEphemeralSshIdentity,
     serial: u128,
 ) {

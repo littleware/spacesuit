@@ -94,16 +94,14 @@ impl PolicyCommand {
             Some(if let Some(record) = native {
                 runtime::inspect_native_policy(&configuration, &record)?
             } else {
-                use spacesuit_provider_docker::{
-                    DockerControllerAdminRequest, DockerControllerAdminResponse,
-                };
+                use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
                 let system = radio::radio_system()?;
                 let transport = radio::controller_reconciliation_transport(&system)?;
-                let DockerControllerAdminResponse::PolicyObservation { observation } =
+                let ControllerAdminResponse::PolicyObservation { observation } =
                     radio::controller_admin_via(
                         &system,
                         transport,
-                        &DockerControllerAdminRequest::InspectPolicy {
+                        &ControllerAdminRequest::InspectPolicy {
                             project_id: project_id.clone(),
                             environment_id: environment_id.clone(),
                         },

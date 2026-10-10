@@ -15,7 +15,8 @@ use spacesuit_core::{
         SupervisedTermination, SupervisionLimits,
     },
 };
-use spacesuit_provider_docker::{RemoteTunnel, run_native_remote_client};
+use spacesuit_runtime::{RemoteTunnel, run_native_remote_client};
+
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::commands::CommandError;

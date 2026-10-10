@@ -25,27 +25,27 @@ const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 const DISCONNECT_CHECK: Duration = Duration::from_millis(100);
 const SERVICE_RECOVERY_IDLE_INTERVAL: Duration = Duration::from_secs(5);
 
-enum Work {
+enum Work<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     Control(
         RuntimeControllerControlRequest,
         SyncSender<RuntimeControllerControlResponse>,
     ),
-    Admin(Box<DockerControllerAdminRequest>, SyncSender<AdminReply>),
+    Admin(Box<ControllerAdminRequest<R>>, SyncSender<AdminReply<R>>),
     ListenerFailed(io::Error),
 }
 
-enum AdminReply {
-    Complete(Box<DockerControllerAdminResponse>),
+enum AdminReply<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
+    Complete(Box<ControllerAdminResponse<R>>),
     Waiting {
         lease: Arc<FreshWaitLease>,
-        completion: Receiver<DockerControllerAdminResponse>,
+        completion: Receiver<ControllerAdminResponse<R>>,
     },
 }
 
 struct Published {
     capability: Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure>,
     // A snapshot must not extend connection authority or retain a true liveness
-    // bit while Docker blocks the next publication.
+    // bit while a provider blocks the next publication.
     lease: Weak<FreshWaitLease>,
     native_environments: std::collections::BTreeSet<Id>,
     launch: Option<spacesuit_core::runtime_control::FreshReceipt>,
@@ -81,28 +81,28 @@ impl Published {
 }
 
 #[derive(Clone)]
-struct Connections {
-    work: SyncSender<Work>,
+struct Connections<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
+    work: SyncSender<Work<R>>,
     published: Arc<RwLock<Published>>,
     quota: RuntimeControllerQuota,
 }
 
-struct Waiting {
+struct Waiting<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     runtime_id: Id,
     host_id: Id,
     host_generation: u64,
     allow_delete: bool,
-    completion: SyncSender<DockerControllerAdminResponse>,
+    completion: SyncSender<ControllerAdminResponse<R>>,
 }
 
-struct Owner {
-    service: DockerRuntimeControllerService,
+struct Owner<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
+    service: RuntimeControllerService<R>,
     published: Arc<RwLock<Published>>,
     lease: Weak<FreshWaitLease>,
-    waiting: Option<Waiting>,
+    waiting: Option<Waiting<R>>,
 }
 
-impl Owner {
+impl<R: RuntimeResources> Owner<R> {
     fn publish(&self) -> io::Result<()> {
         // Validate and build before taking the publication lock. No filesystem
         // or provider operation can run while a connection is reading it.
@@ -135,7 +135,7 @@ impl Owner {
                         wait.host_generation,
                     )?
                 {
-                    return Ok(Some(DockerControllerAdminResponse::DeleteClaim {
+                    return Ok(Some(ControllerAdminResponse::DeleteClaim {
                         claim: Box::new(claim),
                     }));
                 }
@@ -144,7 +144,7 @@ impl Owner {
                     &wait.host_id,
                     wait.host_generation,
                 )? {
-                    return Ok(Some(DockerControllerAdminResponse::FreshClaim {
+                    return Ok(Some(ControllerAdminResponse::FreshClaim {
                         claim: Box::new(claim),
                     }));
                 }
@@ -153,11 +153,11 @@ impl Owner {
                     &wait.host_id,
                     wait.host_generation,
                 );
-                Ok((!available).then_some(DockerControllerAdminResponse::FreshEmpty))
+                Ok((!available).then_some(ControllerAdminResponse::FreshEmpty))
             })();
             match claim {
                 Ok(response) => response,
-                Err(error) => Some(DockerControllerAdminResponse::Failed {
+                Err(error) => Some(ControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 }),
             }
@@ -171,7 +171,7 @@ impl Owner {
         Ok(())
     }
 
-    fn handle(&mut self, work: Work) -> io::Result<()> {
+    fn handle(&mut self, work: Work<R>) -> io::Result<()> {
         match work {
             Work::ListenerFailed(error) => return Err(error),
             Work::Control(request, reply) => {
@@ -182,14 +182,14 @@ impl Owner {
             Work::Admin(request, reply) => {
                 let allow_delete = matches!(
                     *request,
-                    DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+                    ControllerAdminRequest::WaitAndClaimHostOperation { .. }
                 );
-                let response = if let DockerControllerAdminRequest::WaitAndClaimFreshLaunch {
+                let response = if let ControllerAdminRequest::WaitAndClaimFreshLaunch {
                     runtime_id,
                     host_id,
                     host_generation,
                 }
-                | DockerControllerAdminRequest::WaitAndClaimHostOperation {
+                | ControllerAdminRequest::WaitAndClaimHostOperation {
                     runtime_id,
                     host_id,
                     host_generation,
@@ -222,7 +222,7 @@ impl Owner {
                             });
                             return self.complete_wait();
                         }
-                        Err(error) => DockerControllerAdminResponse::Failed {
+                        Err(error) => ControllerAdminResponse::Failed {
                             failure: classify_error(&error),
                         },
                     }
@@ -237,7 +237,7 @@ impl Owner {
     }
 }
 
-impl Drop for Owner {
+impl<R: RuntimeResources> Drop for Owner<R> {
     fn drop(&mut self) {
         if let Ok(mut published) = self.published.write() {
             published.capability = Err(RuntimeControllerControlFailure::Unavailable);
@@ -245,8 +245,11 @@ impl Drop for Owner {
     }
 }
 
-pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
-    let service = open_service(configuration.runtime)?;
+pub(super) fn serve<R: RuntimeResources>(
+    service: RuntimeControllerService<R>,
+    socket: PathBuf,
+    admin_socket: PathBuf,
+) -> Result<(), Box<dyn Error>> {
     let published = Arc::new(RwLock::new(Published {
         capability: Ok(service.capability_snapshot()?),
         lease: Weak::new(),
@@ -261,8 +264,8 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     };
     // Only Hub and Controller mount the control volume. Its socket allows the
     // unprivileged Hub to connect without inheriting the engine socket group.
-    let control = bind_socket(&configuration.socket, 0o711, 0o666)?;
-    let admin = bind_socket(&configuration.admin_socket, 0o700, 0o600)?;
+    let control = bind_socket(&socket, 0o711, 0o666)?;
+    let admin = bind_socket(&admin_socket, 0o700, 0o600)?;
     listen(control, connections.clone(), false)?;
     listen(admin, connections, true)?;
     let mut owner = Owner {
@@ -308,7 +311,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
             .map(|wait| wait.max(cleanup_retry_at.saturating_duration_since(Instant::now())))
             .map_or(recovery_wait, |wait| wait.min(recovery_wait));
         // Queued requests run before the next recovery tick. Nothing in the
-        // acceptors or health/quota path waits for this loop or for Docker.
+        // acceptors or health/quota path waits for this loop or for the provider.
         match requests.recv_timeout(wait) {
             Ok(work) => owner.handle(work)?,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -363,7 +366,11 @@ impl Drop for ConnectionPermit {
     }
 }
 
-fn listen(listener: UnixListener, connections: Connections, admin: bool) -> io::Result<()> {
+fn listen<R: RuntimeResources>(
+    listener: UnixListener,
+    connections: Connections<R>,
+    admin: bool,
+) -> io::Result<()> {
     thread::Builder::new()
         .name(
             if admin {
@@ -391,9 +398,9 @@ fn listen(listener: UnixListener, connections: Connections, admin: bool) -> io::
     Ok(())
 }
 
-fn dispatch(
+fn dispatch<R: RuntimeResources>(
     mut stream: UnixStream,
-    connections: Connections,
+    connections: Connections<R>,
     admin: bool,
     active: &Arc<AtomicUsize>,
 ) -> io::Result<()> {
@@ -419,10 +426,10 @@ fn dispatch(
     Ok(())
 }
 
-impl Connections {
+impl<R: RuntimeResources> Connections<R> {
     fn submit<T>(
         &self,
-        work: impl FnOnce(SyncSender<T>) -> Work,
+        work: impl FnOnce(SyncSender<T>) -> Work<R>,
     ) -> Result<Receiver<T>, RuntimeControllerControlFailure> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.work
@@ -456,16 +463,16 @@ impl Connections {
 
     fn admin(&self, stream: &mut UnixStream) -> io::Result<()> {
         let response = match spacesuit_core::runtime_control::read_runtime_controller_admin_frame::<
-            DockerControllerAdminRequest,
+            ControllerAdminRequest<R>,
         >(&mut *stream)
         {
-            Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
-                DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
+            Ok(ControllerAdminRequest::QueryInstallationQuota) => {
+                ControllerAdminResponse::InstallationQuota { quota: self.quota }
             }
             Ok(request) => {
-                // Long Docker effects run on the owner, but pending status is
+                // Long provider effects run on the owner, but pending status is
                 // already committed and can be read without queuing behind them.
-                if let DockerControllerAdminRequest::QueryLaunch { idempotency_key } = &request {
+                if let ControllerAdminRequest::QueryLaunch { idempotency_key } = &request {
                     let receipt = self
                         .published
                         .read()
@@ -477,7 +484,7 @@ impl Connections {
                     if let Some(receipt) = receipt {
                         return write_runtime_controller_frame(
                             stream,
-                            &DockerControllerAdminResponse::Launch {
+                            &ControllerAdminResponse::<R>::Launch {
                                 receipt,
                                 connection: None,
                             },
@@ -486,8 +493,8 @@ impl Connections {
                 }
                 let waiting = matches!(
                     request,
-                    DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
-                        | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+                    ControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+                        | ControllerAdminRequest::WaitAndClaimHostOperation { .. }
                 );
                 match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
                     Ok(reply) if waiting => {
@@ -495,14 +502,14 @@ impl Connections {
                     }
                     Ok(reply) => match reply.recv() {
                         Ok(AdminReply::Complete(response)) => *response,
-                        _ => DockerControllerAdminResponse::Failed {
+                        _ => ControllerAdminResponse::Failed {
                             failure: RuntimeControllerControlFailure::Unavailable,
                         },
                     },
-                    Err(failure) => DockerControllerAdminResponse::Failed { failure },
+                    Err(failure) => ControllerAdminResponse::Failed { failure },
                 }
             }
-            Err(_) => DockerControllerAdminResponse::Failed {
+            Err(_) => ControllerAdminResponse::Failed {
                 failure: RuntimeControllerControlFailure::Invalid,
             },
         };
@@ -530,9 +537,9 @@ fn receive_while_connected<T>(
     None
 }
 
-fn wait_for_host(
+fn wait_for_host<R: RuntimeResources>(
     stream: &mut UnixStream,
-    reply: Receiver<AdminReply>,
+    reply: Receiver<AdminReply<R>>,
     deadline: Instant,
 ) -> io::Result<()> {
     stream.set_nonblocking(true)?;
@@ -546,7 +553,7 @@ fn wait_for_host(
         Some(AdminReply::Complete(response)) => Some(*response),
         None => None,
     }
-    .unwrap_or(DockerControllerAdminResponse::FreshEmpty);
+    .unwrap_or(ControllerAdminResponse::FreshEmpty);
     stream.set_nonblocking(false)?;
     write_runtime_controller_frame(stream, &response)
 }

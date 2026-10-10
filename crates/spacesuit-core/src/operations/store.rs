@@ -4,9 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::backend::RuntimeTarget;
 use crate::host_control::{HostControlError, Id, Journal, JournalRecord};
 
-use super::{ContractRecordReference, EnvironmentStateRecord, LifecycleState};
+use super::{
+    ContractRecordReference, EnvironmentStateRecord, LifecycleState, NamedRuntime,
+    ProjectRuntimeBinding,
+};
 
 /// Maximum serialized size of an owned persisted contract record.
 pub const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
@@ -56,6 +60,98 @@ impl OperationsStore {
         })
     }
 
+    pub fn read_runtime<T: RuntimeTarget>(
+        &self,
+        name: &Id,
+    ) -> Result<Option<NamedRuntime<T>>, HostControlError> {
+        let runtime: Option<NamedRuntime<T>> = self.read_runtime_setting("runtime", name)?;
+        if runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.name != *name)
+        {
+            return Err(HostControlError::invalid(
+                "runtime setting identity differs from its name",
+            ));
+        }
+        Ok(runtime)
+    }
+
+    pub fn write_runtime<T: RuntimeTarget>(
+        &self,
+        runtime: &NamedRuntime<T>,
+    ) -> Result<(), HostControlError> {
+        self.write_runtime_setting("runtime", &runtime.name, runtime)
+    }
+
+    pub fn read_project_runtime(
+        &self,
+        project_id: &Id,
+    ) -> Result<Option<ProjectRuntimeBinding>, HostControlError> {
+        let binding: Option<ProjectRuntimeBinding> =
+            self.read_runtime_setting("project", project_id)?;
+        if binding
+            .as_ref()
+            .is_some_and(|binding| binding.project_id != *project_id)
+        {
+            return Err(HostControlError::invalid(
+                "saved runtime belongs to another project",
+            ));
+        }
+        Ok(binding)
+    }
+
+    pub fn write_project_runtime(
+        &self,
+        binding: &ProjectRuntimeBinding,
+    ) -> Result<(), HostControlError> {
+        self.write_runtime_setting("project", &binding.project_id, binding)
+    }
+
+    fn runtime_setting_path(&self, kind: &str, identity: &Id) -> PathBuf {
+        let digest = crate::configuration::Digest::of_text(identity.as_str());
+        self.root
+            .join("runtime-settings")
+            .join(format!("{kind}-{}.json", &digest.as_str()[7..]))
+    }
+
+    fn read_runtime_setting<T: serde::de::DeserializeOwned>(
+        &self,
+        kind: &str,
+        identity: &Id,
+    ) -> Result<Option<T>, HostControlError> {
+        let path = self.runtime_setting_path(kind, identity);
+        let directory = path.parent().expect("runtime setting has a parent");
+        inspect_optional_directory(directory)?;
+        if !directory.exists() {
+            return Ok(None);
+        }
+        let _lock = locked_file(&directory.join("settings.lock"))?;
+        recover_interrupted_replace(&path)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        serde_json::from_slice(&read_bounded_file(&path, "runtime setting read")?)
+            .map(Some)
+            .map_err(|_| HostControlError::invalid("runtime setting is corrupt or unsupported"))
+    }
+
+    fn write_runtime_setting<T: serde::Serialize>(
+        &self,
+        kind: &str,
+        identity: &Id,
+        setting: &T,
+    ) -> Result<(), HostControlError> {
+        let path = self.runtime_setting_path(kind, identity);
+        let directory = path.parent().expect("runtime setting has a parent");
+        ensure_directory(&self.root)?;
+        ensure_directory(directory)?;
+        let _lock = locked_file(&directory.join("settings.lock"))?;
+        recover_interrupted_replace(&path)?;
+        let bytes = serde_json::to_vec(setting)
+            .map_err(|_| HostControlError::invalid("runtime setting could not be serialized"))?;
+        replace_locked_record(&path, &bytes)
+    }
+
     pub fn write_environment(
         &self,
         state: &EnvironmentStateRecord,
@@ -75,31 +171,7 @@ impl OperationsStore {
 
         let bytes = serde_json::to_vec(state)
             .map_err(|_| HostControlError::invalid("environment state could not be serialized"))?;
-        let stage = path.with_extension("json.new");
-        let backup = path.with_extension("json.previous");
-        reject_existing_non_file(&stage)?;
-        write_new_file(&stage, &bytes)?;
-
-        if path.exists() {
-            reject_existing_non_file(&path)?;
-            if backup.exists() {
-                fs::remove_file(&backup)
-                    .map_err(|error| HostControlError::io("old state backup removal", &error))?;
-            }
-            fs::rename(&path, &backup)
-                .map_err(|error| HostControlError::io("state backup publish", &error))?;
-        }
-        if let Err(error) = fs::rename(&stage, &path) {
-            if backup.exists() && !path.exists() {
-                let _ = fs::rename(&backup, &path);
-            }
-            return Err(HostControlError::io("state publish", &error));
-        }
-        sync_directory(&directory);
-        if backup.exists() {
-            fs::remove_file(&backup)
-                .map_err(|error| HostControlError::io("state backup cleanup", &error))?;
-        }
+        replace_locked_record(&path, &bytes)?;
         lock.unlock()
             .map_err(|error| HostControlError::io("state lock release", &error))?;
         Ok(())
@@ -618,6 +690,34 @@ fn recover_interrupted_replace(path: &Path) -> Result<(), HostControlError> {
     } else if stage.exists() {
         fs::remove_file(&stage)
             .map_err(|error| HostControlError::io("orphan state staging cleanup", &error))?;
+    }
+    Ok(())
+}
+
+fn replace_locked_record(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
+    let stage = path.with_extension("json.new");
+    let backup = path.with_extension("json.previous");
+    reject_existing_non_file(&stage)?;
+    write_new_file(&stage, bytes)?;
+    if path.exists() {
+        reject_existing_non_file(path)?;
+        if backup.exists() {
+            fs::remove_file(&backup)
+                .map_err(|error| HostControlError::io("old state backup removal", &error))?;
+        }
+        fs::rename(path, &backup)
+            .map_err(|error| HostControlError::io("state backup publish", &error))?;
+    }
+    if let Err(error) = fs::rename(&stage, path) {
+        if backup.exists() && !path.exists() {
+            let _ = fs::rename(&backup, path);
+        }
+        return Err(HostControlError::io("state publish", &error));
+    }
+    sync_directory(path.parent().expect("state record has a parent"));
+    if backup.exists() {
+        fs::remove_file(&backup)
+            .map_err(|error| HostControlError::io("state backup cleanup", &error))?;
     }
     Ok(())
 }

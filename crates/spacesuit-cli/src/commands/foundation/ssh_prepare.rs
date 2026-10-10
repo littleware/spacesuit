@@ -1,5 +1,6 @@
 //! Prepare an owned endpoint and exit before OpenSSH connects directly.
 
+use spacesuit_provider_docker::DockerProviderResponse as ProviderResponse;
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -9,15 +10,14 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    backend::{Provider, ProviderRequest, ProviderResponse, ProviderStatus},
+    backend::{Provider, ProviderStatus},
     configuration::{Digest, ProjectConfigurationOverrides},
     environment::{EnvironmentInstanceId, derive_environment_id},
     host_control::{HostControlError, Id},
     operations::{LifecycleState, OperationsStore},
 };
 use spacesuit_provider_docker::{
-    DockerDesktopSshEndpoint, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, RuntimeSshEndpoint,
 };
 
 use crate::commands::{CommandError, runtime};
@@ -108,9 +108,7 @@ impl ConnectionSelector {
     }
 }
 
-fn recover_endpoint(
-    selector: &ConnectionSelector,
-) -> Result<DockerDesktopSshEndpoint, CommandError> {
+fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint, CommandError> {
     let prepared = prepare_project(
         &selector.project_root,
         &ProjectConfigurationOverrides::default(),
@@ -173,6 +171,7 @@ fn recover_endpoint(
     let mut provider = DockerFoundationProvider::new(record.target().clone());
     let inspected = runtime::workspace_response(inspect(
         &mut provider,
+        record.plan(),
         DockerFoundationRequest::Inspect(record.resources().clone()),
     )?)?;
     if !inspected.running || inspected.compute_instance_id != record.resources().compute_instance_id
@@ -187,6 +186,7 @@ fn recover_endpoint(
 
 fn inspect(
     provider: &mut DockerFoundationProvider,
+    plan: &spacesuit_core::configuration::ResolvedPlan,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
     let intent_digest = match &payload {
@@ -196,23 +196,22 @@ fn inspect(
         _ => return Err(HostControlError::provider_contract_mismatch().into()),
     };
     let suffix = &intent_digest.as_str()[7..31];
+    let request = payload.bind(
+        provider.target(),
+        plan,
+        Id::new(format!("inspect-ssh-{suffix}"))?,
+        Id::new(format!("inspect-ssh-{suffix}-key"))?,
+    )?;
     let response = provider
-        .invoke(ProviderRequest {
-            operation_id: Id::new(format!("inspect-ssh-{suffix}"))?,
-            idempotency_key: Id::new(format!("inspect-ssh-{suffix}-key"))?,
-            intent_digest,
-            payload,
-        })
+        .invoke(request)
         .map_err(runtime::provider_failure)?;
-    if response.status != ProviderStatus::Succeeded {
+    if response.envelope.status != ProviderStatus::Succeeded {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
     Ok(response)
 }
 
-pub(super) fn socket_address(
-    endpoint: &DockerDesktopSshEndpoint,
-) -> Result<SocketAddr, CommandError> {
+pub(super) fn socket_address(endpoint: &RuntimeSshEndpoint) -> Result<SocketAddr, CommandError> {
     let address = endpoint
         .host_address
         .parse()
@@ -283,7 +282,7 @@ mod tests {
             ("192.0.2.1", 2222, false),
             ("example.test", 2222, false),
         ] {
-            let endpoint = DockerDesktopSshEndpoint {
+            let endpoint = RuntimeSshEndpoint {
                 host_address: host.to_owned(),
                 host_port: port,
                 runtime_user: Id::new("developer").unwrap(),

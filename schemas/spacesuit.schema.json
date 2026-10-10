@@ -2462,7 +2462,8 @@
         "environment",
         "capabilities",
         "lifecycle",
-        "concurrency"
+        "concurrency",
+        "runtime"
       ],
       "properties": {
         "schemaVersion": { "const": "1" },
@@ -2494,11 +2495,20 @@
         "kubeconfig": { "$ref": "#/$defs/KubeconfigConfiguration" },
         "capabilities": { "$ref": "#/$defs/CapabilitiesTree" },
         "lifecycle": { "$ref": "#/$defs/LifecycleConfiguration" },
-        "concurrency": { "$ref": "#/$defs/ConcurrencyConfiguration" }
+        "concurrency": { "$ref": "#/$defs/ConcurrencyConfiguration" },
+        "runtime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "default": "docker",
+          "description": "Named runtime resolved through trusted machine-local settings at project registration. Omission preserves the local Docker default; cluster connection and namespace details are not project settings."
+        }
       },
       "examples": [
         {
           "schemaVersion": "1",
+          "runtime": "docker",
           "project": { "id": "example-local" },
           "backend": {
             "kind": "docker",
@@ -2546,6 +2556,7 @@
         },
         {
           "schemaVersion": "1",
+          "runtime": "docker",
           "project": { "id": "example-remote" },
           "backend": {
             "kind": "docker",

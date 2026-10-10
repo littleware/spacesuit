@@ -320,7 +320,7 @@ mv -T -- "$directory/.owner-new" "$directory/.owner"
 "#;
 
 impl DockerFoundationProvider {
-    pub(crate) fn collaboration_hub(
+    pub fn collaboration_hub(
         &mut self,
         action: &str,
         body: serde_json::Value,
@@ -363,7 +363,7 @@ impl DockerFoundationProvider {
             .cloned()
             .ok_or_else(HostControlError::provider_contract_mismatch)
     }
-    pub(crate) fn collaboration_payload(
+    pub fn collaboration_payload(
         &mut self,
         resources: Option<&DockerResourceSet>,
         bundle: &Bundle,

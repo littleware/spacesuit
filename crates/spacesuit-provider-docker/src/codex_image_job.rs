@@ -1,6 +1,7 @@
 //! Optional, one-shot image preparation. No Controller or lifecycle dependency.
-use crate::{DockerHostArchitecture, codex_update::MAXIMUM_PACKAGE_BYTES};
+use crate::TargetArchitecture;
 use serde::{Deserialize, Serialize};
+use spacesuit_core::codex::MAXIMUM_PACKAGE_BYTES;
 use spacesuit_core::{
     configuration::Digest,
     host_control::HostControlError,
@@ -14,6 +15,8 @@ use std::{
     time::Duration,
 };
 
+pub const BUILDER_IMAGE_ENV: &str = "SPACESUIT_CODEX_IMAGE_BUILDER_IMAGE";
+
 const MAX_JOB_BYTES: usize = MAXIMUM_PACKAGE_BYTES + 64 * 1024;
 const LABEL: &str = "io.github.littleware.spacesuit.codex-image-input";
 const PROVENANCE_LABEL: &str = "io.github.littleware.spacesuit.codex-image-provenance";
@@ -23,7 +26,7 @@ const PROVENANCE_LABEL: &str = "io.github.littleware.spacesuit.codex-image-prove
 pub struct CodexImageJob {
     pub parent: Digest,
     pub release: String,
-    pub architecture: DockerHostArchitecture,
+    pub architecture: TargetArchitecture,
     pub package_digest: Digest,
     pub recipe_version: u8,
 }
@@ -51,15 +54,15 @@ impl CodexImageJob {
         Ok(())
     }
 
-    pub(crate) fn identity(&self) -> Result<Digest, HostControlError> {
+    pub fn identity(&self) -> Result<Digest, HostControlError> {
         self.validate()?;
         Digest::of_json(&serde_json::to_value(self).map_err(|_| invalid())?).map_err(|_| invalid())
     }
 
     fn architecture_name(&self) -> &'static str {
         match self.architecture {
-            DockerHostArchitecture::Amd64 => "amd64",
-            DockerHostArchitecture::Arm64 => "arm64",
+            TargetArchitecture::Amd64 => "amd64",
+            TargetArchitecture::Arm64 => "arm64",
         }
     }
 }
@@ -115,10 +118,7 @@ pub fn read_input(reader: impl Read) -> Result<(CodexImageJob, Vec<u8>), HostCon
     Ok((request, package))
 }
 
-pub(crate) fn input_tar(
-    request: &CodexImageJob,
-    package: &[u8],
-) -> Result<Vec<u8>, HostControlError> {
+pub fn input_tar(request: &CodexImageJob, package: &[u8]) -> Result<Vec<u8>, HostControlError> {
     request.validate()?;
     if package.is_empty()
         || package.len() > MAXIMUM_PACKAGE_BYTES
@@ -161,7 +161,7 @@ fn inspect(image: &str) -> Result<serde_json::Value, HostControlError> {
 
 /// The separate container receives only the engine socket and the closed tar.
 /// It is a trusted engine client; it has no Controller or workspace mount.
-pub(crate) fn run_container(
+pub fn run_container(
     builder: &crate::ContainerImage,
     request: CodexImageJob,
     package: Vec<u8>,
@@ -198,7 +198,7 @@ pub(crate) fn run_container(
     verified_result(request, &parent, inspect(result.image.as_str())?, &identity)
 }
 
-pub(crate) fn cleanup_job(request: &CodexImageJob) -> Result<(), HostControlError> {
+pub fn cleanup_job(request: &CodexImageJob) -> Result<(), HostControlError> {
     let identity = request.identity()?;
     let name = format!("spacesuit-codex-image-job-{}", &identity.as_str()[7..31]);
     let bytes = docker(
@@ -235,9 +235,7 @@ pub(crate) fn cleanup_job(request: &CodexImageJob) -> Result<(), HostControlErro
 
 /// Recover the deterministic output after a lost response without losing its
 /// ownership record. An unavailable engine leaves the durable job pending.
-pub(crate) fn recover_job(
-    request: &CodexImageJob,
-) -> Result<Option<CodexImageResult>, HostControlError> {
+pub fn recover_job(request: &CodexImageJob) -> Result<Option<CodexImageResult>, HostControlError> {
     cleanup_job(request)?;
     let identity = request.identity()?;
     let tag = format!("spacesuit-codex-image:{}", &identity.as_str()[7..]);
@@ -308,8 +306,8 @@ pub fn build(
     let digest = &request.package_digest.as_str()[7..];
     let name = format!("codex-package-runtime-{}", &digest[..24]);
     let triple = match request.architecture {
-        DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
-        DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
+        TargetArchitecture::Amd64 => "x86_64-unknown-linux-musl",
+        TargetArchitecture::Arm64 => "aarch64-unknown-linux-musl",
     };
     let script = [
         crate::provider::CODEX_PACKAGE_INSPECTION_SCRIPT,
@@ -428,7 +426,7 @@ fn verified_result(
 
 /// The owner reserves this exact immutable artifact against new registration
 /// before dispatch. Docker's normal in-use checks still protect all containers.
-pub(crate) fn remove_unused(result: &CodexImageResult) -> Result<(), HostControlError> {
+pub fn remove_unused(result: &CodexImageResult) -> Result<(), HostControlError> {
     let ids = docker(&["image", "ls", "--all", "--quiet", "--no-trunc"], None)?;
     let ids = std::str::from_utf8(&ids).map_err(|_| invalid())?;
     let present = |image: &str| ids.lines().any(|id| id == image);
@@ -465,10 +463,7 @@ pub(crate) fn remove_unused(result: &CodexImageResult) -> Result<(), HostControl
     Ok(())
 }
 
-pub(crate) fn docker(
-    arguments: &[&str],
-    input: Option<Vec<u8>>,
-) -> Result<Vec<u8>, HostControlError> {
+pub fn docker(arguments: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>, HostControlError> {
     let mut command = NativeCommand::new("docker")?.args(arguments.iter().copied());
     for name in [
         "PATH",
@@ -516,7 +511,7 @@ mod tests {
         CodexImageJob {
             parent: Digest::of_text("parent"),
             release: "1.2.3".to_owned(),
-            architecture: DockerHostArchitecture::Amd64,
+            architecture: TargetArchitecture::Amd64,
             package_digest: Digest::of_bytes(b"package"),
             recipe_version: 1,
         }
