@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-09'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -56,6 +56,35 @@ secrets are owner-consented host operations, never project execution.
   credential-gate verdicts, and provider materialization primitives.
 
 ## Detailed behavior
+
+### Personal Codex instruction copies
+
+Public `agents.codex.personal_instructions` expands to private
+`codex.personalInstructions`, default true. With the capability parent enabled,
+derive one copy descriptor and exact target claim for each of `AGENTS.md` and
+`AGENTS.override.md` under `/home/<runtime-user>/.codex`, the managed runtime's
+Codex home. Disabled propagation derives no personal declaration and never
+resolves or opens its source home. Claim collisions use existing global checks.
+
+During native preparation only, resolve the existing official Codex-home rule
+and read those two paths with the existing stable regular-file reader and its
+16 MiB per-file bound. Missing is skipped, empty is permitted, and other source
+failures are reported without paths or contents. Preserve filenames and bytes;
+Codex chooses effective global instructions and then layers repository guidance.
+Publish mode-0600 files through existing private projection transport. Prepared
+payload validation checks claims without reading a controller-local source.
+
+Before publishing any personal copy, check both destination paths. A path without
+a prior personal-file record must be absent; a recorded path must be absent or
+still match its recorded regular-file type, runtime owner, mode, and digest.
+Use existing atomic publication and recorded removal. Opt-out, source removal,
+and refresh cannot delete or replace an unowned or modified file. No personal
+content appears in Debug, configuration, logs, images, or host staging files.
+The existing source digest participates in managed launch/reconnect reconciliation;
+registered snapshots remain usable for Controller restart without another host
+read. Running Codex contexts change only when upstream starts a new session.
+
+### Existing materialization behavior
 
 1. Validate every declared source and exact source-to-mechanism pair before
    reading host files, resolving credentials, or contacting a backend.

@@ -54,6 +54,11 @@ is not a dependency of G9 or v1.
 
 ## Dependency and gate semantics
 
+On 2026-10-09 the owner requested implementation of issue 185 under WP-008:
+default-enabled personal Codex instruction propagation. Its bounded T005 uses
+the accepted WP-008 dependencies and G1, with fresh specification validation and
+focused acceptance evidence; earlier package and release verdicts are unchanged.
+
 WP-025 is the owner-requested issue-167 update package, stacked on the selected
 WP-024 implementation revision without accepting WP-024's remaining journeys.
 Its canonical reconciliation and trusted full validation precede implementation.

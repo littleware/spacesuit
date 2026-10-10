@@ -5,9 +5,9 @@ title: Projection and authentication materialization
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-10-09'
 modules_touched: [projections, codex, backend-docker]
-interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-PROJECTIONS-MATERIALIZATION-001]
+interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001]
 requirements_impacted:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -28,6 +28,69 @@ security_sensitive: true
 ---
 
 # Feature specification: Projection and authentication materialization
+
+## ADDED
+
+- `TC-ACC-PROJECTIONS-003`: personal instruction capture, native discovery,
+  private transfer, refresh, and ownership-preserving removal.
+
+## MODIFIED
+
+- `FR-PROJECTIONS-002-CONTEXT`: select personal Codex instruction files by
+  default with an explicit opt-out.
+- `SPEC-PROJECTIONS-001-MATERIALIZATION`: exact personal-file source and
+  destination handling through existing copy projections.
+- `IFC-CONFIGURATION-POLICY-PLAN-001`: v10 adds the default-enabled boolean
+  and documents migration from the previous default.
+
+## REMOVED
+
+None.
+
+## Issue 185: personal Codex instructions
+
+The owner requested full implementation and a PR on 2026-10-09. This bounded
+WP-008 amendment reuses its accepted dependencies and G1 entry verdict. It does
+not reopen prior acceptance or advance a release gate. Full specification
+validation precedes implementation under T005.
+
+`agents.codex.personal_instructions` is a boolean, default `true`. At native
+launch and managed reconnect, capture only `AGENTS.md` and `AGENTS.override.md`
+from the requesting user's local Codex home (`CODEX_HOME`, otherwise the native
+home's `.codex` directory). Copy available files to the environment runtime
+user's Codex home with mode `0600`. Retain both filenames and their bytes so
+upstream Codex determines non-empty override selection and repository/nested
+precedence. No repository instruction file is changed by this feature.
+
+Missing files are a normal absence; empty files retain upstream semantics.
+Unsafe, unreadable, unstable, or oversized sources fail visibly before
+publication using the existing bounded stable-file reader. `false` performs no
+personal-source discovery or reads. On refresh, remove only previously recorded
+personal targets whose type, owner, mode, and digest still match. When publishing
+personal instructions, either destination filename must be absent or owned and
+unchanged; preserve and report unowned or modified targets, including an override
+that would otherwise hide the selected guidance.
+
+Registration transports the captured files through existing private projection
+payloads. The Runtime Controller must not reopen its own Codex home. A controller
+restart uses the registered snapshot; another local launch/reconnect captures
+edits or deletion. Already-running Codex sessions keep their existing context;
+new sessions see the refreshed files. No watcher or live synchronization is added.
+
+Acceptance is `TC-ACC-PROJECTIONS-003`: default/explicit enable and disable,
+local Codex-home selection, bounded source failures, prepared-payload validation,
+refresh/removal/collision behavior, and actual upstream instruction discovery
+and precedence in a disposable Docker environment. Run the three Cargo commands
+below and full specification tooling validation. The earlier broad WP-008 replay remains its
+own evidence; this amendment requires the focused personal-instruction replay.
+
+Architecture delta: one additive setting in the existing configuration
+interface; two exact optional copy targets in the existing projection pipeline;
+existing private registration transport and existing file ownership records.
+No new source selector, wire type, process, service, watcher, store, image asset,
+runtime dependency, or host-side content cache. The amendment also owns the
+direct configuration expansion/schema, provider reconciliation, and reference
+documentation changes needed for this setting.
 
 This package is reopened by the 2026-08-24 usable-project amendment. The
 earlier implementation compiled every descriptor but materialized only Codex

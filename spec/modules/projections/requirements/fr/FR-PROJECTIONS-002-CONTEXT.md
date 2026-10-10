@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-001]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001]
@@ -31,6 +31,11 @@ When optional custom Codex commit attribution is configured, the system SHALL
 materialize one root-owned managed requirements file that gives the exact
 trailer instruction and synchronously denies only statically visible direct
 Git commit messages containing an empty or different `Co-authored-by` trailer.
+The selected defaults SHALL include only the user's local Codex `AGENTS.md`
+and `AGENTS.override.md` when present, unless
+`agents.codex.personal_instructions` is explicitly false. These copied personal
+files SHALL use the environment's native global discovery location without
+rewriting repository instructions or importing adjacent Codex-home content.
 
 ## Scenarios / acceptance criteria (source of truth)
 
@@ -106,6 +111,24 @@ Then /etc/codex/requirements.toml contains the escaped authoritative instruction
 And direct commits with a visible different or empty trailer are denied while matching or absent trailers and unrelated commands are allowed
 And removing the setting removes only an unchanged Spacesuit-owned requirements file
 ```
+
+### AC-10: Personal instructions follow the user
+
+```gherkin
+Given personal instruction propagation is enabled by default or explicitly true
+And the requesting user's local Codex home contains personal instruction files
+When native launch or managed reconnect prepares an environment
+Then only AGENTS.md and AGENTS.override.md are captured at their native global filenames
+And a fresh Codex session layers their effective guidance with repository and nested guidance
+And an explicit false disables source access and removes only unchanged owned prior copies
+And a missing source is a normal absence while unsafe source or destination conflicts fail visibly
+```
+
+The source home honors local `CODEX_HOME`; its absence uses the native home plus
+`.codex`. Controller-side restart uses the registered snapshot and never reads
+the Controller's home. Local edits and deletion apply at the next local
+launch/reconnect. Personal files retain native override selection, remain private
+runtime data, and confer no additional execution authority.
 
 ## Data requirements
 
