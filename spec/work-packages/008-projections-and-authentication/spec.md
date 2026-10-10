@@ -29,20 +29,6 @@ security_sensitive: true
 
 # Feature specification: Projection and authentication materialization
 
-## ADDED
-
-None.
-
-## MODIFIED
-
-- Issue 185: FR-PROJECTIONS-002-CONTEXT AC-10, SPEC-PROJECTIONS-001-MATERIALIZATION,
-  TC-ACC-PROJECTIONS-001, and IFC-CONFIGURATION-POLICY-PLAN-001. Owner-authorized
-  implementation reuses accepted G1/dependencies and owns configuration/schema/docs.
-
-## REMOVED
-
-None.
-
 This package is reopened by the 2026-08-24 usable-project amendment. The
 earlier implementation compiled every descriptor but materialized only Codex
 authentication. Discarding the remaining descriptors made the accepted
@@ -220,3 +206,17 @@ raw command output.
 - Added runtime dependency: `dirs` 6 for native host-home resolution matching
   the pinned upstream Codex implementation. `zeroize` was already a workspace
   dependency and is reused for bounded secret buffers.
+
+## ADDED
+
+None.
+
+## MODIFIED
+
+- Issue 185: FR-PROJECTIONS-002-CONTEXT AC-10, SPEC-PROJECTIONS-001-MATERIALIZATION,
+  TC-ACC-PROJECTIONS-001, and IFC-CONFIGURATION-POLICY-PLAN-001. Owner-authorized
+  implementation reuses accepted G1/dependencies and owns configuration/schema/docs.
+
+## REMOVED
+
+None.

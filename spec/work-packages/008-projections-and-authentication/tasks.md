@@ -56,7 +56,7 @@ plan_ref: spec/work-packages/008-projections-and-authentication/plan.md
 - Materialize the ordered `spacesuit_context.injection.files` list. Give each
   source an independently random suffixed name, verify the candidate against
   the complete workspace namespace and Git index, and reserve it atomically.
-  Compose one exact `@<generated-name>` line per source in configured order at
+  Compose one exact `@`-prefixed filename line per source in configured order at
   the beginning of the effective root `AGENTS.md`, preserving authored content.
   Keep generated files and the effective `AGENTS.md` invisible to normal Git
   operations, make reconnect/reset repair idempotent, and remove only
