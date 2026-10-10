@@ -1085,6 +1085,54 @@ impl NetworkPolicyPlan {
         })
     }
 
+    /// Effective resource intent, excluding fresh observation provenance and
+    /// derived admission identities. The full policy still binds admission.
+    pub fn resource_intent_digest(&self) -> Result<Digest, NetworkError> {
+        let input = &self.input;
+        let rules: Vec<_> = self
+            .rules
+            .iter()
+            .map(|rule| {
+                serde_json::json!({
+                    "originIds": &rule.origin_ids,
+                    "action": rule.action,
+                    "routeId": &rule.route_id,
+                })
+            })
+            .collect();
+        Digest::of_json(&serde_json::json!({
+            "input": {
+                "defaultEgress": input.default_egress,
+                "routes": &input.routes,
+                "dnsMode": input.dns_mode,
+                "dnsServers": &input.dns_servers,
+                "requestedPublications": &input.requested_publications,
+                "governedOrigins": &input.governed_origins,
+                "codexEgress": &input.codex_egress,
+                "containmentEligibility": {
+                    "disposition": input.containment_eligibility.disposition,
+                    "disqualifyingGrants": &input.containment_eligibility.disqualifying_grants,
+                },
+            },
+            "provider": self.provider,
+            "tlsHandling": self.tls_handling,
+            "rules": rules,
+            "interfaceInventoryDigest": &self.interface_inventory_digest,
+            "topology": &self.topology,
+            "admissionGate": self.admission_gate,
+            "enforcementPlacement": self.enforcement_placement,
+            "unmatchedTrafficDisposition": self.unmatched_traffic_disposition,
+            "originIdentityBinding": self.origin_identity_binding,
+            "dataPlaneFailureMode": self.data_plane_failure_mode,
+        }))
+        .map_err(|_| {
+            NetworkError::invalid(
+                "/networkPolicyPlan",
+                "network resource intent is not canonical JSON",
+            )
+        })
+    }
+
     pub fn enforcement_program_digest(&self) -> Result<Digest, NetworkError> {
         Digest::of_json(&serde_json::json!({
             "policyId": &self.policy_id,

@@ -21,7 +21,9 @@ use spacesuit_core::{
 
 use super::CommandError;
 
+pub(crate) use controller::enforcement_observation;
 pub(crate) use controller::existing as existing_network_controller;
+pub(crate) use controller::unregister_removed as unregister_removed_network_controller;
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub(crate) use desktop_ssh::reconcile as reconcile_desktop_registrations;
 pub(crate) use desktop_ssh::unregister as unregister_desktop;
@@ -34,7 +36,9 @@ pub(crate) use launch::{
 pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use ssh_prepare::SshPrepareCommand;
 
-fn lock_environment_set(store: &OperationsStore) -> Result<EnvironmentSetGuard, CommandError> {
+pub(crate) fn lock_environment_set(
+    store: &OperationsStore,
+) -> Result<EnvironmentSetGuard, CommandError> {
     lock_environment_set_until(store, Instant::now() + Duration::from_secs(45))
 }
 

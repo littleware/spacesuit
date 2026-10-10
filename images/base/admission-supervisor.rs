@@ -2,16 +2,15 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufRead, Write},
     path::Path,
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    sync::mpsc::{self, Receiver},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const POLICY_RESOLVER: &str = "198.19.0.53";
 const STATUS_DIRECTORY: &str = "/run/spacesuit";
 const STATUS_PATH: &str = "/run/spacesuit/admission-supervisor";
 const MAX_COMMAND_BYTES: usize = 160;
-const LEASE_TIMEOUT: Duration = Duration::from_secs(3);
 
 enum Input {
     Line(String),
@@ -55,34 +54,22 @@ fn run() -> io::Result<()> {
         }
     };
     write_status("open", Some(&epoch))?;
+    supervise_admitted(receiver, &epoch)
+}
 
-    let mut deadline = Instant::now() + LEASE_TIMEOUT;
+fn supervise_admitted(receiver: Receiver<Input>, epoch: &str) -> io::Result<()> {
     loop {
-        match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Input::Line(line)) => match parse_command(&line) {
-                Some(("heartbeat", observed)) if observed == epoch => {
-                    deadline = Instant::now() + LEASE_TIMEOUT;
-                }
-                Some(("close", observed)) if observed == epoch => return Ok(()),
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "stale or invalid admission command",
-                    ));
-                }
+        match receiver.recv() {
+            Ok(Input::Line(line)) if parse_command(&line) == Some(("close", epoch)) => {
+                return Ok(());
+            }
+            // Observation and its channel do not own an admitted boot's
+            // lifetime. Only an explicit command for this boot may close it;
+            // stale commands cannot stop a replacement boot either.
+            Ok(_) => {}
+            Err(_) => loop {
+                thread::park();
             },
-            Ok(Input::Closed) | Err(RecvTimeoutError::Disconnected) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "controller input closed",
-                ));
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "admission lease expired",
-                ));
-            }
         }
     }
 }
@@ -92,18 +79,25 @@ fn read_controller_input() -> Receiver<Input> {
     thread::spawn(move || {
         let stdin = io::stdin();
         let mut input = stdin.lock();
+        let mut disconnected = false;
         loop {
             let mut line = Vec::new();
             match input.read_until(b'\n', &mut line) {
                 Ok(0) | Err(_) => {
-                    let _ = sender.send(Input::Closed);
-                    break;
+                    if !disconnected && sender.send(Input::Closed).is_err() {
+                        break;
+                    }
+                    disconnected = true;
+                    // Docker may attach a new writer to its persistent stdin.
+                    // An EOF must not permanently discard the existing route.
+                    thread::sleep(Duration::from_millis(100));
                 }
                 Ok(_) if line.len() > MAX_COMMAND_BYTES => {
                     let _ = sender.send(Input::Closed);
                     break;
                 }
                 Ok(_) => {
+                    disconnected = false;
                     let Ok(line) = String::from_utf8(line) else {
                         break;
                     };
@@ -128,7 +122,7 @@ fn parse_command(line: &str) -> Option<(&str, &str)> {
 }
 
 fn write_status(state: &str, epoch: Option<&str>) -> io::Result<()> {
-    let mut contents = format!("version=1\nresolver={POLICY_RESOLVER}\nstate={state}\n");
+    let mut contents = format!("version=2\nresolver={POLICY_RESOLVER}\nstate={state}\n");
     if let Some(epoch) = epoch {
         contents.push_str("epoch=");
         contents.push_str(epoch);
@@ -151,4 +145,41 @@ fn write_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
         })?;
     file.write_all(contents)?;
     file.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ADR-013: lost observation retains admitted execution; a later exact
+    // close still works, while a crossed boot cannot close this supervisor.
+    #[test]
+    fn admitted_boot_survives_disconnection_until_its_exact_close() {
+        let epoch = format!("sha256:{}", "a".repeat(64));
+        let (input, receiver) = mpsc::sync_channel(8);
+        let (completed, completion) = mpsc::channel();
+        let admitted = epoch.clone();
+        let supervisor = thread::spawn(move || {
+            completed
+                .send(supervise_admitted(receiver, &admitted))
+                .unwrap();
+        });
+        input.send(Input::Closed).unwrap();
+        input
+            .send(Input::Line(format!("close sha256:{}", "b".repeat(64))))
+            .unwrap();
+        input
+            .send(Input::Line(format!("heartbeat {epoch}")))
+            .unwrap();
+        assert!(matches!(
+            completion.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        input.send(Input::Line(format!("close {epoch}"))).unwrap();
+        completion
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        supervisor.join().unwrap();
+    }
 }

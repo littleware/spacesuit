@@ -793,8 +793,8 @@ pub(crate) fn activate_clients(
     activate_environment_clients(active, radio_configuration, runtime, project_root)
 }
 
-// Cached-controller launch completes project setup using the caller's current
-// credentials before entering this same environment reconciliation path.
+// Authentication refresh reuses existing project setup; launch uses the
+// wrapper above after its current authority check.
 pub(super) fn activate_environment_clients(
     active: &mut runtime::ActiveDockerEnvironment,
     radio_configuration: Option<&spacesuit_core::configuration::ConfigurationDocument>,

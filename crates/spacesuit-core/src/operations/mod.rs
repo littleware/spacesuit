@@ -34,4 +34,4 @@ pub use logs::{
 pub use recovery::{
     RecoveryAction, RecoveryActionKind, RecoveryApplyResult, RecoveryInspection, RecoveryReason,
 };
-pub use store::{EnvironmentSetGuard, OperationsStore};
+pub use store::{EnvironmentSetGuard, MAX_CONTRACT_RECORD_BYTES, OperationsStore};

@@ -23,20 +23,24 @@ use spacesuit_core::{
     configuration::{Digest, StorageConfiguration, StorageMode},
     environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{
-        AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
-        AdmissionSupervisor, CurrentAdmissionContext, HostControlError, Id, InstallerDisposition,
-        Journal, NamespaceChangeDisposition, NetworkAdmissionDecision,
-        NetworkNamespaceAdmissionBinding, OwnershipProof, WorkloadNetworkAuthority,
+        AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionObservation,
+        AdmissionPermit, AdmissionQuiescence, AdmissionSnapshot, AdmissionSupervisor,
+        CurrentAdmissionContext, HostControlError, Id, InstallerDisposition, Journal,
+        NamespaceChangeDisposition, NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding,
+        ObservationLoss, OwnershipProof, WorkloadGate, WorkloadNetworkAuthority,
         require_exact_ownership,
     },
     network_control::{
         ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting,
-        EnforcementPlacement, GatewayTransport, HostPolicyServiceHealth, HostnameRouting,
-        IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt, NetworkRoute,
-        NetworkVerification, NetworkVerificationVerdict, PolicyServicePlanPlacement,
-        PrivateControlIdentityBinding, PrivateControlIngress, PrivateControlPeer,
-        PublicationProtocol, RealizedPrivateControlIngress, RealizedPublication,
-        RequestedPublication, TlsHandling,
+        EnforcementPlacement, GatewayTransport, HostPolicyServiceBinding, HostPolicyServiceHealth,
+        HostnameRouting, IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt,
+        NetworkRoute, NetworkVerification, NetworkVerificationVerdict, OriginClass,
+        OriginQuiesceProof, PolicyServicePlanPlacement, PrivateControlIdentityBinding,
+        PrivateControlIngress, PrivateControlPeer, ProvenOriginQuiesceObservation,
+        ProvenQuiesceState, PublicationProtocol, QuiesceAction, QuiesceProof, QuiesceProofKind,
+        QuiesceReason, QuiesceRequest, RealizedPrivateControlIngress, RealizedPublication,
+        RequestedPublication, Timestamp as NetworkTimestamp, TlsHandling,
+        UnverifiedOriginQuiesceObservation, UnverifiedQuiesceState,
     },
     operations::{
         ExportExecutor, ExportPreview, ExportReceipt, ResourceObservation, current_timestamp,
@@ -154,8 +158,32 @@ const CODEX_MANAGED_REQUIREMENTS_PATH: &str = "/etc/codex/requirements.toml";
 const CODEX_MANAGED_REQUIREMENTS_STATE: &str = "/var/lib/spacesuit/codex-requirements.sha256";
 const MAX_CODEX_MANAGED_REQUIREMENTS_BYTES: usize = 64 * 1024;
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
-const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
+const ADMISSION_MONITOR_POLL: Duration = Duration::from_millis(500);
 const ADMISSION_INSPECTION_INTERVAL: Duration = Duration::from_secs(30);
+const NETWORK_QUIESCE_ATTEMPTS: usize = 3;
+const NETWORK_QUIESCE_RETRY: Duration = Duration::from_millis(100);
+const NETWORK_INVENTORY_SCRIPT: &str = concat!(
+    "/usr/bin/readlink /proc/self/ns/net\n",
+    "/usr/sbin/ip -json address show\n",
+    "/usr/sbin/ip -4 -json route show table all\n",
+    "/usr/sbin/ip -6 -json route show table all\n",
+);
+const NETWORK_CUTOFF_SCRIPT: &str = r#"
+set -eu
+{
+    if /usr/sbin/nft list table inet spacesuit_quiesce >/dev/null 2>&1; then
+        printf '%s\n' 'delete table inet spacesuit_quiesce'
+    fi
+    cat <<'SPACESUIT_RULES'
+table inet spacesuit_quiesce {
+    chain input { type filter hook input priority -500; policy drop; }
+    chain output { type filter hook output priority -500; policy drop; }
+    chain forward { type filter hook forward priority -500; policy drop; }
+}
+SPACESUIT_RULES
+} | /usr/sbin/nft --file -
+/usr/sbin/nft --json list table inet spacesuit_quiesce
+"#;
 const ADMISSION_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn bounded_lifecycle_observation<T, E>(
@@ -1243,7 +1271,7 @@ pub struct DockerFoundationProvider {
     workspace_checkpoint: Option<WorkspacePlan>,
     pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
     active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
-    borrowed_network_admissions: BTreeMap<String, Digest>,
+    borrowed_network_admissions: BTreeMap<String, BorrowedNetworkAdmission>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1535,23 +1563,88 @@ struct PendingNetworkAdmission {
     workspace: DockerNetworkedWorkspace,
 }
 
+/// Non-secret facts kept in the existing Controller record. Healthy recovery
+/// requires fresh exact ownership, namespace, program and service checks.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerNetworkAdmissionRecord {
+    pub snapshot: AdmissionSnapshot,
+    pub policy: NetworkPolicyPlan,
+    pub services: HostPolicyServiceBinding,
+    pub receipt: NetworkReceipt,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_engine_instance_id: Option<Id>,
+}
+
 struct ActiveNetworkAdmission {
     permit: AdmissionPermit,
-    epoch: String,
-    healthy: Arc<AtomicBool>,
+    record: DockerNetworkAdmissionRecord,
     stopping: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
-impl ActiveNetworkAdmission {
-    fn is_healthy(&self) -> bool {
-        self.permit.is_active() && self.healthy.load(Ordering::Acquire)
+struct NetworkHelperTarget<'a> {
+    owner_id: &'a Id,
+    environment_id: &'a Id,
+    workspace_id: &'a Id,
+    image: &'a crate::ContainerImage,
+    labels: &'a BTreeMap<String, String>,
+    policy: &'a NetworkPolicyPlan,
+    container: &'a str,
+}
+
+struct BorrowedNetworkAdmission {
+    epoch: Digest,
+    owner: Option<AdmissionPermit>,
+}
+
+enum AdmissionInspection {
+    Matching,
+    Stopped,
+}
+
+fn admitted_compute_is_stopped(
+    recorded: &DockerResourceSet,
+    observed: &DockerResourceSet,
+    admission: &DockerNetworkAdmissionRecord,
+) -> bool {
+    let mut stopped = recorded.clone();
+    stopped.running = false;
+    if let Some(engine) = &mut stopped.private_engine {
+        engine.running = false;
+    }
+    observed == &stopped
+        && admission
+            .policy
+            .input
+            .governed_origins
+            .iter()
+            .all(|origin| {
+                matches!(
+                    origin.class,
+                    OriginClass::PrimaryRuntime
+                        | OriginClass::CodexAppServer
+                        | OriginClass::Hook
+                        | OriginClass::Build
+                        | OriginClass::Service
+                ) || (origin.class == OriginClass::PrivateEngineWorkload
+                    && observed.private_engine.is_some())
+            })
+}
+
+impl BorrowedNetworkAdmission {
+    fn allows(&self, gate: WorkloadGate) -> bool {
+        self.owner.as_ref().map_or_else(
+            || AdmissionObservation::Degraded(ObservationLoss::ControllerUnavailable).allows(gate),
+            |owner| owner.allows(gate),
+        )
     }
 }
 
 impl Drop for ActiveNetworkAdmission {
     fn drop(&mut self) {
-        self.permit.revoke();
+        self.permit
+            .observation_lost(ObservationLoss::ControllerUnavailable);
         self.stopping.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -1565,128 +1658,88 @@ fn pending_timestamp(
     value.as_str().parse().map_err(|_| provider_contract())
 }
 
-fn start_admission_heartbeat(
+fn start_admission_monitor(
     target: DockerTarget,
     execution_context: &str,
-    pending: PendingNetworkAdmission,
+    resources: DockerResourceSet,
+    record: DockerNetworkAdmissionRecord,
     permit: AdmissionPermit,
     service_health: HostPolicyServiceHealth,
-) -> Result<ActiveNetworkAdmission, ProviderFailure> {
-    let container_name = &pending.workspace.resources.container_name;
-    let epoch = pending.request.admission.admission_nonce_digest.to_string();
-    let arguments = strings([
-        "--context",
-        execution_context,
-        "container",
-        "attach",
-        "--sig-proxy=false",
-        container_name.as_str(),
-    ]);
-    let mut child = native_docker_command(&arguments)
-        .map_err(|_| provider_contract())?
-        .spawn_piped()
-        .map_err(|_| ProviderFailure {
-            retryable: true,
-            may_have_mutated: false,
-        })?;
-    let mut stdin = child.stdin.take().ok_or_else(provider_contract)?;
-    let stdout = child.stdout.take().ok_or_else(provider_contract)?;
-    let stderr = child.stderr.take().ok_or_else(provider_contract)?;
-    let healthy = Arc::new(AtomicBool::new(true));
+) -> ActiveNetworkAdmission {
     let stopping = Arc::new(AtomicBool::new(false));
-    let worker_healthy = Arc::clone(&healthy);
     let worker_stopping = Arc::clone(&stopping);
     let worker_permit = permit.clone();
-    let worker_epoch = epoch.clone();
-    let private_engine_name = pending
-        .workspace
-        .resources
-        .private_engine
-        .as_ref()
-        .map(|engine| engine.container_name.clone());
+    let worker_record = record.clone();
     let execution_context = execution_context.to_owned();
     let worker = thread::spawn(move || {
-        let stdout_reader = drain_admission_output(stdout);
-        let stderr_reader = drain_admission_output(stderr);
-        // Inspect off the heartbeat thread: Docker latency must not starve the
-        // three-second lease. At most one bounded inspection is in flight.
-        let mut inspection: Option<thread::JoinHandle<Result<(), ProviderFailure>>> = None;
-        let mut inspection_deadline = Instant::now() + ADMISSION_INSPECTION_INTERVAL;
-        let mut connected = write_admission_line(&mut stdin, "open", &worker_epoch).is_ok();
-        while connected
-            && !worker_stopping.load(Ordering::Acquire)
-            && worker_permit.is_active()
-            && service_health.is_healthy()
-        {
-            thread::sleep(ADMISSION_HEARTBEAT);
-            connected = child.try_wait().is_ok_and(|status| status.is_none())
-                && write_admission_line(&mut stdin, "heartbeat", &worker_epoch).is_ok();
+        // At most one inspection runs. Missing observation closes new
+        // authority, without a lease or an attached Docker client owning
+        // the admitted boot's lifetime.
+        let mut inspection: Option<
+            thread::JoinHandle<Result<AdmissionInspection, ObservationIssue>>,
+        > = None;
+        let mut inspection_deadline =
+            if worker_permit.observation() == AdmissionObservation::Healthy {
+                Instant::now() + ADMISSION_INSPECTION_INTERVAL
+            } else {
+                Instant::now()
+            };
+        while !worker_stopping.load(Ordering::Acquire) && worker_permit.is_active() {
+            thread::sleep(ADMISSION_MONITOR_POLL);
+            if !service_health.is_healthy() {
+                worker_permit.observation_lost(ObservationLoss::PolicyServicesUnavailable);
+            }
             if inspection.as_ref().is_some_and(|job| job.is_finished()) {
-                connected &= inspection
-                    .take()
-                    .unwrap()
-                    .join()
-                    .is_ok_and(|result| result.is_ok());
+                match inspection.take().unwrap().join() {
+                    Ok(Ok(AdmissionInspection::Matching)) if service_health.is_healthy() => {
+                        let _ = worker_permit.observation_restored(worker_permit.context());
+                    }
+                    Ok(Ok(AdmissionInspection::Matching)) => {}
+                    Ok(Ok(AdmissionInspection::Stopped)) => worker_permit.boot_stopped(),
+                    Ok(Err(ObservationIssue::Mismatch)) => {
+                        worker_permit.revoke();
+                        let mut inspector = DockerFoundationProvider::new(target.clone());
+                        inspector.execution_context = Id::new(execution_context.clone()).unwrap();
+                        if let Ok(quiescence) =
+                            inspector.quiesce_network_admission(&resources, &worker_record)
+                        {
+                            let _ = worker_permit.record_quiescence(
+                                &quiescence.request,
+                                quiescence.proof,
+                                quiescence.cutoff_program_digest,
+                            );
+                        }
+                    }
+                    Ok(Err(ObservationIssue::Failure(_))) | Err(_) => {
+                        worker_permit.observation_lost(ObservationLoss::EngineUnavailable);
+                    }
+                }
                 inspection_deadline = Instant::now() + ADMISSION_INSPECTION_INTERVAL;
             } else if Instant::now() >= inspection_deadline {
                 if inspection.is_some() {
-                    connected = false;
+                    worker_permit.observation_lost(ObservationLoss::EngineUnavailable);
                 } else {
                     let mut inspector = DockerFoundationProvider::new(target.clone());
                     inspector.execution_context = Id::new(execution_context.clone()).unwrap();
-                    let pending = pending.clone();
+                    let resources = resources.clone();
+                    let record = worker_record.clone();
                     inspection = Some(thread::spawn(move || {
-                        inspector.verify_active_network_inventory(&pending)
+                        inspector.verify_active_network_inventory(&resources, &record)
                     }));
                     inspection_deadline = Instant::now() + ADMISSION_INSPECTION_INTERVAL;
                 }
-            }
-        }
-        if child.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = write_admission_line(&mut stdin, "close", &worker_epoch);
-        }
-        worker_permit.revoke();
-        worker_healthy.store(false, Ordering::Release);
-        drop(stdin);
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => thread::sleep(Duration::from_millis(20)),
-                Err(_) => break,
-            }
-        }
-        if child.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = child.kill();
-        }
-        let _ = child.wait();
-        let _ = stdout_reader.join();
-        let _ = stderr_reader.join();
-        if let Some(private_engine_name) = private_engine_name {
-            let arguments = strings([
-                "--context",
-                execution_context.as_str(),
-                "container",
-                "stop",
-                "--time",
-                "10",
-                private_engine_name.as_str(),
-            ]);
-            if let Ok(command) = native_docker_command(&arguments) {
-                let _ = command.run();
             }
         }
         if let Some(inspection) = inspection {
             let _ = inspection.join();
         }
     });
-    Ok(ActiveNetworkAdmission {
+    ActiveNetworkAdmission {
         permit,
-        epoch,
-        healthy,
+        record,
         stopping,
         worker: Some(worker),
-    })
+    }
 }
 
 fn write_admission_line(stdin: &mut ChildStdin, command: &str, epoch: &str) -> io::Result<()> {
@@ -1876,8 +1929,8 @@ impl DockerFoundationProvider {
         Ok(())
     }
 
-    /// Consume one verified, namespace-bound admission decision and maintain
-    /// its fail-closed controller lease for the lifetime of this provider.
+    /// Consume one verified, namespace-bound admission decision and observe
+    /// its protection independently from the admitted boot's lifetime.
     pub fn open_network_admission(
         &mut self,
         operation_id: Id,
@@ -1886,7 +1939,7 @@ impl DockerFoundationProvider {
         service_health: HostPolicyServiceHealth,
         supervisor: &mut AdmissionSupervisor,
         journal: &mut Journal,
-    ) -> Result<(), ProviderFailure> {
+    ) -> Result<DockerResourceSet, ProviderFailure> {
         let Some(pending) = self
             .pending_network_admissions
             .get(&networked.resources.container_name)
@@ -1961,7 +2014,7 @@ impl DockerFoundationProvider {
         service_health: HostPolicyServiceHealth,
         supervisor: &mut AdmissionSupervisor,
         journal: &mut Journal,
-    ) -> Result<(), ProviderFailure> {
+    ) -> Result<DockerResourceSet, ProviderFailure> {
         let Some(pending) = self
             .pending_network_admissions
             .get(&networked.resources.container_name)
@@ -2079,8 +2132,9 @@ impl DockerFoundationProvider {
         )?;
         let observed_kernel =
             self.inspect_network_program(&pending.expected, &pending.request, &expected_program)?;
-        let (namespace, interfaces) =
-            self.inspect_network_namespace(&pending.expected, &pending.request)?;
+        let (namespace, interfaces) = self
+            .inspect_network_namespace(&pending.expected, &pending.request)
+            .map_err(observation_failure)?;
         let binding = &networked.receipt.admission_binding;
         if observed_kernel != binding.kernel_program_digest
             || namespace != binding.network_namespace_identity_digest
@@ -2093,30 +2147,322 @@ impl DockerFoundationProvider {
 
     fn verify_active_network_inventory(
         &mut self,
-        pending: &PendingNetworkAdmission,
-    ) -> Result<(), ProviderFailure> {
+        recorded: &DockerResourceSet,
+        admission: &DockerNetworkAdmissionRecord,
+    ) -> Result<AdmissionInspection, ObservationIssue> {
+        let mut resources = self.observe_recorded(recorded)?;
+        resources.pending_storage_predecessor = recorded.pending_storage_predecessor.clone();
+        if self.observe_private_engine_instance(recorded)? != admission.private_engine_instance_id {
+            return Err(ObservationIssue::Mismatch);
+        }
+        if admitted_compute_is_stopped(recorded, &resources, admission) {
+            return Ok(AdmissionInspection::Stopped);
+        }
+        if !resources.running || resources != *recorded {
+            return Err(ObservationIssue::Mismatch);
+        }
+        let primary = self
+            .observe_container(
+                recorded
+                    .compute_instance_id
+                    .as_ref()
+                    .ok_or(ObservationIssue::Mismatch)?
+                    .as_str(),
+            )?
+            .filter(|primary| recorded_matches_container(recorded, primary, &self.target))
+            .ok_or(ObservationIssue::Mismatch)?;
+        let endpoint = primary
+            .network_settings
+            .networks
+            .get(
+                recorded
+                    .network_name
+                    .as_ref()
+                    .ok_or(ObservationIssue::Mismatch)?,
+            )
+            .ok_or(ObservationIssue::Mismatch)?;
+        let inventory = self
+            .run_admitted_network_helper(
+                recorded,
+                &admission.policy,
+                "inventory",
+                false,
+                "/bin/sh",
+                &["-eu", "-c", NETWORK_INVENTORY_SCRIPT],
+            )
+            .map_err(ObservationIssue::Failure)?;
         let (namespace, interfaces) =
-            self.inspect_network_namespace(&pending.expected, &pending.request)?;
-        let receipt = &pending.workspace.receipt;
+            parse_network_namespace_inventory(&inventory.stdout, endpoint)?;
+        let receipt = &admission.receipt;
         if namespace != receipt.admission_binding.network_namespace_identity_digest
             || interfaces != receipt.observed_interface_inventory_digest
+            || !self
+                .network_admission_status_matches_epoch(
+                    &resources,
+                    &receipt.admission_binding.admission_nonce_digest,
+                )
+                .map_err(ObservationIssue::Failure)?
         {
-            return Err(provider_contract());
+            return Err(ObservationIssue::Mismatch);
         }
-        let output = self.run_network_helper(
-            &pending.expected,
-            &pending.request,
-            "inspector",
+        let output = self
+            .run_admitted_network_helper(
+                recorded,
+                &admission.policy,
+                "inspector",
+                true,
+                "/usr/sbin/nft",
+                &["--json", "list", "ruleset"],
+            )
+            .map_err(ObservationIssue::Failure)?;
+        let ruleset: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|_| ObservationIssue::Failure(provider_contract()))?;
+        if digest_json(&ruleset).map_err(ObservationIssue::Failure)?
+            != receipt.admission_binding.kernel_program_digest
+        {
+            return Err(ObservationIssue::Mismatch);
+        }
+        Ok(AdmissionInspection::Matching)
+    }
+
+    /// Freshly prove a complete stop without interpreting API loss as a halt.
+    pub fn admitted_boot_is_stopped(
+        &mut self,
+        recorded: &DockerResourceSet,
+        admission: &DockerNetworkAdmissionRecord,
+    ) -> Result<bool, ProviderFailure> {
+        let mut observed = self
+            .observe_recorded(recorded)
+            .map_err(observation_failure)?;
+        observed.pending_storage_predecessor = recorded.pending_storage_predecessor.clone();
+        Ok(admitted_compute_is_stopped(recorded, &observed, admission)
+            && self
+                .observe_private_engine_instance(recorded)
+                .map_err(observation_failure)?
+                == admission.private_engine_instance_id)
+    }
+
+    fn observe_private_engine_instance(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<Option<Id>, ObservationIssue> {
+        let Some(engine) = &resources.private_engine else {
+            return Ok(None);
+        };
+        let observed = self
+            .observe_container(&engine.container_name)?
+            .ok_or(ObservationIssue::Mismatch)?;
+        require_fresh_ownership(
+            &self.target,
+            &engine.container_name,
+            &observed.config.labels,
+            &engine.container_ownership,
+        )
+        .map_err(|_| ObservationIssue::Mismatch)?;
+        Id::new(observed.id)
+            .map(Some)
+            .map_err(|_| ObservationIssue::Mismatch)
+    }
+
+    fn quiesce_network_admission(
+        &mut self,
+        resources: &DockerResourceSet,
+        admission: &DockerNetworkAdmissionRecord,
+    ) -> Result<AdmissionQuiescence, ProviderFailure> {
+        let requested_at =
+            NetworkTimestamp::new(Timestamp::now().to_string()).map_err(|_| provider_contract())?;
+        let request = QuiesceRequest {
+            request_id: NetworkId::new(format!(
+                "quiesce-{}",
+                &admission.snapshot.context.admission_nonce_digest.as_str()[7..31]
+            ))
+            .map_err(|_| provider_contract())?,
+            policy_id: admission.policy.policy_id.clone(),
+            reason: QuiesceReason::RealizationMismatch,
+            origins: admission.policy.input.governed_origins.clone(),
+            requested_at,
+        };
+        let mut cutoff_program_digest = None;
+        for attempt in 0..NETWORK_QUIESCE_ATTEMPTS {
+            if cutoff_program_digest.is_none() {
+                cutoff_program_digest = self
+                    .cut_off_admitted_namespace(resources, &admission.policy)
+                    .ok();
+            }
+            // Always try every governed origin, even if cutoff or another halt
+            // failed. Command exit alone is never used as stopped evidence.
+            let private_engine = resources.private_engine.as_ref().and_then(|engine| {
+                self.stop_admitted_compute(
+                    &engine.container_name,
+                    &engine.container_ownership,
+                    admission.private_engine_instance_id.as_ref(),
+                )
+            });
+            let primary = self.stop_admitted_compute(
+                &resources.container_name,
+                &resources.container_ownership,
+                resources.compute_instance_id.as_ref(),
+            );
+            let observed_at = NetworkTimestamp::new(Timestamp::now().to_string())
+                .map_err(|_| provider_contract())?;
+            let proofs = request
+                .origins
+                .iter()
+                .map(|origin| {
+                    let facts = match origin.class {
+                        OriginClass::PrimaryRuntime
+                        | OriginClass::CodexAppServer
+                        | OriginClass::Hook
+                        | OriginClass::Build
+                        | OriginClass::Service => primary.as_ref(),
+                        OriginClass::PrivateEngineWorkload => private_engine.as_ref(),
+                        OriginClass::RegistryClient | OriginClass::ExternalTargetProbe => None,
+                    };
+                    if let Some(facts) = facts {
+                        Ok(OriginQuiesceProof::Proven(ProvenOriginQuiesceObservation {
+                            origin_id: origin.origin_id.clone(),
+                            origin_class: origin.class,
+                            requested_action: QuiesceAction::Stop,
+                            observed_state: ProvenQuiesceState::Stopped,
+                            proof_kind: QuiesceProofKind::ProviderInspection,
+                            evidence_id: NetworkId::new(format!("halt-{}", &facts.as_str()[7..31]))
+                                .map_err(|_| provider_contract())?,
+                            observed_at: observed_at.clone(),
+                        }))
+                    } else {
+                        Ok(OriginQuiesceProof::Unverified(
+                            UnverifiedOriginQuiesceObservation {
+                                origin_id: origin.origin_id.clone(),
+                                origin_class: origin.class,
+                                requested_action: QuiesceAction::Stop,
+                                observed_state: UnverifiedQuiesceState::Unverified,
+                                observed_at: observed_at.clone(),
+                            },
+                        ))
+                    }
+                })
+                .collect::<Result<Vec<_>, ProviderFailure>>()?;
+            let proof = QuiesceProof::from_observations(&request, proofs, observed_at)
+                .map_err(|_| provider_contract())?;
+            let complete = proof.is_contained() && cutoff_program_digest.is_some();
+            if complete || attempt + 1 == NETWORK_QUIESCE_ATTEMPTS {
+                return Ok(AdmissionQuiescence {
+                    request,
+                    proof,
+                    cutoff_program_digest,
+                });
+            }
+            thread::sleep(NETWORK_QUIESCE_RETRY);
+        }
+        unreachable!("quiescence always records its last bounded attempt")
+    }
+
+    /// Settle a failed recovery through the same independently verified cutoff
+    /// and complete halt used for observed drift. No admission is opened.
+    pub fn halt_network_recovery(
+        &mut self,
+        resources: &DockerResourceSet,
+        admission: &mut DockerNetworkAdmissionRecord,
+    ) -> Result<(), ProviderFailure> {
+        let quiescence = self.quiesce_network_admission(resources, admission)?;
+        admission.snapshot.observation = AdmissionObservation::Revoked;
+        admission.snapshot.observed_at = quiescence.proof.completed_at.as_str().to_owned();
+        admission.snapshot.quiescence = Some(quiescence);
+        Ok(())
+    }
+
+    fn cut_off_admitted_namespace(
+        &mut self,
+        resources: &DockerResourceSet,
+        policy: &NetworkPolicyPlan,
+    ) -> Result<Digest, ProviderFailure> {
+        let output = self.run_admitted_network_helper(
+            resources,
+            policy,
+            "quiesce",
             true,
-            "/usr/sbin/nft",
-            &["--json", "list", "ruleset"],
+            "/bin/sh",
+            &["-c", NETWORK_CUTOFF_SCRIPT],
         )?;
         let ruleset: serde_json::Value =
             serde_json::from_slice(&output.stdout).map_err(|_| provider_contract())?;
-        if digest_json(&ruleset)? != receipt.admission_binding.kernel_program_digest {
+        if !cutoff_ruleset_is_closed(&ruleset) {
             return Err(provider_contract());
         }
-        Ok(())
+        digest_json(&ruleset)
+    }
+
+    fn run_admitted_network_helper(
+        &mut self,
+        resources: &DockerResourceSet,
+        policy: &NetworkPolicyPlan,
+        kind: &str,
+        net_admin: bool,
+        entrypoint: &str,
+        argv: &[&str],
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let id = resources
+            .compute_instance_id
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        let observed = self
+            .observe_container(id.as_str())
+            .map_err(observation_failure)?
+            .filter(|container| container.id == id.as_str() && container.state.running)
+            .ok_or_else(provider_contract)?;
+        require_fresh_ownership(
+            &self.target,
+            &resources.container_name,
+            &observed.config.labels,
+            &resources.container_ownership,
+        )?;
+        self.run_namespace_helper(
+            NetworkHelperTarget {
+                owner_id: &resources.owner_id,
+                environment_id: &resources.environment_id,
+                workspace_id: &resources.workspace_id,
+                image: &resources.image,
+                container: id.as_str(),
+                labels: &observed.config.labels,
+                policy,
+            },
+            kind,
+            net_admin,
+            entrypoint,
+            argv,
+        )
+    }
+
+    fn stop_admitted_compute(
+        &mut self,
+        name: &str,
+        ownership: &OwnershipProof,
+        recorded_id: Option<&Id>,
+    ) -> Option<Digest> {
+        let target = recorded_id.map_or(name, Id::as_str);
+        let observed = self.observe_container(target).ok()?;
+        let Some(observed) = observed else {
+            // Name absence cannot prove a renamed container stopped.
+            return recorded_id
+                .and_then(|id| digest_json(&json!({"compute": id, "absent": true})).ok());
+        };
+        require_fresh_ownership(&self.target, name, &observed.config.labels, ownership).ok()?;
+        if recorded_id.is_some_and(|id| id.as_str() != observed.id) {
+            return None;
+        }
+        if observed.state.running {
+            let _ = self.successful_docker(
+                strings(["container", "stop", "--time", "10", observed.id.as_str()]),
+                true,
+            );
+        }
+        match self.observe_container(&observed.id).ok()? {
+            Some(current) if current.id == observed.id && !current.state.running => {
+                digest_json(&json!({"compute": current.id, "running": false})).ok()
+            }
+            None => digest_json(&json!({"compute": observed.id, "absent": true})).ok(),
+            _ => None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2124,7 +2470,7 @@ impl DockerFoundationProvider {
         &mut self,
         operation_id: Id,
         networked: &DockerNetworkedWorkspace,
-        observed: DockerResourceSet,
+        mut observed: DockerResourceSet,
         plan_fingerprint: Digest,
         verification_id: Id,
         decision: NetworkAdmissionDecision,
@@ -2132,7 +2478,7 @@ impl DockerFoundationProvider {
         service_health: HostPolicyServiceHealth,
         supervisor: &mut AdmissionSupervisor,
         journal: &mut Journal,
-    ) -> Result<(), ProviderFailure> {
+    ) -> Result<DockerResourceSet, ProviderFailure> {
         let binding = &networked.receipt.admission_binding;
         let primary_container_identity_digest = digest_json(&observed.container_ownership)?;
         let current = CurrentAdmissionContext {
@@ -2142,6 +2488,7 @@ impl DockerFoundationProvider {
             installer_receipt_id: binding.installer_receipt_id.clone(),
             verification_id,
             network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
+            admission_nonce_digest: binding.admission_nonce_digest.clone(),
             supervisor_identity_digest: binding.supervisor_identity_digest.clone(),
             topology_digest: binding.topology_digest.clone(),
             kernel_program_digest: binding.kernel_program_digest.clone(),
@@ -2154,39 +2501,126 @@ impl DockerFoundationProvider {
             binding: binding.clone(),
             decision,
         };
+        let private_engine_instance_id = self
+            .observe_private_engine_instance(&observed)
+            .map_err(observation_failure)?;
+        if !service_health.is_healthy() {
+            return Err(provider_contract());
+        }
         let permit = supervisor
             .open(operation_id, now.to_string(), &current, &evidence, journal)
             .map_err(|_| provider_contract())?;
-        let active = start_admission_heartbeat(
+        let pending = self
+            .pending_network_admissions
+            .get(&observed.container_name)
+            .ok_or_else(provider_contract)?;
+        let record = DockerNetworkAdmissionRecord {
+            snapshot: permit.snapshot().map_err(|_| provider_contract())?,
+            policy: pending.request.plans.policy.clone(),
+            services: pending.request.services.clone(),
+            receipt: networked.receipt.clone(),
+            private_engine_instance_id,
+        };
+        // All governed work stays halted until the complete read-back and
+        // service checks have passed. A retained engine can restart workloads.
+        let opened = (|| {
+            if let Some(engine) = &observed.private_engine
+                && !engine.running
+            {
+                self.successful_docker(
+                    strings(["container", "start", engine.container_name.as_str()]),
+                    true,
+                )?;
+                self.wait_for_private_engine(&observed)?;
+                observed = self
+                    .observe_recorded(&observed)
+                    .map_err(observation_failure)?;
+                if !workspace_lifecycle_matches(&observed, true) {
+                    return Err(uncertain());
+                }
+            }
+            self.open_admitted_boot(&observed, &binding.admission_nonce_digest)
+        })();
+        if opened.is_err() {
+            supervisor.invalidate();
+            if let Some(engine) = &observed.private_engine {
+                let _ = self.stop_admitted_compute(
+                    &engine.container_name,
+                    &engine.container_ownership,
+                    record.private_engine_instance_id.as_ref(),
+                );
+            }
+            let _ = self.stop_admitted_compute(
+                &observed.container_name,
+                &observed.container_ownership,
+                observed.compute_instance_id.as_ref(),
+            );
+            return Err(uncertain());
+        }
+        let active = start_admission_monitor(
             self.target.clone(),
             self.execution_context.as_str(),
-            self.pending_network_admissions
-                .get(&observed.container_name)
-                .cloned()
-                .ok_or_else(provider_contract)?,
+            observed.clone(),
+            record,
             permit,
             service_health,
-        )?;
+        );
         self.active_network_admissions
             .insert(observed.container_name.clone(), active);
-        let deadline = Instant::now() + ADMISSION_OPEN_TIMEOUT;
-        loop {
-            if self.network_admission_status_matches(&observed)? {
-                return Ok(());
+        Ok(observed)
+    }
+
+    fn open_admitted_boot(
+        &mut self,
+        resources: &DockerResourceSet,
+        epoch: &Digest,
+    ) -> Result<(), ProviderFailure> {
+        let container = resources
+            .compute_instance_id
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        let mut child = native_docker_command(&strings([
+            "--context",
+            self.execution_context.as_str(),
+            "container",
+            "attach",
+            "--sig-proxy=false",
+            container.as_str(),
+        ]))
+        .map_err(|_| provider_contract())?
+        .spawn_piped()
+        .map_err(|_| uncertain())?;
+        let stdout = child.stdout.take().map(drain_admission_output);
+        let stderr = child.stderr.take().map(drain_admission_output);
+        let outcome = (|| {
+            write_admission_line(
+                child.stdin.as_mut().ok_or_else(provider_contract)?,
+                "open",
+                epoch.as_str(),
+            )
+            .map_err(|_| uncertain())?;
+            let deadline = Instant::now() + ADMISSION_OPEN_TIMEOUT;
+            loop {
+                if self.network_admission_status_matches_epoch(resources, epoch)? {
+                    return Ok(());
+                }
+                if Instant::now() >= deadline
+                    || child.try_wait().map_err(|_| uncertain())?.is_some()
+                {
+                    return Err(uncertain());
+                }
+                thread::sleep(Duration::from_millis(20));
             }
-            if Instant::now() >= deadline
-                || !self
-                    .active_network_admissions
-                    .get(&observed.container_name)
-                    .is_some_and(ActiveNetworkAdmission::is_healthy)
-            {
-                self.active_network_admissions
-                    .remove(&observed.container_name);
-                supervisor.invalidate();
-                return Err(uncertain());
-            }
-            thread::sleep(Duration::from_millis(20));
+        })();
+        // SIGPROXY is disabled: detaching this short-lived control pipe must
+        // leave the independently admitted supervisor and workload running.
+        drop(child.stdin.take());
+        let _ = child.kill();
+        let _ = child.wait();
+        for reader in [stdout, stderr].into_iter().flatten() {
+            let _ = reader.join();
         }
+        outcome
     }
 
     fn network_admission_status_matches(
@@ -2199,10 +2633,10 @@ impl DockerFoundationProvider {
         else {
             return Ok(false);
         };
-        if !active.is_healthy() {
+        if !active.permit.is_active() {
             return Ok(false);
         }
-        let epoch = active.epoch.clone();
+        let epoch = active.permit.context().admission_nonce_digest.clone();
         let primary_identity = active
             .permit
             .context()
@@ -2211,7 +2645,6 @@ impl DockerFoundationProvider {
         if digest_json(&resources.container_ownership)? != primary_identity {
             return Ok(false);
         }
-        let epoch = Digest::try_from(epoch).map_err(|_| provider_contract())?;
         self.network_admission_status_matches_epoch(resources, &epoch)
     }
 
@@ -2221,39 +2654,113 @@ impl DockerFoundationProvider {
         epoch: &Digest,
     ) -> Result<bool, ProviderFailure> {
         let expected =
-            format!("version=1\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=open\nepoch={epoch}\n");
+            format!("version=2\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=open\nepoch={epoch}\n");
         Ok(
             self.read_container_file(resources, ADMISSION_SUPERVISOR_STATUS, 4096)?
                 == expected.as_bytes(),
         )
     }
 
-    /// Return the exact live admission epoch maintained by this provider.
-    /// A long-lived controller records it before transferring the owning
-    /// provider into the Remote tunnel.
-    pub fn active_network_admission_epoch(
-        &mut self,
-        recorded: &DockerResourceSet,
-    ) -> Result<Option<Digest>, ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
+    pub fn network_admission_record(
+        &self,
+        resources: &DockerResourceSet,
+    ) -> Result<Option<DockerNetworkAdmissionRecord>, ProviderFailure> {
         if resources.network_access == DockerNetworkAccess::Unrestricted {
             return Ok(None);
-        }
-        if !self.network_admission_status_matches(&resources)? {
-            return Err(provider_contract());
         }
         let active = self
             .active_network_admissions
             .get(&resources.container_name)
             .ok_or_else(provider_contract)?;
-        let epoch = Digest::try_from(active.epoch.clone()).map_err(|_| provider_contract())?;
-        Ok(Some(epoch))
+        let mut record = active.record.clone();
+        record.snapshot = active.permit.snapshot().map_err(|_| provider_contract())?;
+        Ok(Some(record))
     }
 
-    /// Reuse a live admission owned by the persistent controller. The caller
-    /// supplies the controller-recorded epoch; every operation still verifies
-    /// the exact owned container and the supervisor's fail-closed status file.
+    /// Resume degraded observation of the recorded boot. No opening command,
+    /// install, credential publication, or packet probe is part of recovery.
+    pub fn resume_network_admission(
+        &mut self,
+        resources: &DockerResourceSet,
+        record: &DockerNetworkAdmissionRecord,
+        service_health: HostPolicyServiceHealth,
+        supervisor: &mut AdmissionSupervisor,
+    ) -> Result<(), ProviderFailure> {
+        record.policy.validate().map_err(|_| provider_contract())?;
+        record
+            .receipt
+            .validate_for(&record.policy)
+            .map_err(|_| provider_contract())?;
+        record
+            .services
+            .validate_for(&record.policy)
+            .map_err(|_| provider_contract())?;
+        let mut binding = record.receipt.admission_binding.clone();
+        binding.gate_state = AdmissionGateState::Open;
+        if resources.network_access != DockerNetworkAccess::Isolated
+            || resources.private_engine.is_some() != record.private_engine_instance_id.is_some()
+            || self
+                .active_network_admissions
+                .contains_key(&resources.container_name)
+            || record.snapshot.binding != binding
+            || record.snapshot.context.plan_fingerprint != record.policy.input.plan_fingerprint
+            || record.snapshot.context.network_receipt_id != record.receipt.receipt_id
+            || record.snapshot.context.primary_container_identity_digest
+                != digest_json(&resources.container_ownership)?
+            || record.snapshot.context.supervisor_identity_digest
+                != resources.image.admission_supervisor_identity()
+            || record.policy.topology.installer.image_digest != resources.image.digest()
+            || binding.gateway_identity_digest != record.services.gateway_identity_digest
+            || binding.resolver_identity_digest != record.services.resolver_identity_digest
+        {
+            return Err(provider_contract());
+        }
+        let permit = supervisor
+            .resume(&record.snapshot)
+            .map_err(|_| provider_contract())?;
+        let active = start_admission_monitor(
+            self.target.clone(),
+            self.execution_context.as_str(),
+            resources.clone(),
+            record.clone(),
+            permit,
+            service_health,
+        );
+        self.active_network_admissions
+            .insert(resources.container_name.clone(), active);
+        Ok(())
+    }
+
+    /// Share the resident Controller's live gates with another provider in
+    /// that process. Every clone observes degradation and revocation together.
     pub fn borrow_network_admission(
+        &mut self,
+        recorded: &DockerResourceSet,
+        owner: Option<&AdmissionPermit>,
+    ) -> Result<(), ProviderFailure> {
+        self.borrow_admitted_work(
+            recorded,
+            owner.map(|permit| &permit.context().admission_nonce_digest),
+        )?;
+        if let Some(owner) = owner {
+            if digest_json(&recorded.container_ownership)?
+                != owner.context().primary_container_identity_digest
+            {
+                self.borrowed_network_admissions
+                    .remove(&recorded.container_name);
+                return Err(provider_contract());
+            }
+            self.borrowed_network_admissions
+                .get_mut(&recorded.container_name)
+                .ok_or_else(provider_contract)?
+                .owner = Some(owner.clone());
+        }
+        Ok(())
+    }
+
+    /// Reconnect to work in the same admitted boot. An epoch alone never
+    /// grants credential delivery, projection changes, or new authority.
+    pub fn borrow_admitted_work(
         &mut self,
         recorded: &DockerResourceSet,
         epoch: Option<&Digest>,
@@ -2270,42 +2777,50 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
-        self.borrowed_network_admissions
-            .insert(resources.container_name, epoch.clone());
+        self.borrowed_network_admissions.insert(
+            resources.container_name,
+            BorrowedNetworkAdmission {
+                epoch: epoch.clone(),
+                owner: None,
+            },
+        );
         Ok(())
     }
 
     fn require_network_admission(
         &mut self,
         resources: &DockerResourceSet,
+        gate: WorkloadGate,
     ) -> Result<bool, ProviderFailure> {
         if resources.network_access == DockerNetworkAccess::Unrestricted {
             return Ok(true);
         }
-        let exact = if self
+        if let Some(active) = self
             .active_network_admissions
-            .contains_key(&resources.container_name)
+            .get(&resources.container_name)
         {
-            self.network_admission_status_matches(resources)?
-        } else if let Some(epoch) = self
+            if !active.permit.allows(gate) {
+                return Ok(false);
+            }
+            self.network_admission_status_matches(resources)
+        } else if let Some(borrowed) = self
             .borrowed_network_admissions
             .get(&resources.container_name)
-            .cloned()
         {
-            self.network_admission_status_matches_epoch(resources, &epoch)?
+            if !borrowed.allows(gate) {
+                return Ok(false);
+            }
+            let epoch = borrowed.epoch.clone();
+            self.network_admission_status_matches_epoch(resources, &epoch)
         } else {
-            false
-        };
-        if !exact {
-            self.active_network_admissions
-                .remove(&resources.container_name);
-            self.borrowed_network_admissions
-                .remove(&resources.container_name);
+            Ok(false)
         }
-        Ok(exact)
     }
 
     fn close_network_admission(&mut self, container_name: &str) {
+        if let Some(active) = self.active_network_admissions.get(container_name) {
+            active.permit.revoke();
+        }
         self.active_network_admissions.remove(container_name);
         self.borrowed_network_admissions.remove(container_name);
         self.pending_network_admissions.remove(container_name);
@@ -2322,7 +2837,7 @@ impl DockerFoundationProvider {
         CapturedExecRequest::new(recorded.clone(), argv.to_vec())
             .map_err(|_| provider_contract())?;
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
             return Err(provider_contract());
         }
         self.spawn_container_process(&resources, argv)
@@ -2423,7 +2938,7 @@ impl DockerFoundationProvider {
         expected_byte_length: u64,
     ) -> Result<(), ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)?
+        if !self.require_network_admission(&resources, WorkloadGate::Radio)?
             || matches!(resources.runtime_user.as_str(), "root" | "0")
             || !radio_attachment_path(target_path)
         {
@@ -2551,7 +3066,7 @@ impl DockerFoundationProvider {
         target_path: &str,
     ) -> Result<(), ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)?
+        if !self.require_network_admission(&resources, WorkloadGate::Radio)?
             || matches!(resources.runtime_user.as_str(), "root" | "0")
             || !radio_result_path(target_path)
         {
@@ -2599,7 +3114,7 @@ impl DockerFoundationProvider {
         maximum_aggregate_bytes: u64,
     ) -> Result<Vec<DockerResultFile>, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)?
+        if !self.require_network_admission(&resources, WorkloadGate::Radio)?
             || !radio_result_path(target_path)
             || maximum_files == 0
             || maximum_files > 10
@@ -2742,7 +3257,7 @@ impl DockerFoundationProvider {
         arguments: &[String],
     ) -> Result<Child, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Codex)? {
             return Err(provider_contract());
         }
         if runtime.primary_container_id != resources.container_ownership.resource_id
@@ -2767,7 +3282,7 @@ impl DockerFoundationProvider {
         snapshot: &AuthenticationSnapshot,
     ) -> Result<bool, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
             return Err(provider_contract());
         }
         let parent = format!("/home/{}/.codex", resources.runtime_user.as_str());
@@ -2840,7 +3355,7 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
             return Err(provider_contract());
         }
         let parent = format!("/home/{}/.codex", resources.runtime_user.as_str());
@@ -2868,7 +3383,7 @@ impl DockerFoundationProvider {
         snapshot: AuthenticationSnapshot,
     ) -> Result<AuthenticationMaterialization, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Credentials)? {
             return Err(provider_contract());
         }
         let expected_target = format!("/home/{}/.codex/auth.json", resources.runtime_user.as_str());
@@ -2974,7 +3489,7 @@ impl DockerFoundationProvider {
             return Ok(Vec::new());
         }
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Projections)? {
             return Err(provider_contract());
         }
 
@@ -3064,7 +3579,7 @@ impl DockerFoundationProvider {
             return Ok(true);
         }
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
             return Err(provider_contract());
         }
         let script = r#"set -eu
@@ -3141,7 +3656,7 @@ done
         file: ProjectionFile,
     ) -> Result<MaterializationReceipt, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Projections)? {
             return Err(provider_contract());
         }
         self.publish_projection_file_owned(&resources, file)
@@ -3165,7 +3680,7 @@ done
             return Err(provider_contract());
         }
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Projections)? {
             return Err(provider_contract());
         }
 
@@ -3253,7 +3768,7 @@ done
         requirements: Option<PreparedManagedCodexRequirements>,
     ) -> Result<(), ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Authority)? {
             return Err(provider_contract());
         }
         let suffix = random_suffix()?;
@@ -3518,7 +4033,7 @@ done
         expected_host_public_key: Option<&str>,
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)?
+        if !self.require_network_admission(&resources, WorkloadGate::Authority)?
             || !process.running
             || process.process_generation == 0
             || process.primary_container_id != resources.container_ownership.resource_id
@@ -3921,7 +4436,7 @@ done
         {
             return Err(provider_contract());
         }
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
             return Err(provider_contract());
         }
         if !process.running
@@ -3956,6 +4471,29 @@ done
             return Err(provider_contract());
         }
         self.spawn_app_server_proxy(recorded, process)
+    }
+
+    pub(crate) fn admitted_proxy_target_matches(
+        &self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> bool {
+        resources.target_fingerprint == *self.target.fingerprint()
+            && resources.network_access == DockerNetworkAccess::Isolated
+            && self
+                .active_network_admissions
+                .get(&resources.container_name)
+                .is_some_and(|active| {
+                    active.permit.allows(WorkloadGate::AttachOrExec)
+                        && digest_json(&resources.container_ownership).is_ok_and(|identity| {
+                            identity == active.permit.context().primary_container_identity_digest
+                        })
+                })
+            && process.running
+            && process.process_generation != 0
+            && process.pid.is_some_and(|pid| pid != 0)
+            && process.primary_container_id == resources.container_ownership.resource_id
+            && is_managed_app_server_socket(&process.socket_path)
     }
 
     fn spawn_app_server_proxy(
@@ -4935,7 +5473,8 @@ done
             match self.bind_retained_network(&mut retained, recorded) {
                 Ok(()) => expected = retained,
                 Err(ObservationIssue::Mismatch)
-                    if request.prior_resources.as_deref() == Some(recorded) => {}
+                    if !networked.is_some_and(|request| request.recovery)
+                        && request.prior_resources.as_deref() == Some(recorded) => {}
                 Err(ObservationIssue::Mismatch) => {
                     return Ok(Handled::rejected(
                         FoundationRejectionCode::DkrOwnershipMismatch,
@@ -5281,6 +5820,7 @@ done
                 .validate_for(&request.plans.policy)
                 .is_err()
             || request.plans.policy.provider != NetworkProvider::Docker
+            || (request.recovery && request.retained_resources.is_none())
         {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
@@ -5335,7 +5875,8 @@ done
             match self.bind_retained_network(&mut retained, recorded) {
                 Ok(()) => expected = retained,
                 Err(ObservationIssue::Mismatch)
-                    if request.workspace.prior_resources.as_deref() == Some(recorded) => {}
+                    if !request.recovery
+                        && request.workspace.prior_resources.as_deref() == Some(recorded) => {}
                 Err(ObservationIssue::Mismatch) => {
                     return Ok(Handled::rejected(
                         FoundationRejectionCode::DkrOwnershipMismatch,
@@ -5440,43 +5981,9 @@ done
             let digest = self.inspect_network_program(expected, request, &rules)?;
             (installer, digest)
         };
-        let (network_namespace_identity_digest, observed_interface_digest) =
-            self.inspect_network_namespace(expected, request)?;
-        if let Some(engine) = &resources.private_engine
-            && !engine.running
-        {
-            self.successful_docker(
-                strings(["container", "start", engine.container_name.as_str()]),
-                true,
-            )?;
-            if self.wait_for_private_engine(resources).is_err() {
-                let _ = self.successful_docker(
-                    strings([
-                        "container",
-                        "stop",
-                        "--time",
-                        "10",
-                        engine.container_name.as_str(),
-                    ]),
-                    true,
-                );
-                let _ = self.successful_docker(
-                    strings([
-                        "container",
-                        "stop",
-                        "--time",
-                        "10",
-                        resources.container_name.as_str(),
-                    ]),
-                    true,
-                );
-                return Err(uncertain());
-            }
-            *resources = match self.observe_recorded(resources) {
-                Ok(observed) if workspace_lifecycle_matches(&observed, true) => observed,
-                _ => return Err(uncertain()),
-            };
-        }
+        let (network_namespace_identity_digest, observed_interface_digest) = self
+            .inspect_network_namespace(expected, request)
+            .map_err(observation_failure)?;
         let observed = self
             .observe_container(&resources.container_name)
             .map_err(|issue| match issue {
@@ -5934,7 +6441,7 @@ done
                 "container exec requires the exact private engine to be ready",
             ));
         }
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
                 "container exec requires the current verified network admission",
@@ -5982,7 +6489,7 @@ done
             Ok(resources) => resources,
             Err(rejected) => return Ok(rejected),
         };
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Authority)? {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
                 "Codex update requires the current verified network admission",
@@ -6618,7 +7125,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 Ok(resources) => resources,
                 Err(rejected) => return Ok(rejected),
             };
-        if !self.require_network_admission(&resources)? {
+        if !self.require_network_admission(&resources, WorkloadGate::Codex)? {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
                 "app-server start requires the current verified network admission",
@@ -8560,7 +9067,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             return Err(provider_contract());
         }
         let expected_status =
-            format!("version=1\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=closed\n");
+            format!("version=2\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=closed\n");
         let status = self.read_container_file(resources, ADMISSION_SUPERVISOR_STATUS, 4096)?;
         let resolver = self.read_container_file(resources, "/etc/resolv.conf", 4096)?;
         let resolver = std::str::from_utf8(&resolver).map_err(|_| provider_contract())?;
@@ -8836,58 +9343,30 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         &mut self,
         expected: &ExpectedWorkspace,
         request: &EnsureNetworkedWorkspaceRequest,
-    ) -> Result<(Digest, Digest), ProviderFailure> {
+    ) -> Result<(Digest, Digest), ObservationIssue> {
         let primary = self
-            .observe_container(&expected.container_name)
-            .map_err(|issue| match issue {
-                ObservationIssue::Mismatch => provider_contract(),
-                ObservationIssue::Failure(failure) => failure,
-            })?
+            .observe_container(&expected.container_name)?
             .filter(|primary| primary.state.running && expected.container_matches(primary, false))
-            .ok_or_else(provider_contract)?;
-        let network = expected.network.as_ref().ok_or_else(provider_contract)?;
+            .ok_or(ObservationIssue::Mismatch)?;
+        let network = expected
+            .network
+            .as_ref()
+            .ok_or(ObservationIssue::Mismatch)?;
         let endpoint = primary
             .network_settings
             .networks
             .get(&network.name)
-            .ok_or_else(provider_contract)?;
-        let inventory = self.run_read_only_network_helper(
-            expected,
-            request,
-            "inventory",
-            "/bin/sh",
-            &[
-                "-eu",
-                "-c",
-                concat!(
-                    "/usr/bin/readlink /proc/self/ns/net\n",
-                    "/usr/sbin/ip -json address show\n",
-                    "/usr/sbin/ip -4 -json route show table all\n",
-                    "/usr/sbin/ip -6 -json route show table all\n",
-                ),
-            ],
-        )?;
-        let output = std::str::from_utf8(&inventory.stdout).map_err(|_| provider_contract())?;
-        let (namespace, observations) = output.split_once('\n').ok_or_else(provider_contract)?;
-        if namespace
-            .strip_prefix("net:[")
-            .and_then(|value| value.strip_suffix(']'))
-            .and_then(|value| value.parse::<u64>().ok())
-            .is_none_or(|inode| inode == 0)
-        {
-            return Err(provider_contract());
-        }
-        let observations = serde_json::Deserializer::from_str(observations)
-            .into_iter::<serde_json::Value>()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| provider_contract())?;
-        let [interfaces, ipv4_routes, ipv6_routes] = observations.as_slice() else {
-            return Err(provider_contract());
-        };
-        Ok((
-            Digest::of_text(namespace),
-            observed_interface_inventory_digest(interfaces, ipv4_routes, ipv6_routes, endpoint)?,
-        ))
+            .ok_or(ObservationIssue::Mismatch)?;
+        let inventory = self
+            .run_read_only_network_helper(
+                expected,
+                request,
+                "inventory",
+                "/bin/sh",
+                &["-eu", "-c", NETWORK_INVENTORY_SCRIPT],
+            )
+            .map_err(ObservationIssue::Failure)?;
+        parse_network_namespace_inventory(&inventory.stdout, endpoint)
     }
 
     fn run_read_only_network_helper(
@@ -8910,11 +9389,36 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         entrypoint: &str,
         argv: &[&str],
     ) -> Result<CommandOutput, ProviderFailure> {
+        self.run_namespace_helper(
+            NetworkHelperTarget {
+                owner_id: &expected.owner_id,
+                environment_id: &expected.environment_id,
+                workspace_id: &expected.workspace_id,
+                image: &request.workspace.image,
+                labels: &expected.helper_labels,
+                policy: &request.plans.policy,
+                container: &expected.container_name,
+            },
+            kind,
+            net_admin,
+            entrypoint,
+            argv,
+        )
+    }
+
+    fn run_namespace_helper(
+        &mut self,
+        target: NetworkHelperTarget<'_>,
+        kind: &str,
+        net_admin: bool,
+        entrypoint: &str,
+        argv: &[&str],
+    ) -> Result<CommandOutput, ProviderFailure> {
         let helper_name = resource_name(
             &format!("network-{kind}"),
-            &expected.owner_id,
-            &expected.environment_id,
-            &expected.workspace_id,
+            target.owner_id,
+            target.environment_id,
+            target.workspace_id,
         );
         if self.container_exists(&helper_name)? {
             return Err(provider_contract());
@@ -8926,19 +9430,18 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             "--name",
             helper_name.as_str(),
             "--network",
-            &format!("container:{}", expected.container_name),
+            &format!("container:{}", target.container),
             "--cap-drop",
             "ALL",
         ]);
         if net_admin {
             arguments.extend(strings(["--cap-add", "NET_ADMIN"]));
         }
-        let mut labels = expected.helper_labels.clone();
+        let mut labels = target.labels.clone();
         labels.insert(LABEL_RESOURCE_KIND.to_owned(), format!("network-{kind}"));
         labels.insert(
             LABEL_NETWORK_POLICY.to_owned(),
-            request
-                .plans
+            target
                 .policy
                 .canonical_digest()
                 .map_err(|_| provider_contract())?
@@ -8953,7 +9456,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             "0",
             "--entrypoint",
             entrypoint,
-            request.workspace.image.as_str(),
+            target.image.as_str(),
         ]));
         arguments.extend(argv.iter().map(|value| (*value).to_owned()));
         let outcome = self.successful_docker(arguments, true)?;
@@ -10968,6 +11471,48 @@ struct CompiledNftablesProgram {
     realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
 }
 
+fn cutoff_ruleset_is_closed(ruleset: &serde_json::Value) -> bool {
+    let Some(entries) = ruleset
+        .get("nftables")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return false;
+    };
+    let mut table_seen = false;
+    let mut hooks = BTreeSet::new();
+    for entry in entries {
+        if entry.get("metainfo").is_some() {
+            continue;
+        }
+        if let Some(table) = entry.get("table") {
+            if table_seen || table["family"] != "inet" || table["name"] != "spacesuit_quiesce" {
+                return false;
+            }
+            table_seen = true;
+        } else if let Some(chain) = entry.get("chain") {
+            let Some(hook) = chain["hook"].as_str() else {
+                return false;
+            };
+            if !matches!(hook, "input" | "output" | "forward")
+                || chain["family"] != "inet"
+                || chain["table"] != "spacesuit_quiesce"
+                || chain["name"] != hook
+                || chain["type"] != "filter"
+                || chain["prio"] != -500
+                || chain["policy"] != "drop"
+                || !hooks.insert(hook)
+            {
+                return false;
+            }
+        } else {
+            // No established-connection exception or other rule may bypass
+            // the unconditional default drop on these early hooks.
+            return false;
+        }
+    }
+    table_seen && hooks.len() == 3
+}
+
 fn network_installer_receipt_id(
     expected: &ExpectedWorkspace,
     request: &EnsureNetworkedWorkspaceRequest,
@@ -10991,47 +11536,9 @@ fn network_installer_receipt_id(
 }
 
 fn network_resource_policy_digest(policy: &NetworkPolicyPlan) -> Result<Digest, ProviderFailure> {
-    // Backend/report provenance and the derived plan/policy/rule identities
-    // change on every launch. They bind fresh admission, not resource intent.
-    // Private Hub ingress remains live attachment state.
-    let input = &policy.input;
-    let rules: Vec<_> = policy
-        .rules
-        .iter()
-        .map(|rule| {
-            json!({
-                "originIds": &rule.origin_ids,
-                "action": rule.action,
-                "routeId": &rule.route_id,
-            })
-        })
-        .collect();
-    Digest::of_json(&json!({
-        "input": {
-            "defaultEgress": input.default_egress,
-            "routes": &input.routes,
-            "dnsMode": input.dns_mode,
-            "dnsServers": &input.dns_servers,
-            "requestedPublications": &input.requested_publications,
-            "governedOrigins": &input.governed_origins,
-            "codexEgress": &input.codex_egress,
-            "containmentEligibility": {
-                "disposition": input.containment_eligibility.disposition,
-                "disqualifyingGrants": &input.containment_eligibility.disqualifying_grants,
-            },
-        },
-        "provider": policy.provider,
-        "tlsHandling": policy.tls_handling,
-        "rules": rules,
-        "interfaceInventoryDigest": &policy.interface_inventory_digest,
-        "topology": &policy.topology,
-        "admissionGate": policy.admission_gate,
-        "enforcementPlacement": policy.enforcement_placement,
-        "unmatchedTrafficDisposition": policy.unmatched_traffic_disposition,
-        "originIdentityBinding": policy.origin_identity_binding,
-        "dataPlaneFailureMode": policy.data_plane_failure_mode,
-    }))
-    .map_err(|_| provider_contract())
+    policy
+        .resource_intent_digest()
+        .map_err(|_| provider_contract())
 }
 
 fn compiled_private_control_ingress(
@@ -11350,6 +11857,35 @@ fn validate_observed_ruleset(
     } else {
         Err(provider_contract())
     }
+}
+
+fn parse_network_namespace_inventory(
+    output: &[u8],
+    endpoint: &ContainerNetworkEndpoint,
+) -> Result<(Digest, Digest), ObservationIssue> {
+    let unavailable = || ObservationIssue::Failure(provider_contract());
+    let output = std::str::from_utf8(output).map_err(|_| unavailable())?;
+    let (namespace, observations) = output.split_once('\n').ok_or_else(unavailable)?;
+    if namespace
+        .strip_prefix("net:[")
+        .and_then(|value| value.strip_suffix(']'))
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_none_or(|inode| inode == 0)
+    {
+        return Err(unavailable());
+    }
+    let observations = serde_json::Deserializer::from_str(observations)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| unavailable())?;
+    let [interfaces, ipv4_routes, ipv6_routes] = observations.as_slice() else {
+        return Err(unavailable());
+    };
+    Ok((
+        Digest::of_text(namespace),
+        observed_interface_inventory_digest(interfaces, ipv4_routes, ipv6_routes, endpoint)
+            .map_err(|_| ObservationIssue::Mismatch)?,
+    ))
 }
 
 fn observed_interface_inventory_digest(
@@ -18061,6 +18597,37 @@ mod tests {
         assert_ne!(original, policy.enforcement_program_digest().unwrap());
     }
 
+    // FR-NETWORK-CONTROL-004-HEALTH AC-3: cutoff covers both IP families and every
+    // traffic direction without an exception for already established streams.
+    #[test]
+    fn cutoff_readback_requires_unconditional_drop_on_every_hook() {
+        let mut entries = vec![json!({"table":{"family":"inet","name":"spacesuit_quiesce"}})];
+        entries.extend(["input", "output", "forward"].map(|hook| json!({"chain":{
+            "family":"inet","table":"spacesuit_quiesce","name":hook,"type":"filter","hook":hook,"prio":-500,"policy":"drop"
+        }})));
+        let complete = json!({"nftables":entries});
+        assert!(super::cutoff_ruleset_is_closed(&complete));
+        for hook in 1..=3 {
+            let mut missing = complete.clone();
+            missing["nftables"].as_array_mut().unwrap().remove(hook);
+            assert!(!super::cutoff_ruleset_is_closed(&missing));
+        }
+        for (field, value) in [
+            ("policy", json!("accept")),
+            ("family", json!("ip")),
+            ("prio", json!(0)),
+        ] {
+            let mut changed = complete.clone();
+            changed["nftables"][2]["chain"][field] = value;
+            assert!(!super::cutoff_ruleset_is_closed(&changed));
+        }
+        let mut exception = complete;
+        exception["nftables"].as_array_mut().unwrap().push(json!({"rule":{
+            "family":"inet","table":"spacesuit_quiesce","chain":"output","expr":[{"accept":null}]
+        }}));
+        assert!(!super::cutoff_ruleset_is_closed(&exception));
+    }
+
     fn restart_policy() -> spacesuit_core::network_control::NetworkPolicyPlan {
         use spacesuit_core::network_control::*;
         let origin = NetworkId::new("primary-runtime").unwrap();
@@ -22112,6 +22679,76 @@ mod tests {
         .unwrap();
         assert!(unlabeled.labels.is_empty());
         assert!(!expected.volume_matches(&unlabeled, false));
+    }
+
+    // ADR-013 / TC-ACC-NETWORK-CONTROL-001: command success cannot supply
+    // halt proof; inspection and mutation stay bound to the admitted object.
+    #[test]
+    fn admitted_halt_uses_immutable_identity_and_independent_readback() {
+        struct HaltRunner {
+            observations: std::collections::VecDeque<Vec<u8>>,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for HaltRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                let stdout = if arguments[2..4] == ["container", "inspect"] {
+                    self.observations.pop_front().ok_or(())?
+                } else {
+                    assert_eq!(arguments[2..4], ["container", "stop"]);
+                    Vec::new()
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let (resources, _, _, container, _) = recorded_resources();
+        let original: serde_json::Value = serde_json::from_slice(&container).unwrap();
+        let admitted = Id::new(original["Id"].as_str().unwrap()).unwrap();
+        for (running_after, observed_id, proven) in [
+            (false, admitted.as_str(), true),
+            (true, admitted.as_str(), false),
+            (false, "replacement-container", false),
+        ] {
+            let mut first = original.clone();
+            first["Name"] = json!("/renamed-admitted-container");
+            first["State"]["Running"] = json!(true);
+            let mut after = first.clone();
+            after["State"]["Running"] = json!(running_after);
+            after["Id"] = json!(observed_id);
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(HaltRunner {
+                    observations: [
+                        serde_json::to_vec(&first).unwrap(),
+                        serde_json::to_vec(&after).unwrap(),
+                    ]
+                    .into(),
+                    calls: Arc::clone(&calls),
+                }),
+            );
+            assert_eq!(
+                provider
+                    .stop_admitted_compute(
+                        &resources.container_name,
+                        &resources.container_ownership,
+                        Some(&admitted),
+                    )
+                    .is_some(),
+                proven
+            );
+            assert!(
+                calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|call| call.last() == Some(&admitted.to_string()))
+            );
+        }
     }
 
     #[test]

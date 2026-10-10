@@ -22,7 +22,7 @@ use spacesuit_provider_docker::{
 
 use crate::commands::{CommandError, runtime};
 
-use super::{controller, desktop_ssh, lock_environment_set, prepare_project};
+use super::{controller, desktop_ssh, prepare_project};
 
 const MAX_SELECTOR_BYTES: usize = 16 * 1024;
 
@@ -152,7 +152,9 @@ fn recover_endpoint(
         return Ok(registration.endpoint().clone());
     }
     let store = OperationsStore::for_current_user()?;
-    let environment_set = lock_environment_set(&store)?;
+    // OpenSSH holds its configuration open during preparation. A remover may
+    // own the environment lock while waiting to delete that same file.
+    let environment_set = store.lock_environment_set()?;
     desktop_ssh::reconcile_locked(&environment_set);
     let state = store
         .read_environment(&selector.project_id, &selector.environment_id)?

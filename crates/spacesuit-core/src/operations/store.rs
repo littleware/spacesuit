@@ -8,7 +8,8 @@ use crate::host_control::{HostControlError, Id, Journal, JournalRecord};
 
 use super::{ContractRecordReference, EnvironmentStateRecord, LifecycleState};
 
-const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum serialized size of an owned persisted contract record.
+pub const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The one host-owned operations state root. Environment records are replaced
 /// through a recoverable staging/backup sequence while the file is locked.

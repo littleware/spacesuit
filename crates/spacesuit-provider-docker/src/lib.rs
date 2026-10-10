@@ -35,8 +35,8 @@ pub use contract::{
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
 pub use project::{DockerPreparedLaunch, DockerPreparedProject, MAX_PREPARED_PROJECT_BYTES};
 pub use provider::{
-    DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,
-    local_interface_inventory_digest,
+    DockerFoundationProvider, DockerNetworkAdmissionRecord, DockerProxyConnection,
+    DockerResultFile, DockerWorkspaceExporter, local_interface_inventory_digest,
 };
 pub use radio_system::{
     DockerRadioHubEnsure, DockerRadioHubEnsureOutcome, DockerRadioHubStatus, DockerRadioSystem,

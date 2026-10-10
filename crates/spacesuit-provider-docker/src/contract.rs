@@ -380,7 +380,7 @@ impl ContainerImage {
             "imageDigest": self.digest(),
             "entrypoint": ["/usr/bin/tini", "--"],
             "command": [ADMISSION_SUPERVISOR_PATH],
-            "contractVersion": 1,
+            "contractVersion": 2,
         }))
         .expect("a validated image and fixed supervisor command are canonical JSON")
     }
@@ -941,6 +941,9 @@ pub struct EnsureNetworkedWorkspaceRequest {
     /// Prior operation resources, bound by the caller to the same target,
     /// configuration and environment generation after fresh plan validation.
     pub retained_resources: Option<DockerResourceSet>,
+    /// Drift recovery must reuse the exact stopped compute; replacement is a
+    /// separate admission and cannot silently change the recovered boundary.
+    pub recovery: bool,
 }
 
 fn supported_private_control_ingress(route: &PrivateControlIngress) -> bool {
@@ -982,6 +985,7 @@ impl EnsureNetworkedWorkspaceRequest {
             services,
             admission,
             retained_resources: None,
+            recovery: false,
         })
     }
 }

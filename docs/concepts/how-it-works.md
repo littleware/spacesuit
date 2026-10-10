@@ -170,6 +170,11 @@ itself is observed to have drifted, Spacesuit cuts traffic, quiesces affected
 workloads, and requires recovery under the unchanged plan. It never silently
 falls back to host execution or a weaker approximation.
 
+Remote control requires a reachable transport. Docker reconnection also keeps
+its existing provider verification: when that verification is unavailable,
+reconnection waits for it to recover. A gateway outage affects routes through
+that gateway; it never grants a direct route.
+
 An unrestricted raw host-engine endpoint is expanded authority and voids a
 verified policy-containment verdict. In the current product cut only explicit
 denial can retain a narrower containment claim.

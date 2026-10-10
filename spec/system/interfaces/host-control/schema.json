@@ -2171,20 +2171,34 @@
     "CriticalUncontainedEnforcementState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["state", "planFingerprint", "observedAt", "gates", "origins"],
+      "required": ["state", "planFingerprint", "observedAt", "gates", "origins", "criticalReason"],
       "properties": {
         "state": { "const": "critical-uncontained" },
+        "criticalReason": {
+          "type": "string",
+          "enum": ["traffic-cutoff-unverified", "origin-halt-unverified"]
+        },
         "planFingerprint": { "$ref": "#/$defs/Digest" },
         "observedAt": { "$ref": "#/$defs/Timestamp" },
         "gates": { "$ref": "#/$defs/ClosedAdmissionGates" },
         "origins": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/OriginEnforcementObservation" },
-          "contains": {
-            "type": "object",
-            "required": ["state"],
-            "properties": { "state": { "enum": ["running", "unverified"] } }
+          "items": { "$ref": "#/$defs/OriginEnforcementObservation" }
+        }
+      },
+      "if": {
+        "properties": { "criticalReason": { "const": "origin-halt-unverified" } },
+        "required": ["criticalReason"]
+      },
+      "then": {
+        "properties": {
+          "origins": {
+            "contains": {
+              "type": "object",
+              "required": ["state"],
+              "properties": { "state": { "enum": ["running", "unverified"] } }
+            }
           }
         }
       }

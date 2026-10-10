@@ -35,6 +35,29 @@ pub struct CompiledNetworkControlPlans {
     pub publications: PublicationPlan,
 }
 
+impl CompiledNetworkControlPlans {
+    /// Keep the immutable admitted policy after current compilation has
+    /// independently validated the same intent against fresh observations.
+    pub fn retain_admitted_policy(
+        &mut self,
+        admitted: &NetworkPolicyPlan,
+    ) -> Result<(), NetworkError> {
+        admitted.validate()?;
+        if self.policy.resource_intent_digest()? != admitted.resource_intent_digest()?
+            || self.policy.private_control_ingress != admitted.private_control_ingress
+        {
+            return Err(NetworkError::invalid(
+                "/networkPolicyPlan",
+                "recovery requires the unchanged admitted policy",
+            ));
+        }
+        self.policy = admitted.clone();
+        self.gateway.policy_id = admitted.policy_id.clone();
+        self.publications.policy_id = admitted.policy_id.clone();
+        Ok(())
+    }
+}
+
 /// Compile the one effective network program without performing provider I/O.
 pub fn compile_network_control(
     configuration: &ConfigurationDocument,
@@ -567,6 +590,30 @@ mod tests {
         validate_against_canonical_schema(&left.policy, "NetworkPolicyPlan");
         validate_against_canonical_schema(&left.gateway, "GatewayPlan");
         validate_against_canonical_schema(&left.publications, "PublicationPlan");
+
+        // FR-NETWORK-CONTROL-004-HEALTH: fresh observation provenance may
+        // differ while recovery retains the exact admitted policy and plan.
+        let mut reobserved = compile();
+        reobserved.policy.input.plan_fingerprint = Digest::of_text("fresh-observations");
+        reobserved
+            .policy
+            .input
+            .containment_eligibility
+            .authority_report_digest = Digest::of_text("fresh-authority-report");
+        reobserved.policy.policy_id = NetworkId::new("fresh-policy").unwrap();
+        reobserved.policy.rules.last_mut().unwrap().rule_id =
+            NetworkId::new("fresh-default-denial").unwrap();
+        reobserved.retain_admitted_policy(&left.policy).unwrap();
+        assert_eq!(reobserved.policy, left.policy);
+        assert_eq!(reobserved.gateway.policy_id, left.policy.policy_id);
+        assert_eq!(reobserved.publications.policy_id, left.policy.policy_id);
+
+        let mut changed = compile();
+        changed.policy.input.dns_servers.clear();
+        assert!(changed.retain_admitted_policy(&left.policy).is_err());
+        let mut changed = compile();
+        changed.policy.private_control_ingress.clear();
+        assert!(changed.retain_admitted_policy(&left.policy).is_err());
     }
 
     #[test]

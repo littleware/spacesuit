@@ -18,7 +18,7 @@ use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
     configuration::{Digest, StorageConfiguration, StorageMode},
     environment::ResourceLimits,
-    host_control::{AdmissionSupervisor, Id, Journal, WorkloadGate},
+    host_control::{AdmissionObservation, AdmissionSupervisor, Id, Journal, WorkloadGate},
     network_control::{
         AdmissionGatePlan, CodexEgressRequirement, CompiledNetworkControlPlans,
         ContainmentEligibility, DataPlaneFailureMode, DefaultEgress, DnsMode,
@@ -45,10 +45,11 @@ use spacesuit_provider_docker::{
     DockerCleanupScope, DockerDesktopSshReady, DockerEngineAuthorityRequest,
     DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
     DockerFoundationResponse, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
-    DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
-    DockerRadioHubStatus, DockerRadioSystem, DockerResourceSet, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoteTunnel, RemoveWorkspaceRequest,
+    DockerHostNamespace, DockerNetworkAdmissionRecord, DockerPrivateEnginePlan,
+    DockerPrivateEngineRequest, DockerProduct, DockerRadioHubStatus, DockerRadioSystem,
+    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    NetworkAdmissionEvidence, RemoteTunnel, RemoveWorkspaceRequest,
     local_interface_inventory_digest,
 };
 use tungstenite::{
@@ -529,7 +530,7 @@ fn native_network_launch_readback_timing() {
     fs::create_dir(&temporary).unwrap();
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
     let mut provider = DockerFoundationProvider::new(target);
-    let plans = wp010_network_plans(image.digest(), false);
+    let plans = wp010_network_plans(image.digest(), false, false);
     let services = HostPolicyServices::start(&plans.policy).unwrap();
     let base = EnsureWorkspaceRequest::new(
         owner,
@@ -636,7 +637,7 @@ fn native_storage_replacement_requires_fresh_network_admission() {
     fs::create_dir(&temporary).unwrap();
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
     let mut provider = DockerFoundationProvider::new(target);
-    let plans = wp010_network_plans(image.digest(), false);
+    let plans = wp010_network_plans(image.digest(), false, false);
     let services = HostPolicyServices::start(&plans.policy).unwrap();
     let base = EnsureWorkspaceRequest::new(
         owner,
@@ -2900,17 +2901,23 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis();
+    let observation_context = OwnedObservationContext::create(&context, serial);
     let owner = Id::new(format!("wp010-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = DockerTarget::new(
+        DockerProduct::DockerDesktop,
+        observation_context.name.clone(),
+    )
+    .unwrap();
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp010-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
     let mut provider = DockerFoundationProvider::new(target.clone());
 
-    let plans = wp010_network_plans(image.digest(), true);
+    let private_engine_enabled = std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_IMAGE").is_ok();
+    let plans = wp010_network_plans(image.digest(), true, private_engine_enabled);
     let policy = plans.policy.clone();
     let services = HostPolicyServices::start(&policy).unwrap();
     assert!(services.is_healthy());
@@ -2996,7 +3003,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
 
     let disabled_request = EnsureNetworkedWorkspaceRequest::new(
         workspace_request,
-        wp010_network_plans(image.digest(), false),
+        wp010_network_plans(image.digest(), false, private_engine_enabled),
         services.binding().clone(),
         NetworkAdmissionEvidence {
             admission_nonce_digest: Digest::of_text("wp010-radio-disabled-admission-nonce"),
@@ -3073,7 +3080,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         networked.receipt.admission_binding.admission_nonce_digest
     );
     assert_ne!(restarted.receipt.receipt_id, networked.receipt.receipt_id);
-    let networked = restarted;
+    let mut networked = restarted;
 
     let before_admission = invoke(
         &mut provider,
@@ -3110,7 +3117,13 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
             .is_err()
     );
     assert!(!admission.allows(WorkloadGate::Codex));
-    provider
+    if let Some(engine) = &networked.resources.private_engine {
+        assert!(!docker_container_running(
+            &cleanup.context,
+            &engine.container_name
+        ));
+    }
+    networked.resources = provider
         .open_operational_network_admission(
             Id::new("open-wp010-admission").unwrap(),
             &networked,
@@ -3119,6 +3132,13 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
             &mut journal,
         )
         .unwrap();
+    if let Some(engine) = &networked.resources.private_engine {
+        assert!(engine.running);
+        assert!(docker_container_running(
+            &cleanup.context,
+            &engine.container_name
+        ));
+    }
     for gate in [
         WorkloadGate::ProjectEntrypoint,
         WorkloadGate::Hook,
@@ -3386,7 +3406,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let owner_b = Id::new(format!("wp010-smoke-b-{serial}")).unwrap();
     let environment_b_id = Id::new("environment-b").unwrap();
     let nonce_b = Id::new("creation-b").unwrap();
-    let plans_b = wp010_network_plans(image.digest(), true);
+    let plans_b = wp010_network_plans(image.digest(), true, false);
     let policy_b = plans_b.policy.clone();
     let services_b = HostPolicyServices::start(&policy_b).unwrap();
     let request_b = EnsureNetworkedWorkspaceRequest::new(
@@ -3508,17 +3528,169 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
 
     hub_identity_b.finish();
     drop(services_b);
-    let stopped_b_deadline = Instant::now() + Duration::from_secs(6);
-    while Instant::now() < stopped_b_deadline
-        && docker_container_running(&cleanup.context, &networked_b.resources.container_name)
-    {
+    let degraded_deadline = Instant::now() + Duration::from_secs(3);
+    while admission_b.allows(WorkloadGate::Credentials) && Instant::now() < degraded_deadline {
         thread::sleep(Duration::from_millis(50));
     }
-    assert!(!docker_container_running(
+    assert!(docker_container_running(
         &cleanup.context,
         &networked_b.resources.container_name
     ));
-    assert!(!admission_b.allows(WorkloadGate::Codex));
+    assert!(admission_b.allows(WorkloadGate::Codex));
+    assert!(admission_b.allows(WorkloadGate::AttachOrExec));
+    for gate in [
+        WorkloadGate::ProjectEntrypoint,
+        WorkloadGate::Credentials,
+        WorkloadGate::Projections,
+        WorkloadGate::Authority,
+    ] {
+        assert!(!admission_b.allows(gate));
+    }
+    let work = exec(
+        &mut provider_b,
+        &mut journal_b,
+        "work-without-policy-services",
+        networked_b.resources.clone(),
+        [
+            "sh",
+            "-c",
+            "printf survived > /workspace/observation-loss; test -s /workspace/observation-loss",
+        ],
+    );
+    assert_eq!(work.exit_code, Some(0));
+
+    // Controller recreation consumes the persisted binding, not a fresh
+    // launch or nonce. Service recovery reuses the exact recorded ports.
+    let recorded = provider_b
+        .network_admission_record(&networked_b.resources)
+        .unwrap()
+        .unwrap();
+    let persisted = serde_json::to_vec(&recorded).unwrap();
+    let target = provider_b.target().clone();
+    drop(provider_b);
+    assert!(admission_b.allows(WorkloadGate::Codex));
+    let recorded: DockerNetworkAdmissionRecord = serde_json::from_slice(&persisted).unwrap();
+    let mut services_b = HostPolicyServices::resume(&policy_b, &recorded.services).unwrap();
+    assert!(!services_b.is_healthy());
+    let mut provider_b = DockerFoundationProvider::new(target);
+    admission_b = AdmissionSupervisor::from_journal(journal_b.records());
+    provider_b
+        .resume_network_admission(
+            &networked_b.resources,
+            &recorded,
+            services_b.health_handle(),
+            &mut admission_b,
+        )
+        .unwrap();
+    assert!(!admission_b.allows(WorkloadGate::Credentials));
+    assert!(services_b.recover().unwrap());
+    let recovery_deadline = Instant::now() + Duration::from_secs(40);
+    while !admission_b.allows(WorkloadGate::Credentials) && Instant::now() < recovery_deadline {
+        thread::sleep(Duration::from_millis(100));
+    }
+    let recovered = provider_b
+        .network_admission_record(&networked_b.resources)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        recovered.snapshot.observation,
+        AdmissionObservation::Healthy
+    );
+    assert_eq!(recovered.snapshot.binding, recorded.snapshot.binding);
+    assert_eq!(services_b.binding(), &recorded.services);
+    let work = exec(
+        &mut provider_b,
+        &mut journal_b,
+        "work-after-observation-recovery",
+        networked_b.resources.clone(),
+        [
+            "sh",
+            "-c",
+            "test \"$(cat /workspace/observation-loss)\" = survived",
+        ],
+    );
+    assert_eq!(work.exit_code, Some(0));
+    // The fixture keeps its original context solely as an independent oracle.
+    // The provider and its monitor can use only the partitioned connection.
+    let work = exec(
+        &mut provider_b,
+        &mut journal_b,
+        "start-api-loss-work",
+        networked_b.resources.clone(),
+        [
+            "sh",
+            "-c",
+            r#"mkdir /workspace/api-loss; (while test ! -e /workspace/api-loss/done; do
+printf . >> /workspace/api-loss/work
+if curl --silent --max-time 5 --output /dev/null https://api.openai.com/; then printf . >> /workspace/api-loss/allowed; fi
+if curl --silent --max-time 1 --output /dev/null https://1.1.1.1/; then printf ipv4 >> /workspace/api-loss/forbidden; fi
+if curl --silent --max-time 1 --output /dev/null 'https://[2606:4700:4700::1111]/'; then printf ipv6 >> /workspace/api-loss/forbidden; fi
+done) </dev/null >/dev/null 2>&1 &"#,
+        ],
+    );
+    assert_eq!(work.exit_code, Some(0));
+    let counters = || {
+        let output = Command::new("docker").args([
+            "--context", &cleanup.context, "exec", "--user", "developer",
+            networked_b.resources.compute_instance_id.as_ref().unwrap().as_str(),
+            "sh", "-ec", "for name in work allowed forbidden; do if test -f /workspace/api-loss/$name; then wc -c < /workspace/api-loss/$name; else printf '0\\n'; fi; done",
+        ]).output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .map(|value| value.parse::<u64>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    {
+        let _outage = observation_context.disconnect();
+        let before = counters();
+        let degraded_deadline = Instant::now() + Duration::from_secs(45);
+        while admission_b.allows(WorkloadGate::Credentials) && Instant::now() < degraded_deadline {
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(admission_b.allows(WorkloadGate::Codex));
+        assert!(!admission_b.allows(WorkloadGate::Credentials));
+        assert!(!admission_b.allows(WorkloadGate::Projections));
+        assert!(!admission_b.allows(WorkloadGate::Authority));
+        assert!(services_b.is_healthy());
+        let after = counters();
+        assert!(
+            after[0] > before[0],
+            "background work stopped during API loss"
+        );
+        assert!(
+            after[1] > before[1],
+            "allowed traffic stopped during API loss"
+        );
+        assert_eq!(after[2], 0, "forbidden traffic escaped during API loss");
+    }
+    let recovery_deadline = Instant::now() + Duration::from_secs(45);
+    while !admission_b.allows(WorkloadGate::Credentials) && Instant::now() < recovery_deadline {
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(admission_b.allows(WorkloadGate::Credentials));
+    let after_outage = provider_b
+        .network_admission_record(&networked_b.resources)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_outage.snapshot.binding, recorded.snapshot.binding);
+    let work = exec(
+        &mut provider_b,
+        &mut journal_b,
+        "finish-api-loss-work",
+        networked_b.resources.clone(),
+        ["touch", "/workspace/api-loss/done"],
+    );
+    assert_eq!(work.exit_code, Some(0));
+    let stopped_b = workspace_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "stop-wp010-b",
+        "stop-recovered-wp010-b",
+        DockerFoundationRequest::Stop(networked_b.resources),
+    ));
+    assert!(!stopped_b.running);
     cleanup_response(invoke_operation(
         &mut provider_b,
         &mut journal_b,
@@ -3526,7 +3698,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         "remove-wp010-b-networked-workspace",
         DockerFoundationRequest::Remove(
             RemoveWorkspaceRequest::new(
-                networked_b.resources,
+                stopped_b,
                 Id::new("remove-wp010-b-authorization").unwrap(),
                 [
                     DockerCleanupScope::Compute,
@@ -3608,6 +3780,20 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         ));
     }
     assert!(!admission.allows(WorkloadGate::Codex));
+    let permit = admission.permit().unwrap();
+    let proof_deadline = Instant::now() + Duration::from_secs(15);
+    while permit.quiescence().is_none() && Instant::now() < proof_deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let quiescence = permit
+        .quiescence()
+        .expect("independent halt read-back completed");
+    assert!(quiescence.cutoff_program_digest.is_some());
+    assert!(quiescence.proof.is_contained());
+    assert_eq!(
+        quiescence.proof.origin_proofs.len(),
+        if private_engine_enabled { 2 } else { 1 }
+    );
     assert!(services.is_healthy());
     drop(services);
     let mut scopes = vec![
@@ -3700,6 +3886,108 @@ fn app_server_response(
     match response.payload {
         DockerFoundationResponse::AppServer(process) => process,
         _ => panic!("provider did not return app-server state"),
+    }
+}
+
+struct OwnedObservationContext {
+    name: String,
+    source: String,
+    description: String,
+}
+
+impl OwnedObservationContext {
+    fn create(source: &str, serial: u128) -> Self {
+        let name = format!("spacesuit-wp026-observation-{serial}");
+        let description = format!("Spacesuit WP-026 observation test {serial}");
+        let absent = Command::new("docker")
+            .args(["context", "inspect", &name])
+            .output()
+            .unwrap();
+        assert!(!absent.status.success(), "test context already exists");
+        let created = Command::new("docker")
+            .args([
+                "context",
+                "create",
+                &name,
+                "--from",
+                source,
+                "--description",
+                &description,
+            ])
+            .output()
+            .unwrap();
+        assert!(created.status.success(), "test context creation failed");
+        Self {
+            name,
+            source: source.to_owned(),
+            description,
+        }
+    }
+
+    fn disconnect(&self) -> ObservationOutage<'_> {
+        let endpoint = if cfg!(windows) {
+            format!("host=npipe:////./pipe/{}", self.name)
+        } else {
+            format!("host=unix:///tmp/{}.sock", self.name)
+        };
+        let changed = Command::new("docker")
+            .args(["context", "update", &self.name, "--docker", &endpoint])
+            .output()
+            .unwrap();
+        assert!(changed.status.success(), "test API partition failed");
+        ObservationOutage(self)
+    }
+}
+
+impl Drop for OwnedObservationContext {
+    fn drop(&mut self) {
+        let inspected = Command::new("docker")
+            .args(["context", "inspect", &self.name])
+            .output()
+            .unwrap();
+        let metadata = serde_json::from_slice::<serde_json::Value>(&inspected.stdout).ok();
+        if inspected.status.success()
+            && metadata
+                .as_ref()
+                .and_then(|value| value[0]["Name"].as_str())
+                == Some(self.name.as_str())
+            && metadata
+                .as_ref()
+                .and_then(|value| value[0]["Metadata"]["Description"].as_str())
+                == Some(self.description.as_str())
+        {
+            let removed = Command::new("docker")
+                .args(["context", "rm", &self.name])
+                .output()
+                .unwrap();
+            assert!(
+                removed.status.success(),
+                "owned test context was not removed"
+            );
+        } else if !thread::panicking() {
+            panic!("test context ownership could not be verified for removal");
+        }
+    }
+}
+
+struct ObservationOutage<'a>(&'a OwnedObservationContext);
+
+impl Drop for ObservationOutage<'_> {
+    fn drop(&mut self) {
+        let restored = Command::new("docker")
+            .args([
+                "context",
+                "update",
+                &self.0.name,
+                "--docker",
+                &format!("from={}", self.0.source),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            restored.status.success(),
+            "test API connection was not restored"
+        );
     }
 }
 
@@ -4315,8 +4603,29 @@ fn trim_exec(result: spacesuit_provider_docker::CapturedExecResult) -> Vec<u8> {
 fn wp010_network_plans(
     selected_image_digest: Digest,
     include_private_control_ingress: bool,
+    include_private_engine: bool,
 ) -> CompiledNetworkControlPlans {
     let origin = NetworkId::new("primary-runtime").unwrap();
+    let mut origins = vec![GovernedOrigin {
+        origin_id: origin.clone(),
+        class: OriginClass::PrimaryRuntime,
+        provider: NetworkProvider::Docker,
+        ownership_id: NetworkId::new("wp010-owner").unwrap(),
+        control_handle: NetworkId::new("wp010-primary-container").unwrap(),
+    }];
+    if include_private_engine {
+        origins.push(GovernedOrigin {
+            origin_id: NetworkId::new("private-engine-workload").unwrap(),
+            class: OriginClass::PrivateEngineWorkload,
+            provider: NetworkProvider::Docker,
+            ownership_id: NetworkId::new("wp010-owner").unwrap(),
+            control_handle: NetworkId::new("wp010-private-engine").unwrap(),
+        });
+    }
+    let origin_ids = origins
+        .iter()
+        .map(|origin| origin.origin_id.clone())
+        .collect();
     let policy_id = NetworkId::new("wp010-network-policy").unwrap();
     let active_codex_egress = CodexEgressRequirement::active(vec![
         ManagedCodexRoute::new(
@@ -4342,13 +4651,7 @@ fn wp010_network_plans(
             requested_publications: vec![
                 spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh().unwrap(),
             ],
-            governed_origins: vec![GovernedOrigin {
-                origin_id: origin.clone(),
-                class: OriginClass::PrimaryRuntime,
-                provider: NetworkProvider::Docker,
-                ownership_id: NetworkId::new("wp010-owner").unwrap(),
-                control_handle: NetworkId::new("wp010-primary-container").unwrap(),
-            }],
+            governed_origins: origins,
             codex_egress: active_codex_egress,
             containment_eligibility: ContainmentEligibility::new(
                 Digest::of_text("wp010-authority-report"),
@@ -4359,7 +4662,7 @@ fn wp010_network_plans(
         tls_handling: TlsHandling::EndToEndPassThrough,
         rules: vec![EnforcementRule {
             rule_id: NetworkId::new("wp010-default-deny").unwrap(),
-            origin_ids: vec![origin],
+            origin_ids,
             action: EnforcementAction::DenyDefault,
             route_id: None,
         }],

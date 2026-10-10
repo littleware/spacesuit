@@ -95,6 +95,13 @@ evidence references, evaluation time, and one aggregate verdict:
 A null session means no session is active and does not by itself change the
 aggregate verdict.
 
+For a restricted environment, status also writes an `enforcement-state` envelope
+to stderr. Its gates and origin proofs distinguish observation loss from verified
+drift shutdown. A degraded state's last verified admission is historical; it does
+not prove current health or authorize a replacement boot. Incomplete cutoff or
+halt remains `critical-uncontained`, including when compute has stopped but
+traffic cutoff could not be verified.
+
 ## Headless Codex events
 
 Caller-selected official headless data uses

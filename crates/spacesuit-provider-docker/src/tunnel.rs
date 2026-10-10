@@ -314,7 +314,55 @@ impl RemoteTunnel {
         provider
             .validate_app_server_proxy_target(&resources, &process)
             .map_err(|_| transport_error("the app-server Remote target is not verified"))?;
-        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+        Self::bind(provider, resources, process, host_workspace, None)
+    }
+
+    /// Rebind an existing authenticated route. The provider authenticates the
+    /// recorded boot again on each connection; this never opens an admission.
+    pub fn resume(
+        provider: DockerFoundationProvider,
+        resources: DockerResourceSet,
+        process: AppServerProcess,
+        host_workspace: PathBuf,
+        endpoint: &str,
+        token: &str,
+    ) -> Result<Self, CodexError> {
+        validate_remote_endpoint(endpoint)?;
+        if !provider.admitted_proxy_target_matches(&resources, &process)
+            || !host_workspace.is_absolute()
+            || !host_workspace.is_dir()
+            || token.len() < 32
+            || token.len() > 256
+            || !token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(transport_error("the saved Remote route is invalid"));
+        }
+        Self::bind(
+            provider,
+            resources,
+            process,
+            host_workspace,
+            Some((endpoint, token)),
+        )
+    }
+
+    fn bind(
+        provider: DockerFoundationProvider,
+        resources: DockerResourceSet,
+        process: AppServerProcess,
+        host_workspace: PathBuf,
+        recorded: Option<(&str, &str)>,
+    ) -> Result<Self, CodexError> {
+        let bind_address = match recorded {
+            Some((endpoint, _)) => endpoint
+                .strip_prefix("ws://")
+                .and_then(|address| address.parse::<std::net::SocketAddr>().ok())
+                .ok_or_else(|| transport_error("the saved Remote address is invalid"))?,
+            None => SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0).into(),
+        };
+        let listener = TcpListener::bind(bind_address)
             .map_err(|_| transport_error("host-loopback Remote bind failed"))?;
         listener
             .set_nonblocking(true)
@@ -327,7 +375,10 @@ impl RemoteTunnel {
                 "Remote transport unexpectedly bound outside host loopback",
             ));
         }
-        let token = Arc::new(SecretToken(generate_token()?));
+        let token = Arc::new(SecretToken(match recorded {
+            Some((_, token)) => token.to_owned(),
+            None => generate_token()?,
+        }));
         let shutdown = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
         let worker_token = Arc::clone(&token);
@@ -634,6 +685,11 @@ where
             Err(_) => break Err(transport_error("Remote tunnel accept failed")),
         };
         if workers.len() >= MAX_CONCURRENT_REMOTE_CLIENTS {
+            continue;
+        }
+        // Windows inherits the listener's nonblocking mode. Each connection
+        // uses a bounded read timeout, while writes wait for client capacity.
+        if stream.set_nonblocking(false).is_err() {
             continue;
         }
         match establish(stream) {
@@ -1803,6 +1859,40 @@ mod tests {
         assert_eq!(active_while_both_connected, 2);
         server_result.unwrap();
         assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    // FR-CODEX-005-TRANSPORT: a slow reader must not lose a bounded response
+    // because an accepted Windows socket inherited nonblocking writes.
+    #[test]
+    fn remote_response_waits_for_client_capacity() {
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let worker_shutdown = Arc::clone(&shutdown);
+        let server = thread::spawn(move || {
+            serve_accepted_connections(listener, shutdown, move |mut stream| {
+                let shutdown = Arc::clone(&worker_shutdown);
+                Ok(Some(thread::spawn(move || {
+                    stream
+                        .set_write_timeout(Some(Duration::from_secs(10)))
+                        .unwrap();
+                    let result = stream.write_all(&vec![b'x'; super::MAX_FRAME_BYTES]);
+                    shutdown.store(true, Ordering::Release);
+                    result.map_err(|_| ConnectionWorkerFailure::Local)
+                })))
+            })
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let mut response = vec![0; super::MAX_FRAME_BYTES];
+        let received = client.read_exact(&mut response);
+        server.join().unwrap().unwrap();
+        received.unwrap();
+        assert!(response.iter().all(|byte| *byte == b'x'));
     }
 
     #[test]

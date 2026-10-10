@@ -271,8 +271,13 @@ inventory types once and update consumers together; no parallel output format.
   identity; a cached address or receipt cannot authorize a changed or unknown boot.
   New authority is blocked. Matching live read-back returns to healthy without a
   restart or replay. Observed protection drift installs drop-all and enters quiescing.
-  Quiescing and critical-uncontained close every gate; critical-uncontained has at
-  least one running or unverified origin. Quiesced and recovery-verification require
+  Quiescing and critical-uncontained close every gate. Critical-uncontained carries
+  `criticalReason`: `origin-halt-unverified` requires at least one running or
+  unverified origin; `traffic-cutoff-unverified` also permits every origin to be
+  independently proven paused/stopped. In that case report that compute is halted
+  and shutdown verification is incomplete; do not suggest that work remains running
+  or that traffic cutoff succeeded. Retain the warning until both cutoff and complete
+  halt are verified. Quiesced and recovery-verification require verified cutoff and
   complete independent pause/stop proof. Healthy requires a current plan-bound
   inspection proof and passed unchanged-plan aggregate. Recovery compares stabilized
   health and installed state with the exact compiled program; it runs no packet probes.

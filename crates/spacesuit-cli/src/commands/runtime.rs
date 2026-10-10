@@ -22,8 +22,8 @@ use spacesuit_core::{
         EnvironmentInstanceId, Platform, derive_environment_id, prepare_environment_instance,
     },
     host_control::{
-        AdmissionSupervisor, HostControlError, Id, Journal, JournalEvent, ProviderDisposition,
-        TerminalDisposition, WorkloadGate,
+        AdmissionSupervisor, EnforcementState, HostControlError, Id, Journal, JournalEvent,
+        ProviderDisposition, TerminalDisposition, WorkloadGate,
     },
     network_control::{
         GovernedOrigin, HostPolicyServices, NetworkCompilationInputs, NetworkId, NetworkProvider,
@@ -66,10 +66,10 @@ use spacesuit_provider_docker::{
     DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
     DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerHostArchitecture, DockerImageResolver,
-    DockerProduct, DockerProjectionFileRecord, DockerResourceSet, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejectionCode, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
-    local_interface_inventory_digest,
+    DockerNetworkAdmissionRecord, DockerProduct, DockerProjectionFileRecord, DockerResourceSet,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
+    NetworkAdmissionEvidence, RemoveWorkspaceRequest, local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -271,6 +271,8 @@ pub(crate) struct DockerOperationRecord {
     remote_pairing_offered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     desktop_declaration: Option<DesktopDeclaration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    network_recovery: Option<DockerNetworkAdmissionRecord>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -316,9 +318,39 @@ impl DockerOperationRecord {
             projection_files: Vec::new(),
             remote_pairing_offered: false,
             desktop_declaration: None,
+            network_recovery: None,
         };
         record.validate()?;
         Ok(record)
+    }
+
+    pub(crate) fn recovery_enforcement(
+        &self,
+        lifecycle: LifecycleState,
+        observed_at: &str,
+    ) -> Result<Option<EnforcementState>, HostControlError> {
+        let Some(admission) = &self.network_recovery else {
+            return Ok(None);
+        };
+        let snapshot = &admission.snapshot;
+        let quiescence = snapshot
+            .quiescence
+            .as_ref()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let enforcement = EnforcementState::from_admission(
+            snapshot,
+            spacesuit_core::configuration::ProviderKind::Docker,
+            &self.resources.environment_id,
+            &quiescence.request.origins,
+        )?
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        if lifecycle == LifecycleState::Starting {
+            enforcement
+                .begin_recovery(&self.plan_fingerprint, observed_at)
+                .map(Some)
+        } else {
+            Ok(Some(enforcement))
+        }
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
@@ -1307,7 +1339,7 @@ impl ActiveDockerEnvironment {
     }
 
     /// Transfer the provider instance that owns any active network-admission
-    /// heartbeat into the one long-lived session transport. The replacement is
+    /// observer into the one long-lived session transport. The replacement is
     /// inert and exists only so the remaining activation state can keep the
     /// host policy services and supervisor alive until the transport drops.
     pub fn take_session_provider(&mut self) -> DockerFoundationProvider {
@@ -1315,15 +1347,42 @@ impl ActiveDockerEnvironment {
         std::mem::replace(&mut self.provider, replacement)
     }
 
-    #[must_use]
-    pub fn controller_is_healthy(&self) -> bool {
-        self._network_services
+    pub(crate) fn network_admission_permit(
+        &self,
+    ) -> Option<spacesuit_core::host_control::AdmissionPermit> {
+        self._network_admission
             .as_ref()
-            .is_none_or(HostPolicyServices::is_healthy)
-            && self
-                ._network_admission
-                .as_ref()
-                .is_none_or(|admission| admission.allows(WorkloadGate::Codex))
+            .and_then(AdmissionSupervisor::permit)
+    }
+
+    #[must_use]
+    pub fn admitted_work_is_allowed(&self) -> bool {
+        self._network_admission
+            .as_ref()
+            .is_none_or(|admission| admission.allows(WorkloadGate::Codex))
+    }
+
+    pub(crate) fn recover_network_services(&mut self) -> Result<(), CommandError> {
+        if let Some(services) = &mut self._network_services {
+            services.recover()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_admitted_stop(
+        &mut self,
+        admission: &DockerNetworkAdmissionRecord,
+    ) -> Result<(), CommandError> {
+        let (state, record) = persist_admitted_stop(
+            &self.store,
+            &self.resources,
+            admission,
+            self.environment_generation(),
+        )?;
+        self.resources.clone_from(&record.resources);
+        self.state = state;
+        self.operation_record = record;
+        Ok(())
     }
 
     pub fn activate_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
@@ -2637,6 +2696,66 @@ pub(crate) fn await_runtime_launch(
 }
 
 pub(crate) fn activate_fresh_or_retained_locked(
+    environment_set: &EnvironmentSetGuard,
+    project_root: &Path,
+    configuration: ConfigurationDocument,
+    environment_instance: &EnvironmentInstanceId,
+    rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
+    fresh: Option<super::fresh::FreshOperation>,
+) -> Result<ActiveDockerEnvironment, CommandError> {
+    let project_id = Id::new(configuration.project_id())?;
+    let environment_id = Id::new(derive_environment_id(
+        configuration.project_id(),
+        environment_instance,
+    )?)?;
+    let result = activate_network_environment(
+        environment_set,
+        project_root,
+        configuration,
+        environment_instance,
+        rebuild,
+        private_control_ingress,
+        fresh,
+    );
+    if result.is_err() {
+        let store = OperationsStore::for_current_user()?;
+        if let Some(mut state) = store.read_environment(&project_id, &environment_id)? {
+            let mut record = load_docker_operation_record(&store, &state)?;
+            if let Some(admission) = &mut record.network_recovery {
+                let mut provider = DockerFoundationProvider::new(record.target.clone());
+                // Before effects, the original cutoff remains applicable. Once
+                // verification has started, settle the attempted boot as well.
+                if state.lifecycle != LifecycleState::Stopped {
+                    provider
+                        .halt_network_recovery(&record.resources, admission)
+                        .map_err(provider_failure)?;
+                }
+                let observed = provider.observe_cleanup_resources(&record.resources);
+                let lifecycle = match observed {
+                    Ok(observed) => {
+                        let stopped = !observed.running
+                            && observed
+                                .private_engine
+                                .as_ref()
+                                .is_none_or(|engine| !engine.running);
+                        record.replace_resources(observed)?;
+                        if stopped {
+                            LifecycleState::Stopped
+                        } else {
+                            LifecycleState::Failed
+                        }
+                    }
+                    Err(_) => LifecycleState::Failed,
+                };
+                persist_docker_operation_state(&store, &mut state, &record, lifecycle)?;
+            }
+        }
+    }
+    result
+}
+
+fn activate_network_environment(
     _environment_set: &EnvironmentSetGuard,
     project_root: &Path,
     configuration: ConfigurationDocument,
@@ -2720,6 +2839,21 @@ pub(crate) fn activate_fresh_or_retained_locked(
     let store = OperationsStore::for_current_user()?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
     let mut prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
+    if let Some(record) = &prior_operation_record
+        && record.network_recovery.is_some()
+    {
+        if rebuild
+            || record.configuration_digest != *configuration.configuration_digest()
+            || record.target != target
+            || record.projection_sources_digest.as_ref() != Some(&projection_sources_digest)
+        {
+            return Err(HostControlError::invalid(
+                "network recovery requires the unchanged admitted configuration and inputs",
+            )
+            .into());
+        }
+        let _ = record.recovery_enforcement(LifecycleState::Starting, &current_timestamp())?;
+    }
     let local_fresh_claim = if fresh.is_none() {
         prior_operation_record
             .as_ref()
@@ -2785,6 +2919,14 @@ pub(crate) fn activate_fresh_or_retained_locked(
         &discovery,
         rebuild,
     )?;
+    if prior_operation_record.as_ref().is_some_and(|record| {
+        record.network_recovery.is_some() && record.resources.image.digest() != image.digest()
+    }) {
+        return Err(HostControlError::invalid(
+            "network recovery requires the admitted image and Codex release",
+        )
+        .into());
+    }
     if let Some(mut projections) = registration_inputs {
         // Reuse this launch's capture and image. Registration neither reads
         // credentials again nor changes the currently running environment.
@@ -2875,7 +3017,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
                 control_handle: NetworkId::new(environment_id.as_str())?,
             });
         }
-        let plans = compile_network_control(
+        let mut plans = compile_network_control(
             &configuration,
             &plan,
             NetworkCompilationInputs {
@@ -2889,9 +3031,18 @@ pub(crate) fn activate_fresh_or_retained_locked(
                 private_control_ingress: private_control_ingress.clone(),
             },
         )?;
-        let services = HostPolicyServices::start(&plans.policy)?;
+        let services = if let Some(admission) = prior_operation_record
+            .as_ref()
+            .and_then(|record| record.network_recovery.as_ref())
+        {
+            plans.retain_admitted_policy(&admission.policy)?;
+            HostPolicyServices::restore(&plans.policy, &admission.services)?
+        } else {
+            HostPolicyServices::start(&plans.policy)?
+        };
         (plans, services)
     };
+    let plan_fingerprint = plans.policy.input.plan_fingerprint.clone();
     let supervisor_identity = image.admission_supervisor_identity();
     // Strong-mode admission may inspect auth kind, but live delivery never seeds
     // or replaces the mounted file with a snapshot.
@@ -2997,12 +3148,12 @@ pub(crate) fn activate_fresh_or_retained_locked(
         let observed_at = NetworkTimestamp::new(Timestamp::now().to_string())?;
         let admission_nonce_digest = Digest::of_json(&json!({
             "kind": "network-admission-nonce",
-            "plan": plan.fingerprint(),
+            "plan": &plan_fingerprint,
             "observedAt": observed_at,
         }))?;
         let tls_evidence_digest = Digest::of_json(&json!({
             "kind": "operational-tls-screen",
-            "plan": plan.fingerprint(),
+            "plan": &plan_fingerprint,
             "routes": plans.policy.input.codex_egress.routes(),
             "observedAt": observed_at,
         }))?;
@@ -3025,6 +3176,21 @@ pub(crate) fn activate_fresh_or_retained_locked(
                 .retained_network_resources(&target, environment.instance_id())
                 .cloned()
         });
+        request.recovery = prior_operation_record
+            .as_ref()
+            .is_some_and(|record| record.network_recovery.is_some());
+        if request.recovery {
+            persist_docker_operation_state(
+                &store,
+                prior_state
+                    .as_mut()
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?,
+                prior_operation_record
+                    .as_ref()
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?,
+                LifecycleState::Starting,
+            )?;
+        }
         let response = invoke_foundation_response(
             &mut provider,
             &mut journal,
@@ -3039,7 +3205,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
                 prior_operation_record.as_ref(),
                 &discovery,
                 configuration.configuration_digest(),
-                plan.fingerprint(),
+                &plan_fingerprint,
                 resources,
                 fresh
                     .as_ref()
@@ -3100,11 +3266,14 @@ pub(crate) fn activate_fresh_or_retained_locked(
                 },
             },
         )?;
-        if opened.is_err() {
-            checkpoint_failure(&networked.resources)?;
-            return Err(HostControlError::partial_state().into());
-        }
-        (networked.resources, Some(services), Some(admission))
+        let resources = match opened {
+            Ok(resources) => resources,
+            Err(_) => {
+                checkpoint_failure(&networked.resources)?;
+                return Err(HostControlError::partial_state().into());
+            }
+        };
+        (resources, Some(services), Some(admission))
     };
     if let Some(prior) = &mut prior_operation_record
         && compute_instance_was_reused(&prior.resources, &resources)
@@ -3217,7 +3386,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
         environment.instance_id().clone(),
         environment_generation,
         configuration.configuration_digest().clone(),
-        plan.fingerprint().clone(),
+        plan_fingerprint.clone(),
         target,
         resources.clone(),
         prior_authentication_source_version,
@@ -3251,7 +3420,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
     let mut state = environment_state(
         &discovery,
         &resources,
-        plan.fingerprint().clone(),
+        plan_fingerprint,
         resource_evidence,
         prior_codex_compatibility,
         current_timestamp(),
@@ -3317,6 +3486,9 @@ fn checkpoint_failed_network_environment(
             return Err(HostControlError::provider_contract_mismatch().into());
         }
         record.carry_remote_registration_state(previous)?;
+        record
+            .network_recovery
+            .clone_from(&previous.network_recovery);
         record.projection_files = previous.projection_files.clone();
         record.projection_sources_digest = previous.projection_sources_digest.clone();
         if codex_state_was_reused(&previous.resources, resources) {
@@ -3571,7 +3743,6 @@ pub(crate) fn load_docker_operation_record(
     Ok(record)
 }
 
-#[cfg(test)]
 fn reopen_ready_environment(
     store: OperationsStore,
     state: EnvironmentStateRecord,
@@ -3596,6 +3767,48 @@ fn reopen_ready_environment(
         _network_admission: None,
         operation_record: record,
     })
+}
+
+/// Reopen the saved running generation without launch, input delivery or a
+/// replacement boot. Physical observation resumes with new authority closed.
+pub(crate) fn resume_network_environment(
+    configuration: &ConfigurationDocument,
+    resources: &DockerResourceSet,
+    environment_generation: u64,
+    admission: &DockerNetworkAdmissionRecord,
+    runtime: &CodexRuntimeIdentity,
+    process: &AppServerProcess,
+) -> Result<ActiveDockerEnvironment, CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    let _environment_set = super::foundation::lock_environment_set(&store)?;
+    let state = store
+        .read_environment(&resources.owner_id, &resources.environment_id)?
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let mut active = reopen_ready_environment(store, state)?;
+    if active.resources != *resources
+        || active.operation_record.configuration_digest != *configuration.configuration_digest()
+        || active.operation_record.environment_generation != environment_generation
+        || active.operation_record.target != selected_docker_target()?
+        || active.operation_record.plan_fingerprint != admission.snapshot.context.plan_fingerprint
+        || active.operation_record.codex_runtime.as_ref() != Some(runtime)
+        || active.operation_record.app_server_process_generation != Some(process.process_generation)
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    let services = HostPolicyServices::resume(&admission.policy, &admission.services)?;
+    let mut supervisor = AdmissionSupervisor::from_journal(active.journal.records());
+    active
+        .provider
+        .resume_network_admission(
+            resources,
+            admission,
+            services.health_handle(),
+            &mut supervisor,
+        )
+        .map_err(provider_failure)?;
+    active._network_services = Some(services);
+    active._network_admission = Some(supervisor);
+    Ok(active)
 }
 
 /// Reopen only the registration context of an already provisioned Fresh launch.
@@ -3646,7 +3859,7 @@ pub(crate) fn pending_fresh_registration(
     Ok(Some(state))
 }
 
-fn prior_docker_operation_record(
+pub(crate) fn prior_docker_operation_record(
     store: &OperationsStore,
     state: Option<&EnvironmentStateRecord>,
 ) -> Result<Option<DockerOperationRecord>, CommandError> {
@@ -3712,6 +3925,52 @@ pub(crate) fn persist_docker_operation_state(
         store.remove_contract_record(&previous)?;
     }
     Ok(())
+}
+
+/// Recheck the complete halt under the lifecycle lock, so a later start
+/// cannot race an earlier observation. Preserve unrelated current metadata.
+pub(crate) fn persist_admitted_stop(
+    store: &OperationsStore,
+    admitted: &DockerResourceSet,
+    admission: &DockerNetworkAdmissionRecord,
+    environment_generation: u64,
+) -> Result<(EnvironmentStateRecord, DockerOperationRecord), CommandError> {
+    let _environment_set = super::foundation::lock_environment_set(store)?;
+    let mut state = store
+        .read_environment(&admitted.owner_id, &admitted.environment_id)?
+        .ok_or_else(HostControlError::destructive_refused)?;
+    let mut record = load_docker_operation_record(store, &state)?;
+    let mut stopped = admitted.clone();
+    stopped.running = false;
+    if let Some(engine) = &mut stopped.private_engine {
+        engine.running = false;
+    }
+    if record.plan_fingerprint() != &admission.snapshot.context.plan_fingerprint
+        || record.environment_generation() != environment_generation
+        || (record.resources != *admitted && record.resources != stopped)
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    if !DockerFoundationProvider::new(record.target.clone())
+        .admitted_boot_is_stopped(admitted, admission)
+        .map_err(provider_failure)?
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    let recovery = (admission.snapshot.observation
+        == spacesuit_core::host_control::AdmissionObservation::Revoked)
+        .then(|| admission.clone());
+    let lifecycle = LifecycleState::Stopped;
+    if record.resources != stopped
+        || state.lifecycle != lifecycle
+        || record.network_recovery != recovery
+    {
+        record.resources = stopped;
+        record.network_recovery = recovery;
+        let _ = record.recovery_enforcement(lifecycle, &current_timestamp())?;
+        persist_docker_operation_state(store, &mut state, &record, lifecycle)?;
+    }
+    Ok((state, record))
 }
 
 fn lock_unchanged_docker_environment(

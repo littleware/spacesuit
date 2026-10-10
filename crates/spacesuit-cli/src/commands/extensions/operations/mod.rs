@@ -8,7 +8,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use spacesuit_core::{
     configuration::{ConfigurationDocument, Digest},
     environment::{EnvironmentInstanceId, derive_environment_id},
-    host_control::{HostControlError, Id},
+    host_control::{HostControlError, Id, MachineEnvelope},
     operations::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
         DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
@@ -117,6 +117,7 @@ impl StatusCommand {
             &state,
             current_timestamp(),
         )?;
+        let enforcement = crate::commands::foundation::enforcement_observation(&state)?;
         match self.format {
             StatusFormat::Human => println!(
                 "environment {} project={} lifecycle={:?} compatibility={:?}",
@@ -127,6 +128,25 @@ impl StatusCommand {
                 serde_json::to_string(&report)
                     .expect("the validated compatibility report always serializes")
             ),
+        }
+        if let Some(enforcement) = enforcement {
+            match self.format {
+                StatusFormat::Human => println!("{}", enforcement.summary()),
+                StatusFormat::Json => {
+                    let digest = Digest::of_json(
+                        &serde_json::json!({"enforcement": &enforcement, "evaluatedAt": report.evaluated_at}),
+                    )?;
+                    let envelope = MachineEnvelope::enforcement_state(
+                        Id::new(format!("status:{}", &digest.as_str()[7..]))?,
+                        enforcement,
+                    );
+                    eprintln!(
+                        "{}",
+                        serde_json::to_string(&envelope)
+                            .expect("typed enforcement output serializes")
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -2008,6 +2028,10 @@ fn reconcile_absent_environment(
             &state.environment_id,
             record.desktop_declaration(),
         )?;
+        crate::commands::foundation::unregister_removed_network_controller(
+            record.resources(),
+            record.environment_generation(),
+        )?;
         runtime::stage_absent_docker_cleanup_finalization(store, state)?;
     }
     runtime::finalize_absent_docker_cleanup(store, state)
@@ -2560,6 +2584,9 @@ fn diagnostic_snapshot(selection: &OptionalSelection) -> Result<DiagnosticSnapsh
         let report =
             EnvironmentCompatibilityReport::from_state(&version, &state, current_timestamp())?;
         snapshot.add_environment(&report)?;
+        if let Some(enforcement) = crate::commands::foundation::enforcement_observation(&state)? {
+            snapshot.add_enforcement(&state.environment_id, &enforcement)?;
+        }
         for resource in &state.resources {
             snapshot.add_ownership(&resource.recorded_ownership)?;
         }

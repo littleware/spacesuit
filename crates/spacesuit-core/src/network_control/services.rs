@@ -120,16 +120,22 @@ impl HostPolicyServiceBinding {
 }
 
 pub struct HostPolicyServices {
+    policy: NetworkPolicyPlan,
     binding: HostPolicyServiceBinding,
     stopping: Arc<AtomicBool>,
     healthy: Arc<AtomicBool>,
     listener_threads: Vec<JoinHandle<()>>,
     connection_threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    health: HostPolicyServiceHealth,
 }
 
 /// Cloneable liveness signal for the exact native-host policy services.
 #[derive(Clone)]
 pub struct HostPolicyServiceHealth {
+    current: Arc<Mutex<ServiceLiveness>>,
+}
+
+struct ServiceLiveness {
     stopping: Arc<AtomicBool>,
     healthy: Arc<AtomicBool>,
 }
@@ -137,12 +143,58 @@ pub struct HostPolicyServiceHealth {
 impl HostPolicyServiceHealth {
     #[must_use]
     pub fn is_healthy(&self) -> bool {
-        !self.stopping.load(Ordering::Acquire) && self.healthy.load(Ordering::Acquire)
+        self.current.lock().is_ok_and(|current| {
+            !current.stopping.load(Ordering::Acquire) && current.healthy.load(Ordering::Acquire)
+        })
     }
 }
 
 impl HostPolicyServices {
     pub fn start(policy: &NetworkPolicyPlan) -> Result<Self, NetworkError> {
+        Self::bind(policy, None)
+    }
+
+    /// Rebind the exact recorded routes and resolver. Occupied or changed
+    /// endpoints fail closed; restoration never selects replacement ports.
+    pub fn restore(
+        policy: &NetworkPolicyPlan,
+        binding: &HostPolicyServiceBinding,
+    ) -> Result<Self, NetworkError> {
+        binding.validate_for(policy)?;
+        Self::bind(policy, Some(binding))
+    }
+
+    /// Retain the exact recorded endpoints while the Controller retries their
+    /// restoration. An unavailable endpoint never becomes a replacement grant.
+    pub fn resume(
+        policy: &NetworkPolicyPlan,
+        binding: &HostPolicyServiceBinding,
+    ) -> Result<Self, NetworkError> {
+        policy.validate()?;
+        binding.validate_for(policy)?;
+        Ok(Self::unavailable(policy, binding.clone()))
+    }
+
+    fn unavailable(policy: &NetworkPolicyPlan, binding: HostPolicyServiceBinding) -> Self {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let healthy = Arc::new(AtomicBool::new(false));
+        Self {
+            policy: policy.clone(),
+            binding,
+            stopping: Arc::clone(&stopping),
+            healthy: Arc::clone(&healthy),
+            listener_threads: Vec::new(),
+            connection_threads: Arc::new(Mutex::new(Vec::new())),
+            health: HostPolicyServiceHealth {
+                current: Arc::new(Mutex::new(ServiceLiveness { stopping, healthy })),
+            },
+        }
+    }
+
+    fn bind(
+        policy: &NetworkPolicyPlan,
+        recorded: Option<&HostPolicyServiceBinding>,
+    ) -> Result<Self, NetworkError> {
         policy.validate()?;
         let routes = collect_hostname_routes(policy)?;
         if routes.is_empty() {
@@ -151,20 +203,39 @@ impl HostPolicyServices {
             ));
         }
 
-        let stopping = Arc::new(AtomicBool::new(false));
-        let healthy = Arc::new(AtomicBool::new(true));
-        let connection_threads = Arc::new(Mutex::new(Vec::new()));
         let mut bindings = Vec::with_capacity(routes.len());
         let mut synthetic_by_name = BTreeMap::new();
-        let mut threads = Vec::with_capacity(routes.len() + 2);
-        for route in routes {
+        // Own each worker as it starts so a later bind failure stops and
+        // releases every endpoint from this attempt.
+        let mut services = Self::unavailable(
+            policy,
+            HostPolicyServiceBinding {
+                policy_id: policy.policy_id.clone(),
+                resolver_host_loopback_port: 0,
+                routes: Vec::new(),
+                gateway_identity_digest: Digest::of_text("pending-gateway"),
+                resolver_identity_digest: Digest::of_text("pending-resolver"),
+            },
+        );
+        let stopping = Arc::clone(&services.stopping);
+        let healthy = Arc::clone(&services.healthy);
+        let connection_threads = Arc::clone(&services.connection_threads);
+        healthy.store(true, Ordering::Release);
+        for (index, route) in routes.into_iter().enumerate() {
             let next_address = synthetic_address(synthetic_by_name.len())?;
-            let synthetic_ipv4 = *synthetic_by_name
-                .entry(route.destination.clone())
-                .or_insert(next_address);
+            let synthetic_ipv4 = recorded.map_or_else(
+                || {
+                    *synthetic_by_name
+                        .entry(route.destination.clone())
+                        .or_insert(next_address)
+                },
+                |binding| binding.routes[index].synthetic_ipv4,
+            );
+            let requested_port =
+                recorded.map_or(0, |binding| binding.routes[index].host_loopback_port);
             match route.protocol {
                 GatewayTransport::Tcp => {
-                    let listener = TcpListener::bind((LOOPBACK, 0)).map_err(|_| {
+                    let listener = TcpListener::bind((LOOPBACK, requested_port)).map_err(|_| {
                         service_error("host policy gateway could not bind loopback")
                     })?;
                     listener.set_nonblocking(true).map_err(|_| {
@@ -178,14 +249,14 @@ impl HostPolicyServices {
                     let stop = Arc::clone(&stopping);
                     let connections = Arc::clone(&connection_threads);
                     let health = Arc::clone(&healthy);
-                    threads.push(thread::spawn(move || {
+                    services.listener_threads.push(thread::spawn(move || {
                         serve_tcp_route(listener, route_for_thread, stop, connections);
                         health.store(false, Ordering::Release);
                     }));
                     bindings.push(route.binding(synthetic_ipv4, port));
                 }
                 GatewayTransport::Udp => {
-                    let socket = UdpSocket::bind((LOOPBACK, 0)).map_err(|_| {
+                    let socket = UdpSocket::bind((LOOPBACK, requested_port)).map_err(|_| {
                         service_error("host policy gateway could not bind loopback")
                     })?;
                     socket
@@ -198,7 +269,7 @@ impl HostPolicyServices {
                     let route_for_thread = route.clone();
                     let stop = Arc::clone(&stopping);
                     let health = Arc::clone(&healthy);
-                    threads.push(thread::spawn(move || {
+                    services.listener_threads.push(thread::spawn(move || {
                         serve_udp_route(socket, route_for_thread, stop);
                         health.store(false, Ordering::Release);
                     }));
@@ -207,9 +278,13 @@ impl HostPolicyServices {
             }
         }
 
-        let (resolver_port, resolver_threads) =
-            start_resolver(&bindings, Arc::clone(&stopping), Arc::clone(&healthy))?;
-        threads.extend(resolver_threads);
+        let (resolver_port, resolver_threads) = start_resolver(
+            &bindings,
+            recorded.map_or(0, |binding| binding.resolver_host_loopback_port),
+            Arc::clone(&stopping),
+            Arc::clone(&healthy),
+        )?;
+        services.listener_threads.extend(resolver_threads);
         let gateway_identity_digest = Digest::of_json(&json!({
             "policyId": &policy.policy_id,
             "routes": &bindings,
@@ -224,19 +299,14 @@ impl HostPolicyServices {
             )).collect::<Vec<_>>(),
         }))
         .map_err(|_| service_error("resolver identity could not be canonicalized"))?;
-        Ok(Self {
-            binding: HostPolicyServiceBinding {
-                policy_id: policy.policy_id.clone(),
-                resolver_host_loopback_port: resolver_port,
-                routes: bindings,
-                gateway_identity_digest,
-                resolver_identity_digest,
-            },
-            stopping,
-            healthy,
-            listener_threads: threads,
-            connection_threads,
-        })
+        services.binding = HostPolicyServiceBinding {
+            policy_id: policy.policy_id.clone(),
+            resolver_host_loopback_port: resolver_port,
+            routes: bindings,
+            gateway_identity_digest,
+            resolver_identity_digest,
+        };
+        Ok(services)
     }
 
     #[must_use]
@@ -255,20 +325,43 @@ impl HostPolicyServices {
 
     #[must_use]
     pub fn health_handle(&self) -> HostPolicyServiceHealth {
-        HostPolicyServiceHealth {
-            stopping: Arc::clone(&self.stopping),
-            healthy: Arc::clone(&self.healthy),
+        self.health.clone()
+    }
+
+    /// Called by the existing Controller after a service failure. Monitor
+    /// handles follow the restored instance only after every exact bind succeeds.
+    pub fn recover(&mut self) -> Result<bool, NetworkError> {
+        if self.is_healthy() {
+            return Ok(false);
+        }
+        self.stop_workers();
+        let mut restored = Self::restore(&self.policy, &self.binding)?;
+        *self
+            .health
+            .current
+            .lock()
+            .map_err(|_| service_error("policy service health is unavailable"))? =
+            ServiceLiveness {
+                stopping: Arc::clone(&restored.stopping),
+                healthy: Arc::clone(&restored.healthy),
+            };
+        restored.health = self.health.clone();
+        *self = restored;
+        Ok(true)
+    }
+
+    fn stop_workers(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        self.healthy.store(false, Ordering::Release);
+        for thread in self.listener_threads.drain(..) {
+            let _ = thread.join();
         }
     }
 }
 
 impl Drop for HostPolicyServices {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
-        self.healthy.store(false, Ordering::Release);
-        for thread in self.listener_threads.drain(..) {
-            let _ = thread.join();
-        }
+        self.stop_workers();
         let mut connections = self
             .connection_threads
             .lock()
@@ -626,6 +719,7 @@ fn serve_udp_route(socket: UdpSocket, route: RouteTarget, stopping: Arc<AtomicBo
 
 fn start_resolver(
     bindings: &[HostnameRouteBinding],
+    requested_port: u16,
     stopping: Arc<AtomicBool>,
     healthy: Arc<AtomicBool>,
 ) -> Result<(u16, Vec<JoinHandle<()>>), NetworkError> {
@@ -641,7 +735,7 @@ fn start_resolver(
             _ => {}
         }
     }
-    let tcp = TcpListener::bind((LOOPBACK, 0))
+    let tcp = TcpListener::bind((LOOPBACK, requested_port))
         .map_err(|_| service_error("policy resolver could not bind loopback"))?;
     tcp.set_nonblocking(true)
         .map_err(|_| service_error("policy resolver could not become nonblocking"))?;
@@ -961,6 +1055,121 @@ mod tests {
         thread::{self, JoinHandle},
         time::{Duration, Instant},
     };
+
+    fn recovery_policy() -> crate::network_control::NetworkPolicyPlan {
+        use crate::{configuration::Digest, network_control::*};
+        let origin = NetworkId::new("primary-runtime").unwrap();
+        NetworkPolicyPlan {
+            policy_id: NetworkId::new("service-recovery").unwrap(),
+            input: EffectiveNetworkInput {
+                plan_fingerprint: Digest::of_text("accepted-plan"),
+                default_egress: DefaultEgress::Deny,
+                routes: Vec::new(),
+                dns_mode: DnsMode::HostPolicyResolverOnly,
+                dns_servers: Vec::new(),
+                requested_publications: Vec::new(),
+                governed_origins: vec![GovernedOrigin {
+                    origin_id: origin.clone(),
+                    class: OriginClass::PrimaryRuntime,
+                    provider: NetworkProvider::Docker,
+                    ownership_id: NetworkId::new("owner-1").unwrap(),
+                    control_handle: NetworkId::new("primary-container").unwrap(),
+                }],
+                codex_egress: CodexEgressRequirement::active(vec![ManagedCodexRoute::new(
+                    NetworkId::new("model").unwrap(),
+                    ManagedRoutePurpose::CodexModel,
+                    DnsName::new("model.example.test").unwrap(),
+                )])
+                .unwrap(),
+                containment_eligibility: ContainmentEligibility::new(
+                    Digest::of_text("authority"),
+                    std::iter::empty(),
+                ),
+            },
+            provider: NetworkProvider::Docker,
+            tls_handling: TlsHandling::EndToEndPassThrough,
+            rules: vec![EnforcementRule {
+                rule_id: NetworkId::new("default-deny").unwrap(),
+                origin_ids: vec![origin],
+                action: EnforcementAction::DenyDefault,
+                route_id: None,
+            }],
+            private_control_ingress: Vec::new(),
+            interface_inventory_digest: Digest::of_text("interfaces"),
+            topology: LocalSingleContainerTopology::new(
+                Digest::of_text("image"),
+                RemoteAppServerTransport::Disabled,
+            ),
+            admission_gate: AdmissionGatePlan::default(),
+            enforcement_placement:
+                EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+            unmatched_traffic_disposition:
+                UnmatchedTrafficDisposition::DenyBothDirectionsAllIpProtocols,
+            origin_identity_binding: OriginIdentityBinding::ProviderObservedAntiSpoof,
+            data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+        }
+    }
+
+    // FR-NETWORK-CONTROL-004-HEALTH AC-4: restore the same routes; an unavailable
+    // recorded endpoint cannot cause fallback or strand a partial listener.
+    #[test]
+    fn service_recovery_reuses_exact_endpoints_and_published_health() {
+        let policy = recovery_policy();
+        let mut services = super::HostPolicyServices::start(&policy).unwrap();
+        let binding = services.binding().clone();
+        let health = services.health_handle();
+        assert!(health.is_healthy());
+        services.stop_workers();
+        assert!(!health.is_healthy());
+        let occupied =
+            TcpListener::bind((Ipv4Addr::LOCALHOST, binding.resolver_host_loopback_port)).unwrap();
+        assert!(services.recover().is_err());
+        assert!(!health.is_healthy());
+        let released_gateway =
+            TcpListener::bind((Ipv4Addr::LOCALHOST, binding.routes[0].host_loopback_port)).unwrap();
+        drop(released_gateway);
+        drop(occupied);
+        assert!(services.recover().unwrap());
+        assert!(health.is_healthy());
+        assert_eq!(services.binding(), &binding);
+        assert!(!services.recover().unwrap());
+
+        let query = b"\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x05model\x07example\x04test\x00\x00\x01\x00\x01";
+        let endpoint = (Ipv4Addr::LOCALHOST, binding.resolver_host_loopback_port);
+        let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        udp.send_to(query, endpoint).unwrap();
+        let mut response = [0; 512];
+        let (length, _) = udp.recv_from(&mut response).unwrap();
+        assert_eq!(
+            &response[length - 4..length],
+            &binding.routes[0].synthetic_ipv4.octets()
+        );
+        let mut tcp = TcpStream::connect(endpoint).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        tcp.write_all(&(query.len() as u16).to_be_bytes()).unwrap();
+        tcp.write_all(query).unwrap();
+        let mut length = [0; 2];
+        tcp.read_exact(&mut length).unwrap();
+        let mut response = vec![0; usize::from(u16::from_be_bytes(length))];
+        tcp.read_exact(&mut response).unwrap();
+        assert_eq!(
+            &response[response.len() - 4..],
+            &binding.routes[0].synthetic_ipv4.octets()
+        );
+        drop(tcp);
+        drop(services);
+        assert!(!health.is_healthy());
+
+        // A new Controller begins unavailable, even with a previously healthy
+        // binding. It publishes health only after rebinding those exact ports.
+        let mut resumed = super::HostPolicyServices::resume(&policy, &binding).unwrap();
+        let resumed_health = resumed.health_handle();
+        assert!(!resumed_health.is_healthy());
+        assert!(resumed.recover().unwrap());
+        assert!(resumed_health.is_healthy());
+        assert_eq!(resumed.binding(), &binding);
+    }
 
     struct TcpRelay {
         client: TcpStream,

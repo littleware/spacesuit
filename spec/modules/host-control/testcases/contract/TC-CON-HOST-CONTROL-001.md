@@ -140,8 +140,13 @@ automated_by: []
    unverified origin, a current installed-state inspection proof, and a passed
    unchanged-plan aggregate. Quiescing requires closed gates and an in-progress
    running, pausing, or unverified origin. Critical-uncontained requires closed
-   gates and a running or unverified origin. Quiesced accepts only
-   independently proven paused/stopped origins. Recovery-verification accepts
+   gates and an explicit `criticalReason`. `origin-halt-unverified` requires a
+   running or unverified origin. `traffic-cutoff-unverified` accepts that inventory
+   or an inventory consisting entirely of independently proven paused/stopped
+   origins. The latter reports halted compute with incomplete shutdown verification;
+   the warning remains until both cutoff and complete halt are verified. Quiesced
+   accepts only verified cutoff and independently proven paused/stopped origins.
+   Recovery-verification accepts
    only proven paused/stopped origins, closed gates, and one internally
    consistent typed aggregate containing stabilized-health,
    and realized-state-inspection checks. Degraded on either backend has historical
@@ -149,8 +154,9 @@ automated_by: []
    same boot; its binding cannot authorize a replacement or change of authority.
 5. Accept a no-proof unverified observation. Reject one carrying a proof or
    evidence; healthy with an unverified origin or no current denial proof;
-   quiescing/recovery with an open gate; critical-uncontained containing only
-   proven paused/stopped origins; quiesced with running, pausing, or unverified
+   quiescing/recovery with an open gate; critical-uncontained with a missing or
+   unknown reason, or with `origin-halt-unverified` and only proven paused/stopped
+   origins; a quiesced containment claim while cutoff is unverified; quiesced with running, pausing, or unverified
    origins; recovery with runnable origins, a changed-plan binding, missing inspection,
    substituted check kinds, or inconsistent aggregate verdict;
    and healthy before the aggregate passes.

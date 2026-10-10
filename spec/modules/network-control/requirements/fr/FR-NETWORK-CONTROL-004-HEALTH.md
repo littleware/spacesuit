@@ -70,6 +70,7 @@ And restored service is rebound and verified automatically without restarting th
 Given a client holds authority for one admitted environment plan namespace and boot
 When it reconnects while observation is unavailable
 Then existing control authentication proves that exact binding before granting access
+And unavailable transport or required provider verification refuses reconnection until it recovers
 And a replaced unknown or differently owned boot cannot inherit the old admission
 And ordinary child work inside the admitted boundary does not count as a new boot
 ```
