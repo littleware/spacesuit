@@ -30,7 +30,7 @@ pub use contract::{
     DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
     DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
     EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, NetworkAdmissionEvidence,
-    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    RemoveWorkspaceRequest,
 };
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
 pub use project::{DockerPreparedLaunch, DockerPreparedProject, MAX_PREPARED_PROJECT_BYTES};

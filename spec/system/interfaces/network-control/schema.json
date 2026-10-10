@@ -694,7 +694,7 @@
       "required": ["publicationId", "publicationClass", "serviceId", "protocol", "environmentPort", "requestedHostAddress", "bindScope"],
       "properties": {
         "publicationId": { "$ref": "#/$defs/Id" },
-        "publicationClass": { "const": "user-declared-service" },
+        "publicationClass": { "enum": ["user-declared-service", "codex-desktop-ssh"] },
         "serviceId": { "$ref": "#/$defs/Id" },
         "protocol": { "type": "string", "enum": ["tcp", "udp"] },
         "environmentPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
@@ -711,9 +711,24 @@
             "properties": { "publicAcknowledged": { "const": true } }
           },
           "else": { "properties": { "publicAcknowledged": { "const": false } } }
+        },
+        {
+          "if": { "properties": { "publicationClass": { "const": "codex-desktop-ssh" } } },
+          "then": {
+            "properties": {
+              "publicationId": { "const": "codex-desktop-ssh" },
+              "serviceId": { "const": "codex-desktop" },
+              "protocol": { "const": "tcp" },
+              "environmentPort": { "const": 2222 },
+              "requestedHostAddress": { "const": { "family": "ipv4", "address": "127.0.0.1" } },
+              "requestedHostPort": false,
+              "bindScope": { "const": "loopback" },
+              "publicAcknowledged": { "const": false }
+            }
+          }
         }
       ],
-      "x-spacesuit-semantic-validator": "publication-not-product-control-v1"
+      "x-spacesuit-semantic-validator": "publication-control-boundary-v1"
     },
     "RealizedPublication": {
       "type": "object",
@@ -721,7 +736,7 @@
       "required": ["publicationId", "publicationClass", "serviceId", "protocol", "environmentPort", "hostAddress", "hostPort", "bindScope", "providerHandle", "ownershipId", "observedAt"],
       "properties": {
         "publicationId": { "$ref": "#/$defs/Id" },
-        "publicationClass": { "const": "user-declared-service" },
+        "publicationClass": { "enum": ["user-declared-service", "codex-desktop-ssh"] },
         "serviceId": { "$ref": "#/$defs/Id" },
         "protocol": { "type": "string", "enum": ["tcp", "udp"] },
         "environmentPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
@@ -731,7 +746,22 @@
         "providerHandle": { "$ref": "#/$defs/Id" },
         "ownershipId": { "$ref": "#/$defs/Id" },
         "observedAt": { "type": "string", "format": "date-time" }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "publicationClass": { "const": "codex-desktop-ssh" } } },
+          "then": {
+            "properties": {
+              "publicationId": { "const": "codex-desktop-ssh" },
+              "serviceId": { "const": "codex-desktop" },
+              "protocol": { "const": "tcp" },
+              "environmentPort": { "const": 2222 },
+              "hostAddress": { "const": { "family": "ipv4", "address": "127.0.0.1" } },
+              "bindScope": { "const": "loopback" }
+            }
+          }
+        }
+      ]
     },
     "PrivateControlPeer": {
       "type": "string",

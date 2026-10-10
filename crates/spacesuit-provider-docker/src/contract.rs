@@ -7,7 +7,7 @@ use spacesuit_core::{
     environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{HostControlError, Id, OwnershipProof},
     network_control::{
-        CompiledNetworkControlPlans, DnsName, HostPolicyServiceBinding, IpAddress, NetworkReceipt,
+        CompiledNetworkControlPlans, HostPolicyServiceBinding, NetworkReceipt,
         PrivateControlIngress, Timestamp,
     },
     projections::{ProjectionEnvironment, ProjectionMount},
@@ -1199,14 +1199,6 @@ impl EnsureWorkspaceRequest {
 pub struct CapturedExecRequest {
     pub resources: DockerResourceSet,
     pub argv: Vec<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum UncredentialedNetworkProbe {
-    ManagedTls(DnsName),
-    ManagedTlsAt(DnsName, u16),
-    DeniedDns(DnsName),
-    DeniedTlsAddress(IpAddress),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -47,7 +47,7 @@ pub struct WorkloadNetworkAuthority {
     pub bpf: bool,
     pub sys_admin: bool,
     pub host_namespace: bool,
-    pub uncontrolled_devices: bool,
+    pub unmediated_devices: bool,
     pub raw_host_engine_endpoint: bool,
 }
 
@@ -59,7 +59,7 @@ impl WorkloadNetworkAuthority {
             && !self.bpf
             && !self.sys_admin
             && !self.host_namespace
-            && !self.uncontrolled_devices
+            && !self.unmediated_devices
             && !self.raw_host_engine_endpoint
     }
 }
@@ -340,7 +340,7 @@ mod tests {
                 bpf: false,
                 sys_admin: false,
                 host_namespace: false,
-                uncontrolled_devices: false,
+                unmediated_devices: false,
                 raw_host_engine_endpoint: false,
             },
             gate_state: AdmissionGateState::Closed,

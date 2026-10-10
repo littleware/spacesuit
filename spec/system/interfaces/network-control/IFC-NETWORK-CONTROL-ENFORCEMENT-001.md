@@ -178,7 +178,14 @@ payloads.
   supervisor, installer disposition and policy-service binding. The receipt records
   the closed supervisor; only its matching boot-bound decision may open it.
 
-- INV-5: Inbound Codex control transport is authenticated and loopback-only. The
+- INV-5: Inbound Codex control transport is authenticated and loopback-only.
+  Docker's built-in `codex-desktop-ssh` publication has exactly that publication
+  ID, service ID `codex-desktop`, TCP environment port 2222, requested IPv4 host
+  address `127.0.0.1`, loopback scope, automatic host-port allocation and
+  `publicAcknowledged: false`. Its realization preserves that tuple and records
+  the allocated nonzero host port. It terminates key-authenticated SSH in the
+  primary environment and uses the official app-server proxy. Any other tuple
+  for this class is invalid before provider effects. The
   Codex app-server is never a container port publication. The environment's
   restricted Radio session has no host or public publication and accepts only
   the Hub's unique generation-bound credential on the private control network;
@@ -198,7 +205,9 @@ payloads.
   publication preserves its requested address and optional port separately
   from the provider-observed allocation. A non-loopback request is invalid
   unless `publicAcknowledged` is explicitly true; loopback never needs that
-  acknowledgement.
+  acknowledgement. `PublicationPlan.productControlDisposition` describes the
+  app-server and private Radio session; it does not prohibit this closed Desktop
+  SSH publication. User-declared service publications retain their existing rules.
 - INV-6: Docker and Kubernetes preserve installed policy and admitted work under
   observation loss as ADR-013 `degraded`. Existing authenticated control can chat,
   steer, interrupt and reconnect to the same admitted boot. New boots, credential

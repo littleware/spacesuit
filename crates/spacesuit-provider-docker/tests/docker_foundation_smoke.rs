@@ -509,6 +509,115 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
     }
 }
 
+/// TC-ACC-NETWORK-CONTROL-001: time the real closed-start/read-back path and
+/// prove admitted execution across retained starts, using only owned resources.
+#[test]
+#[ignore = "requires the network-capable project image and an explicitly selected Docker Desktop context"]
+fn native_network_launch_readback_timing() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT").unwrap();
+    let image =
+        ContainerImage::new(std::env::var("SPACESUIT_WP005_DOCKER_IMAGE").unwrap()).unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp026-readback-{serial}")).unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
+    let temporary = temporary_directory(serial).with_extension("readback-timing");
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(target);
+    let plans = wp010_network_plans(image.digest(), false);
+    let services = HostPolicyServices::start(&plans.policy).unwrap();
+    let base = EnsureWorkspaceRequest::new(
+        owner,
+        Id::new("environment-1").unwrap(),
+        nonce,
+        image.clone(),
+        "developer",
+        PreparedWorkspace::Local(local_plan()),
+    )
+    .unwrap()
+    .with_storage(StorageConfiguration {
+        workspace: StorageMode::Container,
+        codex_home: StorageMode::Container,
+    });
+    let mut retained = None;
+    for sample in 0..6 {
+        let mut request = EnsureNetworkedWorkspaceRequest::new(
+            base.clone(),
+            plans.clone(),
+            services.binding().clone(),
+            NetworkAdmissionEvidence {
+                admission_nonce_digest: Digest::of_text(&format!("readback-{sample}")),
+                supervisor_identity_digest: image.admission_supervisor_identity(),
+                tls_evidence_id: Id::new(format!("tls-{sample}")).unwrap(),
+                observed_at: Timestamp::new(jiff::Timestamp::now().to_string()).unwrap(),
+            },
+        )
+        .unwrap();
+        request.retained_resources = retained;
+        let started = Instant::now();
+        let operation = format!("start-{sample}");
+        let networked = networked_workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            &operation,
+            &operation,
+            DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request)),
+        ));
+        let installed = started.elapsed();
+        cleanup.track(&networked.resources);
+        let mut admission = AdmissionSupervisor::from_journal(journal.records());
+        provider
+            .open_operational_network_admission(
+                Id::new(format!("admit-{sample}")).unwrap(),
+                &networked,
+                services.health_handle(),
+                &mut admission,
+                &mut journal,
+            )
+            .unwrap();
+        let admitted = started.elapsed();
+        assert_eq!(
+            exec(
+                &mut provider,
+                &mut journal,
+                &format!("work-{sample}"),
+                networked.resources.clone(),
+                [
+                    "sh",
+                    "-c",
+                    "printf ready > /workspace/readback-ready && test -s /workspace/readback-ready"
+                ],
+            )
+            .exit_code,
+            Some(0),
+        );
+        println!(
+            "network-start sample={sample} retained={} install_ms={} admission_ms={} exec_ready_ms={}",
+            sample != 0,
+            installed.as_millis(),
+            (admitted - installed).as_millis(),
+            started.elapsed().as_millis(),
+        );
+        let operation = format!("stop-{sample}");
+        retained = Some(workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            &operation,
+            &operation,
+            DockerFoundationRequest::Stop(networked.resources),
+        )));
+    }
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
+}
+
 #[test]
 #[ignore = "requires the network-capable project image and an explicitly selected Docker Desktop context"]
 fn native_storage_replacement_requires_fresh_network_admission() {
@@ -4258,7 +4367,6 @@ fn wp010_network_plans(
             .then(|| PrivateControlIngress::radio_hub_ssh().unwrap())
             .into_iter()
             .collect(),
-        probe_plan: vec![NetworkId::new("wp010-deny-probes").unwrap()],
         interface_inventory_digest: local_interface_inventory_digest(),
         topology: LocalSingleContainerTopology::new(
             selected_image_digest,

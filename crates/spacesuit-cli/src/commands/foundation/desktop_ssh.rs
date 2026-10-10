@@ -533,14 +533,7 @@ pub(super) fn register(
         }
         None => (String::new(), String::new()),
     };
-    let client_registration = match previous.as_deref() {
-        Some(bytes) => format!(
-            "{CLIENT_STATE_PREFIX}{}\n",
-            serde_json::to_string(&read_client_registration(bytes)?)
-                .map_err(|_| ssh_io("client registration encoding"))?
-        ),
-        None => String::new(),
-    };
+    let client_registration = client_registration_prefix(previous.as_deref())?;
     let configuration = format!(
         "{client_registration}{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
         identity.key_id,
@@ -555,6 +548,20 @@ pub(super) fn register(
         host_alias: alias,
         endpoint: ready.endpoint,
     })
+}
+
+fn client_registration_prefix(previous: Option<&[u8]>) -> Result<String, CommandError> {
+    // OpenSSH may hold the wrapper open while its preparation command runs.
+    // Include the default state on first publication so a retained launch does
+    // not need to replace an otherwise identical wrapper on Windows.
+    let state = previous
+        .map(read_client_registration)
+        .transpose()?
+        .unwrap_or_default();
+    Ok(format!(
+        "{CLIENT_STATE_PREFIX}{}\n",
+        serde_json::to_string(&state).map_err(|_| ssh_io("client registration encoding"))?
+    ))
 }
 
 pub(super) fn verify_connection(
@@ -1110,6 +1117,46 @@ mod tests {
             selector.encode().unwrap(),
             selector_alias(selector)
         )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn initial_client_registration_stays_unchanged_while_openssh_reads_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let fixture = Fixture::new();
+        let selector = fixture.selector(EnvironmentInstanceId::default());
+        let (key_id, host_alias) = identity_names(
+            selector.project_id.as_str(),
+            &selector.session,
+            &selector.environment_id,
+        );
+        let directory = fixture.0.join("ssh");
+        let path = directory.join(format!("{key_id}.conf"));
+        let prefix = client_registration_prefix(None).unwrap();
+        let contents = format!("{prefix}{}", registration_text(&selector));
+        fs::write(&path, &contents).unwrap();
+        // Match the OpenSSH reader: another reader is allowed, replacement is not.
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let identity = DesktopSshIdentity {
+            key_id,
+            host_alias,
+            directory,
+            public_key: Vec::new(),
+        };
+        identity
+            .record_client_registration(&ClientRegistration::default())
+            .unwrap();
+        assert_eq!(
+            client_registration_prefix(Some(contents.as_bytes())).unwrap(),
+            prefix
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        drop(reader);
     }
 
     // TC-ACC-HOST-CONTROL-001: cleanup uses retained ownership, not a live SSH

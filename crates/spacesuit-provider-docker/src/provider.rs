@@ -30,7 +30,7 @@ use spacesuit_core::{
         require_exact_ownership,
     },
     network_control::{
-        ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting, DnsName,
+        ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting,
         EnforcementPlacement, GatewayTransport, HostPolicyServiceHealth, HostnameRouting,
         IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt, NetworkRoute,
         NetworkVerification, NetworkVerificationVerdict, PolicyServicePlanPlacement,
@@ -71,7 +71,7 @@ use crate::{
     DockerProjectionMountRecord, DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity,
     DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
-    FoundationRejectionCode, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    FoundationRejectionCode, RemoveWorkspaceRequest,
     codex_image::{
         CODEX_RUNTIME_CONTRACT_PATH, CodexPackageManifest, CodexRuntimeContract,
         IMAGE_CONTRACT_PATH, ImageContract,
@@ -1565,21 +1565,6 @@ fn pending_timestamp(
     value.as_str().parse().map_err(|_| provider_contract())
 }
 
-fn declared_dns_destination(policy: &NetworkPolicyPlan, destination: &DnsName) -> bool {
-    policy.input.routes.iter().any(|route| {
-        matches!(
-            route,
-            NetworkRoute::Transport(route)
-                if matches!(&route.destination, Destination::DnsName { value } if value == destination)
-        )
-    }) || policy
-        .input
-        .codex_egress
-        .routes()
-        .iter()
-        .any(|route| &route.destination_dns_name == destination)
-}
-
 fn start_admission_heartbeat(
     target: DockerTarget,
     execution_context: &str,
@@ -1967,9 +1952,8 @@ impl DockerFoundationProvider {
         )
     }
 
-    /// Open the normal runtime gate from fresh provider observations and a
-    /// small live allow/deny screen. This deliberately makes no release-level
-    /// conformance claim; the exhaustive verification API remains separate.
+    /// Open the boot-bound runtime gate only after exact installed-state
+    /// read-back. Packet qualification runs separately in setup and acceptance.
     pub fn open_operational_network_admission(
         &mut self,
         operation_id: Id,
@@ -2008,56 +1992,6 @@ impl DockerFoundationProvider {
         if active_routes.is_empty() {
             return Err(provider_contract());
         }
-        for route in active_routes {
-            let result = self.run_uncredentialed_network_probe(
-                networked,
-                UncredentialedNetworkProbe::ManagedTlsAt(
-                    route.destination_dns_name.clone(),
-                    route.port,
-                ),
-            )?;
-            if result.exit_code != Some(0) {
-                return Err(provider_contract());
-            }
-        }
-
-        let denied_name = [
-            "denied.spacesuit.invalid",
-            "blocked.spacesuit.invalid",
-            "unlisted.spacesuit.invalid",
-        ]
-        .into_iter()
-        .map(|value| spacesuit_core::network_control::DnsName::new(value).expect("static DNS name"))
-        .find(|candidate| !declared_dns_destination(&pending.request.plans.policy, candidate))
-        .ok_or_else(provider_contract)?;
-        let denied = self.run_uncredentialed_network_probe(
-            networked,
-            UncredentialedNetworkProbe::DeniedDns(denied_name),
-        )?;
-        if denied.exit_code == Some(0) {
-            return Err(provider_contract());
-        }
-        if !pending.request.plans.policy.input.routes.iter().any(|route| {
-            matches!(
-                route,
-                NetworkRoute::Transport(route)
-                    if matches!(route.destination, Destination::Ip { .. } | Destination::Cidr { .. })
-            )
-        }) {
-            let denied = self.run_uncredentialed_network_probe(
-                networked,
-                UncredentialedNetworkProbe::DeniedTlsAddress(
-                    IpAddress::parse("ipv4", "1.1.1.1").expect("static IP address"),
-                ),
-            )?;
-            if denied.exit_code == Some(0) {
-                return Err(provider_contract());
-            }
-        }
-        if !service_health.is_healthy() {
-            return Err(provider_contract());
-        }
-
         let observed = self.verify_pending_network_state(&pending, networked)?;
         let now = Timestamp::now();
         let check_digest = digest_json(&json!({
@@ -2253,139 +2187,6 @@ impl DockerFoundationProvider {
             }
             thread::sleep(Duration::from_millis(20));
         }
-    }
-
-    /// Run one closed, uncredentialed network observation before admission.
-    /// The ephemeral probe shares only the primary network namespace; it has
-    /// no workspace, secret, device, added capability, or writable root.
-    pub fn run_uncredentialed_network_probe(
-        &mut self,
-        networked: &DockerNetworkedWorkspace,
-        probe: UncredentialedNetworkProbe,
-    ) -> Result<CapturedExecResult, ProviderFailure> {
-        let Some(pending) = self
-            .pending_network_admissions
-            .get(&networked.resources.container_name)
-            .cloned()
-        else {
-            return Err(provider_contract());
-        };
-        if pending.workspace != *networked
-            || self
-                .active_network_admissions
-                .contains_key(&networked.resources.container_name)
-        {
-            return Err(provider_contract());
-        }
-        let mut observed = self
-            .observe_expected(&pending.expected, false)
-            .map_err(|issue| match issue {
-                ObservationIssue::Mismatch => provider_contract(),
-                ObservationIssue::Failure(failure) => failure,
-            })?;
-        observed.pending_storage_predecessor = pending
-            .workspace
-            .resources
-            .pending_storage_predecessor
-            .clone();
-        if !observed.running || observed != networked.resources {
-            return Err(provider_contract());
-        }
-        self.observe_admission_supervisor(&observed, &pending.request)?;
-
-        let policy = &pending.request.plans.policy;
-        let (entrypoint, arguments) = match probe {
-            UncredentialedNetworkProbe::ManagedTls(destination) => {
-                let port = 443;
-                let allowed =
-                    policy.input.codex_egress.routes().iter().any(|route| {
-                        route.destination_dns_name == destination && route.port == port
-                    });
-                if !allowed {
-                    return Err(provider_contract());
-                }
-                (
-                    "/usr/bin/curl".to_owned(),
-                    strings([
-                        "--max-time",
-                        "20",
-                        "--silent",
-                        "--show-error",
-                        "--output",
-                        "/dev/null",
-                        &format!("https://{}/", destination.as_str()),
-                    ]),
-                )
-            }
-            UncredentialedNetworkProbe::ManagedTlsAt(destination, port) => {
-                let allowed =
-                    policy.input.codex_egress.routes().iter().any(|route| {
-                        route.destination_dns_name == destination && route.port == port
-                    });
-                if !allowed {
-                    return Err(provider_contract());
-                }
-                (
-                    "/usr/bin/curl".to_owned(),
-                    strings([
-                        "--max-time",
-                        "20",
-                        "--silent",
-                        "--show-error",
-                        "--output",
-                        "/dev/null",
-                        &format!("https://{}:{port}/", destination.as_str()),
-                    ]),
-                )
-            }
-            UncredentialedNetworkProbe::DeniedDns(destination) => {
-                let declared = policy.input.routes.iter().any(|route| {
-                    matches!(
-                        route,
-                        NetworkRoute::Transport(route)
-                            if matches!(&route.destination, Destination::DnsName { value } if value == &destination)
-                    )
-                }) || policy
-                    .input
-                    .codex_egress
-                    .routes()
-                    .iter()
-                    .any(|route| route.destination_dns_name == destination);
-                if declared {
-                    return Err(provider_contract());
-                }
-                (
-                    "/usr/bin/getent".to_owned(),
-                    strings(["ahostsv4", destination.as_str()]),
-                )
-            }
-            UncredentialedNetworkProbe::DeniedTlsAddress(destination) => {
-                if policy.input.routes.iter().any(|route| {
-                    matches!(
-                        route,
-                        NetworkRoute::Transport(route)
-                            if matches!(route.destination, Destination::Ip { .. } | Destination::Cidr { .. })
-                    )
-                }) {
-                    return Err(provider_contract());
-                }
-                let address = match destination {
-                    IpAddress::Ipv4 { address } => address.to_string(),
-                    IpAddress::Ipv6 { address } => format!("[{address}]"),
-                };
-                (
-                    "/usr/bin/curl".to_owned(),
-                    strings([
-                        "--max-time",
-                        "3",
-                        "--silent",
-                        "--show-error",
-                        &format!("https://{address}/"),
-                    ]),
-                )
-            }
-        };
-        self.run_network_probe_process(&pending, &entrypoint, &arguments)
     }
 
     fn network_admission_status_matches(
@@ -9089,122 +8890,6 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         ))
     }
 
-    fn run_network_probe_process(
-        &mut self,
-        pending: &PendingNetworkAdmission,
-        entrypoint: &str,
-        argv: &[String],
-    ) -> Result<CapturedExecResult, ProviderFailure> {
-        let expected = &pending.expected;
-        let resources = &pending.workspace.resources;
-        let probe_name = resource_name(
-            "network-probe",
-            &expected.owner_id,
-            &expected.environment_id,
-            &expected.workspace_id,
-        );
-        if self.container_exists(&probe_name)? {
-            return Err(provider_contract());
-        }
-        let mut labels = expected.container_labels.clone();
-        labels.insert(LABEL_RESOURCE_KIND.to_owned(), "network-probe".to_owned());
-        let mut arguments = strings([
-            "container",
-            "create",
-            "--name",
-            probe_name.as_str(),
-            "--network",
-            &format!(
-                "container:{}",
-                resources.container_ownership.resource_id.as_str()
-            ),
-            "--restart",
-            "no",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--read-only",
-            "--user",
-            resources.runtime_user.as_str(),
-        ]);
-        append_labels(&mut arguments, &labels);
-        arguments.extend(strings([
-            "--entrypoint",
-            entrypoint,
-            expected.image.as_str(),
-        ]));
-        arguments.extend(argv.iter().cloned());
-        self.successful_docker(arguments, true)?;
-
-        let created = self
-            .observe_container(&probe_name)
-            .map_err(|issue| match issue {
-                ObservationIssue::Mismatch => provider_contract(),
-                ObservationIssue::Failure(failure) => failure,
-            })?
-            .ok_or_else(uncertain)?;
-        let primary = self
-            .observe_container(&expected.container_name)
-            .map_err(|issue| match issue {
-                ObservationIssue::Mismatch => provider_contract(),
-                ObservationIssue::Failure(failure) => failure,
-            })?
-            .ok_or_else(uncertain)?;
-        let exact = primary.state.running
-            && !primary.id.is_empty()
-            && !created.state.running
-            && created.config.image == expected.image.as_str()
-            && created.config.user == resources.runtime_user.as_str()
-            && created.config.entrypoint == [entrypoint]
-            && created.config.cmd == argv
-            && created.config.has_exact_runtime_path()
-            && labels_match(&created.config.labels, &labels, true)
-            && created.host_config.network_mode == format!("container:{}", primary.id)
-            && created.host_config.is_restricted_network_probe()
-            && created.mounts.is_empty()
-            && created.network_settings.ports.is_empty();
-        if !exact {
-            return Err(uncertain());
-        }
-
-        let outcome = self
-            .docker(strings([
-                "container",
-                "start",
-                "--attach",
-                probe_name.as_str(),
-            ]))
-            .map_err(|_| uncertain())?;
-        if outcome.exit_code.is_none() {
-            return Err(uncertain());
-        }
-        let stopped = self
-            .observe_container(&probe_name)
-            .map_err(|issue| match issue {
-                ObservationIssue::Mismatch => provider_contract(),
-                ObservationIssue::Failure(failure) => failure,
-            })?
-            .ok_or_else(uncertain)?;
-        if stopped.state.running
-            || !labels_match(&stopped.config.labels, &labels, true)
-            || stopped.id != created.id
-        {
-            return Err(uncertain());
-        }
-        self.successful_docker(strings(["container", "rm", probe_name.as_str()]), true)?;
-        if self.container_exists(&probe_name)? {
-            return Err(uncertain());
-        }
-        Ok(CapturedExecResult {
-            exit_code: outcome.exit_code,
-            stdout_digest: Digest::of_bytes(&outcome.stdout),
-            stderr_digest: Digest::of_bytes(&outcome.stderr),
-            stdout: outcome.stdout,
-            stderr: outcome.stderr,
-        })
-    }
-
     fn run_read_only_network_helper(
         &mut self,
         expected: &ExpectedWorkspace,
@@ -11978,7 +11663,7 @@ fn network_receipt(
             bpf: false,
             sys_admin: false,
             host_namespace: false,
-            uncontrolled_devices: false,
+            unmediated_devices: false,
             raw_host_engine_endpoint: false,
         },
         gate_state: AdmissionGateState::Closed,
@@ -15948,33 +15633,6 @@ impl ContainerHostConfig {
             && self.restart_policy.is_disabled()
     }
 
-    fn is_restricted_network_probe(&self) -> bool {
-        !self.privileged
-            && self.readonly_rootfs
-            && self.cap_add.is_empty()
-            && self.cap_drop.len() == 1
-            && self.cap_drop[0].eq_ignore_ascii_case("ALL")
-            && !is_host_namespace(&self.pid_mode)
-            && !is_host_namespace(&self.ipc_mode)
-            && !is_host_namespace(&self.uts_mode)
-            && !is_host_namespace(&self.userns_mode)
-            && !is_host_namespace(&self.cgroupns_mode)
-            && self.devices.is_empty()
-            && self.device_requests.is_empty()
-            && self.device_cgroup_rules.is_empty()
-            && self.binds.is_empty()
-            && self.links.is_empty()
-            && self.dns.is_empty()
-            && self.dns_options.is_empty()
-            && self.dns_search.is_empty()
-            && self.extra_hosts.is_empty()
-            && self.port_bindings.is_empty()
-            && self.security_opt.len() == 1
-            && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
-            && !self.auto_remove
-            && self.restart_policy.is_disabled()
-    }
-
     fn is_exact_private_engine(&self, primary_container_id: &str) -> bool {
         self.network_mode == format!("container:{primary_container_id}")
             && self.privileged
@@ -18442,7 +18100,6 @@ mod tests {
                 route_id: None,
             }],
             private_control_ingress: Vec::new(),
-            probe_plan: vec![NetworkId::new("launch-probe-1").unwrap()],
             interface_inventory_digest: crate::local_interface_inventory_digest(),
             topology: LocalSingleContainerTopology::new(
                 Digest::of_text("selected-image"),
@@ -18469,7 +18126,6 @@ mod tests {
         next.input.plan_fingerprint = Digest::of_text("fresh-backend-observations-plan");
         next.policy_id = NetworkId::new("launch-policy-2").unwrap();
         next.rules[0].rule_id = NetworkId::new("launch-deny-2").unwrap();
-        next.probe_plan[0] = NetworkId::new("launch-probe-2").unwrap();
         next.validate().unwrap();
         assert_ne!(
             Digest::of_json(&json!(first)).unwrap(),

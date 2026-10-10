@@ -32,8 +32,8 @@ use super::{
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-// Replace residents that treat Codex-maintained configuration as source drift.
-const CONTROLLER_CONTRACT_VERSION: &str = "1.9.0";
+// Replace residents that fail source checks during concurrent SSH preparation.
+const CONTROLLER_CONTRACT_VERSION: &str = "1.10.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -175,7 +175,7 @@ impl ControllerHandle {
         state_digest: Digest,
         source_version: Option<SourceVersion>,
     ) -> Result<serde_json::Value, CommandError> {
-        let response = send_control_response(&self.record, ControlRequest {
+        let response = send_control_response(&self.record.control_endpoint, ControlRequest {
             token: self.record.control_token.clone(),
             action: ControlAction::RefreshAuthentication { state_digest, source_version },
         }).map_err(|_| HostControlError::invalid(
@@ -242,6 +242,8 @@ enum ControlAction {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ControlResponse {
     ok: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    environment_busy: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     projection_sources_match: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,7 +329,7 @@ pub(crate) fn ensure(
             .is_ok()
         {
             let response = send_control_response(
-                &record,
+                &record.control_endpoint,
                 ControlRequest {
                     token: record.control_token.clone(),
                     action: ControlAction::CheckProjectionSources,
@@ -533,6 +535,7 @@ fn controller_loop(
                         &mut stream,
                         &ControlResponse {
                             ok: result.is_ok(),
+                            environment_busy: false,
                             projection_sources_match: None,
                             authentication_refresh: None,
                         },
@@ -559,6 +562,7 @@ fn controller_loop(
                         &mut stream,
                         &ControlResponse {
                             ok: result.is_ok(),
+                            environment_busy: false,
                             projection_sources_match: None,
                             authentication_refresh: result.ok(),
                         },
@@ -584,6 +588,11 @@ fn controller_loop(
                         &mut stream,
                         &ControlResponse {
                             ok: result.is_ok(),
+                            environment_busy: matches!(
+                                &result,
+                                Err(CommandError::HostControl(error))
+                                    if error.message == "environment state is being changed by another operation"
+                            ),
                             projection_sources_match: result.ok(),
                             authentication_refresh: None,
                         },
@@ -745,12 +754,36 @@ fn refresh_controller_authentication(
 }
 
 fn send_control(record: &ControllerRecord, request: ControlRequest) -> Result<(), CommandError> {
-    send_control_response(record, request).map(|_| ())
+    send_control_response(&record.control_endpoint, request).map(|_| ())
 }
 
 fn send_control_response(
-    record: &ControllerRecord,
+    endpoint: &str,
     request: ControlRequest,
+) -> Result<ControlResponse, CommandError> {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        let response = exchange_control(endpoint, &request)?;
+        if response.ok {
+            return Ok(response);
+        }
+        // SSH preparation holds the environment lock while asking this loop
+        // for health. Retry only this read-only check at the caller so those
+        // health requests can complete and release the lock.
+        if matches!(request.action, ControlAction::CheckProjectionSources)
+            && response.environment_busy
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        return Err(HostControlError::backend_failure(false).into());
+    }
+}
+
+fn exchange_control(
+    endpoint: &str,
+    request: &ControlRequest,
 ) -> Result<ControlResponse, CommandError> {
     let timeout = if matches!(
         request.action,
@@ -762,8 +795,7 @@ fn send_control_response(
     } else {
         CONTROL_TIMEOUT
     };
-    let endpoint = record
-        .control_endpoint
+    let endpoint = endpoint
         .parse::<SocketAddr>()
         .ok()
         .filter(|endpoint| endpoint.ip().is_loopback() && endpoint.port() != 0)
@@ -774,7 +806,7 @@ fn send_control_response(
         .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(CONTROL_TIMEOUT)))
         .map_err(|_| HostControlError::backend_failure(true))?;
-    let bytes = serde_json::to_vec(&request)
+    let bytes = serde_json::to_vec(request)
         .map_err(|_| HostControlError::invalid("the private controller request is invalid"))?;
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(
@@ -795,13 +827,7 @@ fn send_control_response(
             HostControlError::invalid("the private controller response is too large").into(),
         );
     }
-    let response: ControlResponse =
-        serde_json::from_slice(&response).map_err(|_| HostControlError::backend_failure(true))?;
-    if response.ok {
-        Ok(response)
-    } else {
-        Err(HostControlError::backend_failure(false).into())
-    }
+    serde_json::from_slice(&response).map_err(|_| HostControlError::backend_failure(true).into())
 }
 
 fn read_control_request(stream: &mut TcpStream) -> Result<ControlRequest, CommandError> {
@@ -824,6 +850,7 @@ fn write_control_response(stream: &mut TcpStream) -> Result<(), CommandError> {
         stream,
         &ControlResponse {
             ok: true,
+            environment_busy: false,
             projection_sources_match: None,
             authentication_refresh: None,
         },
@@ -1110,6 +1137,83 @@ fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
 mod tests {
     use super::{constant_time_equal, generate_token};
 
+    // Concurrent native clients may briefly own the environment lock. Only
+    // the read-only source check can retry an explicit contention response.
+    #[test]
+    fn source_check_retries_only_explicit_lock_contention() {
+        use std::{
+            net::{Ipv4Addr, TcpListener},
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            thread,
+            time::{Duration, Instant},
+        };
+
+        use super::{
+            ControlAction, ControlRequest, ControlResponse, read_control_request,
+            send_control_response, write_control_result,
+        };
+
+        for (action, busy, succeeds, expected_requests) in [
+            (ControlAction::CheckProjectionSources, true, true, 2),
+            (ControlAction::CheckProjectionSources, false, false, 1),
+            (ControlAction::RecordRemotePairingOffer, true, false, 1),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let endpoint = listener.local_addr().unwrap().to_string();
+            let request = ControlRequest {
+                token: "test-control-token".to_owned(),
+                action,
+            };
+            let expected_request = serde_json::to_value(&request).unwrap();
+            let finished = Arc::new(AtomicBool::new(false));
+            let server_finished = Arc::clone(&finished);
+            let server = thread::spawn(move || {
+                let deadline = Instant::now() + super::CONTROL_TIMEOUT;
+                let mut received = 0;
+                while !server_finished.load(Ordering::Acquire) && Instant::now() < deadline {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
+                            stream
+                                .set_read_timeout(Some(super::CONTROL_TIMEOUT))
+                                .unwrap();
+                            let observed = read_control_request(&mut stream).unwrap();
+                            assert_eq!(serde_json::to_value(observed).unwrap(), expected_request);
+                            received += 1;
+                            write_control_result(
+                                &mut stream,
+                                &ControlResponse {
+                                    ok: received > 1,
+                                    environment_busy: received == 1 && busy,
+                                    projection_sources_match: (received > 1).then_some(true),
+                                    authentication_refresh: None,
+                                },
+                            )
+                            .unwrap();
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(error) => panic!("control fixture accept failed: {error}"),
+                    }
+                }
+                received
+            });
+            let result = send_control_response(&endpoint, request);
+            finished.store(true, Ordering::Release);
+            let received = server.join().unwrap();
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(received, expected_requests);
+            if let Ok(response) = result {
+                assert_eq!(response.projection_sources_match, Some(true));
+            }
+        }
+    }
+
     // TC-ACC-HOST-CONTROL-001: the private refresh command carries only
     // selection fences, and cannot become a credential transport.
     #[test]
@@ -1130,6 +1234,7 @@ mod tests {
         }
         let response = serde_json::to_value(super::ControlResponse {
             ok: false,
+            environment_busy: false,
             projection_sources_match: None,
             authentication_refresh: None,
         })

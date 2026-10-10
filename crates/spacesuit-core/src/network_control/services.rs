@@ -43,6 +43,8 @@ pub struct HostnameRouteBinding {
     pub destination_port: u16,
     pub synthetic_ipv4: Ipv4Addr,
     pub host_loopback_port: u16,
+    /// Managed routes require a TLS greeting. Ordinary routes check its name
+    /// when present, while allowing other protocols without a greeting wait.
     pub exact_sni_required: bool,
 }
 
@@ -444,33 +446,84 @@ fn track_connection(threads: &Mutex<Vec<JoinHandle<()>>>, thread: JoinHandle<()>
     threads.push(thread);
 }
 
-fn relay_tcp(inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBool>) {
-    if inbound.set_nonblocking(false).is_err() {
+struct RelayStop {
+    service: Arc<AtomicBool>,
+    closed: AtomicBool,
+}
+
+impl RelayStop {
+    fn is_stopped(&self) -> bool {
+        self.service.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire)
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+}
+
+fn relay_tcp(mut inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBool>) {
+    let stopping = Arc::new(RelayStop {
+        service: stopping,
+        closed: AtomicBool::new(false),
+    });
+    // A receive timeout can leave a Windows socket indeterminate. Keep idle
+    // connections reusable with bounded nonblocking reads and writes instead.
+    if inbound.set_nonblocking(true).is_err() {
         return;
     }
-    let _ = inbound.set_read_timeout(Some(SERVICE_POLL));
-    let _ = inbound.set_write_timeout(Some(IO_TIMEOUT));
-    if route.exact_sni_required && !sni_matches(&inbound, route.destination.as_str()) {
-        let _ = inbound.shutdown(Shutdown::Both);
-        return;
-    }
+    let greeting = if route.exact_sni_required {
+        let Some(greeting) =
+            read_initial_greeting(&mut inbound, route.destination.as_str(), true, &stopping)
+        else {
+            let _ = inbound.shutdown(Shutdown::Both);
+            return;
+        };
+        Some(greeting)
+    } else {
+        None
+    };
     let Some(upstream) = connect_upstream(route.destination.as_str(), route.port) else {
         let _ = inbound.shutdown(Shutdown::Both);
         return;
     };
-    let _ = upstream.set_read_timeout(Some(SERVICE_POLL));
-    let _ = upstream.set_write_timeout(Some(IO_TIMEOUT));
+    if upstream.set_nonblocking(true).is_err() {
+        return;
+    }
     let Ok(mut inbound_reader) = inbound.try_clone() else {
         return;
     };
     let Ok(mut upstream_writer) = upstream.try_clone() else {
         return;
     };
-    if stopping.load(Ordering::Acquire) {
+    if stopping.is_stopped() {
         return;
     }
     let outbound_stop = Arc::clone(&stopping);
+    let expected_name = route.destination.clone();
     let outbound = thread::spawn(move || {
+        // Connect and relay server-first data independently of the client's
+        // first bytes. Hold only an actual TLS greeting before forwarding it.
+        let greeting = greeting.or_else(|| {
+            read_initial_greeting(
+                &mut inbound_reader,
+                expected_name.as_str(),
+                false,
+                &outbound_stop,
+            )
+        });
+        let Some(greeting) = greeting else {
+            outbound_stop.close();
+            let _ = inbound_reader.shutdown(Shutdown::Both);
+            let _ = upstream_writer.shutdown(Shutdown::Both);
+            return;
+        };
+        if !write_until_stopped(&mut upstream_writer, &greeting, &outbound_stop) {
+            outbound_stop.close();
+            let _ = inbound_reader.shutdown(Shutdown::Both);
+            let _ = upstream_writer.shutdown(Shutdown::Both);
+            return;
+        }
+        drop(greeting);
         copy_until_stopped(&mut inbound_reader, &mut upstream_writer, &outbound_stop);
         let _ = upstream_writer.shutdown(Shutdown::Write);
     });
@@ -481,21 +534,52 @@ fn relay_tcp(inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBool>)
     let _ = outbound.join();
 }
 
-fn copy_until_stopped(reader: &mut TcpStream, writer: &mut TcpStream, stopping: &AtomicBool) {
+fn copy_until_stopped(reader: &mut TcpStream, writer: &mut TcpStream, stopping: &RelayStop) {
     let mut buffer = [0_u8; 16 * 1024];
-    while !stopping.load(Ordering::Acquire) {
+    while !stopping.is_stopped() {
         match reader.read(&mut buffer) {
             Ok(0) => break,
-            Ok(length) if writer.write_all(&buffer[..length]).is_err() => break,
+            Ok(length) if !write_until_stopped(writer, &buffer[..length], stopping) => {
+                stopping.close();
+                break;
+            }
             Ok(_) => {}
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(_) => break,
+                ) =>
+            {
+                thread::sleep(SERVICE_POLL)
+            }
+            Err(_) => {
+                stopping.close();
+                break;
+            }
         }
     }
+}
+
+fn write_until_stopped(writer: &mut TcpStream, mut bytes: &[u8], stopping: &RelayStop) -> bool {
+    let mut deadline = Instant::now() + IO_TIMEOUT;
+    while !bytes.is_empty() && !stopping.is_stopped() {
+        match writer.write(bytes) {
+            Ok(0) => return false,
+            Ok(length) => {
+                bytes = &bytes[length..];
+                deadline = Instant::now() + IO_TIMEOUT;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                thread::sleep(SERVICE_POLL);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    bytes.is_empty()
 }
 
 fn connect_upstream(host: &str, port: u16) -> Option<TcpStream> {
@@ -701,29 +785,66 @@ fn decode_dns_name(message: &[u8], offset: usize) -> Option<(String, usize)> {
     None
 }
 
-fn sni_matches(stream: &TcpStream, expected: &str) -> bool {
+fn read_initial_greeting(
+    stream: &mut TcpStream,
+    expected: &str,
+    tls_required: bool,
+    stopping: &RelayStop,
+) -> Option<Vec<u8>> {
     let started = Instant::now();
-    let mut buffer = vec![0_u8; MAX_TLS_CLIENT_HELLO];
-    while started.elapsed() < CONNECT_TIMEOUT {
-        match stream.peek(&mut buffer) {
-            Ok(0) => return false,
-            Ok(length) => match parse_client_hello_sni(&buffer[..length]) {
-                TlsSni::NeedMore => thread::sleep(SERVICE_POLL),
-                TlsSni::Name(name) => return name == expected,
-                TlsSni::Invalid => return false,
-            },
+    let mut first = [0_u8; 1];
+    while !stopping.is_stopped() && (!tls_required || started.elapsed() < CONNECT_TIMEOUT) {
+        match stream.read(&mut first) {
+            // An ordinary connection may half-close without sending any data.
+            Ok(0) => return (!tls_required).then(Vec::new),
+            Ok(_) if first[0] != 22 => return (!tls_required).then(|| first.to_vec()),
+            Ok(_) => break,
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                thread::sleep(SERVICE_POLL);
+                thread::sleep(SERVICE_POLL)
             }
-            Err(_) => return false,
+            Err(_) => return None,
         }
     }
-    false
+    if stopping.is_stopped() || first[0] != 22 {
+        return None;
+    }
+    let deadline = if tls_required {
+        started
+    } else {
+        Instant::now()
+    } + CONNECT_TIMEOUT;
+    let mut buffer = vec![0_u8; MAX_TLS_CLIENT_HELLO];
+    buffer[0] = first[0];
+    let mut length = 1;
+    while !stopping.is_stopped() && Instant::now() < deadline {
+        match parse_client_hello_sni(&buffer[..length]) {
+            TlsSni::Name(name) if name == expected => {
+                buffer.truncate(length);
+                return Some(buffer);
+            }
+            TlsSni::NeedMore if length < buffer.len() => {}
+            _ => return None,
+        }
+        match stream.read(&mut buffer[length..]) {
+            Ok(0) => return None,
+            Ok(read) => length += read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                thread::sleep(SERVICE_POLL)
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 enum TlsSni<'a> {
@@ -823,8 +944,264 @@ fn service_error(message: &'static str) -> NetworkError {
 
 #[cfg(test)]
 mod tests {
-    use super::{TlsSni, dns_response, join_finished_connections, parse_client_hello_sni};
-    use std::{collections::BTreeMap, net::Ipv4Addr, sync::mpsc, thread, time::Duration};
+    use super::{
+        GatewayTransport, RouteTarget, TlsSni, dns_response, join_finished_connections,
+        parse_client_hello_sni, relay_tcp, serve_udp_route,
+    };
+    use crate::network_control::{DnsName, NetworkId};
+    use std::{
+        collections::BTreeMap,
+        io::{Read, Write},
+        net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        thread::{self, JoinHandle},
+        time::{Duration, Instant},
+    };
+
+    struct TcpRelay {
+        client: TcpStream,
+        upstream: TcpListener,
+        stopping: Arc<AtomicBool>,
+        worker: Option<JoinHandle<()>>,
+    }
+
+    impl TcpRelay {
+        fn start(tls_required: bool) -> Self {
+            let upstream =
+                TcpListener::bind(("localhost", 0).to_socket_addrs().unwrap().next().unwrap())
+                    .unwrap();
+            upstream.set_nonblocking(true).unwrap();
+            let gateway = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let client = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let route = RouteTarget {
+                route_ids: vec![NetworkId::new("test-route").unwrap()],
+                destination: DnsName::new("localhost").unwrap(),
+                protocol: GatewayTransport::Tcp,
+                port: upstream.local_addr().unwrap().port(),
+                exact_sni_required: tls_required,
+            };
+            let stopping = Arc::new(AtomicBool::new(false));
+            let stop = Arc::clone(&stopping);
+            let worker = thread::spawn(move || {
+                relay_tcp(gateway.accept().unwrap().0, &route, stop);
+            });
+            Self {
+                client,
+                upstream,
+                stopping,
+                worker: Some(worker),
+            }
+        }
+
+        fn accept(&self) -> TcpStream {
+            let started = Instant::now();
+            loop {
+                match self.upstream.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
+                        return stream;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            started.elapsed() < Duration::from_secs(2),
+                            "gateway did not connect"
+                        );
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(error) => panic!("upstream accept failed: {error}"),
+                }
+            }
+        }
+    }
+
+    impl Drop for TcpRelay {
+        fn drop(&mut self) {
+            self.stopping.store(true, Ordering::Release);
+            let _ = self.client.shutdown(Shutdown::Both);
+            self.worker.take().unwrap().join().unwrap();
+        }
+    }
+
+    fn client_hello(name: &str) -> Vec<u8> {
+        let length = u16::try_from(name.len()).unwrap();
+        let mut server_name = (length + 3).to_be_bytes().to_vec();
+        server_name.push(0);
+        server_name.extend_from_slice(&length.to_be_bytes());
+        server_name.extend_from_slice(name.as_bytes());
+        let mut extensions = vec![0, 0];
+        extensions.extend_from_slice(&u16::try_from(server_name.len()).unwrap().to_be_bytes());
+        extensions.extend_from_slice(&server_name);
+        let mut hello = vec![3, 3];
+        hello.extend_from_slice(&[0; 32]);
+        hello.extend_from_slice(&[0, 0, 2, 0x13, 1, 1, 0]);
+        hello.extend_from_slice(&u16::try_from(extensions.len()).unwrap().to_be_bytes());
+        hello.extend_from_slice(&extensions);
+        let mut handshake = vec![1];
+        handshake.extend_from_slice(&u32::try_from(hello.len()).unwrap().to_be_bytes()[1..]);
+        handshake.extend_from_slice(&hello);
+        let mut record = vec![22, 3, 1];
+        record.extend_from_slice(&u16::try_from(handshake.len()).unwrap().to_be_bytes());
+        record.extend_from_slice(&handshake);
+        record
+    }
+
+    // FR-NETWORK-CONTROL-002-EGRESS AC-11 / TC-ACC-NETWORK-CONTROL-001.
+    #[test]
+    fn ordinary_route_relays_server_first_and_one_byte_plaintext_without_a_greeting() {
+        let mut relay = TcpRelay::start(false);
+        let mut upstream = relay.accept();
+        upstream.write_all(b"SSH-2.0-test\r\n").unwrap();
+        let mut banner = [0; 14];
+        relay.client.read_exact(&mut banner).unwrap();
+        assert_eq!(&banner, b"SSH-2.0-test\r\n");
+        relay.client.write_all(b"x").unwrap();
+        let mut reply = [0; 1];
+        upstream.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"x");
+    }
+
+    #[test]
+    fn ordinary_route_preserves_backpressure_and_half_close() {
+        let mut relay = TcpRelay::start(false);
+        let mut upstream = relay.accept();
+        let mut client_writer = relay.client.try_clone().unwrap();
+        client_writer
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        upstream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let producer = thread::spawn(move || {
+            client_writer
+                .write_all(&vec![0x5a; 8 * 1024 * 1024])
+                .unwrap();
+            client_writer.shutdown(Shutdown::Write).unwrap();
+        });
+        // Leave the receiver idle while the sender fills the bounded buffers.
+        thread::sleep(Duration::from_millis(80));
+        let mut chunk = [0; 64 * 1024];
+        for _ in 0..128 {
+            upstream.read_exact(&mut chunk).unwrap();
+            assert!(chunk.iter().all(|byte| *byte == 0x5a));
+        }
+        assert_eq!(upstream.read(&mut [0; 1]).unwrap(), 0);
+        upstream.write_all(b"complete").unwrap();
+        upstream.shutdown(Shutdown::Write).unwrap();
+        let mut response = [0; 8];
+        relay.client.read_exact(&mut response).unwrap();
+        assert_eq!(&response, b"complete");
+        producer.join().unwrap();
+    }
+
+    #[test]
+    fn ordinary_route_checks_a_fragmented_tls_greeting_before_forwarding_it() {
+        for name in ["localhost", "another.example.test"] {
+            let mut relay = TcpRelay::start(false);
+            let mut upstream = relay.accept();
+            let greeting = client_hello(name);
+            relay.client.write_all(&greeting[..1]).unwrap();
+            upstream.set_nonblocking(true).unwrap();
+            let partial_deadline = Instant::now() + Duration::from_millis(80);
+            while Instant::now() < partial_deadline {
+                assert_eq!(
+                    upstream.read(&mut [0; 1]).unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock,
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+            upstream.set_nonblocking(false).unwrap();
+            relay.client.write_all(&greeting[1..]).unwrap();
+            if name == "localhost" {
+                let mut observed = vec![0; greeting.len()];
+                upstream.read_exact(&mut observed).unwrap_or_else(|error| {
+                    panic!(
+                        "matching TLS greeting was not relayed: {error}; worker finished: {}",
+                        relay.worker.as_ref().unwrap().is_finished(),
+                    )
+                });
+                assert_eq!(observed, greeting);
+            } else {
+                assert_eq!(upstream.read(&mut [0; 1]).unwrap_or_else(|error| {
+                    panic!("wrong TLS greeting connection was not closed: {error}; worker finished: {}", relay.worker.as_ref().unwrap().is_finished())
+                }), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn managed_route_requires_tls_with_the_exact_name() {
+        for greeting in [
+            b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+            client_hello("another.example.test"),
+        ] {
+            let mut relay = TcpRelay::start(true);
+            relay.client.write_all(&greeting).unwrap();
+            let result = relay.client.read(&mut [0; 1]);
+            assert!(
+                matches!(result, Ok(0))
+                    || result
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionReset)
+            );
+            assert_eq!(
+                relay.upstream.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+        let mut relay = TcpRelay::start(true);
+        let greeting = client_hello("localhost");
+        relay.client.write_all(&greeting).unwrap();
+        let mut upstream = relay.accept();
+        let mut observed = vec![0; greeting.len()];
+        upstream.read_exact(&mut observed).unwrap();
+        assert_eq!(observed, greeting);
+    }
+
+    #[test]
+    fn ordinary_udp_route_relays_opaque_datagrams() {
+        let upstream =
+            UdpSocket::bind(("localhost", 0).to_socket_addrs().unwrap().next().unwrap()).unwrap();
+        upstream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let gateway = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        gateway
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let address = gateway.local_addr().unwrap();
+        let route = RouteTarget {
+            route_ids: vec![NetworkId::new("udp-route").unwrap()],
+            destination: DnsName::new("localhost").unwrap(),
+            protocol: GatewayTransport::Udp,
+            port: upstream.local_addr().unwrap().port(),
+            exact_sni_required: false,
+        };
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
+        let worker = thread::spawn(move || serve_udp_route(gateway, route, stop));
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client.send_to(b"\x16plain-datagram", address).unwrap();
+        let mut buffer = [0; 64];
+        let (length, sender) = upstream.recv_from(&mut buffer).unwrap();
+        assert_eq!(&buffer[..length], b"\x16plain-datagram");
+        upstream.send_to(b"reply", sender).unwrap();
+        let length = client.recv(&mut buffer).unwrap();
+        assert_eq!(&buffer[..length], b"reply");
+        stopping.store(true, Ordering::Release);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn resolver_returns_only_exact_compiled_names() {

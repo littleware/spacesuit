@@ -55,6 +55,9 @@ without a new frame version. Kubernetes owns generated deployment/connection/sou
 bindings and single-environment engine requests. Configuration owns the project
 runtime name and records zero effective engine authority for default Kubernetes
 requests. Network admission owns matching compiled/observed rules, never probe results.
+The network schema and Rust validators preserve Docker's existing Desktop SSH
+publication through the fixed loopback tuple in network interface INV-5. No
+transport migration or new listener is needed for that correction.
 
 Update the shared type consumers and their contract tests together. Do not retain
 an obsolete envelope, profile flag or alternate list format as a compatibility layer.

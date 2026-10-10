@@ -452,6 +452,24 @@ impl RequestedPublication {
     }
 
     pub fn validate(&self) -> Result<(), NetworkError> {
+        if self.publication_class == PublicationClass::CodexDesktopSsh
+            && (self.publication_id.as_str() != "codex-desktop-ssh"
+                || self.service_id.as_str() != "codex-desktop"
+                || self.protocol != PublicationProtocol::Tcp
+                || self.environment_port != 2222
+                || self.requested_host_address
+                    != (IpAddress::Ipv4 {
+                        address: Ipv4Addr::LOCALHOST,
+                    })
+                || self.requested_host_port.is_some()
+                || self.bind_scope != BindScope::Loopback
+                || self.public_acknowledged)
+        {
+            return Err(NetworkError::invalid(
+                "/requestedPublications",
+                "Desktop SSH requires its fixed loopback TCP transport and automatic host port",
+            ));
+        }
         if self.environment_port == 0 || self.requested_host_port == Some(0) {
             return Err(NetworkError::invalid(
                 "/requestedPublications",
@@ -495,6 +513,7 @@ pub struct RealizedPublication {
 
 impl RealizedPublication {
     pub fn validate_against(&self, requested: &RequestedPublication) -> Result<(), NetworkError> {
+        requested.validate()?;
         let exact = self.publication_id == requested.publication_id
             && self.publication_class == requested.publication_class
             && self.service_id == requested.service_id
@@ -992,7 +1011,6 @@ pub struct NetworkPolicyPlan {
     pub tls_handling: TlsHandling,
     pub rules: Vec<EnforcementRule>,
     pub private_control_ingress: Vec<PrivateControlIngress>,
-    pub probe_plan: Vec<NetworkId>,
     pub interface_inventory_digest: Digest,
     pub topology: LocalSingleContainerTopology,
     pub admission_gate: AdmissionGatePlan,
@@ -1009,7 +1027,6 @@ impl NetworkPolicyPlan {
             || self.enforcement_placement
                 != EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible
             || self.rules.is_empty()
-            || self.probe_plan.is_empty()
         {
             return Err(NetworkError::invalid(
                 "/networkPolicyPlan",
@@ -1017,7 +1034,6 @@ impl NetworkPolicyPlan {
             ));
         }
         self.topology.validate()?;
-        require_unique(&self.probe_plan, "/networkPolicyPlan/probePlan")?;
         require_unique_by(
             self.rules.iter().map(|rule| &rule.rule_id),
             "/networkPolicyPlan/rules/ruleId",
@@ -1262,7 +1278,115 @@ fn require_unique_by<'a, T: Ord + ?Sized + 'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{CidrNetwork, DnsName, IpAddress, NetworkId};
+    use super::{
+        CidrNetwork, DnsName, IpAddress, NetworkId, RealizedPublication, RequestedPublication,
+        Timestamp,
+    };
+    use serde_json::{Value, json};
+
+    // TC-CON-NETWORK-CONTROL-001: schema and runtime must enforce the same
+    // closed Desktop transport boundary before any publication is realized.
+    #[test]
+    fn desktop_ssh_publications_require_the_fixed_loopback_transport() {
+        let schema = |definition: &str| {
+            let canonical = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../spec/system/interfaces/network-control/schema.json");
+            let mut schema: Value =
+                serde_json::from_str(&std::fs::read_to_string(canonical).unwrap()).unwrap();
+            schema.as_object_mut().unwrap().remove("oneOf");
+            schema["$ref"] = json!(format!("#/$defs/{definition}"));
+            jsonschema::validator_for(&schema).unwrap()
+        };
+        let request_schema = schema("RequestedPublication");
+        let realized_schema = schema("RealizedPublication");
+        let requested = RequestedPublication::codex_desktop_ssh().unwrap();
+        let realized = RealizedPublication {
+            publication_id: requested.publication_id.clone(),
+            publication_class: requested.publication_class,
+            service_id: requested.service_id.clone(),
+            protocol: requested.protocol,
+            environment_port: requested.environment_port,
+            host_address: requested.requested_host_address.clone(),
+            host_port: 49152,
+            bind_scope: requested.bind_scope,
+            provider_handle: NetworkId::new("owned-listener").unwrap(),
+            ownership_id: NetworkId::new("owned-environment").unwrap(),
+            observed_at: Timestamp::new("2026-10-09T12:00:00Z").unwrap(),
+        };
+        let request_value = serde_json::to_value(&requested).unwrap();
+        let realized_value = serde_json::to_value(&realized).unwrap();
+        assert!(request_schema.is_valid(&request_value));
+        assert!(realized_schema.is_valid(&realized_value));
+        realized.validate_against(&requested).unwrap();
+
+        for (field, value) in [
+            ("publicationId", json!("another-publication")),
+            ("serviceId", json!("another-service")),
+            ("protocol", json!("udp")),
+            ("environmentPort", json!(2223)),
+            (
+                "requestedHostAddress",
+                json!({"family":"ipv4", "address":"127.0.0.2"}),
+            ),
+            (
+                "requestedHostAddress",
+                json!({"family":"ipv6", "address":"::1"}),
+            ),
+            (
+                "requestedHostAddress",
+                json!({"family":"ipv4", "address":"0.0.0.0"}),
+            ),
+            ("requestedHostPort", json!(49152)),
+            ("bindScope", json!("non-loopback")),
+            ("publicAcknowledged", json!(true)),
+        ] {
+            let mut candidate = request_value.clone();
+            candidate[field] = value.clone();
+            assert!(!request_schema.is_valid(&candidate), "request {field}");
+            let candidate: RequestedPublication = serde_json::from_value(candidate).unwrap();
+            assert!(candidate.validate().is_err(), "request {field}");
+            assert!(
+                realized.validate_against(&candidate).is_err(),
+                "request {field}"
+            );
+            if matches!(field, "requestedHostPort" | "publicAcknowledged") {
+                continue;
+            }
+            let mut observation = realized_value.clone();
+            let observed_field = if field == "requestedHostAddress" {
+                "hostAddress"
+            } else {
+                field
+            };
+            observation[observed_field] = value;
+            assert!(
+                !realized_schema.is_valid(&observation),
+                "realization {field}"
+            );
+            let observation: RealizedPublication = serde_json::from_value(observation).unwrap();
+            assert!(
+                observation.validate_against(&candidate).is_err(),
+                "crossed {field}"
+            );
+        }
+
+        // The dedicated Desktop boundary does not restrict declared services.
+        let mut service = request_value;
+        service["publicationId"] = json!("public-service");
+        service["publicationClass"] = json!("user-declared-service");
+        service["serviceId"] = json!("web-service");
+        service["protocol"] = json!("udp");
+        service["environmentPort"] = json!(8443);
+        service["requestedHostPort"] = json!(8443);
+        service["requestedHostAddress"] = json!({"family":"ipv4", "address":"192.0.2.1"});
+        service["bindScope"] = json!("non-loopback");
+        service["publicAcknowledged"] = json!(true);
+        assert!(request_schema.is_valid(&service));
+        serde_json::from_value::<RequestedPublication>(service)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
 
     #[test]
     fn address_and_cidr_validation_is_semantic() {

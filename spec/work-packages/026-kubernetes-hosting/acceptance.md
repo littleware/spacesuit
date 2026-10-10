@@ -41,11 +41,12 @@ real authenticated session handshake bound to its current boot.
 
 Real-client cases drive the actual clients: VS Code through its own extension test
 runner with the Remote SSH extension; the Desktop app through Windows UI Automation;
-Slack through a dedicated test workspace in which a real user posts through Slack's
-API; the phone through an Android emulator running the official app under UI
-Automator. The owner supplies once the Slack test workspace and user token, a
-signed-in Desktop app and a signed-in emulator snapshot; without them those cases
-are BLOCKED. Headless execution cannot establish a GUI or managed
+Slack through the owner's signed-in Chrome session in the selected test workspace;
+the phone through the supported official iOS client on a physical iPhone. The
+Desktop app and iPhone must be signed in. The physical iPhone's automatic interaction
+path remains unqualified and must be established before its cases can pass; missing
+device access or automation leaves those cases BLOCKED. Slack browser qualification
+does not require a separate user API token. Headless execution cannot establish a GUI or managed
 app-server journey; a mock, bot echo, wrapper ID or direct protocol substitute
 does not satisfy a real-client assertion. The implementation supplies the automatic
 client actions and exact commands before T008. No partial subcheck can emit a

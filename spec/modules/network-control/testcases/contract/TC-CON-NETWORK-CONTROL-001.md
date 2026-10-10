@@ -32,6 +32,12 @@ automated_by: []
    prefixes, and host bits in a CIDR network value before external I/O.
 3. Validate exact DNS/IP/CIDR destinations, transport/ICMP rules, DNS grants,
    governed origins, publications, and deterministic canonical digests.
+   Accept the fixed Docker Desktop SSH request and its exactly matching
+   realization in both schema and Rust. Reject changed publication/service
+   identity, protocol, environment port, host address, scope, explicit requested
+   host port or public acknowledgement before effects. An invalid request
+   cannot authorize a matching realization. App-server and private Radio
+   publications remain forbidden; ordinary service publications remain valid.
 4. Validate `CodexEgressRequirement`:
    - `none` is valid only when strong mode does not require Codex egress;
    - `active-endpoints` contains exactly one model route and at most one

@@ -172,36 +172,6 @@ pub fn compile_network_control(
         .private_control_ingress
         .into_iter()
         .collect::<Vec<_>>();
-    let mut probe_plan = Vec::new();
-    for origin in &origin_ids {
-        probe_plan.push(derived_id(
-            "deny-matrix",
-            &Digest::of_json(&json!({"policy": &policy_digest, "origin": origin})).map_err(
-                |_| NetworkError::invalid("/probePlan", "probe identity is not canonical"),
-            )?,
-        )?);
-    }
-    for route in &input.routes {
-        probe_plan.push(derived_id(
-            "allow-route",
-            &Digest::of_json(&json!({
-                "policy": &policy_digest,
-                "route": route.route_id(),
-            }))
-            .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
-        )?);
-    }
-    for route in &private_control_ingress {
-        probe_plan.push(derived_id(
-            "allow-private-control-ingress",
-            &Digest::of_json(&json!({
-                "policy": &policy_digest,
-                "route": &route.route_id,
-            }))
-            .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
-        )?);
-    }
-
     let plan = NetworkPolicyPlan {
         policy_id,
         input,
@@ -209,7 +179,6 @@ pub fn compile_network_control(
         tls_handling: TlsHandling::EndToEndPassThrough,
         rules,
         private_control_ingress,
-        probe_plan,
         interface_inventory_digest: inputs.interface_inventory_digest,
         topology: LocalSingleContainerTopology::new(
             inputs.installer_image_digest,
@@ -595,9 +564,9 @@ mod tests {
         assert_eq!(left.policy.private_control_ingress.len(), 1);
         assert_eq!(left.gateway.policy_id, left.policy.policy_id);
         assert_eq!(left.publications.policy_id, left.policy.policy_id);
-        validate_against_canonical_schema(&left.policy);
-        validate_against_canonical_schema(&left.gateway);
-        validate_against_canonical_schema(&left.publications);
+        validate_against_canonical_schema(&left.policy, "NetworkPolicyPlan");
+        validate_against_canonical_schema(&left.gateway, "GatewayPlan");
+        validate_against_canonical_schema(&left.publications, "PublicationPlan");
     }
 
     #[test]
@@ -714,14 +683,13 @@ mod tests {
         assert_eq!(relay.protocols, vec![super::TransportProtocol::Tcp]);
     }
 
-    fn validate_against_canonical_schema(value: &impl serde::Serialize) {
+    fn validate_against_canonical_schema(value: &impl serde::Serialize, definition: &str) {
         let canonical = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../spec/system/interfaces/network-control/schema.json");
-        if !canonical.is_file() {
-            return;
-        }
-        let schema: Value =
+            .join("../../spec/system/interfaces/network-control/schema.json");
+        let mut schema: Value =
             serde_json::from_str(&std::fs::read_to_string(canonical).unwrap()).unwrap();
+        schema.as_object_mut().unwrap().remove("oneOf");
+        schema["$ref"] = Value::String(format!("#/$defs/{definition}"));
         let validator = jsonschema::validator_for(&schema).unwrap();
         let value = serde_json::to_value(value).unwrap();
         let errors: Vec<_> = validator
