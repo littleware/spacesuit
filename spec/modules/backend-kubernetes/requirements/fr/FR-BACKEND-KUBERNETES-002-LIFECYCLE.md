@@ -25,7 +25,8 @@ neutral types and `RuntimeBackend`; adapters supply physical effects and transpo
 The common CLI validates and formats results through the shared administration API.
 
 Registration reads the runtime from the project configuration and checks that the
-selected image is available and verified before any effect. It never builds.
+selected image is available and verified before any effect. On Docker it keeps the
+existing project-image build rule; on Kubernetes it builds nothing.
 Subsequent launch, exec, codex, status, stop and remove resolve the saved runtime;
 they take no runtime selector. Registration creates no environment.
 

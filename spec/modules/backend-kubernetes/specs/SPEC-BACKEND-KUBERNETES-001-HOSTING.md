@@ -38,6 +38,7 @@ This is the single list of backend differences:
 |---|---|---|
 | Runtime selection at registration | Resolve the named local runtime | Resolve the named installation through machine-local settings |
 | Installation | Existing local service provisioning | `spacesuit runtime add`: namespaces, storage, certificates, node settings and system workloads |
+| Project image at registration | Existing rule: built when `container.compose_build` is set and the derived image is absent, or on `--rebuild` | Verified image the cluster can pull; nothing is built |
 | Compute and service startup | Engine container and existing exec | One project-image container; closed supervisor opens and starts sshd/app-server |
 | Persistent environment filesystem | Existing container/volume lifetime | One environment disk, seeded once from the image and mounted over each top-level directory; it survives Pod and node replacement |
 | Explicit volume scopes | Existing separately retained volumes | Separately retained claims with the same explicit retention |
@@ -99,8 +100,8 @@ dependency. Environment startup adds no probe Pod, device or custom runtime entr
 All images are verified immutable pins. Official images are public. Registration
 resolves and verifies the selected available image before effects, recording its
 digest and platform without registry credentials. It fails with `K8S_IMAGE_UNAVAILABLE`
-and names the image if unavailable. Image building and delivery from the owner's
-host belong to the separate build package; nothing is built in the cluster.
+and names the image if unavailable. Delivering an image built on the owner's host
+to a cluster belongs to the separate build package; nothing is built in the cluster.
 Kubelet pull credentials are never mounted into the environment.
 
 ## 3. Private control and runtime authority

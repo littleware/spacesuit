@@ -25,8 +25,8 @@ One bounded provider adapter realizes the shared lifecycle and services using
 standard cluster resources. Docker and Kubernetes share the Controller, setup,
 updates and network policy implementation. Both default and strong mode are in
 scope. Project registration selects the runtime from configuration and verifies
-an existing image. Image building and transfer belong to a separate work package;
-nothing is built in the cluster. `spacesuit init` is unchanged.
+the selected image. Transfer of a host-built image to a cluster belongs to a separate
+work package; nothing is built in the cluster. `spacesuit init` is unchanged.
 
 Default Kubernetes environments
 provide passwordless sudo inside a Pod user namespace without network-administration

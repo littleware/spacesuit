@@ -59,9 +59,9 @@ WP-026 is the owner-requested full Kubernetes hosting specification. Its
 closed inputs and all 35 automatic acceptance procedures. Qualification uses
 local k3d only, including the shared namespace engine for both network modes. The existing
 Controller, Hub, environment, Codex and client responsibilities remain.
-Drafting is authorized; production entry requires the owner decision recorded
-by T001 and accepted G10, plus G11 when enabled collaboration is advertised.
-Proposed G12 qualifies only the frozen hosting matrix and does not change G9.
+The contract is ratified and G10 is accepted, so production work is open; G11 is
+required when enabled collaboration is advertised. G12 qualifies only the frozen
+hosting matrix and does not change G9.
 
 WP-025 is the owner-requested issue-167 update package, stacked on the selected
 WP-024 implementation revision without accepting WP-024's remaining journeys.
@@ -214,7 +214,7 @@ after their own complete front doors are satisfied.
 | [WP-024](024-runtime-owned-launch/spec.md): Controller-owned default-allow registration and lifecycle, thin CLI and Slack clients, native strong enforcement preserved | Existing merged implementation baseline | Owner-approved approach; T001 contract validation before implementation | Focused package acceptance; no changed release verdict | WP-024 package result |
 
 | [WP-025](025-periodic-codex-updates/spec.md): background Codex preparation, qualified activation and optional immutable image refresh | Owner-selected WP-024 implementation baseline | Canonical reconciliation and full trusted validation | Focused acceptance; no changed release verdict | WP-025 package result |
-| [WP-026](026-kubernetes-hosting/spec.md): existing components hosted on Kubernetes with remote control | G10 and qualified reused behavior; G11 for enabled collaboration | Owner ratification of ADR-027 and interface activation; trusted full validation | Proposed G12, independent of G9 | WP-026 package result |
+| [WP-026](026-kubernetes-hosting/spec.md): existing components hosted on Kubernetes with remote control | G10 and qualified reused behavior; G11 for enabled collaboration | Owner ratification of ADR-027 recorded; trusted full validation | G12, independent of G9 | WP-026 package result |
 
 ### Composite TESTCASE ownership
 

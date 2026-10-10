@@ -143,9 +143,9 @@ installation. The project file names the runtime; registration resolves that nam
 and freezes its binding. Subsequent commands use the saved binding. The connection
 is not a per-command profile, project capability or Hub-selected authority.
 
-Registration checks the selected image before effects and never builds. Unavailable
-images fail with their identity. Host image building/delivery belongs to a separate
-package. No build runs in the cluster.
+Registration checks the selected image before effects. Unavailable images fail with
+their identity. No build runs in the cluster; delivering a host-built image to a
+cluster belongs to a separate package.
 
 `PreparedSourceBindings` v1 is internally produced during registration or explicit
 source refresh. Every enabled source declaration maps automatically to an exact

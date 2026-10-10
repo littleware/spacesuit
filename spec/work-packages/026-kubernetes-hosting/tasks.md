@@ -2,7 +2,7 @@
 type: feature-tasks
 feature_id: '026'
 title: Kubernetes hosting implementation and verification tasks
-status: draft
+status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
@@ -11,8 +11,8 @@ plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 
 # Ordered implementation tasks
 
-Each stage includes focused tests and a separate reviewable result. T001 governs
-production entry; specification drafting does not open later tasks.
+Each stage includes focused tests and a separate reviewable result. T001 is
+complete, so production work is open from T002.
 
 ### T001 - Close and ratify the implementation contract
 - Depends on: []
@@ -24,6 +24,7 @@ production entry; specification drafting does not open later tasks.
   1. Align requirements, designs, schemas, threat model, diagrams, user documentation and all 35 acceptance cases. Run trusted full validation and obtain ratification before production implementation.
 - Definition of done:
   - The contract is coherent, validated and ratified; every mechanism and automation path is specified and each trial result is in the feasibility record.
+- Status: complete.
 
 ### T002 - Extract shared runtime and update Docker admission
 - Depends on: [T001]
@@ -34,7 +35,7 @@ production entry; specification drafting does not open later tasks.
 - Steps:
   1. Docker admission and gateway. Remove run_network_probe_process, run_uncredentialed_network_probe and verify_probe_suite from launch admission; admit on install, read-back and compare. Keep packet tests in compiler/inspector tests, setup and acceptance. Fix services.rs ordinary merge_route behavior so an opening TLS greeting is checked without delaying non-TLS/server-first traffic; keep managed Codex TLS mandatory. Measure the Docker start path before and after.
   2. Shared loss policy. Implement ADR-013 continuation using existing components and records, on Docker and in the shared code Kubernetes will use: admitted work and authenticated same-boot remote control survive observation loss; new authority is blocked; observed drift cuts traffic and halts compute. Prove real chat, steer, interrupt, reconnect, restored transport and useful-work behavior under those faults.
-  3. Shared runtime. Move the Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates into the shared boundary. Unify provider envelopes and inventory. Implement project runtime selection at registration from the published `runtime` field and update the CLI reference for the single list format.
+  3. Shared runtime. Move the Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates into the shared boundary. Unify provider envelopes and inventory. Implement project runtime selection at registration from the published `runtime` field and update the CLI reference for the single list format. Docker registration keeps its existing project-image build rule.
 - Definition of done:
   - One shared implementation passes Docker conformance, including no launch probes, exact rule read-back, hostname barrier, non-TLS/server-first/UDP compatibility, timing and real same-boot remote control during observation loss with no authority expansion. Each step is a separate reviewable result before Kubernetes effects; step 1 needs no later step.
 

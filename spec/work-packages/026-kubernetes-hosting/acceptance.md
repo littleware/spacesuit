@@ -102,8 +102,8 @@ Radio supplies its declared image, claim, private credentials and automatic TLS.
 
 Use a project file naming its runtime and a published available image. Register
 with machine-local connection details and confirm that no environment is created.
-An unavailable image fails before effects and names that image. Registration never
-builds. Launch and use exec, codex, status, stop and remove through saved selection,
+An unavailable image fails before effects and names that image. Nothing is built in
+the cluster. Launch and use exec, codex, status, stop and remove through saved selection,
 without a runtime flag. A default Docker grant is ineffective and reported as
 unavailable. A real Codex task edits and tests the fixture with its own sandbox.
 Inside the user-namespace Pod, passwordless sudo installs a small package and

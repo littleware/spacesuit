@@ -2,7 +2,7 @@
 type: feature-spec
 feature_id: '026'
 title: Kubernetes-hosted Spacesuit with remote control
-status: draft
+status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
@@ -32,9 +32,11 @@ defines those differences. No second lifecycle service or store is introduced.
 
 This package includes both default and strong network mode. Registration selects
 the runtime named by the project file and checks an available verified image before
-effects; it never builds. Later commands use the saved runtime without a selector.
-`spacesuit init` is unchanged. Image building and delivery from the host belong
-to a separate work package. Official images are public; nothing is built in the cluster.
+effects. On Docker it keeps the existing rule and builds the project image when
+`container.compose_build` is set and that image is absent, or on `--rebuild`. On
+Kubernetes nothing is built in the cluster, and delivering a host-built image to a
+cluster belongs to a separate work package. Later commands use the saved runtime
+without a selector. `spacesuit init` is unchanged. Official images are public.
 
 Docker is not supported in Kubernetes environments. Default-mode engine settings
 are ineffective there and status reports that fact. Default agents have passwordless
@@ -106,10 +108,10 @@ Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KU
 shows placement. [Acceptance](acceptance.md) defines all K01-K35 assertions and
 the local qualification cell.
 
-T001 requires coherent and validated contracts plus ratification. G10 and usable
-WP-024/WP-025 behavior are dependencies;
+The contract is validated and ratified, ADR-027 is active and G10 is accepted, so
+production work is open from T002. Usable WP-024/WP-025 behavior is a dependency;
 G11 is required only when collaboration is advertised. G12 is separate from G9.
-Specification delivery does not claim a qualified implementation.
+Ratification does not claim a qualified implementation.
 
 All 35 cases run automatically on local k3d, including real-client behavior and
 node recovery. Each useful-work claim needs an actual file change and independent

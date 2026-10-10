@@ -2,7 +2,7 @@
 type: feature-plan
 feature_id: '026'
 title: Kubernetes hosting delivery and qualification
-status: draft
+status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
@@ -17,9 +17,9 @@ rollout_strategy: registered-runtime
 
 ## Entry
 
-T001 closes the direct contract, diagrams, threat model and acceptance
-intent, runs trusted full validation in the same checkout, and obtains ratification
-before production work. G10 and usable WP-024/WP-025 behavior are dependencies;
+T001 is complete: the direct contract, diagrams, threat model and acceptance intent
+are aligned, trusted full validation passes, ADR-027 is active and G10 is accepted.
+Production work is open from T002. Usable WP-024/WP-025 behavior is a dependency;
 G11 is required only for advertised collaboration. G12 is independent of G9.
 
 The contract has no open entry decision. The
@@ -62,7 +62,7 @@ The module's existing CODEOWNERS and trusted validation policy remain applicable
 
 ## Ordered delivery
 
-1. T001: Align all direct artifacts, validate and ratify.
+1. T001, complete: all direct artifacts are aligned, validated and ratified.
 2. T002, in three separately reviewable parts on Docker: first replace probe-based
    admission with install/read-back/compare, add the ordinary hostname greeting
    barrier once in the shared gateway and measure launch; then implement and qualify
