@@ -73,5 +73,5 @@
 <text class="label" x="870" y="857">Sudo inside Pod user namespace</text>
 <text class="small" x="870" y="883">Common sandbox profile on every node</text>
 <text class="small" x="40" y="969">Shared extraction is a separately mergeable step, proven by Docker regression and common conformance.</text>
-<text class="warning" x="40" y="997">The hosting design owns the seam table; the plan records remaining implementation-entry decisions.</text>
+<text class="warning" x="40" y="997">The hosting design owns the seam table.</text>
 </svg>

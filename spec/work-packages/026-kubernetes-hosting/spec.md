@@ -20,7 +20,7 @@ security_sensitive: true
 
 Run the existing Spacesuit components in an existing cluster and continue the
 same work through supported native, official and messaging clients with every
-user machine off. One automatic setup command prepares the cluster. The owner
+user machine off. One command, `spacesuit runtime add NAME`, prepares the cluster. The owner
 needs no administrator or Kubernetes knowledge. The Hub remains optional and
 independently startable/stoppable.
 
@@ -46,13 +46,13 @@ its own sandbox under the automatically installed node filter.
 
 | Area | Contract |
 |---|---|
-| Installation | Automatically prepare namespaces, certificates and renewal, storage, address facts, engine and node settings, including newly added nodes |
+| Installation | `spacesuit runtime add NAME` prepares namespaces, certificates and renewal, storage, address facts, engine and node settings, including newly added nodes; it also reconciles, upgrades and connects a further machine |
 | Compute | One project-image Pod/container per environment, one Controller and optional independent Hub, one engine Pod per node; strong mode adds one policy Pod/Service |
-| Storage | Installed tools and filesystem changes survive restart and node movement; environment-lifetime storage is deleted only with environment removal, through claim ownership and no timer |
+| Storage | One disk per environment, seeded once from the image and mounted over each top-level directory. Installed tools and filesystem changes survive restart and node movement; the disk is deleted only with environment removal, through claim ownership and no timer. The root directory itself is read-only; `/tmp` and `/run` do not persist |
 | Explicit volumes | Separate claims with the existing explicit retention of each selected scope |
-| Inputs | Automatic binding of selected live sources across environments; exact file/directory and RO/RW semantics; explicit one-way host seed/refresh |
-| Launch | Closed supervisor; policy Pod starts at address assignment; install/read back/compare rules; open after matching rules and policy readiness; shared setup |
-| Updates | Default mode switches Codex at observed idle inside the same Pod, preserving tools and the thread; strong mode defers while running |
+| Inputs | Automatic binding of selected live sources across environments from one shared claim; exact file/directory and RO/RW semantics; explicit one-way host seed/refresh |
+| Launch | Closed supervisor; policy Pod created together with the environment Pod; install/read back/compare rules; open after matching rules and policy readiness; shared setup |
+| Updates | Default mode switches Codex at observed idle inside the same Pod, preserving tools and the thread; strong mode defers while running and the closed supervisor applies the verified package at the next start |
 | Recovery | Kubernetes releases failed-node compute/storage; Controller continues automatically with the same data and a fresh closed boot, without force deletion or replay |
 | Clients | Real CLI, Desktop SSH, Slack, phone Remote and VS Code SSH reach the same environment and applicable clients continue the same task |
 | Latency | Warm launch goal 2–3 seconds; p95 limits start 15 s, attachment 6 s, status 1 s; first pull/provisioning/storage attach reported separately |
@@ -84,7 +84,7 @@ destinations. A hostname answer never becomes a direct workload address grant.
 | Hostnames resolve only through the policy resolver; the address behind an allowed name is not itself allowed | Yes | Yes |
 | No root: no `sudo`, no capabilities. Operating-system packages cannot be installed. User-level installs work, from allowed destinations | Yes | Yes |
 | No container engine | Yes (none in either mode) | Raw host engine is refused |
-| No Codex update while the environment runs; it applies at the next start | Next-start activation is the aim; its simple realization remains an entry decision | Yes: the Controller defers it, and it applies at a launch from the user's machine |
+| No Codex update while the environment runs; it applies at the next start | Yes: the closed supervisor verifies and applies the staged update before opening | Yes: the Controller defers it, and it applies at a launch from the user's machine |
 | Grants cannot change while the environment runs | Yes | Yes |
 | Observation loss preserves admitted work and authenticated remote control of the same boot; new boots, credentials and authority changes are blocked | Yes; observed protection drift cuts traffic and stops work | Yes; the same policy applies |
 | Remote launch, for example from Slack | Works with no user machine switched on | Works today and stays supported. The user's machine must be on, because admission runs there |
@@ -106,8 +106,8 @@ Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KU
 shows placement. [Acceptance](acceptance.md) defines all K01-K35 assertions and
 the local qualification cell.
 
-T001 requires coherent and validated contracts plus ratification. Each entry
-decision in the plan closes before the tasks that depend on it; T002 depends on none. G10 and usable WP-024/WP-025 behavior are dependencies;
+T001 requires coherent and validated contracts plus ratification. G10 and usable
+WP-024/WP-025 behavior are dependencies;
 G11 is required only when collaboration is advertised. G12 is separate from G9.
 Specification delivery does not claim a qualified implementation.
 

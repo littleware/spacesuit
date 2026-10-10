@@ -68,7 +68,7 @@
 <path class="rule" d="M938 591 V667"/>
 <rect class="card" x="40" y="694" width="1200" height="106" rx="14"/>
 <text class="label" x="60" y="722">Policy Pod + ordinary Service</text>
-<text class="small" x="60" y="745">Created at agent address assignment</text>
+<text class="small" x="60" y="745">Created together with the environment</text>
 <text class="small" x="360" y="722">Non-root; zero capabilities</text>
 <text class="small" x="360" y="745">No credential or project code</text>
 <text class="small" x="662" y="722">Immutable configuration</text>

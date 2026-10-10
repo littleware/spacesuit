@@ -22,43 +22,9 @@ intent, runs trusted full validation in the same checkout, and obtains ratificat
 before production work. G10 and usable WP-024/WP-025 behavior are dependencies;
 G11 is required only for advertised collaboration. G12 is independent of G9.
 
-The following implementation-entry decisions remain open:
-
-1. The minimal whole-filesystem persistence mechanism that preserves installed
-   packages across Pod/node replacement, supports both privilege modes and Codex's
-   sandbox, grants no authority over the Pod network, starts closed on failure or
-   full storage, and recreates cleanly for a new image. Nothing the agent writes to
-   that filesystem, including with sudo, may run before admission on a later boot.
-   Its trial confirms or amends the default-mode capability set. No home-only
-   substitute is authorized. Establish its resource and launch cost with the trial.
-2. A simple way to apply a staged Codex update before opening the next strong boot.
-   Running strong environments defer. No large subsystem or automatic image-only
-   fallback is authorized.
-3. The bounded local storage fixture for exclusive cross-node reattachment,
-   idmapped access, SQLite durability and shared live files. It is qualification
-   infrastructure, never a product component.
-4. The concrete supported automation paths for real Desktop, VS Code, Slack and
-   phone journeys. A substitute protocol client cannot satisfy those cases.
-5. Ownership and exact public form of the single automatic cluster setup command.
-6. Storage for shared live sources: which claim holds a selected source, who
-   creates and removes it, how environments on different nodes share it and how
-   an explicit host seed reaches it. Binding stays automatic.
-
-Requirements for those areas remain mandatory. Open decisions are not permission
-to claim a complete implementation design or begin a dependent production task.
-
-| Decision | Blocks |
-|---|---|
-| 1 Persistence | T004 and later |
-| 2 Strong next-start update | T006 |
-| 3 Storage fixture | T007 and T008 |
-| 4 Client automation | T005 and later |
-| 5 Setup command | T003 and later |
-| 6 Shared live sources | T004 and later |
-
-T002 depends on none of them; the owner may ratify its scope first. The
+The contract has no open entry decision. The
 [feasibility record](../../reports/work-packages/WP-026/feasibility.md) holds the
-results this contract relies on and the result of each trial.
+mechanism results it relies on.
 
 ## Footprint and ownership
 
@@ -96,8 +62,7 @@ The module's existing CODEOWNERS and trusted validation policy remain applicable
 
 ## Ordered delivery
 
-1. T001: Close the design and entry decisions, align all direct artifacts, validate
-   and ratify. Establish bare-Pod/start-path costs without promoting unproven mechanisms.
+1. T001: Align all direct artifacts, validate and ratify.
 2. T002, in three separately reviewable parts on Docker: first replace probe-based
    admission with install/read-back/compare, add the ordinary hostname greeting
    barrier once in the shared gateway and measure launch; then implement and qualify
@@ -105,14 +70,14 @@ The module's existing CODEOWNERS and trusted validation policy remain applicable
    runtime/admin/setup behavior, one envelope and inventory, and runtime selection
    at registration. User documentation and the public project schema describe
    the behavior as merged.
-3. T003: Deliver automatic installation, typed adapter/transport, certificate
+3. T003: Deliver `spacesuit runtime add`, typed adapter/transport, certificate
    management, node profile preparation and the namespace engine.
-4. T004: Deliver useful default environments, approved persistence, automatic live
-   source binding and in-place Codex updates.
+4. T004: Deliver useful default environments, the seeded environment disk, the
+   shared source claim with automatic binding and in-place Codex updates.
 5. T005: Connect every required real client to the same environment/task using saved
    runtime selection and transient transport.
 6. T006: Complete strong mode, concurrent policy startup, policy baseline protection
-   and the ratified next-start update mechanism.
+   and next-start update activation by the closed supervisor.
 7. T007: Qualify faults, drift/open-stream cutoff, automatic node recovery, upgrades,
    backup and exact cleanup.
 8. T008: Run all K01-K35 automatically at one frozen candidate and record G12.

@@ -34,9 +34,11 @@ mode provides passwordless sudo inside a Pod user namespace, with no NET_ADMIN
 or NET_RAW over the Pod network. Strong mode has no sudo, capabilities or privilege
 escalation. Codex cannot start unless its own sandbox works under the node filter.
 
-Installed operating-system packages and changes anywhere in the environment
+Installed operating-system packages and changes throughout the environment
 filesystem SHALL survive Pod restart, retained stop/start and a move to another
-node. Environment-lifetime storage remains owned by the environment while its
+node. One environment disk, seeded once from the image, is mounted over each
+top-level directory; the root directory itself is read-only and `/tmp` and `/run`
+do not persist. Environment-lifetime storage remains owned by the environment while its
 Pod is absent, for any duration. Removal deletes that storage through claim
 ownership with `whenDeleted: Delete` and `whenScaled: Retain`; setup selects
 storage that deletes the underlying disk when the claim is deleted. The Controller
@@ -71,5 +73,5 @@ And there is one implementation of each shared sequence
 
 K04-K07, K11-K13, K18-K21, K27, K30 and K31 verify real work, package persistence,
 exact identity, safe recovery and shared ownership. The hosting design and provider
-interface define effects; the package plan identifies unresolved implementation-entry
-decisions. A storage limitation cannot weaken the persistence requirement.
+interface define effects. A storage limitation cannot weaken the persistence
+requirement.

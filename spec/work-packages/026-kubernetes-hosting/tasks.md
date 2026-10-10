@@ -21,9 +21,9 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Close the plan’s entry decisions without weakening required persistence or sandbox behavior. Align requirements, designs, schemas, threat model, diagrams, user documentation and all 35 acceptance cases. Establish the bare-Pod baseline and necessary startup costs. Run trusted full validation and obtain ratification before production implementation.
+  1. Align requirements, designs, schemas, threat model, diagrams, user documentation and all 35 acceptance cases. Run trusted full validation and obtain ratification before production implementation.
 - Definition of done:
-  - The contract is coherent, validated and ratified; every dependent mechanism and automation path is specified and each trial result is in the feasibility record. Unresolved entry decisions remain visible and block only the tasks the plan lists for them.
+  - The contract is coherent, validated and ratified; every mechanism and automation path is specified and each trial result is in the feasibility record.
 
 ### T002 - Extract shared runtime and update Docker admission
 - Depends on: [T001]
@@ -36,7 +36,7 @@ production entry; specification drafting does not open later tasks.
   2. Shared loss policy. Implement ADR-013 continuation using existing components and records, on Docker and in the shared code Kubernetes will use: admitted work and authenticated same-boot remote control survive observation loss; new authority is blocked; observed drift cuts traffic and halts compute. Prove real chat, steer, interrupt, reconnect, restored transport and useful-work behavior under those faults.
   3. Shared runtime. Move the Controller service/executable, admin/preparation types, registration, launch/Fresh, setup, recreation and updates into the shared boundary. Unify provider envelopes and inventory. Implement project runtime selection at registration from the published `runtime` field and update the CLI reference for the single list format.
 - Definition of done:
-  - One shared implementation passes Docker conformance, including no launch probes, exact rule read-back, hostname barrier, non-TLS/server-first/UDP compatibility, timing and real same-boot remote control during observation loss with no authority expansion. Each step is a separate reviewable result before Kubernetes effects; step 1 needs no later step and no open entry decision.
+  - One shared implementation passes Docker conformance, including no launch probes, exact rule read-back, hostname barrier, non-TLS/server-first/UDP compatibility, timing and real same-boot remote control during observation loss with no authority expansion. Each step is a separate reviewable result before Kubernetes effects; step 1 needs no later step.
 
 ### T003 - Deliver installation and the physical provider
 - Depends on: [T002]
@@ -45,7 +45,7 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-RUNTIME-002]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Implement the ratified one-command setup, generated connection/deployment records, namespaces, address/storage discovery, certificates and automatic renewal, exact RBAC and node preparation. Install the unconditional node filter from the shared Docker definition, including new nodes. Implement typed provider transport and single-environment engine apply/inspect/remove. Keep startup closed until exact namespace read-back and node readiness. Prove no network plugin dependency.
+  1. Implement `spacesuit runtime add` and `spacesuit remove runtime`, generated connection/deployment records, namespaces, address/storage discovery, the shared source claim, certificates and automatic renewal, exact RBAC and node preparation. Install the unconditional node filter from the shared Docker definition, including new nodes. Implement typed provider transport and single-environment engine apply/inspect/remove. Keep startup closed until exact namespace read-back and node readiness. Prove no network plugin dependency.
 - Definition of done:
   - K01-K03 and installation, transport, certificate and authority assertions in K14/K17/K22/K32 pass without manual Kubernetes operations.
 
@@ -56,7 +56,7 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-CONFIGURATION-POLICY-PLAN-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Implement the ratified persistent filesystem, user-namespace sudo without Pod NET_ADMIN/NET_RAW, Codex sandbox and one-container closed supervisor. Reuse image runtime contents and shared setup. Verify images before registration effects. Bind shared live inputs automatically and implement explicit in-place host refresh. Stage Codex updates durably, verify once and activate at observed idle inside the same Pod; preserve installed tools and the thread.
+  1. Implement the environment disk: the first-boot seed step, the mounts over each top-level directory, the read-only root and the on-delete update strategy. Implement user-namespace sudo without Pod NET_ADMIN/NET_RAW, the Codex sandbox and the static closed supervisor held outside the disk. Reuse image runtime contents and shared setup. Verify images before registration effects. Bind shared live inputs automatically from the shared source claim and implement explicit in-place host refresh. Stage Codex updates durably, verify once and activate at observed idle inside the same Pod; preserve installed tools and the thread.
 - Definition of done:
   - K04-K05/K13/K16/K28 and the default-mode, native-client assertions in K06/K07/K11/K15/K17/K23 pass, including useful work, package persistence, baseline isolation, exact source boundaries and in-place updates.
 
@@ -67,7 +67,7 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
   - Tests: [TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Automate actual CLI, Desktop, VS Code, Slack and phone interactions while the originating machine is off.
+  1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Automate actual CLI, Desktop, VS Code, Slack and phone interactions through the paths named in acceptance, while the originating machine is off.
 - Definition of done:
   - K08-K10/K29 and the Slack assertions in K06 prove useful same-environment and same-thread work through the required real clients. Missing automation is BLOCKED.
 
@@ -78,7 +78,7 @@ production entry; specification drafting does not open later tasks.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Use the shared network compiler, inspector, resolver and gateway. Create the policy Pod at agent address assignment, install its baseline rules through the same engine, and overlap startup with primary rule installation. Open only after matching read-back and policy readiness. Enforce user namespace, no root/capabilities/escalation, exact strong-request refusal, protected resolver answers and the declared hostname/server guarantee. Deliver the ratified simple next-start update mechanism.
+  1. Use the shared network compiler, inspector, resolver and gateway. Create the policy Pod together with the environment Pod, give it the environment's address when known, install its baseline rules through the same engine, and overlap startup with primary rule installation. Open only after matching read-back and policy readiness. Enforce user namespace, no root/capabilities/escalation, exact strong-request refusal, protected resolver answers and the declared hostname/server guarantee. Deliver next-start update activation: the closed supervisor verifies the staged package against the Controller's digest and switches before opening.
 - Definition of done:
   - K33-K34 and strong-mode assertions in K07/K11/K15/K17/K23/K31 pass; launch contains no packet probes and every allowed protocol remains usable.
 

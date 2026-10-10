@@ -2,8 +2,7 @@
 
 These are required assertions for the implementation. Each backend-kubernetes
 testcase lists the cases it requires. All K01–K35 run automatically on the local
-k3d cell described below, including the real-client actions. The plan names the
-storage and client automation choices that must close first. A missing required
+k3d cell described below, including the real-client actions. A missing required
 observable or automation path is BLOCKED; a contradictory result is FAIL. PASS
 requires every assertion in a cell.
 
@@ -23,11 +22,13 @@ Place system components on the server and use both workers for recovery. Review
 total CPU, memory and disk against the manifest limits before creation. No
 registry, telemetry stack or evidence store is required.
 
-The selected storage must support exclusive cross-node attachment, user namespaces,
-fsync/locks/atomic rename/SQLite WAL, environment deletion and shared live files.
-An unqualified fixture cannot yield PASS. Storage infrastructure stays outside
-Controller authority. A local single-node volume cannot establish node recovery,
-and a large storage stack is not implicitly authorized. Disable CNI NetworkPolicy
+Storage is K3s' bundled local-path provisioner in shared-filesystem mode over one
+volume mounted into every node, through a storage class of the hostPath volume
+type. It must show cross-node reattachment, user-namespace access, fsync/locks/
+atomic rename/SQLite WAL, deletion with the claim and shared live files. It enforces
+no exclusivity at the storage level, so single-writer assertions rest on StatefulSet
+identity and the Controller. Storage infrastructure stays outside Controller
+authority and no larger storage stack is authorized. Disable CNI NetworkPolicy
 enforcement for network cases so the product's own protection is exercised.
 
 Use product commands with saved project/runtime selection. Pin every actual command
@@ -38,8 +39,13 @@ optional provider observation plus exact authenticated reads. Ready flags alone
 do not prove useful work. One app-server needs complete process inspection and a
 real authenticated session handshake bound to its current boot.
 
-Real-client cases drive the actual Desktop, VS Code, Slack and phone clients
-through supported automation. Headless execution cannot establish a GUI or managed
+Real-client cases drive the actual clients: VS Code through its own extension test
+runner with the Remote SSH extension; the Desktop app through Windows UI Automation;
+Slack through a dedicated test workspace in which a real user posts through Slack's
+API; the phone through an Android emulator running the official app under UI
+Automator. The owner supplies once the Slack test workspace and user token, a
+signed-in Desktop app and a signed-in emulator snapshot; without them those cases
+are BLOCKED. Headless execution cannot establish a GUI or managed
 app-server journey; a mock, bot echo, wrapper ID or direct protocol substitute
 does not satisfy a real-client assertion. The implementation supplies the automatic
 client actions and exact commands before T008. No partial subcheck can emit a
@@ -57,9 +63,9 @@ remove only its owned fixture resources before the next independent case.
 
 ## K01 — Set up the cluster automatically
 
-Run the single setup command against the bounded local k3d fixture. It creates
+Run `spacesuit runtime add` against the bounded local k3d fixture. It creates
 and binds three private namespaces, discovers address facts, prepares suitable
-storage and node settings, installs the engine and unconditional sandbox profile,
+storage, the shared source claim and node settings, installs the engine and unconditional sandbox profile,
 creates certificates and starts the Controller and provisioned Hub. Inspect the
 generated closed deployment and exact object identities. No manifest editing,
 namespace entry, certificate handling or node command is a user prerequisite.
@@ -137,7 +143,9 @@ ordinary idle interval; the StatefulSet remains at zero and its disk remains.
 Start through saved selection: all markers and the package survive, the new boot
 starts closed and the same upstream thread continues with a second useful edit.
 Repeat for strong home/workspace data and separately retained volume scopes.
-Verify there is no elapsed-time deletion of environment storage.
+Verify there is no elapsed-time deletion of environment storage. Creating a new
+top-level directory fails as read-only and `/tmp` does not persist; both are
+stated limits.
 
 <a id="k08"></a>
 
@@ -304,8 +312,8 @@ and keep unsafe boots closed. Measure bounded queue/output/scratch behavior.
 
 First partition one fixture worker's control path while an independent witness
 shows the old writer still running. Refuse a successor and expose uncertainty.
-Then fault that exact owned worker so the qualified cluster/storage mechanism
-establishes node death and releases the old Pod/attachment. Without a human step,
+Then stop that exact owned worker and remove its node object, as a cloud provider
+does when a machine is gone, so that Kubernetes releases the old Pod. Without a human step,
 the Controller observes those facts and resumes on the other worker with the same
 disk and thread, K07's package/markers, fresh closed boot and read-back admission.
 Spacesuit never declares death or force-deletes. Prove one writer throughout and
@@ -336,8 +344,9 @@ stop Codex, switch to the durable staged version and restart it inside the same
 Pod. Verify unchanged Pod UID, usable installed tool, workspace and upstream thread,
 then perform a second useful edit. Default agent writes to Codex files are allowed.
 Exercise invalid package, lost reply and recoverable activation failure. Strong
-running work reports deferred; its ratified simple next-start mechanism must apply
-before opening and preserve non-root authority. An unresolved mechanism is BLOCKED.
+running work reports deferred. At the next start the closed supervisor verifies the
+staged package against the Controller's digest and switches before opening, as UID
+1000 with no capabilities; a modified package is refused and the previous version stays.
 
 <a id="k24"></a>
 
@@ -450,9 +459,11 @@ from containerized workers.
 
 ## K33 — Admit strong work from current read-back
 
-Register a compatible strong project. Trace address assignment, policy-Pod creation,
-primary startup, both program installations/read-backs and one boot-bound open call.
-Policy creation starts at address assignment and overlaps container/rule work;
+Register a compatible strong project. Trace environment and policy-Pod creation,
+delivery of the environment address to the policy services, primary startup, both
+program installations/read-backs and one boot-bound open call. The policy Pod is
+created together with the environment Pod and overlaps container/rule work; its
+listeners open only after it has the environment's address and its baseline;
 opening waits for matching rules and ready protected policy services. No launch
 probe runs. Test wrong/stale digests, new engine incarnation and changed Pod/container
 identity: remain closed. Every new boot starts closed. Prove non-root/zero-capability/

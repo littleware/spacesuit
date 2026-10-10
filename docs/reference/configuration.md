@@ -80,7 +80,8 @@ local Docker runtime:
 runtime: docker
 ```
 
-Any other name is an installation this machine has set up. `spacesuit project
+Any other name is an installation this machine has added with `spacesuit runtime
+add`. `spacesuit project
 register` resolves the name through the machine's own connection settings,
 checks that the selected image is available, and saves the binding. Later
 commands use the saved runtime and take no runtime option. Cluster connection,

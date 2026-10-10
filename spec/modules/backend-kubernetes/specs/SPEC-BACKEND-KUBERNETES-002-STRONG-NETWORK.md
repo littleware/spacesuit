@@ -129,9 +129,10 @@ port 53; closed route-to-listener mappings preserve exact protocols and ports.
 Listeners accept only the bound environment addresses. Source IP is not authority
 to change policy, and every request/answer still receives normal route validation.
 
-Create the policy Pod as soon as the environment Pod's address is assigned,
-without waiting for its container or supervisor. The same engine installs baseline
-rules in the policy Pod's namespace before opening its listeners. Those rules
+Create the policy Pod together with the environment Pod. Its services receive the
+environment's address through their fixed entrypoint when it is known; listeners
+open only after that and after the same engine has installed and read back baseline
+rules in the policy Pod's namespace. Those rules
 prevent protected node/cluster/metadata destinations even when a permitted name
 resolves to them. The resolver also rejects protected answers and unsafe CNAME/
 rebinding results; permitted names do not bypass the baseline.

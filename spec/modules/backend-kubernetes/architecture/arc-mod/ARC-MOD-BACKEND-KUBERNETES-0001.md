@@ -46,13 +46,13 @@ configuration. The supervisor starts closed, then opens sshd and one app-server.
 Both modes use user namespaces and the common sandbox filter. Default sudo has no
 network-administration permissions; strong has no root/capabilities/escalation.
 Default updates activate in the same Pod at observed idle. Filesystem changes and
-installed tools persist across replacement; the package plan governs the remaining
-realization decisions. Removal alone deletes the environment StatefulSet/disk;
+installed tools persist across replacement on one environment disk, seeded once from
+the image and mounted over each top-level directory. Removal alone deletes the environment StatefulSet/disk;
 explicit volume scopes retain independent ownership and retention.
 
 One engine Pod per eligible node installs/read-backs the common program in each
 exact governed namespace. Strong mode adds one resolver/gateway Pod and Service,
-created at address assignment and protected by the same engine's baseline. Launch
+created together with the environment Pod and protected by the same engine's baseline. Launch
 has no packet probes. Kernel rules persist through control loss; observed drift
 cuts old/new connections and stops work. The hosting design's section 1 owns the
 complete backend seam table.

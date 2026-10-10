@@ -261,8 +261,9 @@ unique, typed addresses match the family, and active Codex routes require exact
 SNI/TLS. Configuration/Service/Pod/endpoint-inventory identities agree with the
 receipt. The ordinary Service owns its EndpointSlices; Spacesuit observes them.
 The shared resolver/gateway has explicit bind/peer-address inputs. A source
-address is filtering context, not authentication or a new destination grant. Policy
-creation starts as soon as the environment address is assigned; the same engine
+address is filtering context, not authentication or a new destination grant. The
+policy Pod is created together with the environment Pod and receives the environment
+address when it is known; the same engine
 installs its baseline before listeners open, including protected destination denial.
 
 The engine inspects at one-second intervals. Observed drift requires atomic

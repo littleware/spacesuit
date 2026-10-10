@@ -48,8 +48,9 @@ without waiting for a greeting. This name check is a barrier, not part of the
 guarantee. Managed Codex routes require TLS and the exact name. Grants do not
 change during execution; a change requires stop and a fresh start.
 
-The Controller creates the policy Pod as soon as the agent Pod's address is known,
-in parallel with container startup and rule installation. It opens the supervisor
+The Controller creates the policy Pod together with the environment Pod and gives
+it the environment's address when known, in parallel with container startup and
+rule installation. It opens the supervisor
 only when rule read-back matches and, in strong mode, the policy Pod is ready.
 
 A new boot starts closed. Controller/API/engine observation loss preserves installed

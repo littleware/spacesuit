@@ -82,7 +82,7 @@ Common CLI commands consume the shared admin API. Hub/session behavior remains
 shared. This extraction adds no logical service or store and does not transfer
 module data ownership. The closed supervisor starts one project-image container;
 installation, current rule read-back and policy readiness precede one boot-bound
-open call. The hosting design and T001 entry decisions govern its realization.
+open call. The hosting design governs its realization.
 
 ```mermaid
 flowchart LR

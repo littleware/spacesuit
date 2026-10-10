@@ -55,6 +55,7 @@ Docker, create an environment, read credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
+| `spacesuit runtime add NAME [--context CONTEXT]` | Set up the Kubernetes cluster selected by the kubeconfig context as the named runtime, or reconcile and upgrade it, and record its connection on this machine. A project selects it with `runtime: NAME`. |
 | `spacesuit project register [--project PATH] [--rebuild] [--format human\|json]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. Human output is the default. |
 | `spacesuit project list [--format human\|json]` | List saved Controller project definitions. Human output is the default. |
 | `spacesuit project unregister PROJECT_ID [--format human\|json]` | Forget a saved launch definition while retaining existing environments. Human output is the default. |
@@ -187,6 +188,7 @@ authority and voids verified policy containment.
 | `spacesuit reset [--session NAME]` | Remove explicitly selected resettable scopes while retaining the environment identity. |
 | `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | List the current or named project's environments and choose one or more interactively. `--session NAME` selects one directly. Omitted components means all four. Shared services remain. |
 | `spacesuit remove hub [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Radio Hub workload while retaining its installation configuration, authentication, routes, journals, and named volumes. |
+| `spacesuit remove runtime NAME [--dry-run] [-y\|--yes] [--format human\|json]` | Remove the named runtime's installation from its cluster after the ordinary preview and confirmation. |
 | `spacesuit remove controller [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Runtime Controller workload while retaining its installation state and named volumes. |
 | `spacesuit remove all [--dry-run] [-y\|--yes] [--format human\|json]` | Remove every project environment, both shared workloads, and their now-unused system network. No project, session, or component selector is accepted. Protected installation state, images, and project definitions remain. |
 | `spacesuit recreate [--session NAME]` | Recreate selected replaceable scopes after exact preview and authorization. |
@@ -249,7 +251,8 @@ uses independent top-level environments.
 
 ## Kubernetes development
 
-There is no Kubernetes-specific Spacesuit command family. Configure the
+No Spacesuit command manages a project's own target cluster; hosting Spacesuit
+itself in a cluster uses `spacesuit runtime add`. Configure the
 optional top-level `kubeconfig` seed when a container needs host cluster access;
 the agent runs `k3d`, `kubectl`, and any other cluster commands directly.
 

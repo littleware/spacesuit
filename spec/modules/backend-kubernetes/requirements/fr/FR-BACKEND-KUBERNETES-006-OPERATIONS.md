@@ -34,7 +34,8 @@ stops Codex, switches to the verified staged version and restarts it inside the
 same Pod. Verification happens once when staged; the package survives Pod restart.
 An installed tool and the same upstream thread survive activation. The default
 agent can write Codex files as on Docker. Running strong environments defer updates
-and report that state; the package plan governs the unresolved next-start mechanism.
+and report that state; at the next start the closed supervisor verifies the staged
+package against the Controller's digest and applies it before opening.
 
 Compatible system upgrades preserve healthy environments. Upgrade, rollback and
 restore use declared state compatibility and coordinated quiesced backup; restore
@@ -59,5 +60,4 @@ And no manual recovery step or uncertain-turn replay occurs
 ## Data, errors and verification
 
 K11-K13, K18-K27 and K30-K32 verify recovery, updates, timing, backup and cleanup.
-The package's entry conditions remain explicit for unresolved storage and strong
-update realization. No limitation statement may substitute for required persistence.
+No limitation statement may substitute for required persistence.

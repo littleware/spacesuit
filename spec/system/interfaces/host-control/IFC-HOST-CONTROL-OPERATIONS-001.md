@@ -67,9 +67,13 @@ resolves it through trusted machine-local settings, checks the available image
 before effects and saves the binding. No lifecycle/exec/attachment command takes
 a runtime selector. Machine paths, context and namespace identities are not public
 project settings or Hub-request fields. `spacesuit init` remains unchanged.
+`spacesuit runtime add NAME [--context CONTEXT]` sets up or reconciles the named
+installation and records its machine-local connection; `spacesuit remove runtime
+NAME` removes it after the ordinary preview.
 
 | Command family | Selection |
 |---|---|
+| `runtime add`, `remove runtime` | Runtime name and optional kubeconfig context; installation scope |
 | `project register` | Existing project source; runtime name from configuration and machine-local installation settings |
 | `launch`, `exec`, `codex`, `recreate`, `auth`, `remote` | Existing checkout or `--registered-project ID`, exclusively; saved runtime |
 | `status`, `stop`, `remove` | Existing `--project ID` and environment/session selection; saved runtime |

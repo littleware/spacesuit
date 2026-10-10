@@ -21,7 +21,8 @@ project:
   name: spacesuit
 
 # Optional runtime name. Omit it to use the local Docker runtime. Any other
-# name is an installation this machine has set up; `spacesuit project register`
+# name is an installation this machine added with `spacesuit runtime add`;
+# `spacesuit project register`
 # resolves it through machine-local settings. Connection, namespace, and
 # storage details are never project settings.
 # runtime: docker

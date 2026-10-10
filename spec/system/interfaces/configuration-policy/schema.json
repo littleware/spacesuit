@@ -3344,8 +3344,8 @@
       "properties": {
         "kind": {"const": "kubernetes"},
         "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
-        "systemNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:7.0.0#/$defs/Namespace"},
-        "workloadNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:7.0.0#/$defs/Namespace"},
+        "systemNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:8.0.0#/$defs/Namespace"},
+        "workloadNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:8.0.0#/$defs/Namespace"},
         "deploymentDigest": {"$ref": "#/$defs/Digest"}
       }
     },

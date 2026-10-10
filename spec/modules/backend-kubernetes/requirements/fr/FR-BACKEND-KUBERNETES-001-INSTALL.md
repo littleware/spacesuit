@@ -18,10 +18,12 @@ applies_nfr: [NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 
 ## Requirement statement
 
-The system SHALL set up an existing cluster with one command. It creates the
+The system SHALL set up an existing cluster with one command, `spacesuit runtime
+add`. It creates the
 system, workload and network-engine namespaces, installs the existing Controller
 and optional Hub with independent state, creates and renews their certificates,
-discovers cluster address facts, sets up suitable storage and installs the network
+discovers cluster address facts, sets up suitable storage and the shared source
+claim, and installs the network
 engine and required node settings. The owner needs no Kubernetes knowledge or
 manual namespace, manifest, certificate, storage or node operation.
 

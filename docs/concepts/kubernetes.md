@@ -1,7 +1,9 @@
 # Kubernetes hosting
 
 Spacesuit's Kubernetes hosting contract lets work run in a cluster while your
-computers are off. One setup command prepares the cluster automatically. The
+computers are off. One command, `spacesuit runtime add NAME`, prepares the cluster
+automatically; run it again to update the installation or to connect another
+computer. The
 Radio Hub is optional and can stop and start independently of your environments.
 
 Your project file names a runtime. Registration resolves it through your machine's
@@ -14,7 +16,9 @@ Docker is not supported in Kubernetes environments. In default mode, Docker gran
 have no effect and status reports it unavailable. You have passwordless sudo inside
 the environment's user namespace, so ordinary package installation works without
 granting control of the node or its network rules. Installed tools and files survive
-restarts and movement between nodes. Explicit environment removal deletes its disk;
+restarts and movement between nodes. The top-level directory itself is read-only,
+so a new directory directly under `/` cannot be created, and `/tmp` and `/run` are
+not kept. Explicit environment removal deletes its disk;
 separately selected volume scopes retain their configured lifetime.
 
 Official images are public. Customized images are built on your computer through
@@ -43,7 +47,7 @@ service may receive uploads or relay data.
 | Hostnames resolve only through the policy resolver; the address behind an allowed name is not itself allowed | Yes | Yes |
 | No root: no `sudo`, no capabilities. Operating-system packages cannot be installed. User-level installs work, from allowed destinations | Yes | Yes |
 | No container engine | Yes (none in either mode) | Raw host engine is refused |
-| No Codex update while the environment runs; it applies at the next start | Next-start activation is the aim; its simple realization remains an entry decision | Yes: the Controller defers it, and it applies at a launch from the user's machine |
+| No Codex update while the environment runs; it applies at the next start | Yes: the closed supervisor verifies and applies the staged update before opening | Yes: the Controller defers it, and it applies at a launch from the user's machine |
 | Grants cannot change while the environment runs | Yes | Yes |
 | Observation loss preserves admitted work and authenticated remote control of the same boot; new boots, credentials and authority changes are blocked | Yes; observed protection drift cuts traffic and stops work | Yes; the same policy applies |
 | Remote launch, for example from Slack | Works with no user machine switched on | Works today and stays supported. The user's machine must be on, because admission runs there |
@@ -58,10 +62,10 @@ The policy gateway also denies protected cluster, node and metadata destinations
 The warm launch goal is 2–3 seconds for an existing environment with its image on
 the node. First image pull, volume provisioning and storage attachment are reported
 separately. Kubernetes handles node failure and the Controller continues work
-automatically once the cluster safely releases the old Pod and storage. Interrupted
-turns are visible and never replayed automatically.
+automatically once the cluster safely releases the old Pod and storage. Managed
+clusters remove a dead node by themselves; where nothing does, the environment
+waits until the node returns or is removed. Interrupted turns are visible and
+never replayed automatically.
 
-This feature's implementation and release are governed by
-[WP-026](../../spec/work-packages/026-kubernetes-hosting/spec.md). A hosting support
-claim requires its complete acceptance suite; the storage realization and simple
-strong-mode next-start update mechanism remain explicit entry decisions.
+A hosting support claim requires the complete acceptance suite of
+[WP-026](../../spec/work-packages/026-kubernetes-hosting/spec.md).

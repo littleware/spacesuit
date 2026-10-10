@@ -75,9 +75,8 @@ virtual sites and encrypted content are not distinguished. There is no zero-pack
 claim between trusted rule removal and detection. Default Codex file writes are
 permitted; they do not confer rule or hosting authority.
 
-The environment filesystem, simple strong next-start update, shared live-source
-storage, setup command, bounded storage fixture and real-client automation
-decisions must close under the package plan. A single-node
+The shared-filesystem storage fixture enforces no exclusivity itself; single-writer
+recovery rests on StatefulSet identity and the Controller. A single-node
 volume does not prove automatic cross-node release or one-writer recovery. A taint,
 timeout or missing API object alone does not establish physical execution stopped.
 Snapshot bytes do not establish publisher authority or task completion.

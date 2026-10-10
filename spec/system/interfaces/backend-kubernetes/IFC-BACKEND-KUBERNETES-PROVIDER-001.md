@@ -8,11 +8,11 @@ module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-09'
-version: 7.0.0
+version: 8.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: '6.x'
+breaking_change_from: '7.x'
 deprecation_date: null
 ---
 
@@ -48,7 +48,7 @@ whose digests match `componentPlans`; arbitrary JSON is not an argument type.
 
 The common envelope has schema v2 and contract version `2.0.0`, with a closed
 `provider` discriminator. This provider requires `kubernetes` and provider contract
-`7.0.0`; Docker uses the same envelope definitions with its own provider contract.
+`8.0.0`; Docker uses the same envelope definitions with its own provider contract.
 IFC-HOST-CONTROL-OPERATIONS-001 owns the common conformance fingerprint. Validate
 the complete envelope/extension pair before effects; an extension alone conveys
 no authority.
@@ -113,14 +113,16 @@ use fixed implementation entrypoints.
 
 ## Deployment, selection and sources
 
-Automatic setup generates the closed Deployment v3 record and its manifests/
+`spacesuit runtime add` generates the closed Deployment v3 record and its manifests/
 mounted configuration. It records RuntimeId, three discovered namespace UIDs,
 verified images, storage and reclaim policy, service identities, network facts,
 resource limits, qualification and quotas. Users author none of those cluster
 identities. `networkEngine` is mandatory in both modes. `defaultRuntime` binds the
 automatically installed unconditional sandbox profile and user-namespace/storage
 facts. Both privilege modes use `hostUsers: false`. Official images are public,
-so the record names no pull credentials.
+so the record names no pull credentials. `storage.sourcesGiB`, when present, sizes
+the installation's one shared source claim; its absence means the storage cannot be
+mounted by several nodes and shared live sources are refused.
 
 Setup computes `qualificationDigest` once, over the facts its installation check
 verified: Kubernetes and container-runtime versions, the storage class with its
@@ -170,8 +172,8 @@ resources do not become environment cleanup handles.
 Only environment removal deletes its StatefulSet. Claim retention is
 `whenDeleted: Delete`, `whenScaled: Retain`; setup chooses Delete reclaim behavior.
 Pod loss, stop and node movement retain the environment disk indefinitely. Changes
-throughout the filesystem and installed packages persist; the plan identifies the
-whole-filesystem realization that must be settled before implementation.
+throughout the filesystem and installed packages persist on that disk, which is
+seeded once from the image and mounted over each top-level directory.
 
 `PhysicalObservation` contains Pod/container/node/restart identities, image/runtime
 digests, logical generations, exact session, complete primary process inspection,
@@ -212,7 +214,8 @@ artifact-digest tuples. It reads no argv, environment or user content. Bound the
 scan to 4096 process entries and 64 matches; inaccessible, changed or overflowing
 inventory means `complete=false`. Exactly one additionally needs a real session
 handshake. Policy services consume closed listener/peer-address configuration and
-report their bound listener identity through fixed API exec.
+report their bound listener identity through fixed API exec. The Controller supplies
+the peer address through that entrypoint when the environment's address is known.
 
 ## Behavioral contract
 
@@ -256,7 +259,7 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-Provider v7 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
+Provider v8 uses generated Deployment v3, RuntimeConnection v1, PreparedSourceBindings
 v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
 Update the adapter, automatic setup, shared runtime, registration, configuration,
 projection and network consumers together. Current Runtime Controller frames remain
@@ -280,5 +283,5 @@ are updated together before implementation, under the work-package entry gate.
 ## Versioning policy
 
 Breaking identity, authority, method, path, retention or outcome semantics require
-a major version; optional non-authority metadata may be minor. Qualification and
-the package plan's open decisions govern implementation entry.
+a major version; optional non-authority metadata may be minor. Qualification
+governs support claims.

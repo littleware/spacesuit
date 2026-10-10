@@ -15,19 +15,19 @@ qualification verdict.
 Native clients use transient authenticated API exec/forward. The optional Hub
 opens Slack outward, calls the Controller through private automatic mutual TLS
 and reaches the exact environment over restricted SSH. Official phone/Desktop
-Remote uses the app-server's outbound relay connection. One setup command prepares
+Remote uses the app-server's outbound relay connection. `spacesuit runtime add` prepares
 the cluster; project registration saves the configured runtime binding.
 
 Each environment is one project-image container with closed supervision. Both
 modes use a user namespace and the common automatically installed sandbox profile.
 Default sudo cannot administer the governing network; strong has no root or
-capabilities. Environment-owned storage preserves packages and filesystem changes
-through replacement and stop. Explicit volume scopes remain separately retained.
+capabilities. One environment disk, seeded once from the image, preserves packages
+and filesystem changes through replacement and stop. Explicit volume scopes remain separately retained.
 Default Codex activation occurs inside the same running Pod at observed idle.
 
 One network engine per eligible node installs and reads back the shared program.
-The Controller compares the digest and opens one exact boot. Strong policy startup
-begins at address assignment and overlaps primary startup/rule installation; its
+The Controller compares the digest and opens one exact boot. The strong policy Pod is
+created together with the environment Pod and overlaps primary startup/rule installation; its
 own baseline must be ready before listeners open. No packet probe runs on launch.
 The gateway preserves encryption and routes only to allowed servers/ports/protocols;
 it does not decide which site on a shared server is used. Drift installs drop-all
@@ -45,6 +45,6 @@ Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KU
 [network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md),
 [provider interface](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md),
 [plan](plan.md) and [acceptance](acceptance.md) for the exact resource/lifecycle
-contract and entry decisions. The views use the
+contract. The views use the
 existing Periwinkle style, with no external assets. Only their SVG sources are
 retained; render previews are disposable.
