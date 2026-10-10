@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:9.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:10.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },

@@ -427,10 +427,14 @@ mod tests {
         assert!(!format!("{secret:?}").contains("private"));
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn source_symlink_is_refused() {
+        // TC-ACC-PROJECTIONS-003: personal instructions reuse this reader.
+        #[cfg(unix)]
         use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as symlink;
 
         let directory = source_test_directory();
         let target = directory.path().join("target");
@@ -440,6 +444,26 @@ mod tests {
         assert_eq!(
             read_stable_with_hook(&source, true, || {}).unwrap_err(),
             AuthenticationWarning::UnsafeSource
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unreadable_source_does_not_produce_a_snapshot() {
+        // TC-ACC-PROJECTIONS-003
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let directory = source_test_directory();
+        let source = directory.path().join("AGENTS.md");
+        fs::write(&source, b"private-instruction-canary").unwrap();
+        let _exclusive = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&source)
+            .unwrap();
+        assert_eq!(
+            super::read_stable_allow_empty(&source).unwrap_err(),
+            AuthenticationWarning::Unreadable
         );
     }
 }

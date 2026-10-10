@@ -9,8 +9,9 @@ use crate::configuration::{
 use crate::host_control::Id;
 
 use super::{
-    AuthenticationDelivery, AuthenticationIntent, ProjectionDescriptor, ProjectionError,
-    ProjectionManifest, ProjectionSourceKind, ProjectionTargetMechanism,
+    AuthenticationDelivery, AuthenticationIntent, PERSONAL_CODEX_INSTRUCTION_FILES,
+    ProjectionDescriptor, ProjectionError, ProjectionManifest, ProjectionSourceKind,
+    ProjectionTargetMechanism,
     contract::{ManagedCodexRequirementsIntent, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, copied_declaration},
 };
@@ -149,6 +150,10 @@ pub fn validate_prepared_projections(
                         .target_path
                         .starts_with(&format!("{}/", expected.normalized_target))))
             || file.permissions > 0o777
+            || (PERSONAL_CODEX_INSTRUCTION_FILES
+                .iter()
+                .any(|(id, _)| *id == file.projection_id.as_str())
+                && file.permissions != 0o600)
             || file.content.expose(Digest::of_bytes) != file.integrity_digest
         {
             return Err(ProjectionError::target(
@@ -400,8 +405,43 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
     }
     derive_kubeconfig(value, &mut derived)?;
     derive_codex_configuration(value, &mut derived)?;
+    derive_personal_codex_instructions(value, &mut derived)?;
     collect_declarations(value, &mut derived)?;
     Ok(derived)
+}
+
+fn derive_personal_codex_instructions(
+    value: &Value,
+    derived: &mut DerivedConfiguration,
+) -> Result<(), ProjectionError> {
+    if value
+        .pointer("/codex/personalInstructions")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return Ok(());
+    }
+    for (id, filename) in PERSONAL_CODEX_INSTRUCTION_FILES {
+        let claim = claim_id(ProjectionTargetMechanism::Copy, id, None);
+        push_claim(
+            derived,
+            claim.clone(),
+            TargetKind::Path,
+            format!("/home/{}/.codex/{filename}", runtime_user(value)?),
+            TargetAccess::Exclusive,
+        );
+        push_descriptor(
+            derived,
+            id,
+            ProjectionSourceKind::HostPath,
+            ProjectionTargetMechanism::Copy,
+            vec![claim],
+        );
+    }
+    derived
+        .declarations
+        .push(ProjectionDeclaration::PersonalCodexInstructions);
+    Ok(())
 }
 
 fn derive_spacesuit_context(
@@ -900,7 +940,7 @@ fn resolve_authentication(
 /// Mirrors pinned Codex v0.150.0: a nonempty Unicode CODEX_HOME must exist,
 /// be a directory, and canonicalize; otherwise the native home plus `.codex`
 /// is used without enumerating that directory.
-fn official_codex_home() -> Result<PathBuf, ProjectionError> {
+pub(super) fn official_codex_home() -> Result<PathBuf, ProjectionError> {
     match env::var("CODEX_HOME")
         .ok()
         .filter(|value| !value.is_empty())
@@ -1127,6 +1167,50 @@ mod tests {
             }
         });
         document(&value)
+    }
+
+    #[test]
+    fn personal_instruction_claims_are_default_enabled_and_exact() {
+        // TC-ACC-PROJECTIONS-003
+        for codex in [json!({}), json!({"personalInstructions": true})] {
+            let mut value = base_value();
+            value["codex"] = codex;
+            let configuration = document(&value);
+            let mut claims = projection_target_claims(&configuration).unwrap();
+            assert_eq!(
+                claims
+                    .iter()
+                    .map(|claim| claim.normalized_target.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "/home/developer/.codex/AGENTS.md",
+                    "/home/developer/.codex/AGENTS.override.md"
+                ]
+            );
+            assert!(
+                claims
+                    .iter()
+                    .all(|claim| claim.access == crate::configuration::TargetAccess::Exclusive)
+            );
+            let plan = compile_test_plan_with_claims(&configuration, &claims);
+            assert_eq!(
+                compile_projection_manifest(&configuration, &plan)
+                    .unwrap()
+                    .descriptors()
+                    .len(),
+                2
+            );
+            let mut collision = claims[0].clone();
+            collision.claim_id = "another-file".to_owned();
+            claims.push(collision);
+            assert!(crate::configuration::compile_target_claims(&claims, &[]).is_err());
+            value["capabilities"]["enabled"] = json!(false);
+            assert!(
+                projection_target_claims(&document(&value))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 
     #[test]

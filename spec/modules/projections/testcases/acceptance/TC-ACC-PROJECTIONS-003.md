@@ -12,7 +12,13 @@ level: acceptance
 verifies: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-PROJECTIONS-002-CONTEXT, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-PROJECTIONS-001-MATERIALIZATION]
 use_case_refs: [UC-OPEN-001]
-automated_by: []
+automated_by:
+- crates/spacesuit-core/src/configuration/project.rs::tests::personal_instructions_default_to_true_and_require_a_boolean
+- crates/spacesuit-core/src/projections/compile.rs::tests::personal_instruction_claims_are_default_enabled_and_exact
+- crates/spacesuit-core/src/projections/prepare.rs::tests::personal_instructions_preserve_empty_files_and_validate_private_transport
+- crates/spacesuit-core/src/projections/prepare.rs::tests::personal_instruction_capture_uses_requesting_host_home
+- crates/spacesuit-core/src/projections/source.rs::tests
+- crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::native_docker_propagates_personal_codex_instructions
 ---
 
 # TC-ACC-PROJECTIONS-003: Propagate personal Codex instructions

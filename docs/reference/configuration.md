@@ -145,6 +145,15 @@ These are defaults for the container's Codex runtime. Existing threads retain
 their own permission choices, and the outer environment remains the authority
 boundary.
 
+`agents.codex.personal_instructions` is a boolean and defaults to true, including
+for existing configurations that omit it. It copies only local `AGENTS.md` and
+`AGENTS.override.md` from `CODEX_HOME` (otherwise native `~/.codex`) to the runtime
+user's Codex home at local launch or managed reconnect. Explicit false skips
+personal-source access and removes unchanged previously managed copies. Fresh
+Codex sessions use upstream override and repository precedence. See
+[personal instructions](../guides/files-environment-and-skills.md#personal-codex-instructions)
+for refresh, removal, and conflict behavior.
+
 `agents.codex.auto_update` defaults to true. An explicit false, including one
 written by an older initializer, stays false. Enabled projects share the
 Controller's background preparation of the latest verified official stable

@@ -126,6 +126,7 @@ pub(crate) enum ProjectionDeclaration {
     Context(Value),
     Secret(Value),
     CodexConfiguration(Value),
+    PersonalCodexInstructions,
     SpacesuitContext(Value),
 }
 

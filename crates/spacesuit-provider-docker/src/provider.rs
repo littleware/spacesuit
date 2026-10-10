@@ -47,9 +47,9 @@ use spacesuit_core::{
     },
     projections::{
         AuthenticationMaterialization, AuthenticationSnapshot, ContextInjectionFile,
-        MaterializationReceipt, OpaqueHandle, PreparedManagedCodexRequirements,
-        ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision, SecretBytes,
-        SourceVersion,
+        MaterializationReceipt, OpaqueHandle, PERSONAL_CODEX_INSTRUCTION_FILES,
+        PreparedManagedCodexRequirements, ProjectionEnvironment, ProjectionFile, ProjectionMount,
+        RefreshDecision, SecretBytes, SourceVersion,
     },
     workspace::{
         ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
@@ -3220,6 +3220,25 @@ impl DockerFoundationProvider {
         files: Vec<ProjectionFile>,
     ) -> Result<Vec<DockerProjectionFileRecord>, ProviderFailure> {
         let current: Vec<_> = files.iter().map(DockerProjectionFileRecord::from).collect();
+        if files.iter().any(|file| {
+            PERSONAL_CODEX_INSTRUCTION_FILES
+                .iter()
+                .any(|(id, _)| *id == file.projection_id().as_str())
+        }) {
+            let mut owned = Vec::new();
+            let mut absent = Vec::new();
+            // Check both names: an unowned override must not silently shadow
+            // the personal guidance we are about to publish.
+            for (_, filename) in PERSONAL_CODEX_INSTRUCTION_FILES {
+                let target = format!("/home/{}/.codex/{filename}", recorded.runtime_user);
+                if let Some(record) = prior.iter().find(|record| record.target_path == target) {
+                    owned.push(record.clone());
+                } else {
+                    absent.push(target);
+                }
+            }
+            self.check_projection_targets(recorded, &owned, true, false, None, &absent)?;
+        }
         let removed: Vec<_> = prior
             .iter()
             .filter(|prior| {
@@ -3230,11 +3249,11 @@ impl DockerFoundationProvider {
             .cloned()
             .collect();
         if !removed.is_empty() {
-            self.check_projection_targets(recorded, &removed, true, false, None)?;
+            self.check_projection_targets(recorded, &removed, true, false, None, &[])?;
         }
         self.publish_projection_files(recorded, files)?;
         if !removed.is_empty() {
-            self.check_projection_targets(recorded, &removed, true, true, None)?;
+            self.check_projection_targets(recorded, &removed, true, true, None, &[])?;
         }
         Ok(current)
     }
@@ -3248,7 +3267,7 @@ impl DockerFoundationProvider {
         // maintains this file at runtime; its path, owner and mode still matter,
         // but its current bytes are not a reason to restart healthy work.
         let codex_config = format!("/home/{}/.codex/config.toml", recorded.runtime_user);
-        self.check_projection_targets(recorded, files, false, false, Some(&codex_config))
+        self.check_projection_targets(recorded, files, false, false, Some(&codex_config), &[])
     }
 
     fn check_projection_targets(
@@ -3258,8 +3277,9 @@ impl DockerFoundationProvider {
         allow_missing: bool,
         remove: bool,
         mutable_content_target: Option<&str>,
+        require_absent: &[String],
     ) -> Result<bool, ProviderFailure> {
-        if files.is_empty() {
+        if files.is_empty() && require_absent.is_empty() {
             return Ok(true);
         }
         let resources = self.running_owned_resources(recorded)?;
@@ -3270,7 +3290,13 @@ impl DockerFoundationProvider {
 allow_missing=$1
 remove=$2
 mutable_content_target=$3
-shift 3
+absent_count=$4
+shift 4
+while test "$absent_count" -gt 0; do
+    test ! -e "$1" && test ! -L "$1" || exit 2
+    shift
+    absent_count=$((absent_count - 1))
+done
 while test "$#" -gt 0; do
     target=$1
     expected=$2
@@ -3310,6 +3336,13 @@ done
             if remove { "yes" } else { "no" },
             mutable_content_target.unwrap_or(""),
         ]);
+        arguments.push(require_absent.len().to_string());
+        for target in require_absent {
+            if !safe_absolute_container_path(target) {
+                return Err(provider_contract());
+            }
+            arguments.push(target.clone());
+        }
         for file in files {
             if !safe_absolute_container_path(&file.target_path) || file.permissions > 0o777 {
                 return Err(provider_contract());

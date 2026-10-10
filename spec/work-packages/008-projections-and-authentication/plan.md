@@ -2,7 +2,7 @@
 type: feature-plan
 feature_id: 008
 title: Projection and authentication materialization
-status: review
+status: approved
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-09'

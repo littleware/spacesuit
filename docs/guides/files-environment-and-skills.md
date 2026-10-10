@@ -17,6 +17,35 @@ Installing a container client does not grant a host or private engine.
 Installing a cloud or Kubernetes client does not grant identity, kubeconfig,
 or network access. Those are separate project settings.
 
+## Personal Codex instructions
+
+Spacesuit copies your local Codex `AGENTS.md` and `AGENTS.override.md` into the
+environment's Codex home by default. It uses `CODEX_HOME` when set to a non-empty
+value, otherwise your native home directory's `.codex` folder. Only those two
+files are selected; adjacent configuration, credentials, and history are not
+included by this setting.
+
+Upstream Codex loads a non-empty personal override in preference to personal
+`AGENTS.md`, then layers repository and nested instructions. Spacesuit preserves
+the original filenames and bytes and leaves repository instruction files alone.
+Missing files are a normal no-op, and empty files retain Codex's usual behavior.
+
+To opt out in `.devcontainer/spacesuit.yaml`:
+
+```yaml
+agents:
+  codex:
+    personal_instructions: false
+```
+
+A local launch or managed reconnect captures changes and deletions, including
+when the environment uses a remote Controller. Start a new Codex session to load
+the refreshed guidance; existing sessions retain their instruction context.
+Disabling propagation removes unchanged copies previously managed by Spacesuit.
+Conflicting, modified, linked, or otherwise unsafe targets are preserved and
+reported as errors. Copied files use mode `0600`; this setting does not sync
+environment edits back to your host.
+
 ## Project instructions
 
 Repository files already under `/workspace` follow the official Codex
