@@ -566,19 +566,26 @@ Its executable/notice smoke check and the same pinned Trivy 0.70.0 image scan
 described below passed: no HIGH/CRITICAL vulnerabilities or secret findings.
 The temporary scan archive was removed; only the ordinary scanner cache remains.
 
-Retained provider effects now accept a changed Controller/Hub image while keeping
-the original environment plan, exact installation identity and qualification.
-New creation still requires the complete current deployment binding. A focused
-API-backed test changes the Controller image, observes the original stopped
-environment without writes or changed resource identities, rejects stale creation
-and refuses admission after qualification changes. An installed Controller image
-change also preserved the environment Pod and all four claim/volume identities,
-and the public inventory decoded its registered environment. A subsequent public
-`exec`, which ensures launch, reproduced the old saved deployment digest failure.
-Compatible-state upgrade/rollback remains unqualified. New launches from a saved
-registration still carry the old deployment digest and are rejected after a
-system-image change. The contract decision between an image-independent environment
-binding and explicit project re-registration is pending.
+An earlier installed Controller image change preserved the environment Pod and
+all four claim/volume identities, and public inventory decoded the registered
+environment. A subsequent public `exec`, which ensures launch, failed because
+retained workspace reconciliation incorrectly applied the new-creation check
+against the entire current deployment. Reconciliation now shares the existing
+retained-effect check: the original environment plan, all namespace identities,
+RuntimeId and qualification stay bound across compatible system-image changes.
+New creation still requires the complete current deployment binding; source and
+configuration checks remain independent.
+
+The focused API-backed upgrade regression passed in 0.88 s. Retained object intent
+is unchanged across upgrade and rollback, stale creation is refused, and changed
+runtime, namespace, qualification, configuration or source identities fail without
+API writes. The former inventory-only live fixture is replaced by a self-contained
+[Controller upgrade journey](../../../../crates/spacesuit-runtime/src/installation/live_tests/model/system_upgrade.rs)
+that requires public exec and three independently verified edits on one upstream
+thread across upgrade and compatible rollback. It also observes the actual managed
+PID/start time, Pod, runtime and claim identities, and always performs public
+uninstall. It compiles but has not yet run. Signed/public delivery, Hub upgrade,
+incompatible-state refusal and the complete K24 verdict remain unqualified.
 
 Explicit workspace and Codex-home volume selections now create separate PVCs,
 mount their data and seed them through the existing first-boot init step. Retained

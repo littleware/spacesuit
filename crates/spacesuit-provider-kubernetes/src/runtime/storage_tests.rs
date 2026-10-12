@@ -382,8 +382,8 @@ fn environment_removal_waits_for_owned_deletion_and_replays_without_mutation() {
 
 #[test]
 fn controller_image_upgrade_preserves_retained_effects_and_refuses_stale_creation() {
-    // FR-BACKEND-KUBERNETES-006-OPERATIONS / K24. Observe the original
-    // environment through the provider API after changing its system artifacts.
+    // FR-BACKEND-KUBERNETES-006-OPERATIONS / K24. Observe and reconcile the
+    // original environment without replacing its accepted binding or intent.
     let (fixture, _) = provider(None);
     let (plan, request) = request(&fixture.deployment, "container", "container");
     let effect = RuntimeEffect::new(&Id::new("system-upgrade").unwrap(), "inspect", &plan).unwrap();
@@ -392,6 +392,19 @@ fn controller_image_upgrade_preserves_retained_effects_and_refuses_stale_creatio
         &request,
         &build(&fixture, &effect, &request).unwrap(),
     );
+    let retained = RuntimeWorkspaceRequest {
+        prior: Some(original.clone()),
+        ..request.clone()
+    };
+    let object_intent = |objects: Objects| {
+        json!({
+            "owner": objects.owner, "intent": objects.intent,
+            "workspace": objects.workspace_id, "nonce": objects.nonce,
+            "workload": objects.workload, "claims": objects.claims,
+            "service": objects.service, "bootstrap": objects.bootstrap,
+        })
+    };
+    let expected = object_intent(build(&fixture, &effect, &retained).unwrap());
     let objects = stopped_objects(&fixture, &original);
     let (mut upgraded, writes) = provider_objects(objects);
     upgraded.deployment.images.controller = ImagePin::new(format!(
@@ -417,17 +430,80 @@ fn controller_image_upgrade_preserves_retained_effects_and_refuses_stale_creatio
         original.identity_fingerprint()
     );
     assert_eq!(
+        object_intent(build(&upgraded, &effect, &retained).unwrap()),
+        expected,
+    );
+    assert_eq!(
         build(&upgraded, &effect, &request).err().unwrap().reason,
         KubernetesReason::TargetMismatch
     );
-    assert_eq!(writes.load(Ordering::Relaxed), 0);
 
-    upgraded.deployment.default_runtime.qualification_digest =
-        Digest::of_text("changed-qualification");
+    let mut rolled_back = upgraded.clone();
+    rolled_back.deployment.images.controller = fixture.deployment.images.controller.clone();
     assert_eq!(
-        upgraded
-            .effect_request(&effect, &original, ProviderOperation::Start, None)
-            .unwrap_err()
+        object_intent(build(&rolled_back, &effect, &retained).unwrap()),
+        expected,
+    );
+
+    for boundary in ["runtime", "system", "workload", "engine", "qualification"] {
+        let mut changed = upgraded.clone();
+        let uid = ObjectUid::new("00000000-0000-0000-0000-999999999999").unwrap();
+        match boundary {
+            "runtime" => changed.deployment.runtime_id = Id::new("changed-runtime").unwrap(),
+            "system" => changed.deployment.system_namespace.uid = uid,
+            "workload" => changed.deployment.workload_namespace.uid = uid,
+            "engine" => changed.deployment.network_engine.namespace.uid = uid,
+            "qualification" => {
+                changed.deployment.default_runtime.qualification_digest =
+                    Digest::of_text("changed-qualification");
+            }
+            _ => unreachable!(),
+        }
+        changed.target = KubernetesTarget::new(&changed.deployment, None).unwrap();
+        assert_eq!(
+            changed
+                .effect_request(&effect, &original, ProviderOperation::Start, None)
+                .unwrap_err()
+                .reason,
+            KubernetesReason::TargetMismatch,
+            "{boundary}",
+        );
+        assert_eq!(
+            build(&changed, &effect, &retained).err().unwrap().reason,
+            KubernetesReason::TargetMismatch,
+            "{boundary}",
+        );
+    }
+
+    let mut changed_configuration = retained.clone();
+    changed_configuration.configuration =
+        request_configuration(&fixture.deployment, "volume", "container", "default-allow")
+            .1
+            .configuration;
+    assert_eq!(
+        build(&upgraded, &effect, &changed_configuration)
+            .err()
+            .unwrap()
+            .reason,
+        KubernetesReason::TargetMismatch,
+    );
+
+    let mut changed_sources = plan.provider_binding().unwrap().clone();
+    changed_sources.source_bindings_digest = Digest::of_text("changed-source-binding");
+    let claims =
+        spacesuit_core::projections::projection_target_claims(&request.configuration).unwrap();
+    let changed_plan = plan_fixture::compile_with_binding_and_claims(
+        &request.configuration,
+        "storage-fixture",
+        Some(&changed_sources),
+        &claims,
+    );
+    let changed_effect =
+        RuntimeEffect::new(&effect.operation_id, "reconcile", &changed_plan).unwrap();
+    assert_eq!(
+        build(&upgraded, &changed_effect, &retained)
+            .err()
+            .unwrap()
             .reason,
         KubernetesReason::TargetMismatch,
     );

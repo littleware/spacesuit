@@ -72,13 +72,11 @@ impl KubernetesRuntimeProvider {
         Ok(())
     }
 
-    fn effect_request(
+    fn check_retained_binding(
         &self,
         effect: &RuntimeEffect<'_>,
         resources: &KubernetesResourceSet,
-        kind: ProviderOperation,
-        authorization: Option<Id>,
-    ) -> Result<ProviderRequestEnvelope, KubernetesError> {
+    ) -> Result<(), KubernetesError> {
         let backend = self.deployment.backend_configuration()?;
         // Retained effects keep the accepted environment plan across compatible
         // Controller/Hub upgrades. Creation still checks the entire deployment
@@ -98,6 +96,17 @@ impl KubernetesRuntimeProvider {
                 "effect plan belongs to another qualified runtime",
             ));
         }
+        Ok(())
+    }
+
+    fn effect_request(
+        &self,
+        effect: &RuntimeEffect<'_>,
+        resources: &KubernetesResourceSet,
+        kind: ProviderOperation,
+        authorization: Option<Id>,
+    ) -> Result<ProviderRequestEnvelope, KubernetesError> {
+        self.check_retained_binding(effect, resources)?;
         let owner = &handle(resources, ResourceKind::StatefulSet, ResourceScope::Compute)?.owner;
         let creates = matches!(
             kind,

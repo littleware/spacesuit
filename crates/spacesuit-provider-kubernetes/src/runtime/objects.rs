@@ -305,17 +305,25 @@ fn build(
     request: &RuntimeWorkspaceRequest<KubernetesResourceSet>,
 ) -> Result<Objects, KubernetesError> {
     let deployment = &provider.deployment;
-    let backend = deployment.backend_configuration()?;
-    if !effect.plan.binds_configuration(&request.configuration)
-        || effect.plan.provider_binding().is_none_or(|binding| {
-            binding.backend != backend
-                || binding.qualification_digest != deployment.default_runtime.qualification_digest
-        })
-    {
+    if !effect.plan.binds_configuration(&request.configuration) {
         return Err(failure(
             KubernetesReason::TargetMismatch,
             "resolved plan does not bind this qualified installation",
         ));
+    }
+    if let Some(prior) = &request.prior {
+        provider.check_retained_binding(effect, prior)?;
+    } else {
+        let backend = deployment.backend_configuration()?;
+        if effect.plan.provider_binding().is_none_or(|binding| {
+            binding.backend != backend
+                || binding.qualification_digest != deployment.default_runtime.qualification_digest
+        }) {
+            return Err(failure(
+                KubernetesReason::TargetMismatch,
+                "resolved plan does not bind this qualified installation",
+            ));
+        }
     }
     let strong = request.configuration.network_control_enabled();
     let requirements = if strong {
