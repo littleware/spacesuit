@@ -4,6 +4,7 @@
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
 mod strong;
+mod system_upgrade;
 mod update;
 use serde_json::{Value, json};
 
