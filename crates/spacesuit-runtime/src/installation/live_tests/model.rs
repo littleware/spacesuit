@@ -3,6 +3,7 @@
 //! upstream thread reuse after restart.
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
+mod strong;
 mod update;
 use serde_json::{Value, json};
 
@@ -103,10 +104,94 @@ fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
     command(&setting("SPACESUIT_K8S_TEST_CLI"), &args, success)
 }
 
+fn register_model_project(fixture: &InstalledFixture, project: &Id, network: &str) {
+    let auth_file = setting("SPACESUIT_K8S_CODEX_AUTH_FILE");
+    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+        "schema_version":"1", "project":{"name":project}, "runtime":fixture.runtime.name,
+        "workspace":{"mode":"local-only"}, "authentication":{"codex":{"file":auth_file,"mode":"copy"}},
+        "container":{"engine":{"host":"deny","private":{"enabled":false}}},
+        "network":{"mode":network}, "agents":{"codex":{"auto_update":false}}
+    })).unwrap()).unwrap().with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap()).unwrap();
+    let discovery = fixture
+        .client
+        .discover_runtime(&fixture.deployment)
+        .unwrap();
+    let sources = fixture
+        .client
+        .prepare_source_bindings(&fixture.deployment, &[])
+        .unwrap();
+    let binding = discovery
+        .plan_binding(&fixture.deployment, &sources)
+        .unwrap();
+    let now = jiff::Timestamp::now();
+    let observed_at = now.to_string();
+    let backend = discovery
+        .capabilities(
+            &configuration,
+            &observed_at,
+            &(now + Duration::from_secs(3600)).to_string(),
+        )
+        .unwrap();
+    let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
+    let target_claims = projection_target_claims(&configuration).unwrap();
+    let plan = compile_resolved_plan(
+        &configuration,
+        &CompilationInputs {
+            selector: &selector,
+            backend: &backend,
+            provider_binding: Some(&binding),
+            target_claims: &target_claims,
+            reserved_target_claims: &[],
+            observed_now: &observed_at,
+            git_context_resolutions: &[],
+            owner_command_bindings: &[],
+            owner_command_consents: &[],
+        },
+    )
+    .unwrap();
+    let root = std::env::current_dir().unwrap();
+    let mut prepared = crate::PreparedProject {
+        runtime_id: fixture.runtime.runtime_id.clone(),
+        target_fingerprint: fixture.runtime.target.fingerprint().clone(),
+        workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
+        projections: prepare_projection_set(
+            compile_projection_manifest(&configuration, &plan).unwrap(),
+            &root,
+        )
+        .unwrap(),
+        configuration,
+        plan_fingerprint: plan.fingerprint().clone(),
+        plan,
+        image: ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap(),
+        codex_image_refresh_allowed: false,
+        authentication: None,
+        codex_egress: None,
+        dev_container_attach: DevContainerAttachIdentity::for_project_root(&root).unwrap(),
+        project_quota: fixture.deployment.quotas,
+    };
+    prepared.capture_authentication().unwrap();
+    assert!(
+        prepared.authentication.is_some(),
+        "selected Codex sign-in is unavailable"
+    );
+    prepared
+        .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
+        .unwrap();
+    let administration =
+        crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+    assert!(matches!(
+        administration
+            .controller_admin(&ControllerAdminRequest::RegisterProject {
+                project: Box::new(prepared)
+            })
+            .unwrap(),
+        ControllerAdminResponse::ProjectRegistered { .. }
+    ));
+}
+
 #[test]
 #[ignore = "requires idle local k3d, imported pins, public CLI and an explicitly selected signed-in Codex authentication file"]
 fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
-    let auth_file = setting("SPACESUIT_K8S_CODEX_AUTH_FILE");
     let fixture = installed_fixture("wp026-model-command", false);
     let project = fixture
         .runtime
@@ -120,87 +205,7 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
     );
     fixture.store.write_project_runtime(&project).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
-            "schema_version":"1", "project":{"name":project.project_id}, "runtime":fixture.runtime.name,
-            "workspace":{"mode":"local-only"}, "authentication":{"codex":{"file":auth_file,"mode":"copy"}},
-            "container":{"engine":{"host":"deny","private":{"enabled":false}}},
-            "network":{"mode":"default-allow"}, "agents":{"codex":{"auto_update":false}}
-        })).unwrap()).unwrap().with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap()).unwrap();
-        let discovery = fixture
-            .client
-            .discover_runtime(&fixture.deployment)
-            .unwrap();
-        let sources = fixture
-            .client
-            .prepare_source_bindings(&fixture.deployment, &[])
-            .unwrap();
-        let binding = discovery
-            .plan_binding(&fixture.deployment, &sources)
-            .unwrap();
-        let now = jiff::Timestamp::now();
-        let observed_at = now.to_string();
-        let backend = discovery
-            .capabilities(
-                &configuration,
-                &observed_at,
-                &(now + Duration::from_secs(3600)).to_string(),
-            )
-            .unwrap();
-        let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-        let target_claims = projection_target_claims(&configuration).unwrap();
-        let plan = compile_resolved_plan(
-            &configuration,
-            &CompilationInputs {
-                selector: &selector,
-                backend: &backend,
-                provider_binding: Some(&binding),
-                target_claims: &target_claims,
-                reserved_target_claims: &[],
-                observed_now: &observed_at,
-                git_context_resolutions: &[],
-                owner_command_bindings: &[],
-                owner_command_consents: &[],
-            },
-        )
-        .unwrap();
-        let root = std::env::current_dir().unwrap();
-        let mut prepared = crate::PreparedProject {
-            runtime_id: fixture.runtime.runtime_id.clone(),
-            target_fingerprint: fixture.runtime.target.fingerprint().clone(),
-            workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
-            projections: prepare_projection_set(
-                compile_projection_manifest(&configuration, &plan).unwrap(),
-                &root,
-            )
-            .unwrap(),
-            configuration,
-            plan_fingerprint: plan.fingerprint().clone(),
-            plan,
-            image: ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap(),
-            codex_image_refresh_allowed: false,
-            authentication: None,
-            codex_egress: None,
-            dev_container_attach: DevContainerAttachIdentity::for_project_root(&root).unwrap(),
-            project_quota: fixture.deployment.quotas,
-        };
-        prepared.capture_authentication().unwrap();
-        assert!(
-            prepared.authentication.is_some(),
-            "selected Codex sign-in is unavailable"
-        );
-        prepared
-            .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
-            .unwrap();
-        let administration =
-            crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
-        assert!(matches!(
-            administration
-                .controller_admin(&ControllerAdminRequest::RegisterProject {
-                    project: Box::new(prepared)
-                })
-                .unwrap(),
-            ControllerAdminResponse::ProjectRegistered { .. }
-        ));
+        register_model_project(&fixture, &project.project_id, "default-allow");
         command(
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[

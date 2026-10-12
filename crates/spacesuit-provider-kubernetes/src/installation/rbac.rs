@@ -66,6 +66,7 @@ impl ControllerRoles {
                     ],
                 ),
                 rule("", &["pods/exec", "pods/portforward"], &["get", "create"]),
+                rule("discovery.k8s.io", &["endpointslices"], &["list"]),
             ]),
         };
         let engine = Role {
@@ -212,6 +213,22 @@ mod tests {
             "environment"
         ));
         assert!(permits(workload, "", "pods/exec", "get", "environment-0"));
+        assert!(permits(
+            workload,
+            "discovery.k8s.io",
+            "endpointslices",
+            "list",
+            ""
+        ));
+        for verb in ["create", "update", "patch", "delete"] {
+            assert!(!permits(
+                workload,
+                "discovery.k8s.io",
+                "endpointslices",
+                verb,
+                "policy"
+            ));
+        }
         assert!(!permits(
             workload,
             "",
@@ -241,6 +258,15 @@ mod tests {
         assert!(!permits(namespaces, "", "namespaces", "list", ""));
         assert!(!permits(namespaces, "", "nodes/proxy", "get", "node"));
         let renewal = roles.renewal.as_ref().unwrap().0.rules.as_deref().unwrap();
+        for rules in [engine, namespaces, renewal] {
+            assert!(!permits(
+                rules,
+                "discovery.k8s.io",
+                "endpointslices",
+                "list",
+                ""
+            ));
+        }
         assert!(permits(renewal, "", "secrets", "update", "controller-tls"));
         assert!(!permits(renewal, "", "secrets", "get", "hub-state"));
         assert!(!permits(renewal, "", "pods/exec", "create", "hub"));

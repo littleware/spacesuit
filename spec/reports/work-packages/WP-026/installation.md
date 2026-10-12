@@ -36,7 +36,92 @@ Full trusted specification validation passed with implementation checkpoint
 The existing [private candidate prechecks]([historical workflow run])
 were started at `fb268f5727f700194299e551accb00b3d16deffe` with
 `publish_image=false`, both platform/Windows checks enabled and
-`codex_release=tags/rust-v0.157.0`. Their result remains pending.
+`codex_release=tags/rust-v0.157.0`. The run failed. Windows Rust checks, both
+native collaboration payloads and assembly passed. Both native image jobs built
+their artifacts and passed development-image and Hub scans, then failed the
+Controller scan on three HIGH findings in Docker CLI's Go 1.26.8 runtime:
+CVE-2026-78667, CVE-2026-78669 and CVE-2026-97031. The subsequent engine scans and
+aggregate were skipped; unsigned Windows packaging was cancelled.
+
+The Controller Dockerfile now pins official Docker CLI 29.9.0, whose observed
+client metadata reports Go 1.26.9 and commit `f415da8`. The matching source archive,
+vendor notices and Go license were verified and pinned together. The
+[upstream release notes](https://docs.docker.com/engine/release-notes/29/)
+document the Go update. The complete local amd64 Controller build passed:
+
+```powershell
+docker build --platform linux/amd64 --tag spacesuit-runtime-controller:wp026-candidate-fixed --file images/runtime-controller/Dockerfile .
+docker save --output $ScanArchive spacesuit-runtime-controller:wp026-candidate-fixed
+docker run --rm --mount "type=bind,src=$ScanRoot,dst=/scan,readonly" --mount "type=bind,src=$ScanRoot/trivy-cache,dst=/root/.cache/trivy" aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image --input /scan/controller-fixed-01a131d8-scan.tar --scanners vuln,secret --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1 --quiet
+```
+
+Here `ScanRoot` is the disposable `target/wp026-kubernetes` directory and
+`ScanArchive` is its `controller-fixed-01a131d8-scan.tar` file. Image index
+`sha256:3eac951c5ad7db39e4e7a5453952c0da197518c2f3106d734a0bfb1b5cd86565`
+and amd64 manifest
+`sha256:5ea490b7e64611efdd7ad113b04a4b7e702e84f657f06cbd570197703123eca7`
+passed Trivy 0.70.0 with zero HIGH/CRITICAL findings and no reported secrets.
+The archive was removed. A network-disabled, read-only, capability-free container
+also reported `Docker version 29.9.0, build f415da8`. Corrected arm64 packaging,
+signed delivery and the complete frozen-candidate matrix remain unqualified.
+
+## Strong-mode launch qualification
+
+The [strong model journey](../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
+uses a prepared private registration, actual public launch/exec/Codex commands,
+one tiny shell program with independent tests, and public uninstall. Its intended
+assertions include non-root/zero-capability execution, running update deferral,
+closed next-start activation and a second edit on the same upstream thread.
+Its command is:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::strong::registered_strong_model_work_continues_after_next_start_update -- --ignored --exact --nocapture
+```
+
+The first run failed before model execution because the API omits false Pod
+`hostNetwork`, `hostPID` and `hostIPC` fields. Exact comparison now accepts those
+documented false defaults while rejecting enabled host authority and missing
+`hostUsers: false`. The regression failed before the fix and passes afterward.
+Its cleanup exceeded the old 300-second harness bound; resuming the same public
+uninstall completed. The full run took 418.63 seconds. Full uninstall now has a
+600-second harness bound for its sequential graceful shutdown/reclamation stages;
+other command and product deadlines are unchanged.
+
+The second run passed object realization, then failed the policy EndpointSlice
+read because installation RBAC omitted `list`. The workload role now grants that
+one verb in its existing exclusive namespace. It grants no EndpointSlice mutation
+or system/engine-namespace listing. The direct authority description and security
+test intent passed trusted full validation before the role changed: validator
+exit 0, 390,930 ms, head `cea1c1e47058aa9c83cf7e0376c17c78199eddce` plus the
+local amendments, and the same base/enforcement root recorded below. The RBAC
+regression also failed before the fix. Provider unit tests passed 82 cases with
+12 external cases ignored; affected-crate all-target/all-feature Clippy passed.
+The second live run took 483.78 seconds and completed public cleanup.
+
+The third run passed actual Controller API listing in the workload namespace,
+denied listing in the system/engine namespaces and denied EndpointSlice patch
+authority. Public launch proceeded through admission, then failed at project-input
+materialization. The shared publisher unconditionally invokes the root-owned
+managed-requirements reconciler, including when commit attribution is unset;
+Kubernetes realizes that call with sudo, which strong execution forbids. The
+projection specification describes root publication after container start; this
+Docker-oriented physical mechanism has no working realization inside the fixed
+non-root Kubernetes container. Root-owned input itself is compatible with strong
+mode. The earlier feasibility checks proved non-root model execution, network
+enforcement and next-start update mechanics, but did not exercise this production
+input-reconciliation path. Their results remain valid. Owner direction is pending
+on read-only publication through the existing bootstrap ConfigMap. No fallback,
+skipped reconciliation or privilege expansion has been implemented.
+
+That run took 504.81 seconds, completed public uninstall and removed native
+runtime/project bindings. Independent reads afterward found only the four initial
+namespaces, no PersistentVolumes and no owned profile on any of the three nodes.
+The second and third runs used Controller
+`sha256:3bd1d9642ddf510d6a65f178d7820460d947fb19f84e3b81aa4d45e670f36617`,
+base `sha256:60555a5a90bb572fab685d76b4cb1abd776da6ee7c35ee5b9eb752edcc878d92`
+and engine `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`.
+The third fixture installer included the corrected RBAC. These runs establish
+neither strong model work nor update activation; K23/K33 remain unqualified.
 
 ## Current implementation work
 

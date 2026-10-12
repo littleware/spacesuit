@@ -44,5 +44,8 @@ BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim
 The [installation command tests](../../../../../crates/spacesuit-runtime/src/installation/live_tests.rs)
 cover public setup, retained reinstall and removal. The
 [model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs)
-covers default-mode update and actual thread continuation. These entry points
+exercises default-mode update and actual thread continuation. The
+[strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
+exercises the deferred next-start path; its current blocker remains explicit in
+the installation report. These entry points
 cover their stated assertions; the complete required-case verdict remains separate.

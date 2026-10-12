@@ -150,11 +150,15 @@ Secrets use private streams/files, never arguments, manifests or diagnostics.
 | Principal | Authority |
 |---|---|
 | Setup using trusted owner credentials | Exact installation resources, storage preparation, node preparation and scoped role creation |
-| Controller | Workload StatefulSet/Pod/PVC/Service/configuration effects; workload exec/forward; engine Pod reads/exec; exact-name GET of three Namespaces; renewal of the two fixed TLS Secrets; when Radio is enabled, exact-name GET of system `pods/hub-0` and `apps/statefulsets/hub` |
+| Controller | Workload StatefulSet/Pod/PVC/Service/configuration effects; workload exec/forward and EndpointSlice listing for policy Service observation; engine Pod reads/exec; exact-name GET of three Namespaces; renewal of the two fixed TLS Secrets; when Radio is enabled, exact-name GET of system `pods/hub-0` and `apps/statefulsets/hub` |
 | Hub | Provider/session credentials, bounded private Controller client and narrow private lifecycle endpoint; no Kubernetes API token |
 | Network engine | Fixed namespace access and rule installation; no API token, node runtime socket, project data or network listener |
 | Environment, policy and source helper | No hosting API token or role; only their declared mounts and network paths |
 | Native owner | Trusted configured cluster access and bounded private administration/transport |
+
+EndpointSlice discovery uses only `list` in the workload namespace, filtered by
+the selected policy Service. Admission checks the Service owner UID and exact
+Pod, address and port bindings. The Controller does not mutate EndpointSlices.
 
 The two Hub reads establish its current owned workload and Pod identity, readiness
 and source addresses for private ingress. They grant no system Pod/StatefulSet

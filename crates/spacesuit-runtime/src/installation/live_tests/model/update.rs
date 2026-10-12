@@ -8,7 +8,7 @@ use std::time::Instant;
 
 type Connection = crate::LaunchedEnvironment<KubernetesResourceSet>;
 
-fn connection(
+pub(super) fn connection(
     administration: &crate::KubernetesControllerAdministration,
     project: &Id,
     environment: &Id,

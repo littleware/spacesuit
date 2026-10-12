@@ -36,6 +36,10 @@ namespace UID binding, live authentication/file access and rejection of incompat
 strong requests. Shared live authentication exposes only the selected file;
 explicit refresh is in place and reconnect never copies stale host input.
 
+Controller policy observation can list workload EndpointSlices. Deny EndpointSlice
+mutation and listing in the system and engine namespaces; admission still rejects
+a foreign Service owner or mismatched Pod, address or port binding.
+
 With Radio enabled, authenticate as the Controller and GET the exact system
 `pods/hub-0` and `apps/statefulsets/hub`. Deny other names, enumeration, watch,
 mutation, exec and forwarding in that namespace. Radio-disabled installation

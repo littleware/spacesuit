@@ -30,10 +30,17 @@ fn command_with_input(
     success: bool,
     input: zeroize::Zeroizing<Vec<u8>>,
 ) -> Vec<u8> {
+    // Full uninstall performs several separately bounded graceful shutdowns,
+    // including maintenance, node-file cleanup and namespace reclamation.
+    let timeout = Duration::from_secs(if arguments.starts_with(&["remove", "runtime"]) {
+        600
+    } else {
+        300
+    });
     let output = fixture_command(program, arguments)
         .run_supervised_secret(
             input,
-            SupervisionLimits::new(1024 * 1024, 64 * 1024, Duration::from_secs(300)).unwrap(),
+            SupervisionLimits::new(1024 * 1024, 64 * 1024, timeout).unwrap(),
             CancellationToken::default(),
         )
         .unwrap();

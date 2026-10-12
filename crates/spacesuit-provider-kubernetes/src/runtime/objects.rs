@@ -131,9 +131,15 @@ pub(super) fn contains(observed: &Value, desired: &Value) -> bool {
         Value::Object(fields) => observed.as_object().is_some_and(|actual| {
             fields.iter().all(|(key, expected)| match actual.get(key) {
                 Some(value) => contains(value, expected),
-                // Kubernetes omits the non-pointer readOnly flag when false
-                // on volume mounts and persistent-volume claim sources.
-                None => key == "readOnly" && expected == &Value::Bool(false),
+                // Kubernetes omits these non-pointer flags when false. Other
+                // fields, including hostUsers, must remain explicitly present.
+                None => {
+                    expected == &Value::Bool(false)
+                        && matches!(
+                            key.as_str(),
+                            "readOnly" | "hostNetwork" | "hostPID" | "hostIPC"
+                        )
+                }
             })
         }),
         Value::Array(items) => observed.as_array().is_some_and(|actual| {
@@ -1529,6 +1535,39 @@ mod tests {
         assert!(contains(&writable, &writable));
         assert!(!contains(&readonly, &writable));
         assert!(!contains(&defaulted, &readonly));
+    }
+
+    #[test]
+    fn pod_namespace_readback_accepts_api_defaults_without_host_authority() {
+        // TC-SEC-BACKEND-KUBERNETES-001 / K33: the API omits these three
+        // false Pod flags, while hostUsers=false remains an explicit requirement.
+        let desired = json!({"spec":{"hostNetwork":false,"hostPID":false,"hostIPC":false,
+            "hostUsers":false,"automountServiceAccountToken":false}});
+        let defaulted = json!({"spec":{"hostUsers":false,"automountServiceAccountToken":false}});
+        assert!(contains(&defaulted, &desired));
+        assert!(contains(&desired, &desired));
+        for field in [
+            "hostNetwork",
+            "hostPID",
+            "hostIPC",
+            "hostUsers",
+            "automountServiceAccountToken",
+        ] {
+            let mut changed = defaulted.clone();
+            changed["spec"][field] = json!(true);
+            assert!(
+                !contains(&changed, &desired),
+                "host authority changed: {field}"
+            );
+        }
+        for field in ["hostUsers", "automountServiceAccountToken"] {
+            let mut changed = defaulted.clone();
+            changed["spec"].as_object_mut().unwrap().remove(field);
+            assert!(
+                !contains(&changed, &desired),
+                "required protection missing: {field}"
+            );
+        }
     }
 
     fn pod(container: &str, state: Value) -> Pod {
