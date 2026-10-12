@@ -10,7 +10,7 @@ use std::{
 fn offline_image_refresh_preserves_data_and_recovers_interrupted_filesystem_steps() {
     for (mode, storage) in [("default", "container"), ("strong", "volume")] {
         assert_eq!(
-            run_fixture(mode, storage, HARNESS),
+            run_fixture(mode, storage, HARNESS, true),
             "refresh and recovery passed\n"
         );
     }
@@ -21,27 +21,34 @@ fn offline_image_refresh_preserves_data_and_recovers_interrupted_filesystem_step
 fn offline_storage_transfer_preserves_data_and_recovers_each_direction() {
     for mode in ["default", "strong"] {
         assert_eq!(
-            run_fixture(mode, "container", TRANSFER_HARNESS),
+            run_fixture(mode, "container", TRANSFER_HARNESS, true),
             "storage transfer passed\n"
         );
     }
 }
 
-fn run_fixture(mode: &str, storage: &str, harness: &str) -> String {
+#[test]
+#[ignore = "requires explicit Docker context and the built Spacesuit base image"]
+fn managed_requirements_check_image_collisions_before_seeding_and_preserve_retained_data() {
+    assert_eq!(
+        run_fixture("strong", "container", REQUIREMENTS_HARNESS, false),
+        "requirements image checks passed\n"
+    );
+}
+
+fn run_fixture(mode: &str, storage: &str, harness: &str, read_only: bool) -> String {
     let context = std::env::var("SPACESUIT_WP026_DOCKER_CONTEXT").unwrap();
     let image = std::env::var("SPACESUIT_WP026_BASE_IMAGE").unwrap();
     let script = format!(
         "set -eu\ncat > /run/seed.sh <<'SPACESUIT_SEED_SCRIPT'\n{SEED_SCRIPT}\nSPACESUIT_SEED_SCRIPT\n{harness}"
     );
-    let mut child = Command::new("docker")
+    let mut command = Command::new("docker");
+    command.args(["--context", &context, "run", "--rm", "--network", "none"]);
+    if read_only {
+        command.arg("--read-only");
+    }
+    let mut child = command
         .args([
-            "--context",
-            &context,
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--read-only",
             "--user",
             "0:0",
             "--interactive",
@@ -94,7 +101,7 @@ else
     failures='park copy restore'
     previous=environment
 fi
-/bin/sh /run/seed.sh initial developer "$mode" initial no image image
+/bin/sh /run/seed.sh initial developer "$mode" initial no image image absent
 git -C "$workspace" init -q
 printf 'acknowledged workspace\000\377\n' > "$workspace/sentinel"
 printf 'acknowledged Codex state\000\377\n' > "$codex/sentinel"
@@ -140,14 +147,14 @@ current=initial
 for failure in $failures; do
     touch /seed/data/opt/removed-by-refresh
     printf '%s' "$failure" > /run/fail-at
-    if /bin/sh /run/seed.sh "$failure" developer "$mode" "$failure" yes "$previous" "$previous"; then
+    if /bin/sh /run/seed.sh "$failure" developer "$mode" "$failure" yes "$previous" "$previous" absent; then
         printf 'expected interruption at %s\n' "$failure" >&2
         exit 1
     fi
     test ! -f /run/fail-at
     test "$(cat /seed/.image)" = "$current"
     test "$(cat /seed/.replacement/operation)" = "$failure"
-    /bin/sh /run/seed.sh "$failure" developer "$mode" "$failure" yes "$previous" "$previous"
+    /bin/sh /run/seed.sh "$failure" developer "$mode" "$failure" yes "$previous" "$previous" absent
     verify
     test ! -f /seed/data/opt/removed-by-refresh
     test "$(cat /seed/.image)" = "$failure"
@@ -156,7 +163,7 @@ for failure in $failures; do
 done
 # A lost completion reply must not reset changes made after the successful seed.
 touch /seed/data/opt/kept-after-completion
-/bin/sh /run/seed.sh "$current" developer "$mode" "$current" yes "$previous" "$previous"
+/bin/sh /run/seed.sh "$current" developer "$mode" "$current" yes "$previous" "$previous" absent
 test -f /seed/data/opt/kept-after-completion
 verify
 # Mode changes use the same image and keep both acknowledged data scopes.
@@ -164,12 +171,12 @@ for transition in first return; do
     if test "$mode" = strong; then mode=default; else mode=strong; fi
     operation=mode-$transition
     printf copy > /run/fail-at
-    if /bin/sh /run/seed.sh "$current" developer "$mode" "$operation" yes "$previous" "$previous"; then
+    if /bin/sh /run/seed.sh "$current" developer "$mode" "$operation" yes "$previous" "$previous" absent; then
         printf 'expected mode-change interruption\n' >&2
         exit 1
     fi
     test ! -f /run/fail-at
-    /bin/sh /run/seed.sh "$current" developer "$mode" "$operation" yes "$previous" "$previous"
+    /bin/sh /run/seed.sh "$current" developer "$mode" "$operation" yes "$previous" "$previous" absent
     verify
     if test "$mode" = strong; then
         test "$(cat /seed/.layout.json)" = '["home","opt","workspace"]'
@@ -178,7 +185,7 @@ for transition in first return; do
         test -d /seed/data/etc
     fi
     touch /seed/data/opt/kept-after-mode-change
-    /bin/sh /run/seed.sh "$current" developer "$mode" "$operation" yes "$previous" "$previous"
+    /bin/sh /run/seed.sh "$current" developer "$mode" "$operation" yes "$previous" "$previous" absent
     test -f /seed/data/opt/kept-after-mode-change
     verify
 done
@@ -189,7 +196,7 @@ const TRANSFER_HARNESS: &str = r#"
 mode=$1
 workspace=/seed/data/workspace
 codex=/seed/data/home/developer/.codex
-/bin/sh /run/seed.sh initial developer "$mode" initial no image image
+/bin/sh /run/seed.sh initial developer "$mode" initial no image image absent
 git -C "$workspace" init -q
 printf 'acknowledged workspace\000\377\n' > "$workspace/sentinel"
 printf 'acknowledged Codex state\000\377\n' > "$codex/sentinel"
@@ -237,7 +244,7 @@ interrupt() {
     failure=$1
     shift
     printf '%s' "$failure" > /run/fail-at
-    if /bin/sh /run/seed.sh "$@"; then
+    if /bin/sh /run/seed.sh "$@" absent; then
         printf 'expected storage interruption at %s\n' "$failure" >&2
         exit 1
     fi
@@ -248,30 +255,30 @@ mkdir /spacesuit/seed/workspace
 for failure in park copy publish; do
     interrupt "$failure" initial developer "$mode" workspace-volume no environment environment
 done
-/bin/sh /run/seed.sh initial developer "$mode" workspace-volume no environment environment
+/bin/sh /run/seed.sh initial developer "$mode" workspace-volume no environment environment absent
 workspace=/spacesuit/seed/workspace/data
 verify
 test ! -e /seed/data/workspace
 mkdir /spacesuit/seed/codex-home
-/bin/sh /run/seed.sh initial developer "$mode" codex-volume no volume environment
+/bin/sh /run/seed.sh initial developer "$mode" codex-volume no volume environment absent
 codex=/spacesuit/seed/codex-home/data
 verify
 test ! -e /seed/data/home/developer/.codex
 # Old volumes remain intact until the Controller commits the durable successor.
 mv /spacesuit/seed/workspace /spacesuit/seed/previous-workspace
 interrupt copy initial developer "$mode" workspace-embedded no volume volume
-/bin/sh /run/seed.sh initial developer "$mode" workspace-embedded no volume volume
+/bin/sh /run/seed.sh initial developer "$mode" workspace-embedded no volume volume absent
 workspace=/seed/data/workspace
 verify
 cmp "$workspace/sentinel" /spacesuit/seed/previous-workspace/data/sentinel
 printf 'acknowledged after transfer\n' >> "$workspace/sentinel"
 snapshot > /run/expected
-/bin/sh /run/seed.sh initial developer "$mode" workspace-embedded no volume volume
+/bin/sh /run/seed.sh initial developer "$mode" workspace-embedded no volume volume absent
 verify
 rm -rf -- /spacesuit/seed/previous-workspace
 mv /spacesuit/seed/codex-home /spacesuit/seed/previous-codex-home
 interrupt restore initial developer "$mode" codex-embedded no environment volume
-/bin/sh /run/seed.sh initial developer "$mode" codex-embedded no environment volume
+/bin/sh /run/seed.sh initial developer "$mode" codex-embedded no environment volume absent
 codex=/seed/data/home/developer/.codex
 verify
 cmp "$codex/sentinel" /spacesuit/seed/previous-codex-home/data/sentinel
@@ -279,9 +286,75 @@ test -f /seed/data/opt/spacesuit/preserved-tool
 rm -rf -- /spacesuit/seed/previous-codex-home
 # A simultaneous image refresh protects embedded data before transferring it.
 mkdir /spacesuit/seed/workspace
-/bin/sh /run/seed.sh successor developer "$mode" image-and-storage yes environment environment
+/bin/sh /run/seed.sh successor developer "$mode" image-and-storage yes environment environment absent
 workspace=/spacesuit/seed/workspace/data
 verify
 test ! -f /seed/data/opt/spacesuit/preserved-tool
 printf 'storage transfer passed\n'
+"#;
+
+const REQUIREMENTS_HARNESS: &str = r#"
+mkdir -p /etc/codex
+test ! -e /etc/codex/requirements.toml && test ! -L /etc/codex/requirements.toml
+chown 0:1000 /etc/codex
+printf 'native image requirements\n' > /etc/codex/requirements.toml
+sha256sum /etc/codex/requirements.toml > /run/native-policy
+# An absent setting leaves native image policy untouched.
+/bin/sh /run/seed.sh initial developer strong initial no image image absent
+sha256sum -c /run/native-policy >/dev/null
+workspace=/seed/data/workspace
+codex=/seed/data/home/developer/.codex
+printf 'retained workspace\000\377\n' > "$workspace/sentinel"
+printf 'retained Codex state\000\377\n' > "$codex/sentinel"
+chown 1000:1000 "$workspace/sentinel" "$codex/sentinel"
+chmod 0640 "$workspace/sentinel" "$codex/sentinel"
+snapshot() {
+    sha256sum "$workspace/sentinel" "$codex/sentinel" "$codex/spacesuit-ssh/host_key"
+    stat -c '%i %a %u:%g' "$workspace" "$workspace/sentinel" "$codex" "$codex/sentinel"
+}
+snapshot > /run/expected
+verify() {
+    snapshot > /run/actual
+    cmp /run/expected /run/actual
+    test ! -e /seed/.replacement
+}
+current=initial
+reject() {
+    if /bin/sh /run/seed.sh initial developer "$1" requirements no environment environment present; then
+        printf 'expected requirements image collision or invalid mode\n' >&2
+        exit 1
+    fi
+    test "$(cat /seed/.image-operation)" = "$current"
+    verify
+}
+reject strong
+sha256sum -c /run/native-policy >/dev/null
+rm /etc/codex/requirements.toml
+ln -s /run/absent-requirements /etc/codex/requirements.toml
+reject strong
+test -L /etc/codex/requirements.toml
+rm /etc/codex/requirements.toml
+mv /etc/codex /run/requirements-parent
+ln -s /run/requirements-parent /etc/codex
+reject strong
+test -L /etc/codex
+rm /etc/codex
+mv /run/requirements-parent /etc/codex
+chown 1000:1000 /etc/codex
+reject strong
+chown 0:1000 /etc/codex
+reject default
+# Enabling requirements on an already seeded environment preserves both scopes.
+/bin/sh /run/seed.sh initial developer strong requirements no environment environment present
+current=requirements
+test "$(cat /seed/.image-operation)" = "$current"
+verify
+# A resumed operation must still reject a collision before its fast path.
+printf 'later image collision\n' > /etc/codex/requirements.toml
+reject strong
+rm /etc/codex/requirements.toml
+/bin/sh /run/seed.sh initial developer strong requirements no environment environment present
+verify
+test ! -e /etc/codex/requirements.toml
+printf 'requirements image checks passed\n'
 "#;

@@ -104,14 +104,27 @@ fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
     command(&setting("SPACESUIT_K8S_TEST_CLI"), &args, success)
 }
 
-fn register_model_project(fixture: &InstalledFixture, project: &Id, network: &str) {
+fn register_model_project(
+    fixture: &InstalledFixture,
+    project: &Id,
+    network: &str,
+    attribution: Option<&str>,
+) {
     let auth_file = setting("SPACESUIT_K8S_CODEX_AUTH_FILE");
-    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+    let mut configuration = json!({
         "schema_version":"1", "project":{"name":project}, "runtime":fixture.runtime.name,
         "workspace":{"mode":"local-only"}, "authentication":{"codex":{"file":auth_file,"mode":"copy"}},
         "container":{"engine":{"host":"deny","private":{"enabled":false}}},
         "network":{"mode":network}, "agents":{"codex":{"auto_update":false}}
-    })).unwrap()).unwrap().with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap()).unwrap();
+    });
+    if let Some(attribution) = attribution {
+        configuration["agents"]["codex"]["commit_attribution"] = json!(attribution);
+    }
+    let configuration =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())
+            .unwrap()
+            .with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap())
+            .unwrap();
     let discovery = fixture
         .client
         .discover_runtime(&fixture.deployment)
@@ -205,7 +218,7 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
     );
     fixture.store.write_project_runtime(&project).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        register_model_project(&fixture, &project.project_id, "default-allow");
+        register_model_project(&fixture, &project.project_id, "default-allow", None);
         command(
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[

@@ -81,6 +81,16 @@ The existing primary-observation array contains zero or one managed child; no ne
 endpoint, mode, process, store or dependency is introduced. Validate this bounded
 interface/design/test correction before implementation.
 
+On 2026-10-12 the owner approved strong managed requirements through a read-only
+exact-file mount from the existing bootstrap ConfigMap. Reuse the shared prepared
+TOML and existing seed step for image-path collision checks; verify root ownership,
+read-only binding and digest without sudo. Changes/removal use the next stopped
+reconfiguration and preserve exact ownership through interrupted replacement.
+This bounded provider realization changes directly affected projection/hosting
+design and test intent, then the existing object, seed and materialization code
+and focused tests. It adds no interface, dependency, Pod, service or persistent
+store. Pass full trusted validation before implementation.
+
 ## Interfaces
 
 One provider request/response envelope carries the provider discriminator. One

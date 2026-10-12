@@ -298,6 +298,27 @@ Radio files are bounded runtime-user snapshots. Their contents never authorize
 routing, lifecycle, authentication or task completion. Existing direct-file,
 digest, size, count, collision and race checks remain shared.
 
+Strong managed Codex requirements reuse the shared prepared TOML and its digest.
+Publish the optional `requirements.toml` key in the environment's existing
+immutable bootstrap ConfigMap and mount only that key read-only at
+`/etc/codex/requirements.toml`. The existing image-seed step checks the original
+image path before the mount can hide it: `/etc` and any existing `/etc/codex`
+must be direct root-owned directories, and the target must be absent. Run that check on first configured
+use, including when adding requirements to a previously seeded environment,
+and on image replacement; ordinary unchanged starts add no seed step. Preserve
+unmanaged image requirements when no custom attribution is selected.
+
+Before starting Codex, verify the recorded ConfigMap UID/owner, the exact Pod
+mount, root UID, mode `0444`, read-only binding and the prepared content digest.
+Kubelet's configured filesystem group may own the file's group; it gains no write
+permission. An absent intent requires no managed key or mount. Changes and removal
+use the existing stopped reconfiguration path: verify the old owned immutable
+ConfigMap, retire it by its exact receipt and create its successor before the next
+Pod starts. Never modify the running mount or adopt a foreign replacement.
+Only the generated managed-requirements content enters this configuration; secret
+projections and authentication remain on their existing private paths. This adds
+no Pod, service, persistent store or privilege to strong execution.
+
 ## 7. Storage and lifecycle
 
 Installed packages and changes throughout the environment filesystem survive

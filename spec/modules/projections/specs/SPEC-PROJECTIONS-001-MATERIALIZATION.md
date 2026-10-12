@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-12'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -193,13 +193,20 @@ session wire stays v3; file trust is a backend observation, not a new wire grant
    does not replay implicitly. No argv text, stdout, stderr, or value enters
    ordinary logs, errors, receipts, evidence, diagnostics, or persistent
    controller state outside final owned secret storage.
-10. Reconcile the optional managed-requirements intent as root after the
-    container starts and before any Codex process starts. Treat an absent path
+10. Reconcile the optional managed-requirements intent before any Codex process
+    starts. Docker and default Kubernetes publish as root after the container
+    starts. Treat an absent path
     as available, an unowned pre-existing path as a collision, and a
     previously owned path as replaceable or removable only while its current
     digest matches the fixed root-owned state record. Reject symlinks,
     non-regular files, ownership mismatch, and drift; publish with bounded
     stdin, a same-directory temporary file, root ownership, and atomic rename.
+    Strong Kubernetes realizes the same prepared content through its existing
+    immutable bootstrap ConfigMap and a read-only exact-file mount, as defined
+    in [the hosting design](../../backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md#6-registration-and-live-inputs).
+    It verifies ownership and content without root execution; configuration
+    changes and removal take effect on the next Pod start. The shared renderer,
+    collision protection and absence semantics are unchanged.
 11. For AKS kubeconfig, preserve exactly the selected Azure CLI, kubelogin, or
    workload-identity mechanism and its token-refresh contract. Registry
    credentials and private-endpoint routes remain separately authorized inputs

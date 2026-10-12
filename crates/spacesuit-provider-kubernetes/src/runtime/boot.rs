@@ -896,6 +896,9 @@ impl KubernetesRuntimeProvider {
         // boot-bound release. A preceding API/engine failure never opens it.
         self.storage(&resources, &selected)?;
         self.client.check_pod(&self.deployment, &selected)?;
+        if resources.mode() == PrivilegeMode::Strong {
+            self.verify_strong_requirements(&resources, &selected)?;
+        }
         let open = OpenRequest {
             admission_nonce_digest: primary.admission_nonce_digest.clone(),
             runtime_artifact_digest: runtime.runtime_digest.to_string(),

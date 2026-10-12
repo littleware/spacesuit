@@ -19,6 +19,15 @@ pub fn compile_with_binding(
     evidence: &str,
     binding: Option<&spacesuit_core::configuration::KubernetesProviderBinding>,
 ) -> spacesuit_core::configuration::ResolvedPlan {
+    compile_with_binding_and_claims(configuration, evidence, binding, &[])
+}
+
+pub fn compile_with_binding_and_claims(
+    configuration: &spacesuit_core::configuration::ConfigurationDocument,
+    evidence: &str,
+    binding: Option<&spacesuit_core::configuration::KubernetesProviderBinding>,
+    target_claims: &[spacesuit_core::configuration::TargetClaim],
+) -> spacesuit_core::configuration::ResolvedPlan {
     use spacesuit_core::configuration::{
         BackendCapabilityInput, CapabilityObservation, CapabilityPath, CompilationInputs, Digest,
         ObservationConsistency, ObservationSupport, OperationalSelector, ProviderKind,
@@ -81,7 +90,8 @@ pub fn compile_with_binding(
             valid_until,
             observations,
         ),
-    }.unwrap();
+    }
+    .unwrap();
     let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
     compile_resolved_plan(
         configuration,
@@ -89,7 +99,7 @@ pub fn compile_with_binding(
             selector: &selector,
             backend: &backend,
             provider_binding: binding,
-            target_claims: &[],
+            target_claims,
             reserved_target_claims: &[],
             observed_now: observed,
             git_context_resolutions: &[],

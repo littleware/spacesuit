@@ -318,6 +318,16 @@ fn build(
         ));
     }
     let strong = request.configuration.network_control_enabled();
+    let requirements = if strong {
+        request
+            .projections
+            .managed_codex_requirements
+            .as_ref()
+            .map(super::materialization::requirements_content)
+            .transpose()?
+    } else {
+        None
+    };
     if request
         .projections
         .mounts
@@ -439,6 +449,11 @@ fn build(
             request.cleanup.as_ref(),
         )
     };
+    let reconfigured = if let Some(prior) = &request.prior {
+        handle(prior, ResourceKind::StatefulSet, ResourceScope::Compute)?.intent_digest != intent
+    } else {
+        false
+    };
     let mut workload_meta = meta(ResourceScope::Compute);
     workload_meta.uid = retained_meta(ResourceScope::Compute).uid;
     let refresh_filesystem = retained_meta(ResourceScope::Environment).uid.is_some()
@@ -488,6 +503,12 @@ fn build(
         json!({"name":"ssh","mountPath":"/spacesuit/ssh","readOnly":true}),
         json!({"name":"keys","mountPath":"/spacesuit/keys","readOnly":true}),
     ];
+    if requirements.is_some() {
+        mounts.push(
+            json!({"name":"ssh","mountPath":super::materialization::REQUIREMENTS_PATH,
+            "subPath":super::materialization::REQUIREMENTS_KEY,"readOnly":true}),
+        );
+    }
     let mut seed_mounts = vec![json!({"name":"environment","mountPath":"/seed"})];
     let mut seed_needed = refresh_filesystem;
     let mut previous_storage = ["image", "image"];
@@ -572,7 +593,7 @@ fn build(
         "securityContext":{"runAsUser":1000,"runAsGroup":1000,"runAsNonRoot":true,"privileged":false,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":!strong,"capabilities":capabilities,"seccompProfile":seccomp},
         "resources":crate::installation::resources(deployment.resources.environment), "volumeMounts":mounts});
     let seed = json!({"name":SEED,"image":request.image.as_str(),"imagePullPolicy":"IfNotPresent",
-        "command":["/bin/sh","-c",SEED_SCRIPT,"spacesuit-image-seed",request.image.as_str(),user.as_str(),if strong {"strong"} else {"default"},intent.as_str(),if refresh_filesystem {"yes"} else {"no"},previous_storage[0],previous_storage[1]],
+        "command":["/bin/sh","-c",SEED_SCRIPT,"spacesuit-image-seed",request.image.as_str(),user.as_str(),if strong {"strong"} else {"default"},intent.as_str(),if refresh_filesystem {"yes"} else {"no"},previous_storage[0],previous_storage[1],if requirements.is_some() {"present"} else {"absent"}],
         "securityContext":{"runAsUser":0,"runAsGroup":0,"runAsNonRoot":false,"privileged":false,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"],"add":["CHOWN","DAC_OVERRIDE","FOWNER","FSETID","SETFCAP"]},"seccompProfile":seccomp},
         "volumeMounts":seed_mounts,
         "resources":crate::installation::resources(deployment.resources.environment), "terminationMessagePolicy":"File","terminationMessagePath":"/dev/termination-log"});
@@ -596,8 +617,19 @@ fn build(
     let ssh = format!(
         "Port 2222\nListenAddress 0.0.0.0\nHostKey /home/{user}/.codex/spacesuit-ssh/host_key\nPidFile /run/sshd.pid\nAuthorizedKeysFile /spacesuit/keys/authorized_keys\nAllowUsers {user}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes no\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME=/home/{user}/.codex\nSubsystem sftp internal-sftp\n"
     );
+    let mut bootstrap_data = BTreeMap::from([("sshd_config".to_owned(), ssh)]);
+    if let Some(content) = requirements {
+        bootstrap_data.insert(super::materialization::REQUIREMENTS_KEY.into(), content);
+    }
+    // The operation's new intent identifies the successor even if its create
+    // reply is lost after the StatefulSet has already advanced.
+    let bootstrap_meta = if reconfigured {
+        meta(ResourceScope::Bootstrap)
+    } else {
+        retained_meta(ResourceScope::Bootstrap)
+    };
     let bootstrap = decode(
-        json!({"apiVersion":"v1","kind":"ConfigMap","metadata":retained_meta(ResourceScope::Bootstrap),"immutable":true,"data":{"sshd_config":ssh}}),
+        json!({"apiVersion":"v1","kind":"ConfigMap","metadata":bootstrap_meta,"immutable":true,"data":bootstrap_data}),
     )?;
     Ok(Objects {
         owner,
@@ -767,6 +799,42 @@ impl KubernetesRuntimeProvider {
     ) -> Result<StatefulSet, KubernetesError> {
         let workload = handle(prior, ResourceKind::StatefulSet, ResourceScope::Compute)?;
         workload.observe(&self.deployment, &current.metadata)?;
+        if desired.policy.is_some()
+            && desired
+                .bootstrap
+                .data
+                .as_ref()
+                .is_some_and(|data| data.contains_key(super::materialization::REQUIREMENTS_KEY))
+        {
+            let previously_managed = current
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.template.spec.as_ref())
+                .into_iter()
+                .flat_map(|spec| &spec.containers)
+                .flat_map(|container| container.volume_mounts.iter().flatten())
+                .any(|mount| {
+                    mount.mount_path == super::materialization::REQUIREMENTS_PATH
+                        && mount.name == "ssh"
+                        && mount.read_only == Some(true)
+                        && mount.sub_path.as_deref()
+                            == Some(super::materialization::REQUIREMENTS_KEY)
+                })
+                && self
+                    .read_bootstrap(handle(
+                        prior,
+                        ResourceKind::ConfigMap,
+                        ResourceScope::Bootstrap,
+                    )?)?
+                    .is_some_and(|configuration| {
+                        configuration.data.as_ref().is_some_and(|data| {
+                            data.contains_key(super::materialization::REQUIREMENTS_KEY)
+                        })
+                    });
+            // A prior user projection at this path is not proof that the
+            // original image passed the managed-file collision check.
+            desired.seed_needed |= !previously_managed;
+        }
         if !desired.seed_needed {
             let roots = current
                 .metadata
@@ -785,8 +853,11 @@ impl KubernetesRuntimeProvider {
             // Policy grants are immutable while work runs. The old Pod has
             // stopped and its protection is retired before changing that grant.
             for resource in prior.handles().iter().filter(|resource| {
-                matches!(resource.scope, ResourceScope::PolicyConfig | ResourceScope::PolicyService)
+                matches!(resource.scope, ResourceScope::Bootstrap | ResourceScope::PolicyConfig | ResourceScope::PolicyService)
             }) {
+                if resource.scope == ResourceScope::Bootstrap {
+                    self.read_bootstrap(resource)?;
+                }
                 self.client.delete_resource(&self.deployment, resource)?;
                 self.wait_resource_absent(resource)?;
             }

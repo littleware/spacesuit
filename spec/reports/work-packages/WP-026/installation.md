@@ -67,8 +67,18 @@ and amd64 manifest
 `sha256:5ea490b7e64611efdd7ad113b04a4b7e702e84f657f06cbd570197703123eca7`
 passed Trivy 0.70.0 with zero HIGH/CRITICAL findings and no reported secrets.
 The archive was removed. A network-disabled, read-only, capability-free container
-also reported `Docker version 29.9.0, build f415da8`. Corrected arm64 packaging,
-signed delivery and the complete frozen-candidate matrix remain unqualified.
+also reported `Docker version 29.9.0, build f415da8`.
+
+The follow-up [private candidate precheck]([historical workflow run])
+passed all nine jobs at `b37ca8b75cb13f33b87ac638f59e7c46787f3eed`, with
+`publish_image=false` and the same pinned Codex release. Both native architectures
+passed development, Hub and corrected Controller image builds, executable checks
+and local image scans. AMD64 additionally passed the Rust dependency check and
+namespace-engine build, notices and scan. Hosted Windows Rust checks and unsigned
+package build, manifest verification and install/reinstall/uninstall passed.
+Published-image assembly/scans were skipped. This precheck predates the strong
+requirements-mount amendment below; it establishes neither signed delivery,
+native Windows 10 qualification nor the complete G12 acceptance matrix.
 
 ## Strong-mode launch qualification
 
@@ -114,9 +124,11 @@ Docker-oriented physical mechanism has no working realization inside the fixed
 non-root Kubernetes container. Root-owned input itself is compatible with strong
 mode. The earlier feasibility checks proved non-root model execution, network
 enforcement and next-start update mechanics, but did not exercise this production
-input-reconciliation path. Their results remain valid. Owner direction is pending
-on read-only publication through the existing bootstrap ConfigMap. No fallback,
-skipped reconciliation or privilege expansion has been implemented.
+input-reconciliation path. Their results remain valid. The owner approved read-only
+publication through the existing bootstrap ConfigMap. The bounded amendment passed
+trusted full validation before implementation: validator exit 0, 414,640 ms,
+head `b37ca8b75cb13f33b87ac638f59e7c46787f3eed` with its local canonical amendments,
+and the same base/enforcement root recorded below. No privilege expansion is used.
 
 That run took 504.81 seconds, completed public uninstall and removed native
 runtime/project bindings. Independent reads afterward found only the four initial
@@ -127,6 +139,32 @@ base `sha256:60555a5a90bb572fab685d76b4cb1abd776da6ee7c35ee5b9eb752edcc878d92`
 and engine `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`.
 The third fixture installer included the corrected RBAC. These runs establish
 neither strong model work nor update activation; K23/K33 remain unqualified.
+
+The approved implementation publishes the existing prepared requirements TOML in
+the immutable bootstrap ConfigMap, mounts that exact file read-only and verifies
+its owner, protection and digest before opening Codex. First configured use checks
+the original image path through the existing seed step, including on retained
+storage. Stopped reconfiguration rotates only the recorded owned ConfigMap and
+recovers interrupted deletion, template update and creation without accepting a
+foreign UID. No process, store, dependency or root capability was added.
+
+Provider unit tests passed 85 cases with 13 external cases ignored; Runtime unit
+tests passed 99 with seven external cases ignored. The three Docker seed cases
+passed in 14.77 s, covering image collisions, interrupted preparation and preserved
+data. Runtime/provider all-target/all-feature Clippy passed in 27.89 s; formatting,
+diff checks and the native CLI build passed. Postimplementation trusted validation
+also passed: validator exit 0, 410,369 ms, the same base/enforcement root and
+`b37ca8b75cb13f33b87ac638f59e7c46787f3eed` plus these local amendments.
+
+The complete Controller build produced index
+`sha256:ca7b07dc7e6cf05b1c0e7abe7dc27b24992ce1bce20ec540d0a2dc84241e7db4`
+and amd64 manifest
+`sha256:c322ccb6e6610ccf43d239bd8dfee98be83e78c8a0ddc928e3a47d40c3c97b5b`.
+The index was imported and verified on all three nodes, with the same base and
+engine pins as the preceding run. The live journey has passed its first actual
+model edit and independent tests, plus UID 1000, zero capabilities and no
+escalation. Configured requirements, retained updates and final cleanup are still
+running; no complete strong-mode acceptance verdict is claimed.
 
 ## Current implementation work
 

@@ -4,6 +4,83 @@ use spacesuit_core::{backend::RuntimeResources, configuration::Digest};
 use std::time::Instant;
 
 const TEST_SCRIPT: &str = "set -eu\ntest \"$(sh total.sh 2 3)\" = 5\ntest \"$(sh total.sh)\" = 0\ntest \"$(sh total.sh -4 7 1)\" = 4\n";
+const FIRST_ATTRIBUTION: &str = "Fixture First <first@example.invalid>";
+const NEXT_ATTRIBUTION: &str = "Fixture Next <next@example.invalid>";
+
+fn restart(project: &Id) {
+    let cli = setting("SPACESUIT_K8S_TEST_CLI");
+    command(
+        &cli,
+        &[
+            "stop",
+            "--project",
+            project.as_str(),
+            "--session",
+            "default",
+            "--format",
+            "json",
+        ],
+        true,
+    );
+    command(
+        &cli,
+        &[
+            "launch",
+            "--registered-project",
+            project.as_str(),
+            "--format",
+            "json",
+        ],
+        true,
+    );
+}
+
+fn verify_requirements(fixture: &InstalledFixture, attribution: Option<&str>) -> Vec<u8> {
+    // Observe the running Pod directly: public exec ensures launch and would
+    // apply newly registered configuration before the next-start assertion.
+    let namespace = fixture.deployment.workload_namespace.name.as_str();
+    let pods = kubectl(&[
+        "get",
+        "pods",
+        "-n",
+        namespace,
+        "-l",
+        "spacesuit.dev/scope=compute",
+    ]);
+    let pods = pods["items"].as_array().unwrap();
+    assert_eq!(pods.len(), 1);
+    let pod = pods[0]["metadata"]["name"].as_str().unwrap();
+    let uid = &pods[0]["metadata"]["uid"];
+    let script = if attribution.is_some() {
+        "set -eu; target=/etc/codex/requirements.toml; test -f \"$target\"; test ! -L \"$target\"; test \"$(stat -c %u:%g:%a \"$target\")\" = 0:1000:444; grep -F -- \"Co-authored-by: $1\" \"$target\" >/dev/null; ! sh -c 'printf changed >> /etc/codex/requirements.toml' 2>/dev/null; sha256sum \"$target\""
+    } else {
+        "test ! -e /etc/codex/requirements.toml && test ! -L /etc/codex/requirements.toml"
+    };
+    let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
+    let output = command(
+        "kubectl",
+        &[
+            "--context",
+            &context,
+            "--namespace",
+            namespace,
+            "exec",
+            pod,
+            "--container",
+            "environment",
+            "--",
+            "/bin/sh",
+            "-c",
+            script,
+            "verify-requirements",
+            attribution.unwrap_or(""),
+        ],
+        true,
+    );
+    let after = kubectl(&["get", "pod", pod, "-n", namespace]);
+    assert_eq!(&after["metadata"]["uid"], uid);
+    output
+}
 
 fn verify_authority(project: &Id) {
     exec(
@@ -79,7 +156,7 @@ fn registered_strong_model_work_continues_after_next_start_update() {
             ],
             false,
         );
-        register_model_project(&fixture, project, "default-deny");
+        register_model_project(&fixture, project, "default-deny", None);
         let cli = setting("SPACESUIT_K8S_TEST_CLI");
         command(
             &cli,
@@ -93,6 +170,7 @@ fn registered_strong_model_work_continues_after_next_start_update() {
             true,
         );
         verify_authority(project);
+        verify_requirements(&fixture, None);
         exec(
             project,
             &[
@@ -119,6 +197,24 @@ fn registered_strong_model_work_continues_after_next_start_update() {
         let first_change = exec(project, &["sha256sum", "/workspace/total.sh"], true);
         eprintln!(
             "strong model: actual non-root process has zero capabilities and no escalation; public forced-bypass task made an independently verified edit"
+        );
+
+        // First configured use must validate the original image even though
+        // this environment has already completed its ordinary seed.
+        let retained_claims = claims(&fixture.deployment);
+        register_model_project(&fixture, project, "default-deny", Some(FIRST_ATTRIBUTION));
+        verify_requirements(&fixture, None);
+        restart(project);
+        let requirements_digest = verify_requirements(&fixture, Some(FIRST_ATTRIBUTION));
+        verify_authority(project);
+        assert_eq!(claims(&fixture.deployment), retained_claims);
+        assert_eq!(
+            exec(project, &["sha256sum", "/workspace/total.sh"], true),
+            first_change
+        );
+        exec(project, &["/bin/sh", "/workspace/test_total.sh"], true);
+        eprintln!(
+            "strong requirements: first configured use on retained storage is root-owned and non-writable; prior work and claims preserved"
         );
 
         let administration =
@@ -186,31 +282,8 @@ fn registered_strong_model_work_continues_after_next_start_update() {
             "strong model: exact official archive staged durably; running process and release unchanged with deferred status"
         );
 
-        command(
-            &cli,
-            &[
-                "stop",
-                "--project",
-                project.as_str(),
-                "--session",
-                "default",
-                "--format",
-                "json",
-            ],
-            true,
-        );
         let started = Instant::now();
-        command(
-            &cli,
-            &[
-                "launch",
-                "--registered-project",
-                project.as_str(),
-                "--format",
-                "json",
-            ],
-            true,
-        );
+        restart(project);
         let after = update::connection(&administration, project, &environment);
         assert_eq!(
             after.resources.primary_ownership(),
@@ -224,6 +297,10 @@ fn registered_strong_model_work_continues_after_next_start_update() {
         assert_eq!(after.process.runtime_digest, expected_digest);
         assert_eq!(after.runtime.release, expected_release);
         verify_authority(project);
+        assert_eq!(
+            verify_requirements(&fixture, Some(FIRST_ATTRIBUTION)),
+            requirements_digest
+        );
         assert_eq!(
             exec(project, &["sha256sum", "/workspace/total.sh"], true),
             first_change
@@ -254,8 +331,35 @@ fn registered_strong_model_work_continues_after_next_start_update() {
             true,
         );
         eprintln!(
-            "strong model: closed next-start activation preserved claims and upstream thread; second independently verified edit passed ({:.2}s including model continuation)",
+            "strong model: closed next-start activation preserved claims and upstream thread; second independently verified edit passed ({:.2}s including stop and model continuation)",
             started.elapsed().as_secs_f64()
+        );
+
+        let continued_work = exec(project, &["sha256sum", "/workspace/total.sh"], true);
+        register_model_project(&fixture, project, "default-deny", Some(NEXT_ATTRIBUTION));
+        assert_eq!(
+            verify_requirements(&fixture, Some(FIRST_ATTRIBUTION)),
+            requirements_digest
+        );
+        restart(project);
+        let changed = verify_requirements(&fixture, Some(NEXT_ATTRIBUTION));
+        assert_ne!(changed, requirements_digest);
+        register_model_project(&fixture, project, "default-deny", None);
+        assert_eq!(
+            verify_requirements(&fixture, Some(NEXT_ATTRIBUTION)),
+            changed
+        );
+        restart(project);
+        verify_requirements(&fixture, None);
+        verify_authority(project);
+        assert_eq!(claims(&fixture.deployment), retained_claims);
+        assert_eq!(
+            exec(project, &["sha256sum", "/workspace/total.sh"], true),
+            continued_work
+        );
+        exec(project, &["/bin/sh", "/workspace/test_total.sh"], true);
+        eprintln!(
+            "strong requirements: changed and removed intent applied only at restart, with claims and useful work preserved"
         );
     }));
     let removed = remove_command(&fixture.runtime.name, &["--yes"]);

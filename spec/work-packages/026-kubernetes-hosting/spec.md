@@ -145,6 +145,11 @@ qualification contract:
 Shared runtime selection and physical effects, input materialization, network
 admission/hostname routing and ADR-013 continuation on both backends:
 
+- The owner-approved strong requirements mount amends
+  SPEC-PROJECTIONS-001-MATERIALIZATION, SPEC-BACKEND-KUBERNETES-001-HOSTING,
+  TC-ACC-PROJECTIONS-002 and TC-CON-BACKEND-KUBERNETES-001. The shared prepared
+  content remains authoritative; strong publication uses the existing protected
+  bootstrap configuration at the next start.
 - The owner-directed process inspection correction limits observation to the
   supervisor's managed app-server child and keeps shared Codex activity checks.
   It amends IFC-BACKEND-KUBERNETES-PROVIDER-001 and its schema,

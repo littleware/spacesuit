@@ -657,7 +657,8 @@ impl RuntimeResources for KubernetesResourceSet {
             .iter()
             // Pod lifetimes are pinned in physical observations. The owning
             // workload, claims, Services and immutable configuration survive
-            // their replacement and define the registered realization.
+            // Pod replacement. Explicit reconfiguration may replace owned
+            // configuration and advances this realization's fingerprint.
             .filter(|handle| handle.kind != ResourceKind::Pod)
             .map(|handle| handle.ownership_proof(self.creation_nonce()))
             .collect::<Result<Vec<_>, _>>()?;
@@ -735,9 +736,14 @@ impl RuntimeResources for KubernetesResourceSet {
                                 )
                         }));
             };
-            if reconfigured && (handle.scope == ResourceScope::Compute || policy) {
+            if reconfigured
+                && (matches!(
+                    handle.scope,
+                    ResourceScope::Compute | ResourceScope::Bootstrap
+                ) || policy)
+            {
                 // Reconfiguration advances the receipt on the same StatefulSet.
-                // Only its closed replacement Pod and policy resources change;
+                // Its closed replacement Pod and immutable configuration change;
                 // every unselected data claim remains exact below.
                 return handle.name == successor.name
                     && successor.owner == next_workload.owner

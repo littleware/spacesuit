@@ -156,11 +156,29 @@ fn request_configuration(
     codex: &str,
     network: &str,
 ) -> (ResolvedPlan, RuntimeWorkspaceRequest<KubernetesResourceSet>) {
-    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+    request_attribution(deployment, workspace, codex, network, None)
+}
+
+fn request_attribution(
+    deployment: &Deployment,
+    workspace: &str,
+    codex: &str,
+    network: &str,
+    attribution: Option<&str>,
+) -> (ResolvedPlan, RuntimeWorkspaceRequest<KubernetesResourceSet>) {
+    let mut configuration = json!({
         "schema_version":"1","project":{"name":"retained-storage"},"runtime":"qualification",
         "workspace":{"mode":"local-only"},"storage":{"workspace":workspace,"codex_home":codex},
         "container":{"engine":{"host":"deny","private":{"enabled":false}}},"network":{"mode":network}
-    })).unwrap()).unwrap().with_kubernetes_backend(&deployment.backend_configuration().unwrap()).unwrap();
+    });
+    if let Some(attribution) = attribution {
+        configuration["agents"] = json!({"codex":{"commit_attribution":attribution}});
+    }
+    let configuration =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())
+            .unwrap()
+            .with_kubernetes_backend(&deployment.backend_configuration().unwrap())
+            .unwrap();
     let sources = PreparedSourceBindings {
         schema_version: PreparedSourceVersion::V1,
         runtime_id: deployment.runtime_id.clone(),
@@ -172,8 +190,18 @@ fn request_configuration(
         qualification_digest: deployment.default_runtime.qualification_digest.clone(),
         source_bindings_digest: sources.digest().unwrap(),
     };
-    let plan =
-        plan_fixture::compile_with_binding(&configuration, "storage-fixture", Some(&binding));
+    let claims = spacesuit_core::projections::projection_target_claims(&configuration).unwrap();
+    let plan = plan_fixture::compile_with_binding_and_claims(
+        &configuration,
+        "storage-fixture",
+        Some(&binding),
+        &claims,
+    );
+    let prepared = spacesuit_core::projections::prepare_projection_set(
+        spacesuit_core::projections::compile_projection_manifest(&configuration, &plan).unwrap(),
+        &std::env::current_dir().unwrap(),
+    )
+    .unwrap();
     let request = RuntimeWorkspaceRequest {
         workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
         codex_egress: configuration.network_control_enabled().then(|| {
@@ -197,7 +225,7 @@ fn request_configuration(
             context_injection: Vec::new(),
             forwarded_secrets: Vec::new(),
             authentication: None,
-            managed_codex_requirements: None,
+            managed_codex_requirements: prepared.managed_codex_requirements,
         },
         prior: None,
         rebuild: false,
@@ -1152,6 +1180,11 @@ fn transferred_claim_retirement_checks_successor_and_exact_sources_and_replays_p
 struct ReconfigurationApi {
     workload: Value,
     patches: Vec<Value>,
+    bootstrap: Option<Value>,
+    bootstrap_deletions: Vec<Value>,
+    bootstrap_creations: Vec<Value>,
+    lost_bootstrap_delete_reply: bool,
+    lost_bootstrap_create_reply: bool,
     lost_reply: bool,
     primary: bool,
 }
@@ -1199,7 +1232,7 @@ fn privilege_changes_reseed_offline_with_pinned_storage_and_new_receipts() {
                 .allow_privilege_escalation,
             Some(after_mode == "default-allow")
         );
-        assert!(desired.bootstrap.metadata.uid.is_some());
+        assert!(desired.bootstrap.metadata.uid.is_none());
         let next = recorded(&provider, &request, &desired);
         assert!(prior.lineage_matches(&next, None));
         for retained in prior
@@ -1228,6 +1261,198 @@ fn privilege_changes_reseed_offline_with_pinned_storage_and_new_receipts() {
         assert_eq!(replay.intent, desired.intent);
         assert!(!replay.seed_needed);
     }
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn managed_requirements_follow_strong_intent_across_retained_starts() {
+    // TC-CON-BACKEND-KUBERNETES-001 / TC-ACC-PROJECTIONS-002: use the shared
+    // renderer as input, then independently check the Kubernetes realization.
+    let (provider, writes) = provider(None);
+    let mut prior: Option<KubernetesResourceSet> = None;
+    for (index, attribution) in [
+        None,
+        Some("Example One <one@example.test>"),
+        Some("Example Two <two@example.test>"),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (plan, mut request) = request_attribution(
+            &provider.deployment,
+            "volume",
+            "volume",
+            "default-deny",
+            attribution,
+        );
+        request.prior = prior.clone();
+        let operation = Id::new(format!("strong-requirements-{index}")).unwrap();
+        let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
+        let objects = build(&provider, &effect, &request).unwrap();
+        assert_eq!(objects.bootstrap.immutable, Some(true));
+        let data = objects.bootstrap.data.as_ref().unwrap();
+        let pod = objects
+            .workload
+            .spec
+            .as_ref()
+            .unwrap()
+            .template
+            .spec
+            .as_ref()
+            .unwrap();
+        let mounts: Vec<_> = pod.containers[0]
+            .volume_mounts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|mount| mount.mount_path == "/etc/codex/requirements.toml")
+            .collect();
+        if let Some(prepared) = request.projections.managed_codex_requirements.clone() {
+            let (digest, content) = prepared.into_parts();
+            assert_eq!(
+                data["requirements.toml"].as_bytes(),
+                content.expose(<[u8]>::to_vec)
+            );
+            assert_eq!(
+                Digest::of_bytes(data["requirements.toml"].as_bytes()),
+                digest
+            );
+            assert_eq!(mounts.len(), 1);
+            assert_eq!(mounts[0].name, "ssh");
+            assert_eq!(mounts[0].sub_path.as_deref(), Some("requirements.toml"));
+            assert_eq!(mounts[0].read_only, Some(true));
+            let volume = pod
+                .volumes
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|volume| volume.name == "ssh")
+                .unwrap();
+            let source = volume.config_map.as_ref().unwrap();
+            assert_eq!(
+                source.name,
+                objects.bootstrap.metadata.name.clone().unwrap()
+            );
+            assert_eq!(source.default_mode, Some(0o444));
+        } else {
+            assert!(!data.contains_key("requirements.toml"));
+            assert!(mounts.is_empty());
+        }
+        assert_eq!(
+            pod.init_containers.as_ref().unwrap()[0]
+                .command
+                .as_ref()
+                .unwrap()[11],
+            if attribution.is_some() {
+                "present"
+            } else {
+                "absent"
+            }
+        );
+        let next = recorded(&provider, &request, &objects);
+        let bootstrap = handle(&next, ResourceKind::ConfigMap, ResourceScope::Bootstrap).unwrap();
+        if let Some(previous) = &prior {
+            let old_bootstrap =
+                handle(previous, ResourceKind::ConfigMap, ResourceScope::Bootstrap).unwrap();
+            assert_eq!(bootstrap.name, old_bootstrap.name);
+            assert_ne!(bootstrap.uid, old_bootstrap.uid);
+            assert_eq!(bootstrap.owner, objects.owner);
+            assert_eq!(bootstrap.intent_digest, objects.intent);
+            assert!(previous.lineage_matches(&next, None));
+            for retained in previous
+                .handles()
+                .iter()
+                .filter(|handle| handle.kind == ResourceKind::PersistentVolumeClaim)
+            {
+                assert_eq!(
+                    next.handles()
+                        .iter()
+                        .find(|handle| handle.scope == retained.scope),
+                    Some(retained)
+                );
+            }
+        }
+        request.prior = Some(next.clone());
+        let restart_operation = Id::new(format!("strong-restart-{index}")).unwrap();
+        let restart_effect =
+            RuntimeEffect::new(&restart_operation, "ensure-workspace", &plan).unwrap();
+        let mut restart = build(&provider, &restart_effect, &request).unwrap();
+        assert!(!restart.seed_needed);
+        assert_eq!(
+            restart.bootstrap.metadata.uid.as_deref(),
+            Some(bootstrap.uid.as_str())
+        );
+        assert_eq!(restart.bootstrap.data, objects.bootstrap.data);
+        assert_eq!(restart.intent, objects.intent);
+        seeded_template(
+            &mut restart.workload,
+            &layout(r#"["home","opt","workspace"]"#).unwrap(),
+            true,
+        )
+        .unwrap();
+        let restarted_pod = restart
+            .workload
+            .spec
+            .as_ref()
+            .unwrap()
+            .template
+            .spec
+            .as_ref()
+            .unwrap();
+        assert!(restarted_pod.init_containers.is_none());
+        let restarted_mounts: Vec<_> = restarted_pod.containers[0]
+            .volume_mounts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|mount| mount.mount_path == "/etc/codex/requirements.toml")
+            .collect();
+        assert_eq!(restarted_mounts, mounts);
+        let mut foreign = serde_json::to_value(&next).unwrap();
+        for handle in foreign["resources"].as_array_mut().unwrap() {
+            if handle["scope"] == "bootstrap" {
+                handle["uid"] = json!("00000000-0000-0000-0000-000000000089");
+            }
+        }
+        assert!(!next.lineage_matches(&serde_json::from_value(foreign).unwrap(), None));
+        prior = Some(next);
+    }
+    let (plan, request) = request_attribution(
+        &provider.deployment,
+        "volume",
+        "volume",
+        "default-allow",
+        Some("Example One <one@example.test>"),
+    );
+    let operation = Id::new("default-requirements").unwrap();
+    let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
+    let objects = build(&provider, &effect, &request).unwrap();
+    assert!(
+        !objects
+            .bootstrap
+            .data
+            .as_ref()
+            .unwrap()
+            .contains_key("requirements.toml")
+    );
+    assert!(
+        !objects
+            .workload
+            .spec
+            .as_ref()
+            .unwrap()
+            .template
+            .spec
+            .as_ref()
+            .unwrap()
+            .containers[0]
+            .volume_mounts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|mount| mount.mount_path == "/etc/codex/requirements.toml")
+    );
     assert_eq!(writes.load(Ordering::Relaxed), 0);
 }
 
@@ -1280,6 +1505,7 @@ fn explicit_image_refresh_advances_intent_and_preserves_all_claim_receipts() {
 
 fn reconfiguration_provider(
     workload: StatefulSet,
+    bootstrap: Option<ConfigMap>,
     lost_reply: bool,
 ) -> (KubernetesRuntimeProvider, Arc<Mutex<ReconfigurationApi>>) {
     let deployment: Deployment = serde_json::from_value(crate::test_support::deployment()).unwrap();
@@ -1298,8 +1524,19 @@ fn reconfiguration_provider(
         deployment.workload_namespace.name.as_str(),
         workload.metadata.name.as_deref().unwrap()
     );
+    let bootstrap_collection = format!(
+        "/api/v1/namespaces/{}/configmaps",
+        deployment.workload_namespace.name.as_str()
+    );
+    let bootstrap_path = bootstrap.as_ref().map(|bootstrap| {
+        format!(
+            "{bootstrap_collection}/{}",
+            bootstrap.metadata.name.as_deref().unwrap()
+        )
+    });
     let state = Arc::new(Mutex::new(ReconfigurationApi {
         workload: serde_json::to_value(workload).unwrap(),
+        bootstrap: bootstrap.map(|bootstrap| serde_json::to_value(bootstrap).unwrap()),
         lost_reply,
         ..Default::default()
     }));
@@ -1309,6 +1546,8 @@ fn reconfiguration_provider(
         let namespaces = namespaces.clone();
         let path = path.clone();
         let pod_path = pod_path.clone();
+        let bootstrap_collection = bootstrap_collection.clone();
+        let bootstrap_path = bootstrap_path.clone();
         async move {
             let (parts, body) = request.into_parts();
             let bytes = body.collect_bytes().await.unwrap();
@@ -1320,6 +1559,60 @@ fn reconfiguration_provider(
             }) {
                 assert_eq!(parts.method, http::Method::GET);
                 json!({"apiVersion":"v1","kind":"Namespace","metadata":{"name":namespace.name,"uid":namespace.uid}})
+            } else if Some(parts.uri.path()) == bootstrap_path.as_deref() {
+                if parts.method == http::Method::DELETE {
+                    assert_eq!(state.workload["spec"]["replicas"], 0);
+                    assert_eq!(state.workload["status"]["replicas"], 0);
+                    let old = state
+                        .bootstrap
+                        .take()
+                        .expect("delete the existing bootstrap");
+                    let deletion: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(deletion["preconditions"]["uid"], old["metadata"]["uid"]);
+                    assert_eq!(
+                        deletion["preconditions"]["resourceVersion"],
+                        old["metadata"]["resourceVersion"]
+                    );
+                    state.bootstrap_deletions.push(deletion);
+                    if state.lost_bootstrap_delete_reply {
+                        state.lost_bootstrap_delete_reply = false;
+                        code = 503;
+                        status(code)
+                    } else {
+                        old
+                    }
+                } else {
+                    assert_eq!(parts.method, http::Method::GET);
+                    state.bootstrap.clone().unwrap_or_else(|| {
+                        code = 404;
+                        status(code)
+                    })
+                }
+            } else if parts.uri.path() == bootstrap_collection {
+                assert_eq!(parts.method, http::Method::POST);
+                assert_eq!(state.workload["spec"]["replicas"], 0);
+                assert_eq!(state.workload["status"]["replicas"], 0);
+                assert!(state.bootstrap.is_none());
+                let mut bootstrap: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(bootstrap["immutable"], true);
+                assert_eq!(
+                    Some(format!(
+                        "{bootstrap_collection}/{}",
+                        bootstrap["metadata"]["name"].as_str().unwrap()
+                    )),
+                    bootstrap_path
+                );
+                state.bootstrap_creations.push(bootstrap.clone());
+                bootstrap["metadata"]["uid"] = json!("00000000-0000-0000-0000-000000000088");
+                bootstrap["metadata"]["resourceVersion"] = json!("1");
+                state.bootstrap = Some(bootstrap.clone());
+                if state.lost_bootstrap_create_reply {
+                    state.lost_bootstrap_create_reply = false;
+                    code = 503;
+                    status(code)
+                } else {
+                    bootstrap
+                }
             } else if parts.uri.path() == pod_path {
                 assert_eq!(parts.method, http::Method::GET);
                 if state.workload["spec"]["replicas"] == 0 {
@@ -1357,6 +1650,10 @@ fn reconfiguration_provider(
                     if patch["spec"].get("template").is_some() {
                         assert_eq!(state.workload["spec"]["replicas"], 0);
                         assert_eq!(state.workload["status"]["replicas"], 0);
+                        assert!(
+                            state.bootstrap.is_none(),
+                            "retire bootstrap before changing the template"
+                        );
                         state.workload["spec"]["template"] = patch["spec"]["template"].clone();
                         let annotations = state.workload["metadata"]["annotations"]
                             .as_object_mut()
@@ -1415,7 +1712,7 @@ fn reconfiguration_provider(
 }
 
 #[test]
-fn configuration_update_quiesces_before_patch_and_recovers_a_lost_reply_without_replacement() {
+fn configuration_update_rotates_bootstrap_while_stopped_and_recovers_lost_replies() {
     let (fixture, _) = provider(None);
     let (plan, mut request) = request(&fixture.deployment, "volume", "volume");
     let original = Id::new("configuration-original").unwrap();
@@ -1436,9 +1733,24 @@ fn configuration_update_quiesces_before_patch_and_recovers_a_lost_reply_without_
     original.workload.metadata.generation = Some(1);
     original.workload.spec.as_mut().unwrap().replicas = Some(1);
     original.workload.status = Some(decode(json!({"replicas":1,"observedGeneration":1})).unwrap());
+    original.bootstrap.metadata.uid = Some(
+        handle(&prior, ResourceKind::ConfigMap, ResourceScope::Bootstrap)
+            .unwrap()
+            .uid
+            .as_str()
+            .into(),
+    );
+    original.bootstrap.metadata.resource_version = Some("1".into());
     request.prior = Some(prior);
     request.projections.environment = vec![environment_binding("changed setting")];
-    for (image_change, lost_reply) in [(false, false), (false, true), (true, false), (true, true)] {
+    for (image_change, lost_reply) in [
+        (false, None),
+        (false, Some("delete")),
+        (false, Some("template")),
+        (false, Some("create")),
+        (true, None),
+        (true, Some("template")),
+    ] {
         if image_change {
             request.image = ContainerImage::new(format!(
                 "registry.example.test/updated@sha256:{}",
@@ -1446,10 +1758,21 @@ fn configuration_update_quiesces_before_patch_and_recovers_a_lost_reply_without_
             ))
             .unwrap();
         }
-        let (provider, state) = reconfiguration_provider(original.workload.clone(), lost_reply);
+        let (provider, state) = reconfiguration_provider(
+            original.workload.clone(),
+            Some(original.bootstrap.clone()),
+            lost_reply == Some("template"),
+        );
+        {
+            let mut state = state.lock().unwrap();
+            state.lost_bootstrap_delete_reply = lost_reply == Some("delete");
+            state.lost_bootstrap_create_reply = lost_reply == Some("create");
+        }
         let mut desired = build(&provider, &new_effect, &request).unwrap();
-        let result = provider.ensure_workload(&new_effect, &request, &mut desired);
-        if lost_reply {
+        let result = provider
+            .ensure_workload(&new_effect, &request, &mut desired)
+            .and_then(|_| ensure(&provider, ResourceKind::ConfigMap, &desired.bootstrap));
+        if lost_reply.is_some() {
             assert!(result.unwrap_err().may_have_mutated);
         } else {
             result.unwrap();
@@ -1458,6 +1781,32 @@ fn configuration_update_quiesces_before_patch_and_recovers_a_lost_reply_without_
         let updated = provider
             .ensure_workload(&new_effect, &request, &mut replay)
             .unwrap();
+        let bootstrap = ensure(&provider, ResourceKind::ConfigMap, &replay.bootstrap).unwrap();
+        assert_ne!(bootstrap.metadata.uid, original.bootstrap.metadata.uid);
+        assert_eq!(
+            receipt(
+                &provider.deployment,
+                ResourceKind::ConfigMap,
+                &bootstrap.metadata
+            )
+            .unwrap()
+            .owner,
+            replay.owner
+        );
+        assert_eq!(
+            receipt(
+                &provider.deployment,
+                ResourceKind::ConfigMap,
+                &bootstrap.metadata
+            )
+            .unwrap()
+            .intent_digest,
+            replay.intent
+        );
+        assert_eq!(
+            replay.owner.creation_idempotency_key.as_ref(),
+            Some(&new_effect.idempotency_key)
+        );
         assert_eq!(updated.metadata.uid, original.workload.metadata.uid);
         assert_eq!(
             updated
@@ -1502,8 +1851,59 @@ fn configuration_update_quiesces_before_patch_and_recovers_a_lost_reply_without_
                 .contains_key(LAYOUT),
             !image_change
         );
-        assert_eq!(state.lock().unwrap().patches.len(), 2);
+        let state = state.lock().unwrap();
+        assert_eq!(state.patches.len(), 2);
+        assert_eq!(state.bootstrap_deletions.len(), 1);
+        assert_eq!(state.bootstrap_creations.len(), 1);
     }
+}
+
+#[test]
+fn configuration_update_refuses_foreign_bootstrap_before_template_or_file_replacement() {
+    let (fixture, _) = provider(None);
+    let (plan, mut request) = request(&fixture.deployment, "volume", "volume");
+    let operation = Id::new("owned-bootstrap").unwrap();
+    let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
+    let mut original = build(&fixture, &effect, &request).unwrap();
+    let prior = recorded(&fixture, &request, &original);
+    let workload = handle(&prior, ResourceKind::StatefulSet, ResourceScope::Compute).unwrap();
+    seeded_template(
+        &mut original.workload,
+        &layout(r#"["etc","home","opt","usr","var","workspace"]"#).unwrap(),
+        false,
+    )
+    .unwrap();
+    original.workload.metadata.uid = Some(workload.uid.as_str().into());
+    original.workload.metadata.resource_version = Some("1".into());
+    original.workload.metadata.generation = Some(1);
+    original.workload.spec.as_mut().unwrap().replicas = Some(1);
+    original.workload.status = Some(decode(json!({"replicas":1,"observedGeneration":1})).unwrap());
+    original.bootstrap.metadata.uid = Some("00000000-0000-0000-0000-000000000089".into());
+    original.bootstrap.metadata.resource_version = Some("1".into());
+    request.prior = Some(prior);
+    request.projections.environment = vec![environment_binding("changed setting")];
+    let operation = Id::new("refuse-foreign-bootstrap").unwrap();
+    let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
+    let (provider, state) =
+        reconfiguration_provider(original.workload, Some(original.bootstrap.clone()), false);
+    let mut desired = build(&provider, &effect, &request).unwrap();
+    let error = provider
+        .ensure_workload(&effect, &request, &mut desired)
+        .unwrap_err();
+    assert_eq!(error.reason, KubernetesReason::ResourceConflict);
+    let state = state.lock().unwrap();
+    assert!(state.bootstrap_deletions.is_empty());
+    assert!(state.bootstrap_creations.is_empty());
+    assert!(
+        state
+            .patches
+            .iter()
+            .all(|patch| patch["spec"].get("template").is_none())
+    );
+    assert_eq!(
+        state.bootstrap,
+        Some(serde_json::to_value(original.bootstrap).unwrap())
+    );
 }
 
 #[test]
@@ -1533,7 +1933,7 @@ fn seed_handoff_waits_for_quiescence_and_replays_after_a_lost_template_reply() {
     pod.metadata.uid = Some("00000000-0000-0000-0000-000000000098".into());
     pod.metadata.resource_version = Some("1".into());
     for lost_reply in [false, true] {
-        let (provider, state) = reconfiguration_provider(workload.clone(), lost_reply);
+        let (provider, state) = reconfiguration_provider(workload.clone(), None, lost_reply);
         state.lock().unwrap().primary = true;
         let result =
             provider.complete_seed(&objects.workload, false, workload.clone(), pod.clone());

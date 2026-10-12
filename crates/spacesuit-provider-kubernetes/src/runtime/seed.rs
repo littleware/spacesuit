@@ -7,6 +7,25 @@ operation=$4
 replace=$5
 previous_workspace=$6
 previous_codex=$7
+requirements=$8
+case "$requirements" in
+present)
+    test "$mode" = strong
+    # Check the image before the primary's file mount can hide a collision.
+    test -d /etc
+    test ! -L /etc
+    test "$(stat -c %u -- /etc)" = 0
+    if test -e /etc/codex || test -L /etc/codex; then
+        test -d /etc/codex
+        test ! -L /etc/codex
+        test "$(stat -c %u -- /etc/codex)" = 0
+    fi
+    test ! -e /etc/codex/requirements.toml
+    test ! -L /etc/codex/requirements.toml
+    ;;
+absent) ;;
+*) exit 64 ;;
+esac
 stage=/seed/.replacement
 test ! -L /seed/data
 test ! -L "$stage"

@@ -68,6 +68,14 @@ processes with inaccessible executable metadata, do not affect that observation.
 The existing real session handshake and Codex thread/background-command checks
 still establish useful readiness and idle activity.
 
+Exercise strong managed requirements through the existing immutable bootstrap
+ConfigMap and exact-file mount. Verify absent/configured/changed/removed intent,
+root UID and non-writable mode, content digest and read-only mount identity before
+Codex starts. Image-path collisions and links must fail before being hidden.
+Replace only the prior owned bootstrap after its Pod stops; interrupted deletion,
+template publication or creation must resume without adopting a foreign UID or
+changing the running file. Unchanged restart adds no seed step or root execution.
+
 Exercise Controller-to-Hub calls through the existing Hub handlers, covering
 native-initiated launch, Hub-initiated launch and background route reconciliation.
 Derive the action allowlist from `HubControlHeader`; reject an unknown action,
