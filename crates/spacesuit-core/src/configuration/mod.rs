@@ -2,6 +2,7 @@ mod bindings;
 mod canonical;
 mod document;
 mod error;
+mod kubernetes;
 mod plan;
 mod project;
 mod schema;
@@ -23,6 +24,9 @@ pub use document::{
     StorageConfiguration, StorageMode,
 };
 pub use error::{ConfigurationError, ErrorCode};
+pub use kubernetes::{
+    KubernetesBackendConfiguration, KubernetesNamespaceBinding, KubernetesProviderBinding,
+};
 pub use plan::{
     BackendCapabilityInput, CapabilityObservation, CapabilityPath, CapabilityRealization,
     CompilationInputs, ComponentKind, ComponentPlan, ObservationConsistency, ObservationSupport,

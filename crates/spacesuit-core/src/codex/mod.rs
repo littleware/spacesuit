@@ -26,3 +26,6 @@ pub use runtime::{
     AppServerProcess, CodexRuntimeIdentity, DrainIdentity, MAXIMUM_PACKAGE_BYTES,
     OfficialCodexRelease, PreparedPackage, ProcessLifetime, is_newer, parse_release,
 };
+pub mod image;
+pub mod package;
+pub mod process;

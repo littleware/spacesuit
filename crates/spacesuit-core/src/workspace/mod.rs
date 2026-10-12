@@ -1,6 +1,8 @@
 mod compile;
 mod contract;
+pub mod credentials;
 mod error;
+pub mod git;
 mod schema;
 
 pub use compile::{

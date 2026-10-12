@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-07'
-updated: '2026-10-09'
+updated: '2026-10-10'
 implements: [FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: []
@@ -64,7 +64,7 @@ host path, PID, API verb or workload-supplied command is accepted.
 
 | Operation | Request | Result |
 |---|---|---|
-| `apply` | One environment and its exact target, shared plan and expected digest | Installed/read-back digest or explicit failure/uncertainty |
+| `apply` | One environment and its exact target, shared plan, observed physical bindings and expected digest | Installed/read-back digest or explicit failure/uncertainty |
 | `inspect` | That one exact target | Current normalized program and binding |
 | `remove` | That one exact target plus positive quiescence evidence | Confirmed removal/absence or uncertainty |
 
@@ -73,6 +73,12 @@ There is no empty-set operation or implicit removal by omission. The same
 environment request applies baseline protection to its policy Pod when needed;
 each call targets exactly one namespace. Request/response identity includes
 RuntimeId, workload/engine namespace UIDs, engine incarnation and request ID.
+
+`NetworkDesiredTarget.bindings` carries the Controller-observed private Hub source
+and applicable policy listener/peer bindings using the network interface's closed
+types. The engine checks their exact plan/target agreement before compiling; the
+observation echoes them. The engine neither discovers these addresses through a
+new API credential nor accepts raw firewall commands.
 
 Strict JSON frames are bounded to 1 MiB/depth 32 and 256 routes for the single
 target. There are at most eight queued requests and two active jobs. Reject an

@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-10'
 level: contract
 verifies: [FR-CONFIGURATION-POLICY-001-CONFIG, FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY, FR-CONFIGURATION-POLICY-004-TARGETS, FR-CONFIGURATION-POLICY-005-CHANGE, FR-CONFIGURATION-POLICY-006-AUTHORITY, IFC-CONFIGURATION-POLICY-PLAN-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN]
@@ -89,7 +89,9 @@ automated_by: []
    policy report. Reject malformed references and token settings under
    disabled Radio.
 7. Validate omitted/default Docker and named Kubernetes runtime selection,
-   machine-local connection binding and saved registration reuse. Reject raw
+   machine-local connection binding and saved registration reuse. Verify each
+   resolved-plan variant requires its matching backend component interface ID,
+   and reject both mixed Docker/Kubernetes pairings. Reject raw
    cluster, workload, PVC, scheduling, token, service-account, RBAC, policy,
    privilege and security-context fields in public configuration. Preserve
    documented storage scopes and optional kubeconfig seed/context/loopback rewrite.

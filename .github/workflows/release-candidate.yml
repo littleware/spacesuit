@@ -245,13 +245,16 @@ jobs:
           reference="ghcr.io/${owner}/spacesuit"
           radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
           runtime_controller_reference="ghcr.io/${owner}/spacesuit-runtime-controller"
+          network_engine_reference="ghcr.io/${owner}/spacesuit-network-engine"
           candidate="candidate-$SHORT_REVISION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCHITECTURE"
           echo "reference=$reference" >> "$GITHUB_OUTPUT"
           echo "radio_hub_reference=$radio_hub_reference" >> "$GITHUB_OUTPUT"
           echo "runtime_controller_reference=$runtime_controller_reference" >> "$GITHUB_OUTPUT"
+          echo "network_engine_reference=$network_engine_reference" >> "$GITHUB_OUTPUT"
           echo "tags=$reference:$candidate" >> "$GITHUB_OUTPUT"
           echo "radio_hub_tags=$radio_hub_reference:$candidate" >> "$GITHUB_OUTPUT"
           echo "runtime_controller_tags=$runtime_controller_reference:$candidate" >> "$GITHUB_OUTPUT"
+          echo "network_engine_tags=$network_engine_reference:$candidate" >> "$GITHUB_OUTPUT"
           printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Docker Buildx
@@ -344,6 +347,53 @@ jobs:
           sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.runtime_controller_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+
+      - name: Scan locked Rust dependencies
+        if: ${{ !inputs.collaboration_resources_only && matrix.architecture == 'amd64' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          scan-type: fs
+          scan-ref: Cargo.lock
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln
+          vuln-type: library
+          severity: HIGH,CRITICAL
+
+      - name: Build the namespace network engine for the Kubernetes reference cell
+        if: ${{ !inputs.collaboration_resources_only && matrix.architecture == 'amd64' }}
+        id: network-engine-build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: images/runtime-controller/Dockerfile
+          target: network-engine
+          platforms: linux/amd64
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
+          pull: true
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
+          tags: ${{ steps.identity.outputs.network_engine_tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+
+      - name: Verify the namespace engine executable and its notices
+        if: ${{ !inputs.collaboration_resources_only && matrix.architecture == 'amd64' }}
+        shell: bash
+        env:
+          ENGINE_IMAGE: ${{ steps.identity.outputs.network_engine_tags }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN \
+            "$ENGINE_IMAGE" network-engine --help
+          docker run --rm --network none --cap-add NET_ADMIN --entrypoint /bin/sh "$ENGINE_IMAGE" -ec '
+            test -s /usr/share/licenses/spacesuit/THIRD_PARTY_NOTICES.txt
+            test -s /usr/share/licenses/os/SOURCE.json
+            test "$(nft --version)" = "nftables v1.1.7 (Commodore Bullmoose #8)"
+          '
 
       - name: Verify native candidate executables and fresh SSH identity
         if: ${{ !inputs.collaboration_resources_only }}
@@ -448,6 +498,21 @@ jobs:
           vuln-type: os,library
           severity: HIGH,CRITICAL
 
+      - name: Scan the local namespace network engine image
+        if: ${{ !cancelled() && github.event_name != 'push' && !inputs.publish_image && steps.network-engine-build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.network_engine_tags }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
   image:
     name: Assemble and scan every candidate platform
     if: ${{ !inputs.windows_only && !inputs.collaboration_resources_only }}
@@ -464,6 +529,7 @@ jobs:
       image_reference: ${{ steps.identity.outputs.reference }}
       radio_hub_digest: ${{ steps.merge.outputs.radio_hub }}
       runtime_controller_digest: ${{ steps.merge.outputs.runtime_controller }}
+      network_engine_digest: ${{ steps.merge.outputs.network_engine }}
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -483,12 +549,15 @@ jobs:
           radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
           runtime_controller_reference="ghcr.io/${owner}/spacesuit-runtime-controller"
           candidate="candidate-$SHORT_REVISION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          network_engine_reference="ghcr.io/${owner}/spacesuit-network-engine"
           echo "reference=$reference" >> "$GITHUB_OUTPUT"
           echo "radio_hub_reference=$radio_hub_reference" >> "$GITHUB_OUTPUT"
           echo "runtime_controller_reference=$runtime_controller_reference" >> "$GITHUB_OUTPUT"
           echo "tags=$reference:$candidate" >> "$GITHUB_OUTPUT"
           echo "radio_hub_tags=$radio_hub_reference:$candidate" >> "$GITHUB_OUTPUT"
           echo "runtime_controller_tags=$runtime_controller_reference:$candidate" >> "$GITHUB_OUTPUT"
+          echo "network_engine_reference=$network_engine_reference" >> "$GITHUB_OUTPUT"
+          echo "network_engine_tags=$network_engine_reference:$candidate" >> "$GITHUB_OUTPUT"
           printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Docker Buildx
@@ -510,17 +579,20 @@ jobs:
           BASE_REFERENCE: ${{ steps.identity.outputs.reference }}
           RADIO_HUB_REFERENCE: ${{ steps.identity.outputs.radio_hub_reference }}
           RUNTIME_CONTROLLER_REFERENCE: ${{ steps.identity.outputs.runtime_controller_reference }}
+          NETWORK_ENGINE_REFERENCE: ${{ steps.identity.outputs.network_engine_reference }}
           SHORT_REVISION: ${{ needs.source.outputs.short_revision }}
         run: |
           set -euo pipefail
           candidate="candidate-$SHORT_REVISION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          for component in base radio_hub runtime_controller; do
+          for component in base radio_hub runtime_controller network_engine; do
             reference_key="${component^^}_REFERENCE"
             reference="${!reference_key}"
             sources=()
-            for architecture in amd64 arm64; do
+            architectures=(amd64 arm64)
+            if [[ "$component" == network_engine ]]; then architectures=(amd64); fi
+            for architecture in "${architectures[@]}"; do
               if ! digest="$(docker buildx imagetools inspect "$reference:$candidate-$architecture" --format '{{.Manifest.Digest}}')"; then
-                echo "Cannot resolve the $architecture candidate for this attempt; re-run all jobs to build both architectures." >&2
+                echo "Cannot resolve the $architecture candidate for this attempt; re-run all required platform builds." >&2
                 exit 1
               fi
               [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -543,9 +615,11 @@ jobs:
           RADIO_HUB_DIGEST: ${{ steps.merge.outputs.radio_hub }}
           RUNTIME_CONTROLLER_REFERENCE: ${{ steps.identity.outputs.runtime_controller_reference }}
           RUNTIME_CONTROLLER_DIGEST: ${{ steps.merge.outputs.runtime_controller }}
+          NETWORK_ENGINE_REFERENCE: ${{ steps.identity.outputs.network_engine_reference }}
+          NETWORK_ENGINE_DIGEST: ${{ steps.merge.outputs.network_engine }}
         run: |
           set -euo pipefail
-          for component in base radio_hub runtime_controller; do
+          for component in base radio_hub runtime_controller network_engine; do
             prefix="${component^^}"
             reference_key="${prefix}_REFERENCE"
             digest_key="${prefix}_DIGEST"
@@ -554,7 +628,9 @@ jobs:
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             manifest="$(docker buildx imagetools inspect --raw "$reference@$digest")"
             printf '\nImage: `%s@%s`\n' "$reference" "$digest" >> "$GITHUB_STEP_SUMMARY"
-            for architecture in amd64 arm64; do
+            architectures=(amd64 arm64)
+            if [[ "$component" == network_engine ]]; then architectures=(amd64); fi
+            for architecture in "${architectures[@]}"; do
               platform_digest="$(jq -er --arg architecture "$architecture" \
                 '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $architecture)] | if length == 1 then .[0].digest else error("expected exactly one platform manifest") end' <<<"$manifest")"
               [[ "$platform_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -640,6 +716,20 @@ jobs:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
           image-ref: ${{ steps.identity.outputs.runtime_controller_reference }}@${{ steps.platforms.outputs.runtime_controller_arm64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the namespace network engine Linux amd64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.network_engine_reference }}@${{ steps.platforms.outputs.network_engine_amd64 }}
           format: table
           exit-code: "1"
           ignore-unfixed: false

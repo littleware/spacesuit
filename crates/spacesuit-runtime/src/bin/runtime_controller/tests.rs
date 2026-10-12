@@ -286,6 +286,7 @@ fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTempl
                 mounts: vec![], environment: vec![], files: vec![], context_injection: vec![],
                 forwarded_secrets: vec![], authentication: None, managed_codex_requirements: None,
             },
+            codex_egress: None,
             authentication: None,
             dev_container_attach: spacesuit_provider_docker::DevContainerAttachIdentity::for_project_root(&directory.0).unwrap(),
             project_quota: owner.service.installation_quota(),

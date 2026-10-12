@@ -16,6 +16,7 @@ serde_json.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
 spacesuit-provider-docker = { path = "../spacesuit-provider-docker" }
+spacesuit-provider-kubernetes = { path = "../spacesuit-provider-kubernetes" }
 tungstenite.workspace = true
 ureq.workspace = true
 zeroize.workspace = true

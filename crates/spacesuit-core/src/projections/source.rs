@@ -22,20 +22,35 @@ pub fn prepare_authentication_mount(
     if intent.delivery != AuthenticationDelivery::Live {
         return Ok(None);
     }
-    inspect_authentication_source(intent)
-        .map_err(|_| ProjectionError::authentication_unavailable())?;
-    let source_path = fs::canonicalize(&intent.source_path)
-        .map_err(|_| ProjectionError::authentication_unavailable())?;
+    authentication_mount(
+        intent.projection_id.clone(),
+        intent.target_claim_id_digest.clone(),
+        &intent.source_path,
+        intent.target_path.clone(),
+    )
+    .map(Some)
+}
+
+pub(super) fn authentication_mount(
+    projection_id: crate::host_control::Id,
+    target_claim_id_digest: Digest,
+    path: &Path,
+    target_path: String,
+) -> Result<ProjectionMount, ProjectionError> {
+    inspect_authentication_path(path).map_err(|_| ProjectionError::authentication_unavailable())?;
+    let source_path =
+        fs::canonicalize(path).map_err(|_| ProjectionError::authentication_unavailable())?;
     let source_path_digest =
         Digest::of_text(&super::prepare::host_path_identity_text(&source_path)?);
-    Ok(Some(ProjectionMount {
-        projection_id: intent.projection_id.clone(),
-        target_claim_id_digest: intent.target_claim_id_digest.clone(),
+    Ok(ProjectionMount {
+        projection_id,
+        target_claim_id_digest,
         source_path_digest,
+        entry_type: Some(super::ProjectionEntryType::File),
         source_path,
-        target_path: intent.target_path.clone(),
+        target_path,
         writable: true,
-    }))
+    })
 }
 
 /// Inspect whether the selected authentication source is a bounded readable
@@ -43,7 +58,11 @@ pub fn prepare_authentication_mount(
 pub fn inspect_authentication_source(
     intent: &AuthenticationIntent,
 ) -> Result<(), AuthenticationWarning> {
-    let path_metadata = inspect_selected_path(&intent.source_path)?;
+    inspect_authentication_path(&intent.source_path)
+}
+
+fn inspect_authentication_path(path: &Path) -> Result<(), AuthenticationWarning> {
+    let path_metadata = inspect_selected_path(path)?;
     if !path_metadata.is_file() {
         return Err(AuthenticationWarning::UnsafeSource);
     }
@@ -53,7 +72,7 @@ pub fn inspect_authentication_source(
     if path_metadata.len() > MAX_AUTHENTICATION_BYTES as u64 {
         return Err(AuthenticationWarning::Oversized);
     }
-    let file = open_without_reparse(&intent.source_path)?;
+    let file = open_without_reparse(path)?;
     let opened = file
         .metadata()
         .map_err(|_| AuthenticationWarning::Unreadable)?;
@@ -195,7 +214,7 @@ fn read_pass(
     }
 }
 
-fn inspect_selected_path(path: &Path) -> Result<Metadata, AuthenticationWarning> {
+pub(super) fn inspect_selected_path(path: &Path) -> Result<Metadata, AuthenticationWarning> {
     if !path.is_absolute() {
         return Err(AuthenticationWarning::UnsafeSource);
     }

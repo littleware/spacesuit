@@ -3,8 +3,8 @@
 `spacesuit` prepares selected local inputs and asks the Runtime Controller to
 launch and manage default-allow environments. CLI and Slack share that Controller
 inventory and lifecycle. The CLI can then attach the official Codex client to the
-environment-side app-server. Strong/default-deny networking retains its required
-native host enforcement.
+environment-side app-server. Docker strong/default-deny networking uses native
+host enforcement. Kubernetes uses its installed Controller and namespace engine.
 
 Commands are parsed as argument arrays without shell interpolation. Typed
 `launch` overrides are owner-authored authority for that
@@ -20,6 +20,7 @@ spacesuit launch
 spacesuit launch --connect
 spacesuit launch --pair
 spacesuit launch --project C:\path\to\project
+spacesuit launch --registered-project PROJECT_ID --session NAME --connect
 spacesuit launch --format json
 ```
 
@@ -31,6 +32,13 @@ server, and return without attaching a client. From elsewhere, use `--project
 `launch` when the same command should also open the installed official native
 Codex CLI. Launch prints a concise human summary by default. Use `--format
 json` only when a script needs the complete typed result.
+
+Use `--registered-project PROJECT_ID` with `launch`, `codex`, `exec`, or `remote`
+to select a saved project without a checkout. The saved runtime supplies the
+connection; a new client discovers the project among its trusted named runtimes.
+This selection uses the Controller's saved inputs and does not capture local
+credentials or refresh live sources. Local project overrides and `--rebuild`
+require a checkout. `status`, `stop`, and `remove` keep `--project PROJECT_ID`.
 
 The first interactive human-output launch offers phone Remote pairing after
 the environment is ready. Declining does not enable Remote and does not repeat
@@ -56,7 +64,7 @@ Docker, create an environment, read credentials, or start Codex.
 | Command | Purpose |
 | --- | --- |
 | `spacesuit runtime add NAME [--context CONTEXT]` | Set up the Kubernetes cluster selected by the kubeconfig context as the named runtime, or reconcile and upgrade it, and record its connection on this machine. A project selects it with `runtime: NAME`. |
-| `spacesuit project register [--project PATH] [--rebuild] [--format human\|json]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. Human output is the default. |
+| `spacesuit project register [--project PATH] [--rebuild] [--refresh-sources] [--format human\|json]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. `--refresh-sources` explicitly updates Kubernetes live sources in place from this host. Human output is the default. |
 | `spacesuit project list [--format human\|json]` | List saved Controller project definitions. Human output is the default. |
 | `spacesuit project unregister PROJECT_ID [--format human\|json]` | Forget a saved launch definition while retaining existing environments. Human output is the default. |
 | `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect] [--format human\|json]` | Create or reuse the selected environment and start its image-owned Codex app-server. Human output is the default; select JSON explicitly for automation. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
@@ -69,6 +77,12 @@ Launch refreshes the saved project definition by default. Set
 launch while preserving the saved definition for later Slack launches. Explicit
 `project register` always updates the saved definition; it does not change
 already running environments.
+
+Kubernetes registration seeds absent selected live sources in the installation's
+shared source claim. Existing sources are retained unless `--refresh-sources` is
+specified. Ordinary launch and attachment never upload an older host copy.
+File refresh preserves the bound inode. Live changes apply to environments sharing
+that source; source publication does not itself restart Codex.
 
 For launch, omitting `--session` is shorthand for `--session default`. A named
 session is an independent environment for the same project. Readable container
@@ -128,12 +142,14 @@ The sign-in code and subsequent phone-pairing code are different credentials.
 Never paste either into an agent prompt or public channel.
 
 Signing in changes the environment's Codex credentials. Existing optional auth
-sharing stays as configured: live mode also writes the selected host auth file;
+sharing stays as configured: Docker live mode also writes the selected host auth file;
 copy mode and unshared credentials remain local to the environment. Codex owns
 routine token renewal. If access is revoked, sign-in expires, or setup is
 interrupted, run the same setup command again; it preserves workspace and tasks.
 An interrupted CLI may leave an upstream login to expire. Setup never logs out
 first or automatically replays task input.
+Kubernetes live authentication writes the selected shared cluster file. Host
+refresh is explicit; cluster renewal does not depend on the originating machine.
 
 Pairing belongs to an environment. Its default session uses the Spacesuit
 project name for the Codex project rooted at `/workspace`; named sessions use
@@ -188,7 +204,7 @@ authority and voids verified policy containment.
 | `spacesuit reset [--session NAME]` | Remove explicitly selected resettable scopes while retaining the environment identity. |
 | `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | List the current or named project's environments and choose one or more interactively. `--session NAME` selects one directly. Omitted components means all four. Shared services remain. |
 | `spacesuit remove hub [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Radio Hub workload while retaining its installation configuration, authentication, routes, journals, and named volumes. |
-| `spacesuit remove runtime NAME [--dry-run] [-y\|--yes] [--format human\|json]` | Remove the named runtime's installation from its cluster after the ordinary preview and confirmation. |
+| `spacesuit remove runtime NAME [--retain-state] [--dry-run] [-y\|--yes] [--format human\|json]` | Uninstall the named runtime and all its owned data after exact preview and confirmation. `--retain-state` stops compute and preserves state for reinstall. |
 | `spacesuit remove controller [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Runtime Controller workload while retaining its installation state and named volumes. |
 | `spacesuit remove all [--dry-run] [-y\|--yes] [--format human\|json]` | Remove every project environment, both shared workloads, and their now-unused system network. No project, session, or component selector is accepted. Protected installation state, images, and project definitions remain. |
 | `spacesuit recreate [--session NAME]` | Recreate selected replaceable scopes after exact preview and authorization. |
@@ -205,6 +221,8 @@ one optional ref, resolved to an exact commit when the workspace is acquired.
 `export` never overwrites a destination. It reinspects immutable workspace
 ownership immediately before streaming and records the archive digest in the
 operation journal and receipt.
+For Kubernetes, the selected environment must be running; export uses its existing
+Pod and does not start a stopped environment.
 
 `stop` is not `remove`. Durable workspace, Codex-session, service, engine,
 controller-journal, and Radio state remain separate from replaceable compute
@@ -225,11 +243,15 @@ shows the chosen previews without removing resources.
 The only selectable environment components are `compute`, `workspace`,
 `codex-session`, and `engine`. Partial component removal retains the lifecycle
 record; full environment removal deletes that inert record after all four
-components are absent. `remove all` is deliberately unfiltered and destroys
-all managed project workspace and Codex-session history. It retains Spacesuit
+components are absent. `remove hub`, `remove controller`, and `remove all` use
+the current project's saved installation, or the default Docker installation
+outside a project. `remove all` destroys every environment's managed workspace
+and Codex-session history in that installation. It retains Spacesuit
 installation configuration and authentication, Hub/Controller durable named
 volumes, images, build cache, the installed binary, and project
-`.devcontainer` files.
+`.devcontainer` files. On Kubernetes, the shared source claim, system claims,
+namespaces, and node engine remain installed. `remove runtime NAME` is the
+separate command for completely uninstalling that installation.
 
 `spacesuit config schema` describes the embedded configuration schema. Export
 its exact JSON Schema with `spacesuit config schema --format json`.
@@ -269,6 +291,12 @@ connection; it does not refresh the selected image. See
 
 ## Radio
 
+Radio commands use the current project's saved runtime. Commands naming a project
+use that project's registration. Kubernetes Hub and Controller stop/start operate
+independently and retain their state. Their images are pinned by runtime setup;
+use `spacesuit runtime add` for installation image updates. Radio `--image` overrides
+apply to Docker.
+
 Radio is an opt-in installation-scoped operation family. Slack is the v1
 transport. The Radio Hub container owns the provider credentials, outbound
 Socket Mode/Web API connections, project-channel routes, and bounded delivery
@@ -292,7 +320,7 @@ relay.
 | `spacesuit radio disable` | Installation | Disable provider processing while retaining the Hub and its state. |
 | `spacesuit radio panic` | Installation | Disable and panic-lock Radio until a local `enable`. |
 
-Remote lifecycle is opt-in and independent of ordinary Radio thread control.
+Docker remote lifecycle is opt-in and independent of ordinary Radio thread control.
 Only the local `remote-lifecycle enable` command activates the Compose profile
 that mounts runtime-engine authority. Disabling it removes that controller and
 its engine-socket mount; it does not stop the Hub or running project

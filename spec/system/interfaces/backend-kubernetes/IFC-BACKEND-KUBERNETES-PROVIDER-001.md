@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 version: 1.0.0
 provided_by:
   module: backend-kubernetes
@@ -21,7 +21,8 @@ deprecation_date: null
 ## Associated contract files
 
 `schema.json` defines the closed deployment, generated runtime connection, prepared source bindings,
-resource receipts, provider extensions and namespace-engine protocol.
+resource receipts, provider extensions, namespace-engine protocol and the private
+Hub control header.
 The shared operation, configuration, projection and network schemas own their
 respective types.
 
@@ -111,6 +112,54 @@ Exec accepts the current typed owner argv/stdio intent, never a Pod spec, kubect
 command, arbitrary API URL or operation. Trusted bootstrap/file/update effects
 use fixed implementation entrypoints.
 
+### Private Controller-to-Hub transport
+
+The existing Hub process listens on one private port of its existing system
+Service. The Controller connects with its installation identity; the Hub accepts
+only that exact peer. The same TLS trust, rotation and retirement rules as the
+opposite direction apply, with client/server usage checked for each connection.
+Endpoint addresses are generated from the deployment, never supplied by a
+workload or Hub lifecycle request. This adds no Kubernetes API authority.
+
+One connection carries one existing Hub request and response. Framing is a
+four-byte big-endian length followed by the exact bytes: a strict JSON
+`HubControlHeader` of at most 512 bytes, a body frame of at most 16 KiB, then one
+strict JSON `HubAdminResponse` of at most 16 KiB. Lengths are checked before
+allocation. `status` requires an empty body; every other allowed action requires
+its existing strict typed body. The header schema is the complete action allowlist:
+
+| Action | Existing body and effect |
+|---|---|
+| `status` | Empty; inspect Hub availability |
+| `ensure-environment-credential` | Environment credential reference, retained flag and optional observed public host; return its public SSH key only |
+| `get-environment` | EnvironmentId; inspect its existing route |
+| `register-environment` | Existing FreshReceipt/session name or fenced environment route; commit through the Hub's existing route validator |
+| `set-default-environment` | ProjectId and EnvironmentId; select an already registered environment |
+| `mark-environment-unavailable` | Existing project/environment/route-generation/environment-generation fence and optional runtime request identity |
+| `unregister-environment` | Existing project/environment/route-generation/environment-generation/credential fence; perform normal Hub cleanup |
+| `set-collaboration-payload` | Existing verified payload descriptor; no executable bytes or arbitrary path/command |
+| `configure-collaboration` | Existing project configuration and verified descriptor |
+| `register-collaboration-environment` | Existing closed collaboration environment registration |
+| `get-collaboration` | ProjectId; inspect current collaboration metadata |
+
+The transport reuses the Hub's current typed request bodies, result variants,
+generation checks, busy responses, state commit and cleanup handlers. It cannot
+dispatch another local admin action. Provider credentials, private SSH keys,
+messages and file contents never enter its results. Owner-only actions, including
+provider/project setup, Slack credential installation, enable/disable and shutdown,
+remain on the local administration socket reached by authenticated owner API exec.
+
+Connection, handshake, frame and in-flight request work are bounded. Failure to
+authenticate, decode, authorize or stay within a request bound closes it before
+dispatch. An invalid or oversized response leaves a dispatched effect uncertain.
+An unavailable or stopped Hub returns an unavailable effect; the
+Controller never mounts its store, execs its Pod or creates a replacement process.
+Existing shared lifecycle rules retain deferred cleanup and inert routes until
+the Hub returns. A lost reply after dispatch is uncertain: transport never retries
+a mutation. Shared lifecycle reconciliation reads the same route/generation before
+deciding a subsequent effect. Native-initiated launch, background reconciliation
+and Hub-initiated launch all use this same path.
+
 ## Deployment, selection and sources
 
 `spacesuit runtime add` generates the closed Deployment v1 record and its manifests/
@@ -181,6 +230,11 @@ environment and selected separate storage observations, network and termination
 facts. Unknown observations invent no facts. `applicationReady=true` requires one
 managed app-server, all selected bound exclusive claims and matching current
 network protection. A real session handshake is an additional semantic check.
+Each storage observation binds the exact PVC `claimUid` and the bound
+`volumeName` read from that PVC's `spec.volumeName`. The volume name is an API
+observation, not ownership or permission to adopt a different claim. Retained
+claim UID, attachment and writer-fencing checks remain required. The Controller
+does not read cluster-scoped PersistentVolumes to construct this observation.
 `DeletionObservation` reports absent/deleted/pending/conflicting/unverifiable for
 each exact selected handle; Forbidden or timeout never means absence.
 
@@ -192,11 +246,24 @@ API-selected Pod/container, node, executable and fresh process incarnation.
 Validate it before a request. No network control listener or API token exists.
 
 Each request concerns one environment and one exact namespace. `apply` carries
-one desired target, shared `NetworkPlan` and expected program digest; `inspect`
+one desired target, shared `NetworkPlan`, `KubernetesNetworkRealization` bindings
+and expected program digest; `inspect`
 carries one target; `remove` carries one target plus positive quiescence evidence.
 The target role is environment or policy. Calls never alter another environment's
 desired state. The closed union forbids mixed inputs. Replies echo the request/
 engine binding and one result. Lost replies reconcile that same target and digest.
+
+The Controller supplies API-observed Hub ingress and policy listener/peer bindings
+through `NetworkDesiredTarget.bindings`. When Radio is enabled, it uses only
+exact-name GET of system `pods/hub-0` and `apps/statefulsets/hub` to bind the current
+owned, ready Hub Pod and its source addresses. Validate the Pod's owner UID against
+the current owned StatefulSet; absence, stopped compute or inconsistent identity
+cannot authorize a new ingress binding. No system list/watch, mutation, exec or
+forwarding authority is granted. The engine validates exact agreement with
+the logical plan and target before compilation; a digest alone cannot supply an
+address or route mapping. Observations echo those same bindings. The network
+interface defines role-specific requirements; no raw rules or additional engine
+API authority are introduced.
 
 Strict JSON frames have a 1 MiB/depth-32 bound and at most 256 routes. Allow eight
 queued requests and two active jobs. Reject oversize input before effects; never
@@ -208,12 +275,15 @@ boot identity. Ambiguity remains closed. The same engine protects policy Pods.
 `KubernetesNetworkObservation` is a physical observation, never permission to start
 project work. Admission installs, reads back and compares; launch has no probes.
 
-The non-root protected supervisor's fixed `inspect-primary` reports only current
-Pod/container/boot identity, executable identity and app-server PID/start-time/
-artifact-digest tuples. It reads no argv, environment or user content. Bound the
-scan to 4096 process entries and 64 matches; inaccessible, changed or overflowing
-inventory means `complete=false`. Exactly one additionally needs a real session
-handshake. Policy services consume closed listener/peer-address configuration and
+The non-root protected supervisor's fixed `inspect-primary` reports current
+Pod/container/boot identity and the managed app-server it started. It checks that
+child's recorded PID, start time and executable identity and returns zero or one
+PID/start-time/artifact-digest tuple. Inaccessible or changed facts for that child
+mean `complete=false`; confirmed child exit supplies absence. It reads no argv,
+environment or user content and does not inspect unrelated processes. Readiness
+additionally needs a real session handshake with the managed app-server. The shared
+Codex activity observer determines idle from that process's threads and background
+commands. Policy services consume closed listener/peer-address configuration and
 report their bound listener identity through fixed API exec. The Controller supplies
 the peer address through that entrypoint when the environment's address is known.
 

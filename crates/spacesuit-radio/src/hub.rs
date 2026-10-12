@@ -87,38 +87,39 @@ use crate::slack_transport::{
 use crate::state::PendingOwnerRequestKind;
 #[cfg(unix)]
 use crate::{
-    AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore,
-    DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET, DriverBinding, DriverCommand, DriverCommandEnvelope,
-    DriverEvent, DriverThreadState, EncryptedSpool, HubAttachmentTarget, HubLifecycleAction,
-    HubLifecycleJob, HubLifecycleResult, HubOwnerLease, HubProjectRoute, HubProjectSetupFailure,
-    HubProviderAttachment, HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore,
-    InboundAction, LocalBindingTarget, MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS,
-    MappedAttachmentResolver, NativeCodexDriver, NotificationHint, OpaqueRef, OutboundPresentation,
-    PendingDriverRouteBinding, ProjectNotificationPolicy, ProviderConversation,
-    ProviderDeliveryReceipt, ProviderIdentity, ProviderOutboundEnvelope, ProviderPoll,
-    ProviderReconciliation, ProviderRouteCandidate, ProviderWatermark, RadioBinding,
-    RadioController, RadioCore, RadioErrorCode, RadioFence, RadioProviderPort, RadioService,
-    RadioServiceStep, RadioStateStore, RadioTimestamp, ResultArtifactSource,
-    RuntimeControllerClient, RuntimeControllerClientError, RuntimeControllerClientErrorCode,
+    AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore, DriverBinding,
+    DriverCommand, DriverCommandEnvelope, DriverEvent, DriverThreadState, EncryptedSpool,
+    HubAttachmentTarget, HubLifecycleAction, HubLifecycleJob, HubLifecycleResult, HubOwnerLease,
+    HubProjectRoute, HubProjectSetupFailure, HubProviderAttachment, HubProviderRegistration,
+    HubSshCredentialStore, HubState, HubStateStore, InboundAction, LocalBindingTarget,
+    MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS, MappedAttachmentResolver, NativeCodexDriver,
+    NotificationHint, OpaqueRef, OutboundPresentation, PendingDriverRouteBinding,
+    ProjectNotificationPolicy, ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity,
+    ProviderOutboundEnvelope, ProviderPoll, ProviderReconciliation, ProviderRouteCandidate,
+    ProviderWatermark, RadioBinding, RadioController, RadioCore, RadioErrorCode, RadioFence,
+    RadioProviderPort, RadioService, RadioServiceStep, RadioStateStore, RadioTimestamp,
+    ResultArtifactSource, RuntimeControllerClientError, RuntimeControllerClientErrorCode,
     SlackConnection, SlackCredentials, SlackHubLifecycleDelivery, SlackHubResumeDelivery,
     SlackMissionControlAgentAction, SlackMissionControlAgentControl, SlackReceive,
     SlackRouteReceive, SlackTransport, ThreadLifecycle,
 };
-use crate::{HubEnvironmentRoute, HubProjectSetup, RadioError, RadioId};
+use crate::{HubEnvironmentRoute, HubProjectSetup, RadioError, RadioId, RuntimeControllerClient};
 
 #[cfg(unix)]
 #[path = "hub_collaboration.rs"]
 mod collaboration;
 
 #[cfg(unix)]
-const MAX_ADMIN_HEADER_BYTES: usize = 512;
-pub const MAX_HUB_ADMIN_BODY_BYTES: usize = 16 * 1024;
+mod private_control;
 #[cfg(unix)]
-const MAX_ADMIN_RESPONSE_BYTES: usize = 16 * 1024;
+use private_control::{AdminConnection, HubControlListener};
+pub use spacesuit_core::runtime_control::hub_control::MAX_BODY_BYTES as MAX_HUB_ADMIN_BODY_BYTES;
 #[cfg(unix)]
-const ADMIN_IO_TIMEOUT: Duration = Duration::from_secs(2);
-#[cfg(unix)]
-const ADMIN_UNREGISTER_READ_TIMEOUT: Duration = Duration::from_secs(110);
+use spacesuit_core::runtime_control::hub_control::{
+    self, HubControlAction, IO_TIMEOUT as ADMIN_IO_TIMEOUT,
+    MAX_HEADER_BYTES as MAX_ADMIN_HEADER_BYTES, MAX_RESPONSE_BYTES as MAX_ADMIN_RESPONSE_BYTES,
+    UNREGISTER_READ_TIMEOUT as ADMIN_UNREGISTER_READ_TIMEOUT,
+};
 #[cfg(unix)]
 const APP_HOME_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 #[cfg(unix)]
@@ -180,6 +181,15 @@ pub struct HubConfig {
     pub state_root: PathBuf,
     pub secrets_root: PathBuf,
     pub socket: PathBuf,
+    pub runtime_controller: RuntimeControllerClient,
+    pub private_control: Option<HubControlConfig>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HubControlConfig {
+    pub address: std::net::SocketAddr,
+    pub installation: spacesuit_core::configuration::Digest,
+    pub tls_directory: PathBuf,
 }
 
 impl HubConfig {
@@ -192,6 +202,8 @@ impl HubConfig {
             state_root: state_root.into(),
             secrets_root: secrets_root.into(),
             socket: socket.into(),
+            runtime_controller: RuntimeControllerClient::default(),
+            private_control: None,
         };
         if !config.state_root.is_absolute()
             || !config.secrets_root.is_absolute()
@@ -3721,17 +3733,7 @@ impl HubLiveSlack {
             let router = connect_hub_slack_router(&runtime.state, &config.secrets_root, &id)?;
             (id, router)
         };
-        let runtime_controller = RuntimeControllerClient::new(
-            DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET,
-        )
-        .map_err(|_| {
-            radio_error(
-                RadioErrorCode::InvalidState,
-                false,
-                "Runtime Controller socket is invalid",
-            )
-        })?;
-        let runtime_controller = RuntimeControllerWorker::start(runtime_controller)?;
+        let runtime_controller = RuntimeControllerWorker::start(config.runtime_controller.clone())?;
         Ok(Some(Self {
             provider_registration_id,
             router,
@@ -10533,7 +10535,7 @@ struct HubCleanupResult {
 
 #[cfg(unix)]
 enum HubOwnerEvent {
-    Admin(UnixStream),
+    Admin(AdminConnection),
     State(HubStateRequest),
     Cleanup(HubCleanupResult),
     ListenerFailed,
@@ -10541,7 +10543,7 @@ enum HubOwnerEvent {
 
 #[cfg(unix)]
 struct PendingHubCleanup {
-    stream: UnixStream,
+    stream: AdminConnection,
     cleanup: HubEnvironmentCleanup,
 }
 
@@ -11766,6 +11768,17 @@ fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(),
     let live_observed_revision = Arc::new(AtomicU64::new(0));
     let provider_connection_dirty = Arc::new(AtomicBool::new(false));
     let (owner_event_sender, owner_event_receiver) = mpsc::sync_channel(8);
+    let _private_control = config
+        .private_control
+        .clone()
+        .map(|control| {
+            HubControlListener::start(
+                control,
+                config.runtime_controller.clone(),
+                owner_event_sender.clone(),
+            )
+        })
+        .transpose()?;
     if register_signals {
         for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
             signal_hook::flag::register(signal, Arc::clone(&stopping)).map_err(|_| {
@@ -11784,7 +11797,10 @@ fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(),
                         if listener_stopping.load(Ordering::SeqCst) {
                             break;
                         }
-                        if listener_events.send(HubOwnerEvent::Admin(stream)).is_err() {
+                        if listener_events
+                            .send(HubOwnerEvent::Admin(AdminConnection::Local(stream)))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -11882,10 +11898,11 @@ fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(),
     while !stopping.load(Ordering::SeqCst) {
         match owner_event_receiver.recv_timeout(Duration::from_secs(1)) {
             Ok(HubOwnerEvent::Admin(mut stream)) => {
-                stream.set_read_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
-                stream.set_write_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
+                stream.configure_io();
+                let controller_only = stream.controller_only();
                 if let Ok(outcome) = serve_admin(
                     &mut stream,
+                    controller_only,
                     &mut runtime,
                     &state_revision,
                     &live_configuration_revision,
@@ -12225,6 +12242,7 @@ struct AdminServeOutcome {
 #[allow(clippy::too_many_arguments)]
 fn serve_admin<S: Read + Write>(
     stream: &mut S,
+    controller_only: bool,
     runtime: &mut HubRuntime,
     state_revision: &AtomicU64,
     live_configuration_revision: &AtomicU64,
@@ -12255,6 +12273,12 @@ fn serve_admin<S: Read + Write>(
     let mut outcome = request
         .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub admin header is not strict JSON"))
         .and_then(|request| {
+            if controller_only && HubControlAction::parse(request.action.name()).is_none() {
+                return Err(HubRuntimeError::new(
+                    "HUB_ACTION",
+                    "Hub action requires local owner administration",
+                ));
+            }
             if availability_request.as_ref().is_some_and(|availability| {
                 lifecycle_environment_has_active_work(&runtime.state, &availability.environment_id)
             }) {
@@ -12506,6 +12530,7 @@ pub fn invoke_hub_admin_once(
         let mut environment_live_fences = BTreeMap::new();
         serve_admin(
             &mut exchange,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -12539,37 +12564,21 @@ fn write_frame(
     bytes: &[u8],
     maximum: usize,
 ) -> Result<(), HubRuntimeError> {
-    if bytes.len() > maximum || bytes.len() > u32::MAX as usize {
-        return Err(HubRuntimeError::new(
-            "HUB_LIMIT",
-            "Hub protocol frame exceeds its bound",
-        ));
-    }
-    stream
-        .write_all(&(bytes.len() as u32).to_be_bytes())
-        .and_then(|()| stream.write_all(bytes))
-        .and_then(|()| stream.flush())
-        .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub protocol frame cannot be written"))
+    hub_control::write_frame(stream, bytes, maximum).map_err(frame_error)
 }
 
 #[cfg(unix)]
 fn read_frame(stream: &mut impl Read, maximum: usize) -> Result<Vec<u8>, HubRuntimeError> {
-    let mut length = [0_u8; 4];
-    stream
-        .read_exact(&mut length)
-        .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub protocol frame header cannot be read"))?;
-    let length = u32::from_be_bytes(length) as usize;
-    if length > maximum {
-        return Err(HubRuntimeError::new(
-            "HUB_LIMIT",
-            "Hub protocol frame exceeds its bound",
-        ));
+    hub_control::read_frame(stream, maximum).map_err(frame_error)
+}
+
+#[cfg(unix)]
+fn frame_error(error: std::io::Error) -> HubRuntimeError {
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        HubRuntimeError::new("HUB_LIMIT", "Hub protocol frame exceeds its bound")
+    } else {
+        HubRuntimeError::new("HUB_IO", "Hub protocol frame I/O failed")
     }
-    let mut bytes = vec![0_u8; length];
-    stream
-        .read_exact(&mut bytes)
-        .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub protocol frame cannot be read"))?;
-    Ok(bytes)
 }
 
 #[cfg(all(test, unix))]
@@ -12934,6 +12943,90 @@ mod tests {
     }
 
     #[test]
+    fn controller_endpoint_dispatches_status_but_rejects_owner_authority() {
+        // TC-SEC-BACKEND-KUBERNETES-001: authenticated Controller authority
+        // reaches the same handlers without gaining local owner operations.
+        let test_name = "controller-action-boundary";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let before = runtime.state.clone();
+        let revision = AtomicU64::new(1);
+        let dirty = AtomicBool::new(false);
+        let stopping = AtomicBool::new(false);
+        for (action, body) in [
+            (AdminAction::Status, Vec::new()),
+            (AdminAction::Shutdown, Vec::new()),
+            (AdminAction::Enable, Vec::new()),
+            (AdminAction::InstallSlackCredentials, credentials()),
+        ] {
+            let mut stream = MemoryAdminStream::request(action, &body);
+            let outcome = serve_admin(
+                &mut stream,
+                true,
+                &mut runtime,
+                &revision,
+                &revision,
+                &dirty,
+                None,
+                &mut BTreeMap::new(),
+                &stopping,
+                false,
+                false,
+            )
+            .unwrap();
+            assert!(!outcome.shutdown);
+            assert!(outcome.cleanup.is_none());
+            let response = stream.response();
+            if matches!(action, AdminAction::Status) {
+                assert!(response.ok);
+                assert!(
+                    matches!(response.result, Some(HubAdminResult::Status { status }) if status.ready)
+                );
+            } else {
+                assert!(!response.ok);
+                assert_eq!(response.error.unwrap().code, "HUB_ACTION");
+            }
+            assert_eq!(runtime.state, before);
+            assert_eq!(revision.load(Ordering::SeqCst), 1);
+            assert!(!dirty.load(Ordering::SeqCst));
+            assert!(!stopping.load(Ordering::SeqCst));
+        }
+        for header in [
+            br#"{"action":"unknown"}"#.as_slice(),
+            br#"{"action":"status","extra":true}"#.as_slice(),
+            br#"{"action":"status","action":"status"}"#.as_slice(),
+        ] {
+            let mut wire = Vec::new();
+            write_frame(&mut wire, header, MAX_ADMIN_HEADER_BYTES).unwrap();
+            write_frame(&mut wire, &[], MAX_HUB_ADMIN_BODY_BYTES).unwrap();
+            let mut stream = MemoryAdminStream {
+                input: Cursor::new(wire),
+                output: Vec::new(),
+            };
+            serve_admin(
+                &mut stream,
+                true,
+                &mut runtime,
+                &revision,
+                &revision,
+                &dirty,
+                None,
+                &mut BTreeMap::new(),
+                &stopping,
+                false,
+                false,
+            )
+            .unwrap();
+            let response = stream.response();
+            assert!(!response.ok);
+            assert_eq!(response.error.unwrap().code, "HUB_PROTOCOL");
+            assert_eq!(runtime.state, before);
+        }
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
     fn secret_only_reconfiguration_replaces_provider_connection_without_advancing_state() {
         let test_name = "secret-only-live-reconfiguration";
         let config = config(test_name);
@@ -12949,6 +13042,7 @@ mod tests {
 
         let outcome = serve_admin(
             &mut stream,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -12977,6 +13071,7 @@ mod tests {
             MemoryAdminStream::request(AdminAction::InstallSlackCredentials, &credentials());
         serve_admin(
             &mut exact_retry,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -12995,6 +13090,7 @@ mod tests {
             MemoryAdminStream::request(AdminAction::InstallSlackCredentials, changed);
         serve_admin(
             &mut replacement,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -13030,6 +13126,7 @@ mod tests {
 
         serve_admin(
             &mut stream,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -13086,6 +13183,7 @@ mod tests {
 
         serve_admin(
             &mut first,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -13109,6 +13207,7 @@ mod tests {
         let mut retry = MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
         serve_admin(
             &mut retry,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -13137,6 +13236,7 @@ mod tests {
             MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
         serve_admin(
             &mut idempotent,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -13160,6 +13260,7 @@ mod tests {
             MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
         serve_admin(
             &mut idempotent_retry,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -13290,6 +13391,7 @@ mod tests {
                     MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
                 serve_admin(
                     &mut request,
+                    false,
                     runtime,
                     &state_revision,
                     &configuration_revision,
@@ -16074,6 +16176,7 @@ mod tests {
         let mut status = MemoryAdminStream::request(AdminAction::Status, &[]);
         let outcome = serve_admin(
             &mut status,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -18541,6 +18644,7 @@ mod tests {
 
         serve_admin(
             &mut first,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -18631,6 +18735,7 @@ mod tests {
         let mut unregister = MemoryAdminStream::request(AdminAction::UnregisterEnvironment, &body);
         let cleanup = serve_admin(
             &mut unregister,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -18679,6 +18784,7 @@ mod tests {
         let mut status = MemoryAdminStream::request(AdminAction::Status, &[]);
         serve_admin(
             &mut status,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -18694,6 +18800,7 @@ mod tests {
         let mut shutdown = MemoryAdminStream::request(AdminAction::Shutdown, &[]);
         let shutdown_outcome = serve_admin(
             &mut shutdown,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,
@@ -18715,6 +18822,7 @@ mod tests {
             MemoryAdminStream::request(AdminAction::EnsureEnvironmentCredential, &credential_body);
         serve_admin(
             &mut credential,
+            false,
             &mut runtime,
             &state_revision,
             &live_configuration_revision,

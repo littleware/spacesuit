@@ -17,9 +17,32 @@
     {"$ref": "#/$defs/NetworkEngineResponse"},
     {"$ref": "#/$defs/PolicyServiceConfiguration"},
     {"$ref": "#/$defs/PolicyServiceObservation"},
-    {"$ref": "#/$defs/PrimaryProcessObservation"}
+    {"$ref": "#/$defs/PrimaryProcessObservation"},
+    {"$ref": "#/$defs/HubControlHeader"}
   ],
   "$defs": {
+    "HubControlHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": {
+          "enum": [
+            "status",
+            "ensure-environment-credential",
+            "get-environment",
+            "register-environment",
+            "set-default-environment",
+            "mark-environment-unavailable",
+            "unregister-environment",
+            "set-collaboration-payload",
+            "configure-collaboration",
+            "register-collaboration-environment",
+            "get-collaboration"
+          ]
+        }
+      }
+    },
     "Namespace": {
       "type": "object",
       "additionalProperties": false,
@@ -566,8 +589,7 @@
         "observedAt": {"type": "string", "format": "date-time"},
         "appServerProcesses": {
           "type": "array",
-          "maxItems": 64,
-          "uniqueItems": true,
+          "maxItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -694,7 +716,7 @@
       "required": [
         "scope",
         "claimUid",
-        "volumeUid",
+        "volumeName",
         "state",
         "filesystem",
         "qualificationDigest",
@@ -704,7 +726,7 @@
       "properties": {
         "scope": {"enum": ["environment", "workspace", "codex-home"]},
         "claimUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-        "volumeUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "volumeName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$"},
         "state": {"enum": ["bound", "pending", "unverifiable"]},
         "filesystem": {"enum": ["ext4", "xfs", "other-qualified"]},
         "qualificationDigest": {"$ref": "#/$defs/Digest"},
@@ -777,7 +799,7 @@
           "if": {"properties": {"security": {"properties": {"mode": {"const": "strong"}}}}},
           "then": {
             "properties": {
-              "network": {"properties": {"binding": {"required": ["policy"]}}}
+              "network": {"properties": {"binding": {"properties": {"bindings": {"required": ["policy"]}}}}}
             }
           }
         }
@@ -818,11 +840,12 @@
     "NetworkDesiredTarget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["target", "planFingerprint", "plan", "expectedProgramDigest"],
+      "required": ["target", "planFingerprint", "plan", "bindings", "expectedProgramDigest"],
       "properties": {
         "target": {"$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesNetworkTarget"},
         "planFingerprint": {"$ref": "#/$defs/Digest"},
         "plan": {"$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/NetworkPlan"},
+        "bindings": {"$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/KubernetesNetworkRealization"},
         "expectedProgramDigest": {"$ref": "#/$defs/Digest"}
       }
     },

@@ -9,7 +9,7 @@ multi-project Mission Control, recovery, strong-network separation, and local
 Docker-compatible realization. Kubernetes realization belongs to the active
 [WP-026 Kubernetes hosting package](work-packages/026-kubernetes-hosting/spec.md), which
 specifies the same components on a cluster, a bounded provider adapter and
-strong network control through one external namespace engine. Its 35 acceptance scenarios
+strong network control through one external namespace engine. Its acceptance scenarios
 run automatically on local k3d; G12 is separate from G9. Existing
 kubeconfig projection and external-cluster operation remain unchanged.
 G8R and G10 are accepted; their deferred cells stay

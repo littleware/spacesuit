@@ -195,7 +195,7 @@ fn valid_user(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-fn valid_host_port(value: &str) -> bool {
+pub(super) fn valid_host_port(value: &str) -> bool {
     let Some((host, port)) = value.rsplit_once(':') else {
         return valid_host(value);
     };
@@ -205,7 +205,7 @@ fn valid_host_port(value: &str) -> bool {
         && port.parse::<u16>().is_ok_and(|port| port != 0)
 }
 
-fn valid_host(value: &str) -> bool {
+pub(super) fn valid_host(value: &str) -> bool {
     !value.is_empty()
         && value.split('.').all(|label| {
             !label.is_empty()
@@ -477,6 +477,12 @@ impl WorkspacePlan {
         };
         schema::validate("WorkspacePlan", &plan)?;
         Ok(plan)
+    }
+
+    /// Bind a new acquisition to an existing environment's stable workspace
+    /// identity without changing its resolved source or commit.
+    pub fn for_workspace(&self, workspace_id: impl Into<String>) -> Result<Self, WorkspaceError> {
+        Self::new(workspace_id.into(), self.creation.clone())
     }
 
     #[must_use]

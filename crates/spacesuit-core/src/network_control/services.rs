@@ -1,7 +1,9 @@
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
-    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{
+        IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
+    },
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -16,8 +18,10 @@ use serde_json::json;
 use crate::configuration::Digest;
 
 use super::{
-    Destination, DnsName, ManagedRouteProtocol, NetworkError, NetworkErrorCode, NetworkId,
-    NetworkPolicyPlan, NetworkRoute, TransportProtocol,
+    CidrNetwork, Destination, DnsName, EffectiveNetworkInput, IpAddress,
+    KubernetesPolicyListenerBinding, ManagedRouteProtocol, NetworkError, NetworkErrorCode,
+    NetworkId, NetworkPolicyPlan, NetworkRoute, PolicyRouteListener, PolicyUpstreamTls,
+    TransportProtocol,
 };
 
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -26,6 +30,153 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_DNS_MESSAGE: usize = 4096;
 const MAX_TLS_CLIENT_HELLO: usize = 64 * 1024;
+
+#[derive(Clone)]
+struct ListenerNetwork {
+    bind_address: Ipv4Addr,
+    peers: Vec<IpAddr>,
+    protected_addresses: Vec<IpAddress>,
+    protected_cidrs: Vec<CidrNetwork>,
+}
+
+impl Default for ListenerNetwork {
+    fn default() -> Self {
+        Self {
+            bind_address: LOOPBACK,
+            peers: Vec::new(),
+            protected_addresses: Vec::new(),
+            protected_cidrs: Vec::new(),
+        }
+    }
+}
+
+impl ListenerNetwork {
+    fn permits_peer(&self, peer: IpAddr) -> bool {
+        self.peers.is_empty() || self.peers.contains(&peer)
+    }
+
+    fn resolve(&self, host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+        let mut addresses: Vec<_> = (host, port).to_socket_addrs().ok()?.collect();
+        if !self.peers.is_empty() {
+            // Resolve once and connect to that exact address. Reject the whole
+            // answer set when any IPv4 result crosses the protected boundary;
+            // aliases and rebinding cannot select an unchecked second lookup.
+            if addresses.iter().any(|address| match address.ip() {
+                IpAddr::V4(address) => self.protected(address),
+                IpAddr::V6(_) => false,
+            }) {
+                return None;
+            }
+            addresses.retain(SocketAddr::is_ipv4);
+        }
+        (!addresses.is_empty()).then_some(addresses)
+    }
+
+    fn protected(&self, candidate: Ipv4Addr) -> bool {
+        candidate.is_loopback()
+            || candidate.is_unspecified()
+            || candidate.is_multicast()
+            || candidate.is_broadcast()
+            || candidate.octets()[0] == 0
+            || self
+                .protected_addresses
+                .contains(&IpAddress::Ipv4 { address: candidate })
+            || self.protected_cidrs.iter().any(|cidr| match cidr {
+                CidrNetwork::Ipv4 {
+                    address,
+                    prefix_length,
+                } => {
+                    let mask = u32::MAX
+                        .checked_shl(32 - u32::from(*prefix_length))
+                        .unwrap_or(0);
+                    u32::from(candidate) & mask == u32::from(*address)
+                }
+                CidrNetwork::Ipv6 { .. } => false,
+            })
+    }
+}
+
+/// Deterministic physical ports for the same merged routes used by the native
+/// gateway. Several logical route IDs may identify one identical listener.
+pub fn kubernetes_policy_routes(
+    input: &EffectiveNetworkInput,
+) -> Result<Vec<PolicyRouteListener>, NetworkError> {
+    let binding = kubernetes_service_binding(input, &super::kubernetes_policy_id(input)?)?;
+    let routes: Vec<_> = binding
+        .routes
+        .into_iter()
+        .flat_map(|route| {
+            route
+                .route_ids
+                .into_iter()
+                .map(move |route_id| PolicyRouteListener {
+                    route_id,
+                    protocol: match route.protocol {
+                        GatewayTransport::Tcp => TransportProtocol::Tcp,
+                        GatewayTransport::Udp => TransportProtocol::Udp,
+                    },
+                    synthetic_address: IpAddress::Ipv4 {
+                        address: route.synthetic_ipv4,
+                    },
+                    service_port: route.host_loopback_port,
+                    target_port: route.host_loopback_port,
+                    upstream_tls: if route.exact_sni_required {
+                        PolicyUpstreamTls::RequiredExactSni
+                    } else {
+                        PolicyUpstreamTls::RouteDeclared
+                    },
+                    route_port: route.destination_port,
+                })
+        })
+        .collect();
+    if routes.len() > 256 {
+        return Err(service_error(
+            "policy listener routes exceed the single-environment bound",
+        ));
+    }
+    Ok(routes)
+}
+
+fn kubernetes_service_binding(
+    input: &EffectiveNetworkInput,
+    policy_id: &NetworkId,
+) -> Result<HostPolicyServiceBinding, NetworkError> {
+    let routes = collect_hostname_routes(input)?;
+    if routes.is_empty() || routes.len() > 256 {
+        return Err(service_error(
+            "policy services require between one and 256 listeners",
+        ));
+    }
+    let mut addresses = BTreeMap::new();
+    let mut bindings = Vec::with_capacity(routes.len());
+    for (index, route) in routes.into_iter().enumerate() {
+        let next = synthetic_address(addresses.len())?;
+        let address = *addresses.entry(route.destination.clone()).or_insert(next);
+        bindings.push(route.binding(address, 20000 + index as u16));
+    }
+    service_binding(policy_id, 1053, bindings)
+}
+
+fn service_binding(
+    policy_id: &NetworkId,
+    resolver_port: u16,
+    routes: Vec<HostnameRouteBinding>,
+) -> Result<HostPolicyServiceBinding, NetworkError> {
+    let gateway_identity_digest =
+        Digest::of_json(&json!({"policyId": policy_id, "routes": &routes}))
+            .map_err(|_| service_error("gateway identity could not be canonicalized"))?;
+    let resolver_identity_digest = Digest::of_json(&json!({
+        "policyId": policy_id, "hostLoopbackPort": resolver_port,
+        "answers": routes.iter().map(|route| (&route.destination_dns_name, route.synthetic_ipv4)).collect::<Vec<_>>(),
+    })).map_err(|_| service_error("resolver identity could not be canonicalized"))?;
+    Ok(HostPolicyServiceBinding {
+        policy_id: policy_id.clone(),
+        resolver_host_loopback_port: resolver_port,
+        routes,
+        gateway_identity_digest,
+        resolver_identity_digest,
+    })
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,7 +211,7 @@ pub struct HostPolicyServiceBinding {
 
 impl HostPolicyServiceBinding {
     pub fn validate_for(&self, policy: &NetworkPolicyPlan) -> Result<(), NetworkError> {
-        let expected = collect_hostname_routes(policy)?;
+        let expected = collect_hostname_routes(&policy.input)?;
         if self.policy_id != policy.policy_id
             || self.resolver_host_loopback_port == 0
             || self.routes.len() != expected.len()
@@ -127,6 +278,7 @@ pub struct HostPolicyServices {
     listener_threads: Vec<JoinHandle<()>>,
     connection_threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
     health: HostPolicyServiceHealth,
+    network: ListenerNetwork,
 }
 
 /// Cloneable liveness signal for the exact native-host policy services.
@@ -150,8 +302,52 @@ impl HostPolicyServiceHealth {
 }
 
 impl HostPolicyServices {
+    pub fn start_kubernetes(
+        policy: &NetworkPolicyPlan,
+        binding: &KubernetesPolicyListenerBinding,
+        peers: &[IpAddress],
+        protected_addresses: &[IpAddress],
+        protected_cidrs: &[CidrNetwork],
+    ) -> Result<Self, NetworkError> {
+        policy.validate()?;
+        binding.validate_for(&policy.input)?;
+        if binding.policy_id != policy.policy_id
+            || policy.listener_binding_digest.as_ref() != Some(&binding.canonical_digest()?)
+            || !(1..=2).contains(&peers.len())
+            || peers
+                .iter()
+                .any(|peer| !matches!(peer, IpAddress::Ipv4 { .. }))
+            || protected_addresses.is_empty()
+            || protected_cidrs.is_empty()
+        {
+            return Err(service_error(
+                "policy services require exact environment and cluster bindings",
+            ));
+        }
+        for cidr in protected_cidrs {
+            cidr.validate()?;
+        }
+        let recorded = kubernetes_service_binding(&policy.input, &policy.policy_id)?;
+        Self::bind(
+            policy,
+            Some(&recorded),
+            ListenerNetwork {
+                bind_address: Ipv4Addr::UNSPECIFIED,
+                peers: peers
+                    .iter()
+                    .map(|peer| match peer {
+                        IpAddress::Ipv4 { address } => IpAddr::V4(*address),
+                        IpAddress::Ipv6 { address } => IpAddr::V6(*address),
+                    })
+                    .collect(),
+                protected_addresses: protected_addresses.to_vec(),
+                protected_cidrs: protected_cidrs.to_vec(),
+            },
+        )
+    }
+
     pub fn start(policy: &NetworkPolicyPlan) -> Result<Self, NetworkError> {
-        Self::bind(policy, None)
+        Self::bind(policy, None, ListenerNetwork::default())
     }
 
     /// Rebind the exact recorded routes and resolver. Occupied or changed
@@ -161,7 +357,7 @@ impl HostPolicyServices {
         binding: &HostPolicyServiceBinding,
     ) -> Result<Self, NetworkError> {
         binding.validate_for(policy)?;
-        Self::bind(policy, Some(binding))
+        Self::bind(policy, Some(binding), ListenerNetwork::default())
     }
 
     /// Retain the exact recorded endpoints while the Controller retries their
@@ -180,6 +376,7 @@ impl HostPolicyServices {
         let healthy = Arc::new(AtomicBool::new(false));
         Self {
             policy: policy.clone(),
+            network: ListenerNetwork::default(),
             binding,
             stopping: Arc::clone(&stopping),
             healthy: Arc::clone(&healthy),
@@ -194,9 +391,10 @@ impl HostPolicyServices {
     fn bind(
         policy: &NetworkPolicyPlan,
         recorded: Option<&HostPolicyServiceBinding>,
+        network: ListenerNetwork,
     ) -> Result<Self, NetworkError> {
         policy.validate()?;
-        let routes = collect_hostname_routes(policy)?;
+        let routes = collect_hostname_routes(&policy.input)?;
         if routes.is_empty() {
             return Err(service_error(
                 "host policy services require at least one compiled hostname route",
@@ -217,11 +415,13 @@ impl HostPolicyServices {
                 resolver_identity_digest: Digest::of_text("pending-resolver"),
             },
         );
+        services.network = network.clone();
         let stopping = Arc::clone(&services.stopping);
         let healthy = Arc::clone(&services.healthy);
         let connection_threads = Arc::clone(&services.connection_threads);
         healthy.store(true, Ordering::Release);
-        for (index, route) in routes.into_iter().enumerate() {
+        for (index, mut route) in routes.into_iter().enumerate() {
+            route.network = network.clone();
             let next_address = synthetic_address(synthetic_by_name.len())?;
             let synthetic_ipv4 = recorded.map_or_else(
                 || {
@@ -235,9 +435,10 @@ impl HostPolicyServices {
                 recorded.map_or(0, |binding| binding.routes[index].host_loopback_port);
             match route.protocol {
                 GatewayTransport::Tcp => {
-                    let listener = TcpListener::bind((LOOPBACK, requested_port)).map_err(|_| {
-                        service_error("host policy gateway could not bind loopback")
-                    })?;
+                    let listener = TcpListener::bind((network.bind_address, requested_port))
+                        .map_err(|_| {
+                            service_error("host policy gateway could not bind loopback")
+                        })?;
                     listener.set_nonblocking(true).map_err(|_| {
                         service_error("host policy gateway could not become nonblocking")
                     })?;
@@ -256,9 +457,10 @@ impl HostPolicyServices {
                     bindings.push(route.binding(synthetic_ipv4, port));
                 }
                 GatewayTransport::Udp => {
-                    let socket = UdpSocket::bind((LOOPBACK, requested_port)).map_err(|_| {
-                        service_error("host policy gateway could not bind loopback")
-                    })?;
+                    let socket =
+                        UdpSocket::bind((network.bind_address, requested_port)).map_err(|_| {
+                            service_error("host policy gateway could not bind loopback")
+                        })?;
                     socket
                         .set_read_timeout(Some(SERVICE_POLL))
                         .map_err(|_| service_error("host UDP policy gateway is unavailable"))?;
@@ -283,29 +485,10 @@ impl HostPolicyServices {
             recorded.map_or(0, |binding| binding.resolver_host_loopback_port),
             Arc::clone(&stopping),
             Arc::clone(&healthy),
+            network,
         )?;
         services.listener_threads.extend(resolver_threads);
-        let gateway_identity_digest = Digest::of_json(&json!({
-            "policyId": &policy.policy_id,
-            "routes": &bindings,
-        }))
-        .map_err(|_| service_error("gateway identity could not be canonicalized"))?;
-        let resolver_identity_digest = Digest::of_json(&json!({
-            "policyId": &policy.policy_id,
-            "hostLoopbackPort": resolver_port,
-            "answers": bindings.iter().map(|binding| (
-                &binding.destination_dns_name,
-                binding.synthetic_ipv4,
-            )).collect::<Vec<_>>(),
-        }))
-        .map_err(|_| service_error("resolver identity could not be canonicalized"))?;
-        services.binding = HostPolicyServiceBinding {
-            policy_id: policy.policy_id.clone(),
-            resolver_host_loopback_port: resolver_port,
-            routes: bindings,
-            gateway_identity_digest,
-            resolver_identity_digest,
-        };
+        services.binding = service_binding(&policy.policy_id, resolver_port, bindings)?;
         Ok(services)
     }
 
@@ -335,7 +518,7 @@ impl HostPolicyServices {
             return Ok(false);
         }
         self.stop_workers();
-        let mut restored = Self::restore(&self.policy, &self.binding)?;
+        let mut restored = Self::bind(&self.policy, Some(&self.binding), self.network.clone())?;
         *self
             .health
             .current
@@ -380,6 +563,7 @@ fn join_finished_connections(connections: &mut Vec<JoinHandle<()>>) {
 
 #[derive(Clone)]
 struct RouteTarget {
+    network: ListenerNetwork,
     route_ids: Vec<NetworkId>,
     destination: DnsName,
     protocol: GatewayTransport,
@@ -401,9 +585,11 @@ impl RouteTarget {
     }
 }
 
-fn collect_hostname_routes(policy: &NetworkPolicyPlan) -> Result<Vec<RouteTarget>, NetworkError> {
+fn collect_hostname_routes(
+    input: &EffectiveNetworkInput,
+) -> Result<Vec<RouteTarget>, NetworkError> {
     let mut routes: BTreeMap<(DnsName, GatewayTransport, u16), RouteTarget> = BTreeMap::new();
-    for route in &policy.input.routes {
+    for route in &input.routes {
         let NetworkRoute::Transport(route) = route else {
             continue;
         };
@@ -436,7 +622,7 @@ fn collect_hostname_routes(policy: &NetworkPolicyPlan) -> Result<Vec<RouteTarget
             }
         }
     }
-    let active_routes = policy.input.codex_egress.routes();
+    let active_routes = input.codex_egress.routes();
     if active_routes.is_empty() {
         return Err(NetworkError::new(
             NetworkErrorCode::ActiveEndpointInvalid,
@@ -476,6 +662,7 @@ fn merge_route(
 ) {
     let key = (destination.clone(), protocol, port);
     let route = routes.entry(key).or_insert_with(|| RouteTarget {
+        network: ListenerNetwork::default(),
         route_ids: Vec::new(),
         destination,
         protocol,
@@ -509,7 +696,10 @@ fn serve_tcp_route(
 ) {
     while !stopping.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((stream, peer)) => {
+                if !route.network.permits_peer(peer.ip()) {
+                    continue;
+                }
                 let route = route.clone();
                 let stop = Arc::clone(&stopping);
                 let thread = thread::spawn(move || relay_tcp(stream, &route, stop));
@@ -575,7 +765,8 @@ fn relay_tcp(mut inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBo
     } else {
         None
     };
-    let Some(upstream) = connect_upstream(route.destination.as_str(), route.port) else {
+    let Some(upstream) = connect_upstream(route.destination.as_str(), route.port, &route.network)
+    else {
         let _ = inbound.shutdown(Shutdown::Both);
         return;
     };
@@ -675,10 +866,10 @@ fn write_until_stopped(writer: &mut TcpStream, mut bytes: &[u8], stopping: &Rela
     bytes.is_empty()
 }
 
-fn connect_upstream(host: &str, port: u16) -> Option<TcpStream> {
-    (host, port)
-        .to_socket_addrs()
-        .ok()?
+fn connect_upstream(host: &str, port: u16, network: &ListenerNetwork) -> Option<TcpStream> {
+    network
+        .resolve(host, port)?
+        .into_iter()
         .find_map(|address| TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok())
 }
 
@@ -688,10 +879,13 @@ fn serve_udp_route(socket: UdpSocket, route: RouteTarget, stopping: Arc<AtomicBo
         let Ok((length, client)) = socket.recv_from(&mut buffer) else {
             continue;
         };
-        let Some(upstream_address) = (route.destination.as_str(), route.port)
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut addresses| addresses.next())
+        if !route.network.permits_peer(client.ip()) {
+            continue;
+        }
+        let Some(upstream_address) = route
+            .network
+            .resolve(route.destination.as_str(), route.port)
+            .and_then(|addresses| addresses.into_iter().next())
         else {
             continue;
         };
@@ -704,13 +898,11 @@ fn serve_udp_route(socket: UdpSocket, route: RouteTarget, stopping: Arc<AtomicBo
             continue;
         };
         let _ = upstream.set_read_timeout(Some(IO_TIMEOUT));
-        if upstream
-            .send_to(&buffer[..length], upstream_address)
-            .is_err()
+        if upstream.connect(upstream_address).is_err() || upstream.send(&buffer[..length]).is_err()
         {
             continue;
         }
-        let Ok((response_length, _)) = upstream.recv_from(&mut buffer) else {
+        let Ok(response_length) = upstream.recv(&mut buffer) else {
             continue;
         };
         let _ = socket.send_to(&buffer[..response_length], client);
@@ -722,6 +914,7 @@ fn start_resolver(
     requested_port: u16,
     stopping: Arc<AtomicBool>,
     healthy: Arc<AtomicBool>,
+    network: ListenerNetwork,
 ) -> Result<(u16, Vec<JoinHandle<()>>), NetworkError> {
     let mut answers = BTreeMap::new();
     for binding in bindings {
@@ -735,7 +928,7 @@ fn start_resolver(
             _ => {}
         }
     }
-    let tcp = TcpListener::bind((LOOPBACK, requested_port))
+    let tcp = TcpListener::bind((network.bind_address, requested_port))
         .map_err(|_| service_error("policy resolver could not bind loopback"))?;
     tcp.set_nonblocking(true)
         .map_err(|_| service_error("policy resolver could not become nonblocking"))?;
@@ -743,7 +936,7 @@ fn start_resolver(
         .local_addr()
         .map_err(|_| service_error("policy resolver identity is unavailable"))?
         .port();
-    let udp = UdpSocket::bind((LOOPBACK, port))
+    let udp = UdpSocket::bind((network.bind_address, port))
         .map_err(|_| service_error("policy resolver UDP endpoint could not bind loopback"))?;
     udp.set_read_timeout(Some(SERVICE_POLL))
         .map_err(|_| service_error("policy resolver UDP endpoint is unavailable"))?;
@@ -751,12 +944,13 @@ fn start_resolver(
     let udp_answers = answers.clone();
     let udp_stop = Arc::clone(&stopping);
     let udp_health = Arc::clone(&healthy);
+    let udp_network = network.clone();
     let udp_thread = thread::spawn(move || {
-        serve_dns_udp(udp, udp_answers, udp_stop);
+        serve_dns_udp(udp, udp_answers, udp_stop, udp_network);
         udp_health.store(false, Ordering::Release);
     });
     let tcp_thread = thread::spawn(move || {
-        serve_dns_tcp(tcp, answers, stopping);
+        serve_dns_tcp(tcp, answers, stopping, network);
         healthy.store(false, Ordering::Release);
     });
     Ok((port, vec![udp_thread, tcp_thread]))
@@ -766,13 +960,17 @@ fn serve_dns_udp(
     socket: UdpSocket,
     answers: BTreeMap<String, Ipv4Addr>,
     stopping: Arc<AtomicBool>,
+    network: ListenerNetwork,
 ) {
     let mut request = [0_u8; MAX_DNS_MESSAGE];
     while !stopping.load(Ordering::Acquire) {
         let Ok((length, client)) = socket.recv_from(&mut request) else {
             continue;
         };
-        if let Some(response) = dns_response(&request[..length], &answers) {
+        if !network.permits_peer(client.ip()) {
+            continue;
+        }
+        if let Some(response) = dns_response_for(&request[..length], &answers, &network) {
             let _ = socket.send_to(&response, client);
         }
     }
@@ -782,10 +980,14 @@ fn serve_dns_tcp(
     listener: TcpListener,
     answers: BTreeMap<String, Ipv4Addr>,
     stopping: Arc<AtomicBool>,
+    network: ListenerNetwork,
 ) {
     while !stopping.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((mut stream, _)) => {
+            Ok((mut stream, peer)) => {
+                if !network.permits_peer(peer.ip()) {
+                    continue;
+                }
                 if stream.set_nonblocking(false).is_err() {
                     continue;
                 }
@@ -803,7 +1005,7 @@ fn serve_dns_tcp(
                 if stream.read_exact(&mut request).is_err() {
                     continue;
                 }
-                if let Some(response) = dns_response(&request, &answers) {
+                if let Some(response) = dns_response_for(&request, &answers, &network) {
                     let Ok(response_length) = u16::try_from(response.len()) else {
                         continue;
                     };
@@ -817,6 +1019,21 @@ fn serve_dns_tcp(
             Err(_) => break,
         }
     }
+}
+
+fn dns_response_for(
+    request: &[u8],
+    answers: &BTreeMap<String, Ipv4Addr>,
+    network: &ListenerNetwork,
+) -> Option<Vec<u8>> {
+    if !network.peers.is_empty() {
+        let (name, _) = decode_dns_name(request, 12)?;
+        if answers.contains_key(&name.to_ascii_lowercase()) && network.resolve(&name, 443).is_none()
+        {
+            return dns_response(request, &BTreeMap::new());
+        }
+    }
+    dns_response(request, answers)
 }
 
 fn dns_response(request: &[u8], answers: &BTreeMap<String, Ipv4Addr>) -> Option<Vec<u8>> {
@@ -1099,7 +1316,9 @@ mod tests {
             topology: LocalSingleContainerTopology::new(
                 Digest::of_text("image"),
                 RemoteAppServerTransport::Disabled,
-            ),
+            )
+            .into(),
+            listener_binding_digest: None,
             admission_gate: AdmissionGatePlan::default(),
             enforcement_placement:
                 EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
@@ -1190,6 +1409,7 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
             let route = RouteTarget {
+                network: super::ListenerNetwork::default(),
                 route_ids: vec![NetworkId::new("test-route").unwrap()],
                 destination: DnsName::new("localhost").unwrap(),
                 protocol: GatewayTransport::Tcp,
@@ -1388,6 +1608,7 @@ mod tests {
             .unwrap();
         let address = gateway.local_addr().unwrap();
         let route = RouteTarget {
+            network: super::ListenerNetwork::default(),
             route_ids: vec![NetworkId::new("udp-route").unwrap()],
             destination: DnsName::new("localhost").unwrap(),
             protocol: GatewayTransport::Udp,

@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-11'
 interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001]
 data_assets: [runtime-authority, provider-credentials, selected-project-credentials, workspace, codex-home, operation-journal, hub-delivery-state]
 ---
@@ -23,8 +23,11 @@ multi-owner tenancy.
 Three private namespaces separate system, environment and engine resources.
 Controller/Hub have independent stores and automatically managed mutual TLS.
 Controller access covers declared workload effects, fixed engine exec, exact-name
-GET of the three Namespaces and renewal of two fixed TLS Secrets. It cannot create/
-exec system Pods, access Hub state, enumerate arbitrary Secrets, read Nodes or
+GET of the three Namespaces and renewal of two fixed TLS Secrets. With Radio
+enabled, exact-name GET of system `pods/hub-0` and `apps/statefulsets/hub` verifies
+the current owned Hub and its ingress addresses; these reads grant no list/watch,
+mutation, exec or forwarding. It cannot create/exec system Pods, access Hub state,
+enumerate arbitrary Secrets, read Nodes or
 mutate RBAC. Workload Pod-create authority makes that namespace an exclusive trust
 domain. Environment, policy, helper, Hub and engine have no hosting API token.
 
@@ -54,7 +57,7 @@ text, files, attachments and process output are untrusted.
 | Lost reply invents success or absence | Existing journal identity and exact reconciliation; failed reads remain unknown | K13, K18–K19 |
 | Partition creates two writers | Cluster-established node death and safe storage release; no product death decision or force deletion | K11, K21 |
 | Lost Pod loses installed tools | Environment-lifetime storage survives replacement/stop; separately retained scopes remain distinct | K07, K11, K21 |
-| Cleanup leaks environment disks or deletes other data | StatefulSet claim ownership on removal, Delete reclaim, exact selection and positive quiescence | K27, K30 |
+| Cleanup leaks installation resources or deletes other data | Exact preview and ownership, positive quiescence, claim-owner/Delete reclamation and verified node/storage cleanup; retention only when explicitly selected | K27, K30 |
 | Ready state hides unusable services | Complete process identity plus actual session, useful file edit and independent test | K04, K08–K11 |
 | Object acceptance masquerades as enforcement | Actual program install/read-back/compare; setup and automated packet tests with CNI policy disabled | K15, K33–K35 |
 | Allowed name resolves to protected infrastructure | Resolver answer validation plus policy Pod baseline through the same engine | K34 |
@@ -64,7 +67,7 @@ text, files, attachments and process output are untrusted.
 | Drift leaves established connections open | Atomic read-back drop-all cuts old/new flows before normal stop; uncertainty remains a failure | K35 |
 | Control or policy loss widens traffic | Persistent kernel denial, no direct hostname fallback, current verification before fresh admission | K12, K35 |
 | Service/address reuse redirects a route | Exact Service/configuration/selector/endpoint identity, protected listeners and upstream TLS | K34–K35 |
-| Partial backup/rollback duplicates or loses state | Coordinated quiescence, compatible state and one RuntimeId writer | K24, K26 |
+| Incompatible upgrade or rollback damages retained state | Check declared state compatibility, preserve unsupported state and retain one RuntimeId writer | K24 |
 | Diagnostics disclose secrets/content | Bounded typed metadata and synthetic redaction checks; no raw transcript/API dump | K22, K25, K32 |
 
 ## Residual risks and review

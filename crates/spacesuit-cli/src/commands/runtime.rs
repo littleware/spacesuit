@@ -1,3 +1,5 @@
+pub(crate) mod kubernetes;
+
 use spacesuit_provider_docker::DockerProviderResponse as ProviderResponse;
 use spacesuit_runtime::ControllerAdministration;
 use spacesuit_runtime::native_inputs::{
@@ -16,7 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use spacesuit_core::{
-    backend::{Provider, ProviderFailure, ProviderStatus, RuntimeDiscovery},
+    backend::{Provider, ProviderFailure, ProviderStatus, RuntimeDiscovery, RuntimeResources},
     configuration::{
         CapabilityPath, CapabilityRealization, CompilationInputs, ConfigurationDocument, Digest,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
@@ -1411,6 +1413,7 @@ impl ActiveDockerEnvironment {
             &mut self.provider,
             configuration,
             project_root,
+            None,
         )?;
         let current = projection_sources_digest(configuration, &prepared.projections)?;
         if self.operation_record.projection_sources_digest.as_ref() != Some(&current) {
@@ -1728,6 +1731,7 @@ fn prepare_registered_project<T>(
         configuration,
         runtime,
         &mut provider,
+        None,
         |architecture| {
             prepare_project_image(
                 project_root,
@@ -1772,11 +1776,12 @@ fn registration_runtime(
     Ok((system, *capability))
 }
 
-fn publish_registered_project(
-    system: &spacesuit_provider_docker::DockerRadioSystem,
+fn publish_registered_project<C: ControllerAdministration>(
+    system: &C,
     store: &OperationsStore,
-    runtime: &NamedRuntime<DockerTarget>,
+    runtime: &NamedRuntime<<C::ResourceSet as spacesuit_core::backend::RuntimeResources>::Target>,
     project: spacesuit_runtime::PreparedProject,
+    enroll_radio: impl FnOnce(&ConfigurationDocument) -> Result<(), CommandError>,
 ) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let request = ControllerAdminRequest::RegisterProject {
@@ -1799,10 +1804,7 @@ fn publish_registered_project(
         runtime,
         Id::new(project.configuration.project_id())?,
     )?;
-    if let Err(error) = super::radio::ensure_project_for_launch(
-        &project.configuration,
-        project.configuration.project_id(),
-    ) {
+    if let Err(error) = enroll_radio(&project.configuration) {
         eprintln!(
             "Project definition saved, but Hub enrollment is incomplete. Correct the reported cause and register the project again."
         );
@@ -1816,28 +1818,86 @@ pub(crate) fn register_prepared_project(
     project_root: &Path,
     configuration: &ConfigurationDocument,
     rebuild: bool,
+    refresh_sources: bool,
 ) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
+    use spacesuit_runtime::registration::NativeTarget;
     let store = OperationsStore::for_current_user()?;
     let _environment_set = store.lock_environment_set()?;
     let runtime = spacesuit_runtime::registration::resolve_runtime(
         &store,
         configuration.runtime_name(),
-        discover_local_runtime,
-    )?;
-    let (project, system) = prepare_registered_project(
-        project_root,
-        configuration.clone(),
-        &runtime,
-        rebuild,
-        || {
-            let (system, capability) = registration_runtime(&runtime)?;
-            Ok((capability.installation_quota, system))
+        |name| {
+            discover_local_runtime(name).map(|runtime| NamedRuntime {
+                name: runtime.name,
+                runtime_id: runtime.runtime_id,
+                target: NativeTarget::Docker(runtime.target),
+            })
         },
     )?;
-    publish_registered_project(&system, &store, &runtime, project)
+    match runtime.target {
+        NativeTarget::Docker(target) => {
+            if refresh_sources {
+                return Err(HostControlError::invalid(
+                    "--refresh-sources applies to Kubernetes live sources",
+                )
+                .into());
+            }
+            let runtime = NamedRuntime {
+                name: runtime.name,
+                runtime_id: runtime.runtime_id,
+                target,
+            };
+            let (project, system) = prepare_registered_project(
+                project_root,
+                configuration.clone(),
+                &runtime,
+                rebuild,
+                || {
+                    let (system, capability) = registration_runtime(&runtime)?;
+                    Ok((capability.installation_quota, system))
+                },
+            )?;
+            publish_registered_project(&system, &store, &runtime, project, |configuration| {
+                super::radio::ensure_project_for_launch(configuration, configuration.project_id())
+            })
+        }
+        NativeTarget::Kubernetes(target) => {
+            let runtime = NamedRuntime {
+                name: runtime.name,
+                runtime_id: runtime.runtime_id,
+                target,
+            };
+            let (project, system) = spacesuit_runtime::native_kubernetes::prepare_project::<
+                CommandError,
+            >(
+                project_root, configuration.clone(), &runtime, rebuild
+            )?;
+            spacesuit_runtime::native_kubernetes::publish_sources(
+                &system,
+                &project,
+                refresh_sources,
+            )?;
+            publish_registered_project(&system, &store, &runtime, project, |configuration| {
+                super::radio::ensure_project_for_kubernetes(&system, configuration)
+            })
+        }
+    }
 }
 
 pub(crate) fn update_codex_through_runtime(
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<CodexUpdateResult, CommandError> {
+    if let Some(runtime) = kubernetes::for_project(project_id)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        return update_codex_on(&system, project_id, environment_id);
+    }
+    let (system, _) = registration_runtime(&runtime_for_project(project_id)?)?;
+    update_codex_on(&system, project_id, environment_id)
+}
+
+fn update_codex_on<C: ControllerAdministration>(
+    system: &C,
     project_id: &Id,
     environment_id: &Id,
 ) -> Result<CodexUpdateResult, CommandError> {
@@ -1846,7 +1906,14 @@ pub(crate) fn update_codex_through_runtime(
         RuntimeControllerRequest,
     };
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
-    let (system, inventory) = registration_runtime(&runtime_for_project(project_id)?)?;
+    let spacesuit_core::runtime_control::RuntimeControllerControlResponse::Healthy {
+        capability: inventory,
+    } = system.controller_request(
+        &spacesuit_core::runtime_control::RuntimeControllerControlRequest::Health,
+    )?
+    else {
+        return Err(HostControlError::backend_failure(true).into());
+    };
     let environment = inventory
         .environments
         .iter()
@@ -1891,8 +1958,20 @@ pub(crate) fn codex_update_status(
     project_id: &Id,
     environment_id: &Id,
 ) -> Result<spacesuit_runtime::CodexUpdateStatus, CommandError> {
-    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    if let Some(runtime) = kubernetes::for_project(project_id)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        return codex_update_status_on(&system, project_id, environment_id);
+    }
     let (system, _) = registration_runtime(&runtime_for_project(project_id)?)?;
+    codex_update_status_on(&system, project_id, environment_id)
+}
+
+fn codex_update_status_on<C: ControllerAdministration>(
+    system: &C,
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<spacesuit_runtime::CodexUpdateStatus, CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     match system.controller_admin(&ControllerAdminRequest::CodexUpdateStatus {
         project_id: project_id.clone(),
         environment_id: environment_id.clone(),
@@ -1937,8 +2016,6 @@ pub(crate) fn launch_through_runtime(
     rebuild: bool,
     desktop_public_key: String,
 ) -> Result<spacesuit_runtime::LaunchedEnvironment, CommandError> {
-    use spacesuit_runtime::{ControllerAdminRequest, PreparedLaunch};
-
     let store = OperationsStore::for_current_user()?;
     let environment_set = store.lock_environment_set()?;
     let runtime = runtime_for_configuration(&store, &configuration)?;
@@ -1947,6 +2024,36 @@ pub(crate) fn launch_through_runtime(
             let (system, capability) = registration_runtime(&runtime)?;
             Ok((capability.installation_quota, system))
         })?;
+    let launched = launch_prepared_project(
+        &system,
+        &store,
+        environment_set,
+        &runtime,
+        project,
+        environment_instance,
+        rebuild,
+        desktop_public_key,
+        |configuration| {
+            super::radio::ensure_project_for_launch(configuration, configuration.project_id())
+        },
+    )?;
+    publish_compose_environment(project_root, &launched.resources)?;
+    Ok(launched)
+}
+
+#[allow(clippy::too_many_arguments)] // One prepared native invocation and its selected Controller.
+fn launch_prepared_project<C: ControllerAdministration>(
+    system: &C,
+    store: &OperationsStore,
+    environment_set: EnvironmentSetGuard,
+    runtime: &NamedRuntime<<C::ResourceSet as RuntimeResources>::Target>,
+    project: spacesuit_runtime::PreparedProject,
+    environment_instance: EnvironmentInstanceId,
+    rebuild: bool,
+    desktop_public_key: String,
+    enroll_radio: impl FnOnce(&ConfigurationDocument) -> Result<(), CommandError>,
+) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, PreparedLaunch};
     let checked = system.controller_admin(&ControllerAdminRequest::CheckProjectName {
         project_id: Id::new(project.configuration.project_id())?,
         identity: project.dev_container_attach.clone(),
@@ -1960,10 +2067,7 @@ pub(crate) fn launch_through_runtime(
         )
         .into());
     }
-    super::radio::ensure_project_for_launch(
-        &project.configuration,
-        project.configuration.project_id(),
-    )?;
+    enroll_radio(&project.configuration)?;
     let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
     let key = Id::new(format!("launch-{}", &invocation.as_str()[7..39]))?;
     let environment_id = Id::new(derive_environment_id(
@@ -1987,23 +2091,22 @@ pub(crate) fn launch_through_runtime(
         return Err(HostControlError::provider_contract_mismatch().into());
     }
     spacesuit_runtime::registration::save_registration(
-        &store,
-        &runtime,
+        store,
+        runtime,
         Id::new(project.configuration.project_id())?,
     )?;
     drop(environment_set);
-    let launched = await_runtime_launch(&system, key, environment_id, response)?;
-    super::collaboration::configure(&system, &project.configuration)?;
-    publish_compose_environment(project_root, &launched.resources)?;
+    let launched = await_runtime_launch(system, key, environment_id, response)?;
+    super::collaboration::configure(system, &project.configuration)?;
     Ok(launched)
 }
 
-pub(crate) fn await_runtime_launch(
-    system: &spacesuit_provider_docker::DockerRadioSystem,
+pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
+    system: &C,
     key: Id,
     environment_id: Id,
-    mut response: spacesuit_runtime::ControllerAdminResponse,
-) -> Result<spacesuit_runtime::LaunchedEnvironment, CommandError> {
+    mut response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
+) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
     use spacesuit_core::runtime_control::FreshOutcome;
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     loop {
@@ -2028,7 +2131,7 @@ pub(crate) fn await_runtime_launch(
         match receipt.outcome {
             FreshOutcome::Created => {
                 if let Some(connection) = connection {
-                    if connection.resources.environment_id != environment_id {
+                    if connection.resources.environment_id() != &environment_id {
                         return Err(HostControlError::provider_contract_mismatch().into());
                     }
                     return Ok(*connection);
@@ -2046,6 +2149,65 @@ pub(crate) fn await_runtime_launch(
         response = system.controller_admin(&ControllerAdminRequest::QueryLaunch {
             idempotency_key: key.clone(),
         })?;
+    }
+}
+
+pub(crate) fn launch_registered_on<C: ControllerAdministration>(
+    system: &C,
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+    public_key: String,
+) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
+    let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
+    let key = Id::new(format!("launch-{}", &invocation.as_str()[7..39]))?;
+    let environment = Id::new(derive_environment_id(project.as_str(), instance)?)?;
+    let response = system.controller_admin(
+        &spacesuit_runtime::ControllerAdminRequest::LaunchRegistered {
+            project_id: project.clone(),
+            environment_instance: instance.clone(),
+            idempotency_key: key.clone(),
+            desktop_public_key: Some(public_key),
+        },
+    )?;
+    if !matches!(&response, spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. }
+        if receipt.project_id == *project && receipt.idempotency_key == key)
+    {
+        return Err(HostControlError::backend_rejected(
+            "Controller could not launch the registered project",
+        )
+        .into());
+    }
+    await_runtime_launch(system, key, environment, response)
+}
+
+pub(crate) struct NativeLaunch<P: spacesuit_core::backend::RuntimeProvider> {
+    pub environment: spacesuit_runtime::LaunchedEnvironment<P::ResourceSet>,
+    pub provider: P,
+}
+
+pub(crate) enum NativeEnvironment {
+    Docker(Box<NativeLaunch<DockerFoundationProvider>>),
+    Kubernetes(Box<NativeLaunch<spacesuit_provider_kubernetes::KubernetesRuntimeProvider>>),
+}
+
+pub(crate) fn launch_registered(
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+    public_key: String,
+) -> Result<NativeEnvironment, CommandError> {
+    if let Some(runtime) = kubernetes::for_project(project)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        Ok(NativeEnvironment::Kubernetes(Box::new(NativeLaunch {
+            environment: launch_registered_on(&system, project, instance, public_key)?,
+            provider: kubernetes::provider(&system)?,
+        })))
+    } else {
+        let runtime = runtime_for_project(project)?;
+        let (system, _) = registration_runtime(&runtime)?;
+        Ok(NativeEnvironment::Docker(Box::new(NativeLaunch {
+            environment: launch_registered_on(&system, project, instance, public_key)?,
+            provider: DockerFoundationProvider::new(runtime.target),
+        })))
     }
 }
 
@@ -2141,6 +2303,7 @@ fn activate_network_environment(
         &mut provider,
         &configuration,
         &local_project_root,
+        None,
     )?;
     let projection_sources_digest = projection_sources_digest(&configuration, &projections)?;
     let registration_inputs = (configuration.project_registration_auto_update() && fresh.is_none())
@@ -2307,6 +2470,7 @@ fn activate_network_environment(
             codex_image_refresh_allowed,
             workspace: registered_workspace,
             projections,
+            codex_egress: None,
             authentication: if live_authentication {
                 None
             } else {
@@ -2316,7 +2480,9 @@ fn activate_network_environment(
             project_quota: capability.installation_quota,
         };
         project.validate(&project.runtime_id, &target)?;
-        publish_registered_project(&system, &store, &runtime, project)?;
+        publish_registered_project(&system, &store, &runtime, project, |configuration| {
+            super::radio::ensure_project_for_launch(configuration, configuration.project_id())
+        })?;
     }
     // A CLI upgrade does not recreate an unchanged retained container solely
     // to install the newly qualified default policy. Rebuilds opt into it.
@@ -3581,6 +3747,234 @@ pub(crate) fn system_for_project(
     )?)
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum NativeObservation {
+    Docker(()),
+    Kubernetes(Box<spacesuit_provider_kubernetes::PhysicalObservation>),
+}
+
+fn native_runtimes()
+-> Result<Vec<NamedRuntime<spacesuit_runtime::registration::NativeTarget>>, CommandError> {
+    use spacesuit_runtime::registration::NativeTarget;
+    let mut runtimes = OperationsStore::for_current_user()?.runtimes()?;
+    if runtimes.is_empty() {
+        let local = discover_local_runtime(&Id::new("docker")?)?;
+        runtimes.push(NamedRuntime {
+            name: local.name,
+            runtime_id: local.runtime_id,
+            target: NativeTarget::Docker(local.target),
+        });
+    }
+    Ok(runtimes)
+}
+
+/// A new native client discovers registrations only in its trusted saved runtimes.
+pub(crate) fn registered_native_runtime(
+    project: &Id,
+) -> Result<Option<NamedRuntime<spacesuit_runtime::registration::NativeTarget>>, CommandError> {
+    use spacesuit_runtime::{
+        ControllerAdminRequest, ControllerAdminResponse,
+        registration::{self, NativeTarget},
+    };
+    let store = OperationsStore::for_current_user()?;
+    if let Some(runtime) = registration::registered_runtime(&store, project)? {
+        return Ok(Some(runtime));
+    }
+    fn contains<C: ControllerAdministration>(
+        system: &C,
+        project: &Id,
+    ) -> Result<bool, CommandError> {
+        let ControllerAdminResponse::Inventory {
+            projects,
+            environments,
+            unfinished_environment,
+        } = system.controller_admin(&ControllerAdminRequest::Inventory)?
+        else {
+            return Err(HostControlError::backend_rejected(
+                "Controller project catalog is unavailable",
+            )
+            .into());
+        };
+        Ok(projects.iter().any(|entry| entry.project_id == *project)
+            || environments
+                .iter()
+                .any(|entry| entry.environment.project_id == *project)
+            || unfinished_environment.is_some_and(|entry| entry.launch.project_id == *project))
+    }
+    let mut selected = None;
+    for runtime in store.runtimes::<NativeTarget>()? {
+        let found = match &runtime.target {
+            NativeTarget::Docker(target) => contains(
+                &spacesuit_provider_docker::DockerRadioSystem::open(
+                    target.clone(),
+                    super::radio::radio_system_root()?,
+                )?,
+                project,
+            )?,
+            NativeTarget::Kubernetes(target) => contains(
+                &spacesuit_runtime::KubernetesControllerAdministration::for_runtime(
+                    &NamedRuntime {
+                        name: runtime.name.clone(),
+                        runtime_id: runtime.runtime_id.clone(),
+                        target: target.clone(),
+                    },
+                )?,
+                project,
+            )?,
+        };
+        if found {
+            if selected.is_some() {
+                return Err(HostControlError::invalid("project is present in more than one saved runtime; register its selected runtime on this machine").into());
+            }
+            selected = Some(runtime);
+        }
+    }
+    if let Some(runtime) = &selected {
+        registration::save_registration(&store, runtime, project.clone())?;
+    }
+    Ok(selected)
+}
+
+pub(crate) fn inventory(
+    selected: Option<Id>,
+) -> Result<spacesuit_runtime::ListReport<NativeObservation>, CommandError> {
+    use spacesuit_runtime::{
+        ControllerAdminRequest, ControllerAdminResponse, ListReport, registration::NativeTarget,
+    };
+    fn read<C: ControllerAdministration>(
+        system: &C,
+        selected: Option<Id>,
+    ) -> Result<ListReport<<C::ResourceSet as RuntimeResources>::InventoryObservation>, CommandError>
+    {
+        let ControllerAdminResponse::Inventory {
+            projects,
+            environments,
+            unfinished_environment,
+        } = system.controller_admin(&ControllerAdminRequest::Inventory)?
+        else {
+            return Err(
+                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
+            );
+        };
+        Ok(ListReport::from_inventory(
+            projects,
+            environments,
+            unfinished_environment,
+            selected,
+        )?)
+    }
+    if let Some(project) = selected {
+        return if let Some(runtime) = kubernetes::for_project(&project)? {
+            let system =
+                spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+            Ok(
+                read(&system, Some(project))?.map_observations(|observation| {
+                    NativeObservation::Kubernetes(Box::new(observation))
+                }),
+            )
+        } else {
+            Ok(read(&system_for_project(&project)?, Some(project))?
+                .map_observations(NativeObservation::Docker))
+        };
+    }
+    let mut reports = Vec::new();
+    for runtime in native_runtimes()? {
+        reports.push(match runtime.target {
+            NativeTarget::Docker(target) => {
+                let system = spacesuit_provider_docker::DockerRadioSystem::open(
+                    target,
+                    super::radio::radio_system_root()?,
+                )?;
+                read(&system, None)?.map_observations(NativeObservation::Docker)
+            }
+            NativeTarget::Kubernetes(target) => {
+                let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(
+                    &NamedRuntime {
+                        name: runtime.name,
+                        runtime_id: runtime.runtime_id,
+                        target,
+                    },
+                )?;
+                read(&system, None)?.map_observations(|observation| {
+                    NativeObservation::Kubernetes(Box::new(observation))
+                })
+            }
+        });
+    }
+    Ok(ListReport::merge(reports))
+}
+
+pub(crate) fn registered_projects()
+-> Result<Vec<spacesuit_core::runtime_control::RuntimeProjectCapability>, CommandError> {
+    use spacesuit_runtime::{
+        ControllerAdminRequest, ControllerAdminResponse, registration::NativeTarget,
+    };
+    fn read<C: ControllerAdministration>(
+        system: &C,
+    ) -> Result<Vec<spacesuit_core::runtime_control::RuntimeProjectCapability>, CommandError> {
+        match system.controller_admin(&ControllerAdminRequest::ListProjects)? {
+            ControllerAdminResponse::Projects { projects } => Ok(projects),
+            _ => Err(HostControlError::backend_rejected(
+                "Controller project catalog is unavailable",
+            )
+            .into()),
+        }
+    }
+    let mut projects = Vec::new();
+    for runtime in native_runtimes()? {
+        projects.extend(match runtime.target {
+            NativeTarget::Docker(target) => {
+                read(&spacesuit_provider_docker::DockerRadioSystem::open(
+                    target,
+                    super::radio::radio_system_root()?,
+                )?)?
+            }
+            NativeTarget::Kubernetes(target) => read(
+                &spacesuit_runtime::KubernetesControllerAdministration::for_runtime(
+                    &NamedRuntime {
+                        name: runtime.name,
+                        runtime_id: runtime.runtime_id,
+                        target,
+                    },
+                )?,
+            )?,
+        });
+    }
+    projects.sort_by(|left, right| left.project_id.cmp(&right.project_id));
+    Ok(projects)
+}
+
+pub(crate) fn unregister_project(project: Id) -> Result<(), CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    fn unregister<C: ControllerAdministration>(
+        system: &C,
+        project: &Id,
+    ) -> Result<(), CommandError> {
+        match system.controller_admin(&ControllerAdminRequest::UnregisterProject {
+            project_id: project.clone(),
+        })? {
+            ControllerAdminResponse::ProjectUnregistered { project_id }
+                if &project_id == project =>
+            {
+                Ok(())
+            }
+            _ => Err(HostControlError::backend_rejected(
+                "Controller did not unregister the project",
+            )
+            .into()),
+        }
+    }
+    if let Some(runtime) = kubernetes::for_project(&project)? {
+        unregister(
+            &spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?,
+            &project,
+        )
+    } else {
+        unregister(&system_for_project(&project)?, &project)
+    }
+}
+
 fn discover_local_runtime(name: &Id) -> Result<NamedRuntime<DockerTarget>, HostControlError> {
     if name.as_str() != "docker" {
         return Err(HostControlError::invalid(format!(
@@ -3743,8 +4137,33 @@ pub(crate) fn inspect_policy(
     }
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
+    let mut provider_binding =
+        accepted.and_then(|observation| observation.provider_binding.clone());
     let backend = if let Some(observation) = accepted {
         observation.backend.clone()
+    } else if let Some(runtime) = kubernetes::for_configuration(configuration)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let discovery = system
+            .client()
+            .discover_runtime(system.deployment())
+            .map_err(HostControlError::from)?;
+        let mounts =
+            spacesuit_core::projections::prepare_live_mounts(configuration, &local_project_root)?;
+        let sources = system
+            .client()
+            .prepare_source_bindings(system.deployment(), &mounts)
+            .map_err(HostControlError::from)?;
+        provider_binding = Some(
+            discovery
+                .plan_binding(system.deployment(), &sources)
+                .map_err(HostControlError::from)?,
+        );
+        let observed_at = Timestamp::now();
+        discovery.capabilities(
+            configuration,
+            &observed_at.to_string(),
+            &(observed_at + SignedDuration::from_mins(5)).to_string(),
+        )?
     } else {
         let target = selected_target(configuration)?;
         let mut provider = DockerFoundationProvider::new(target.clone());
@@ -3777,6 +4196,7 @@ pub(crate) fn inspect_policy(
         &CompilationInputs {
             selector,
             backend: &backend,
+            provider_binding: provider_binding.as_ref(),
             target_claims: &target_claims,
             reserved_target_claims: &[],
             observed_now: &observed_at,
@@ -3866,6 +4286,7 @@ pub(crate) fn inspect_native_policy(
         project_id: record.resources().owner_id.clone(),
         environment_id: record.resources().environment_id.clone(),
         configuration_digest: record.configuration_digest().clone(),
+        provider_binding: None,
         backend,
     })
 }
@@ -3880,11 +4301,7 @@ fn networked_workspace_response(
 }
 
 pub(crate) fn provider_failure(failure: ProviderFailure) -> CommandError {
-    if failure.may_have_mutated {
-        HostControlError::partial_state().into()
-    } else {
-        HostControlError::backend_failure(failure.retryable).into()
-    }
+    spacesuit_core::backend::effect_failure(failure).into()
 }
 
 #[cfg(test)]

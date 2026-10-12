@@ -1,0 +1,983 @@
+//! Closed-boot observation and install/read-back/compare. Admission contains
+//! no reachability probe, mutable-disk command or credential publication.
+use super::*;
+use crate::network::{
+    EngineVersion, NetworkDesiredTarget, NetworkEngineOperation, NetworkEngineRequest,
+    NetworkEngineState, PrimaryNetworkFacts, RequestKind,
+};
+use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
+use kube::{Api, api::ListParams};
+use spacesuit_admission_supervisor::{
+    AdmissionState, EXECUTABLE, ImageRuntimeFiles, Inspection, OpenRequest,
+};
+use spacesuit_core::{
+    backend::RuntimeEffect,
+    codex::{
+        CodexRuntimeIdentity,
+        image::{CodexPackageManifest, CodexRuntimeContract, ImageContract},
+    },
+    network_control::{
+        BaselineContainment, BaselineEgress, BaselineIsolationPlan, BaselineObservationFailure,
+        GovernedOrigin, IpAddress, KubernetesNetworkObservation, KubernetesNetworkRealization,
+        KubernetesNetworkRole, KubernetesNetworkTarget, NetworkId, NetworkPlan, NetworkProvider,
+        OriginClass,
+    },
+    operations::TargetArchitecture,
+};
+use zeroize::Zeroizing;
+
+fn admission() -> KubernetesError {
+    failure(
+        KubernetesReason::AdmissionFailed,
+        "current boot protection or primary observation is incomplete",
+    )
+}
+
+fn digest(value: &str) -> Result<Digest, KubernetesError> {
+    Digest::try_from(value.to_owned()).map_err(|_| admission())
+}
+
+fn capabilities(bits: u64) -> Result<Vec<String>, KubernetesError> {
+    const ALLOWED: [(u32, &str); 8] = [
+        (0, "CHOWN"),
+        (1, "DAC_OVERRIDE"),
+        (3, "FOWNER"),
+        (4, "FSETID"),
+        (6, "SETGID"),
+        (7, "SETUID"),
+        (18, "SYS_CHROOT"),
+        (31, "SETFCAP"),
+    ];
+    let mask = ALLOWED
+        .iter()
+        .fold(0, |mask, (bit, _)| mask | (1u64 << bit));
+    if bits & !mask != 0 {
+        return Err(admission());
+    }
+    Ok(ALLOWED
+        .into_iter()
+        .filter(|(bit, _)| bits & (1u64 << bit) != 0)
+        .map(|(_, name)| name.into())
+        .collect())
+}
+
+pub(super) struct NetworkApplication {
+    pub desired: NetworkDesiredTarget,
+    engine: PodSelection,
+    hello: crate::network::NetworkEngineHello,
+    operation_id: Id,
+}
+
+impl NetworkApplication {
+    fn retained(&self) -> crate::resources::RetainedNetworkTarget {
+        crate::resources::RetainedNetworkTarget {
+            target: self.desired.target.clone(),
+            engine_pod: self.engine.name.clone(),
+            engine_uid: self.engine.uid.clone(),
+        }
+    }
+}
+
+impl KubernetesRuntimeProvider {
+    pub(super) fn inspect_network(
+        &self,
+        previous: &KubernetesNetworkObservation,
+    ) -> Result<KubernetesNetworkObservation, KubernetesError> {
+        let observed = self.observe_network(previous)?;
+        if observed.program_state
+            != spacesuit_core::network_control::KubernetesProgramState::Matched
+            || observed.program_disposition
+                != spacesuit_core::network_control::KubernetesProgramDisposition::Installed
+            || observed.program_digest != previous.program_digest
+        {
+            return Err(admission());
+        }
+        Ok(observed)
+    }
+
+    fn observe_network(
+        &self,
+        previous: &KubernetesNetworkObservation,
+    ) -> Result<KubernetesNetworkObservation, KubernetesError> {
+        let engine = self
+            .client
+            .network_engine_on_node(&self.deployment, &previous.binding.target.node_name)?;
+        let executable = self
+            .client
+            .network_engine_executable(&self.deployment, &engine)?;
+        let result = self.client.network_engine_request(
+            &self.deployment,
+            &engine,
+            &executable,
+            |hello| {
+                Ok(NetworkEngineRequest {
+                    schema_version: EngineVersion::V1,
+                    kind: RequestKind::Request,
+                    request_id: Id::new(format!("inspect-{}", previous.binding.target.pod_uid))
+                        .map_err(|_| admission())?,
+                    runtime_id: self.deployment.runtime_id.clone(),
+                    workload_namespace_uid: self.deployment.workload_namespace.uid.clone(),
+                    engine: hello.engine.clone(),
+                    operation: NetworkEngineOperation::Inspect,
+                    desired: None,
+                    target: Some(previous.binding.target.clone()),
+                    quiesced: None,
+                })
+            },
+        )?;
+        let observed = result.result.observation.ok_or_else(admission)?;
+        if observed.binding.target != previous.binding.target
+            || observed.binding.bindings != previous.binding.bindings
+        {
+            return Err(admission());
+        }
+        Ok(observed)
+    }
+
+    pub(super) fn protection_requires_stop(
+        &self,
+        resources: &KubernetesResourceSet,
+    ) -> Result<bool, KubernetesError> {
+        self.check(resources)?;
+        let mut unknown = None;
+        for previous in resources
+            .physical()
+            .map(|physical| &physical.network)
+            .into_iter()
+            .chain(resources.policy_network())
+        {
+            match self.observe_network(previous) {
+                Ok(observed)
+                    if observed.program_state
+                        == spacesuit_core::network_control::KubernetesProgramState::Mismatched =>
+                {
+                    return Ok(true);
+                }
+                Ok(observed)
+                    if observed.program_state
+                        == spacesuit_core::network_control::KubernetesProgramState::Matched => {}
+                Ok(_) => unknown = Some(admission()),
+                Err(error) => unknown = Some(error),
+            }
+        }
+        unknown.map_or(Ok(false), Err)
+    }
+
+    pub(super) fn prepare_network(
+        &self,
+        effect: &RuntimeEffect<'_>,
+        mut desired: NetworkDesiredTarget,
+    ) -> Result<NetworkApplication, KubernetesError> {
+        let engine = self
+            .client
+            .network_engine_on_node(&self.deployment, &desired.target.node_name)?;
+        let hello = self
+            .client
+            .network_engine_hello(&self.deployment, &engine)?;
+        desired.expected_program_digest = desired
+            .program(&hello.engine, &self.deployment.network)?
+            .digest()
+            .clone();
+        if desired.target.role == KubernetesNetworkRole::Policy {
+            desired
+                .bindings
+                .policy
+                .as_mut()
+                .ok_or_else(admission)?
+                .baseline_program_digest = desired.expected_program_digest.clone();
+        }
+        desired.compile(&hello.engine, &self.deployment.network)?;
+        Ok(NetworkApplication {
+            desired,
+            engine,
+            hello,
+            operation_id: effect.operation_id.clone(),
+        })
+    }
+
+    pub(super) fn apply_network(
+        &self,
+        application: NetworkApplication,
+    ) -> Result<KubernetesNetworkObservation, KubernetesError> {
+        let result = self.client.network_engine_request(
+            &self.deployment,
+            &application.engine,
+            &application.hello.executable_digest,
+            |hello| {
+                if hello != &application.hello {
+                    return Err(admission());
+                }
+                Ok(NetworkEngineRequest {
+                    schema_version: EngineVersion::V1,
+                    kind: RequestKind::Request,
+                    request_id: application.operation_id,
+                    runtime_id: self.deployment.runtime_id.clone(),
+                    workload_namespace_uid: self.deployment.workload_namespace.uid.clone(),
+                    engine: hello.engine.clone(),
+                    operation: NetworkEngineOperation::Apply,
+                    desired: Some(application.desired),
+                    quiesced: None,
+                    target: None,
+                })
+            },
+        )?;
+        if result.result.state != NetworkEngineState::Installed {
+            return Err(admission());
+        }
+        result.result.observation.ok_or_else(admission)
+    }
+
+    pub(super) fn retire_network(
+        &self,
+        resources: &KubernetesResourceSet,
+        pod: &ResourceHandle,
+    ) -> Result<(), KubernetesError> {
+        let network = if pod.scope == ResourceScope::PolicyPod {
+            resources.policy_network()
+        } else {
+            resources.physical().map(|physical| &physical.network)
+        };
+        let retained = resources
+            .network_targets()
+            .iter()
+            .find(|retained| retained.target.pod_uid == pod.uid.as_str());
+        let Some(target) = retained
+            .map(|retained| &retained.target)
+            .or_else(|| network.map(|network| &network.binding.target))
+        else {
+            return Ok(());
+        };
+        let pods: Api<Pod> = Api::namespaced(
+            self.client.api.clone(),
+            self.deployment.workload_namespace.name.as_str(),
+        );
+        let current = self.client.call(
+            "confirm previous network target termination",
+            false,
+            pods.get_opt(pod.name.as_str()),
+        )?;
+        let proof = match current {
+            None => serde_json::json!({"absentPodUid":pod.uid}),
+            Some(current) if current.metadata.uid.as_deref() != Some(pod.uid.as_str()) => {
+                serde_json::json!({"absentPodUid":pod.uid,"replacementUid":current.metadata.uid})
+            }
+            Some(current) => {
+                let container = match target.role {
+                    KubernetesNetworkRole::Environment => "environment",
+                    KubernetesNetworkRole::Policy => "policy",
+                };
+                let status = current
+                    .status
+                    .as_ref()
+                    .and_then(|status| status.container_statuses.as_ref())
+                    .and_then(|statuses| statuses.iter().find(|status| status.name == container))
+                    .ok_or_else(admission)?;
+                let previous_id = target.container_id.as_ref().ok_or_else(admission)?;
+                let terminated = status
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.terminated.as_ref())
+                    .into_iter()
+                    .chain(
+                        status
+                            .last_state
+                            .as_ref()
+                            .and_then(|state| state.terminated.as_ref()),
+                    )
+                    .find(|termination| {
+                        termination.container_id.as_ref() == Some(previous_id)
+                            && termination.finished_at.is_some()
+                    })
+                    .ok_or_else(|| {
+                        failure(
+                            KubernetesReason::FencingRequired,
+                            "previous container termination is not confirmed",
+                        )
+                    })?;
+                serde_json::json!({"podUid":pod.uid,"terminatedContainerId":previous_id,"finishedAt":terminated.finished_at})
+            }
+        };
+        let engine = match self
+            .client
+            .network_engine_on_node(&self.deployment, &target.node_name)
+        {
+            Ok(engine) => engine,
+            Err(error) => {
+                if let Some(retained) = retained {
+                    let engines: Api<Pod> = Api::namespaced(
+                        self.client.api.clone(),
+                        self.deployment.network_engine.namespace.name.as_str(),
+                    );
+                    let previous = self.client.call(
+                        "confirm previous engine termination",
+                        false,
+                        engines.get_opt(retained.engine_pod.as_str()),
+                    )?;
+                    if previous.as_ref().is_none_or(|pod| {
+                        pod.metadata.uid.as_deref() != Some(retained.engine_uid.as_str())
+                    }) {
+                        // Both exact old Pods are gone. Kernel namespace pins
+                        // held by the former engine cannot survive that process.
+                        return Ok(());
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let executable = self
+            .client
+            .network_engine_executable(&self.deployment, &engine)?;
+        let evidence = Digest::of_json(
+            &serde_json::json!({"namespace":pod.namespace_uid,"termination":proof}),
+        )
+        .map_err(|_| admission())?;
+        let result = self.client.network_engine_request(
+            &self.deployment,
+            &engine,
+            &executable,
+            |hello| {
+                Ok(NetworkEngineRequest {
+                    schema_version: EngineVersion::V1,
+                    kind: RequestKind::Request,
+                    request_id: Id::new(format!("stop-{}", &evidence.as_str()[7..39]))
+                        .map_err(|_| admission())?,
+                    runtime_id: self.deployment.runtime_id.clone(),
+                    workload_namespace_uid: self.deployment.workload_namespace.uid.clone(),
+                    engine: hello.engine.clone(),
+                    operation: NetworkEngineOperation::Remove,
+                    desired: None,
+                    target: None,
+                    quiesced: Some(crate::network::QuiescedNetworkTarget {
+                        target: target.clone(),
+                        termination_evidence_digest: evidence,
+                        termination: crate::network::NetworkTermination::Confirmed,
+                    }),
+                })
+            },
+        )?;
+        if matches!(
+            result.result.state,
+            NetworkEngineState::Removed | NetworkEngineState::Absent
+        ) {
+            Ok(())
+        } else {
+            Err(admission())
+        }
+    }
+
+    fn fixed<T: serde::de::DeserializeOwned>(
+        &self,
+        selected: &PodSelection,
+        action: &str,
+    ) -> Result<T, KubernetesError> {
+        let result = self.captured(
+            selected,
+            &[EXECUTABLE.into(), action.into()],
+            Zeroizing::new(Vec::new()),
+            16 * 1024,
+            Duration::from_secs(5),
+        )?;
+        if result.exit_code != Some(0) || !result.stderr.is_empty() {
+            return Err(admission());
+        }
+        serde_json::from_slice(&result.stdout).map_err(|_| admission())
+    }
+
+    pub(super) fn supervisor(
+        &self,
+        selected: &PodSelection,
+    ) -> Result<Inspection, KubernetesError> {
+        let facts: Inspection = self.fixed(selected, "inspect-primary")?;
+        if !facts.security.root_is_mapped
+            || facts.security.uid != 1000
+            || facts.security.gid != 1000
+            || facts.security.seccomp_mode != 2
+        {
+            return Err(admission());
+        }
+        digest(&facts.admission_nonce_digest)?;
+        digest(&facts.supervisor_identity_digest)?;
+        capabilities(facts.security.effective_capabilities)?;
+        capabilities(facts.security.permitted_capabilities)?;
+        capabilities(facts.security.bounding_capabilities)?;
+        Ok(facts)
+    }
+
+    pub(super) fn image_runtime(
+        &self,
+        resources: &KubernetesResourceSet,
+        selected: &PodSelection,
+    ) -> Result<CodexRuntimeIdentity, KubernetesError> {
+        let files: ImageRuntimeFiles = self.fixed(selected, "image-runtime")?;
+        let image = ImageContract::parse(files.image.as_bytes(), TargetArchitecture::Amd64)
+            .map_err(|_| admission())?;
+        let runtime =
+            CodexRuntimeContract::parse(files.runtime.as_bytes(), TargetArchitecture::Amd64)
+                .map_err(|_| admission())?;
+        let manifest: CodexPackageManifest =
+            serde_json::from_str(&files.manifest).map_err(|_| admission())?;
+        if !manifest.matches_runtime(&runtime) || image.release != runtime.release {
+            return Err(admission());
+        }
+        Ok(CodexRuntimeIdentity {
+            primary_container_id: resources.primary_ownership().resource_id.clone(),
+            installed_path: spacesuit_admission_supervisor::CODEX_EXECUTABLE.into(),
+            release: runtime.release,
+            architecture: runtime.architecture,
+            runtime_digest: runtime.package_digest,
+        })
+    }
+
+    pub(super) fn target_facts(
+        &self,
+        resources: &KubernetesResourceSet,
+        selected: &PodSelection,
+        primary: &Inspection,
+    ) -> Result<KubernetesNetworkTarget, KubernetesError> {
+        let facts: PrimaryNetworkFacts = self.fixed(selected, "observe-network")?;
+        let api: Api<Pod> = Api::namespaced(
+            self.client.api.clone(),
+            self.deployment.workload_namespace.name.as_str(),
+        );
+        let pod = self.client.call(
+            "read exact boot configuration",
+            false,
+            api.get(selected.name.as_str()),
+        )?;
+        handle(resources, ResourceKind::Pod, ResourceScope::Compute)?
+            .observe(&self.deployment, &pod.metadata)?;
+        let spec = pod.spec.as_ref().ok_or_else(admission)?;
+        let security = spec
+            .containers
+            .first()
+            .and_then(|container| container.security_context.as_ref())
+            .ok_or_else(admission)?;
+        if spec.containers.len() != 1
+            || spec.host_users != Some(false)
+            || spec.host_network.unwrap_or(false)
+            || spec.host_pid.unwrap_or(false)
+            || spec.host_ipc.unwrap_or(false)
+            || spec.automount_service_account_token != Some(false)
+            || spec.containers[0].image.as_deref() != Some(resources.image().as_str())
+            || spec.containers[0].command.as_deref() != Some(&[EXECUTABLE.into(), "serve".into()])
+            || security.run_as_user != Some(1000)
+            || security.run_as_group != Some(1000)
+            || security.read_only_root_filesystem != Some(true)
+            || security.privileged.unwrap_or(false)
+            || security.seccomp_profile.as_ref().is_none_or(|profile| {
+                profile.type_ != "Localhost"
+                    || profile.localhost_profile.as_deref()
+                        != Some(
+                            self.deployment
+                                .default_runtime
+                                .seccomp
+                                .profile_name
+                                .as_str(),
+                        )
+            })
+        {
+            return Err(admission());
+        }
+        if resources.mode() == PrivilegeMode::Strong
+            && (!primary.security.no_new_privileges
+                || primary.security.effective_capabilities != 0
+                || primary.security.permitted_capabilities != 0
+                || primary.security.bounding_capabilities != 0
+                || security.allow_privilege_escalation != Some(false)
+                || security.capabilities.as_ref().is_none_or(|caps| {
+                    caps.drop.as_deref() != Some(&["ALL".into()])
+                        || caps.add.as_ref().is_some_and(|add| !add.is_empty())
+                }))
+        {
+            return Err(admission());
+        }
+        let addresses = pod
+            .status
+            .and_then(|status| status.pod_ips)
+            .ok_or_else(admission)?
+            .into_iter()
+            .map(|ip| {
+                let family = if ip.ip.contains(':') { "ipv6" } else { "ipv4" };
+                IpAddress::parse(family, &ip.ip).map_err(|_| admission())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (namespace, interfaces) = facts.bind(&selected.node_name, &addresses)?;
+        Ok(KubernetesNetworkTarget {
+            runtime_id: NetworkId::new(self.deployment.runtime_id.as_str())
+                .map_err(|_| admission())?,
+            workload_namespace_uid: self.deployment.workload_namespace.uid.as_str().into(),
+            node_name: selected.node_name.clone(),
+            pod_uid: selected.uid.as_str().into(),
+            container_id: Some(selected.container_id.clone()),
+            restart_count: Some(selected.restart_count as u32),
+            admission_nonce_digest: Some(digest(&primary.admission_nonce_digest)?),
+            supervisor_identity_digest: Some(digest(&primary.supervisor_identity_digest)?),
+            network_namespace_identity_digest: namespace,
+            interface_inventory_digest: interfaces,
+            pod_addresses: addresses,
+            role: KubernetesNetworkRole::Environment,
+            environment_id: NetworkId::new(resources.environment_id().as_str())
+                .map_err(|_| admission())?,
+        })
+    }
+
+    pub(super) fn baseline_desired(
+        &self,
+        effect: &RuntimeEffect<'_>,
+        resources: &KubernetesResourceSet,
+        target: KubernetesNetworkTarget,
+    ) -> Result<NetworkDesiredTarget, KubernetesError> {
+        let ingress = resources
+            .private_control_ingress()
+            .filter(|_| target.role == KubernetesNetworkRole::Environment)
+            .cloned()
+            .into_iter()
+            .collect();
+        let bindings = if resources.private_control_ingress().is_some()
+            && target.role == KubernetesNetworkRole::Environment
+        {
+            self.client.hub_ingress(&self.deployment)?
+        } else {
+            Vec::new()
+        };
+        let deployment = &self.deployment;
+        let origin =
+            NetworkId::new(resources.environment_id().as_str()).map_err(|_| admission())?;
+        let plan = NetworkPlan::BaselineIsolation(Box::new(BaselineIsolationPlan {
+            policy_id: origin.clone(),
+            provider: NetworkProvider::KubernetesHosting,
+            workload_namespace_uid: deployment.workload_namespace.uid.as_str().into(),
+            system_namespace_uid: deployment.system_namespace.uid.as_str().into(),
+            engine_namespace_uid: deployment.network_engine.namespace.uid.as_str().into(),
+            origins: vec![GovernedOrigin {
+                origin_id: origin.clone(),
+                class: OriginClass::PrimaryRuntime,
+                provider: NetworkProvider::KubernetesHosting,
+                ownership_id: origin.clone(),
+                control_handle: origin,
+            }],
+            protected_addresses: deployment
+                .network
+                .api_endpoint_ips
+                .iter()
+                .chain(&deployment.network.metadata_ips)
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            protected_cidrs: deployment
+                .network
+                .pod_cidrs
+                .iter()
+                .chain(&deployment.network.service_cidrs)
+                .chain(&deployment.network.node_infrastructure_cidrs)
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            selected_dns_addresses: deployment.network.dns_service_ips.clone(),
+            private_control_ingress: ingress,
+            effective_policy_digest: effect.plan.fingerprint().clone(),
+            interface_inventory_digest: target.interface_inventory_digest.clone(),
+            default_egress: BaselineEgress::AllowExceptProtectedTargets,
+            containment_claim: BaselineContainment::None,
+            observation_failure: BaselineObservationFailure::BlockNewAdmissionPreserveHealthyWork,
+        }));
+        Ok(NetworkDesiredTarget {
+            target,
+            plan_fingerprint: effect.plan.fingerprint().clone(),
+            plan,
+            bindings: KubernetesNetworkRealization {
+                private_control_ingress: bindings,
+                policy: None,
+                policy_peer: None,
+            },
+            expected_program_digest: Digest::of_bytes(&[]),
+        })
+    }
+
+    fn storage(
+        &self,
+        resources: &KubernetesResourceSet,
+        selected: &PodSelection,
+    ) -> Result<Vec<StorageObservation>, KubernetesError> {
+        let namespace = self.deployment.workload_namespace.name.as_str();
+        let pods: Api<Pod> = Api::namespaced(self.client.api.clone(), namespace);
+        let claims: Api<PersistentVolumeClaim> =
+            Api::namespaced(self.client.api.clone(), namespace);
+        let all = self.client.call(
+            "observe environment claim writers",
+            false,
+            pods.list(&ListParams::default()),
+        )?;
+        let mut observed = Vec::new();
+        for handle in resources
+            .handles()
+            .iter()
+            .filter(|handle| handle.kind == ResourceKind::PersistentVolumeClaim)
+        {
+            let claim = self.client.call(
+                "observe exact environment storage",
+                false,
+                claims.get(handle.name.as_str()),
+            )?;
+            handle.observe(&self.deployment, &claim.metadata)?;
+            let spec = claim.spec.as_ref().ok_or_else(admission)?;
+            if claim.metadata.deletion_timestamp.is_some()
+                || claim
+                    .status
+                    .as_ref()
+                    .and_then(|status| status.phase.as_deref())
+                    != Some("Bound")
+                || spec.storage_class_name.as_deref()
+                    != Some(self.deployment.storage.class_name.as_str())
+                || spec.access_modes.as_deref() != Some(&["ReadWriteOnce".into()])
+            {
+                return Err(failure(
+                    KubernetesReason::StorageUnavailable,
+                    "selected environment claim is not bound and exclusive",
+                ));
+            }
+            let writers: Vec<_> = all
+                .items
+                .iter()
+                .filter(|pod| {
+                    pod.spec
+                        .as_ref()
+                        .and_then(|spec| spec.volumes.as_ref())
+                        .is_some_and(|volumes| {
+                            volumes.iter().any(|volume| {
+                                volume
+                                    .persistent_volume_claim
+                                    .as_ref()
+                                    .is_some_and(|binding| {
+                                        binding.claim_name == handle.name.as_str()
+                                    })
+                            })
+                        })
+                })
+                .filter(|pod| {
+                    !pod.status.as_ref().is_some_and(|status| {
+                        matches!(status.phase.as_deref(), Some("Failed" | "Succeeded"))
+                    })
+                })
+                .collect();
+            if writers.len() != 1
+                || writers[0].metadata.uid.as_deref() != Some(selected.uid.as_str())
+            {
+                return Err(failure(
+                    KubernetesReason::FencingRequired,
+                    "environment claim has an unknown or additional writer",
+                ));
+            }
+            observed.push(StorageObservation {
+                scope: handle.scope,
+                claim_uid: handle.uid.clone(),
+                volume_name: spec.volume_name.clone().ok_or_else(admission)?,
+                state: StorageState::Bound,
+                filesystem: StorageFilesystem::OtherQualified,
+                qualification_digest: self.deployment.default_runtime.qualification_digest.clone(),
+                idmapped_mount: true,
+                writer_state: StorageWriterState::Exclusive,
+            });
+        }
+        Ok(observed)
+    }
+
+    pub(super) fn physical(
+        &self,
+        resources: &KubernetesResourceSet,
+        selected: &PodSelection,
+        primary: Inspection,
+        runtime: &CodexRuntimeIdentity,
+        network: KubernetesNetworkObservation,
+    ) -> Result<PhysicalObservation, KubernetesError> {
+        let now = timestamp()?;
+        let security = PrimarySecurityObservation {
+            mode: resources.mode(),
+            uid: primary.security.uid,
+            gid: primary.security.gid,
+            host_users: !primary.security.root_is_mapped,
+            agent_elevation: !primary.security.no_new_privileges,
+            no_new_privileges: primary.security.no_new_privileges,
+            effective_capabilities: capabilities(primary.security.effective_capabilities)?,
+            permitted_capabilities: capabilities(primary.security.permitted_capabilities)?,
+            bounding_capabilities: capabilities(primary.security.bounding_capabilities)?,
+            qualification_digest: self.deployment.default_runtime.qualification_digest.clone(),
+            sandbox_profile_digest: self
+                .deployment
+                .default_runtime
+                .seccomp
+                .profile_digest
+                .clone(),
+        };
+        security.validate()?;
+        let observation = PhysicalObservation {
+            pod_uid: selected.uid.clone(),
+            container_id: selected.container_id.clone(),
+            node_name: selected.node_name.clone(),
+            restart_count: selected.restart_count as u32,
+            image_digest: ImagePin::new(resources.image().as_str())?,
+            runtime_artifact_digest: runtime.runtime_digest.clone(),
+            session: resources.environment_instance_id().clone(),
+            environment_generation: handle(resources, ResourceKind::Pod, ResourceScope::Compute)?
+                .owner
+                .generation
+                .unwrap_or(1),
+            app_server_process_generation: primary
+                .process_generation
+                .try_into()
+                .map_err(|_| admission())?,
+            primary: PrimaryProcessObservation {
+                schema_version: PrimaryObservationVersion::V1,
+                kind: PrimaryObservationKind::PrimaryProcessObservation,
+                pod_uid: selected.uid.clone(),
+                container_id: selected.container_id.clone(),
+                admission_nonce_digest: digest(&primary.admission_nonce_digest)?,
+                supervisor_identity_digest: digest(&primary.supervisor_identity_digest)?,
+                complete: primary.complete,
+                observed_at: now.clone(),
+                app_server_processes: primary
+                    .app_server_processes
+                    .into_iter()
+                    .map(|process| {
+                        Ok(PrimaryProcess {
+                            pid: u64::from(process.pid),
+                            start_time_ticks: process.start_time_ticks,
+                            runtime_artifact_digest: digest(&process.runtime_artifact_digest)?,
+                        })
+                    })
+                    .collect::<Result<_, KubernetesError>>()?,
+            },
+            storage: self.storage(resources, selected)?,
+            network,
+            termination: TerminationState::Running,
+            observed_at: now,
+            security,
+        };
+        observation.validate()?;
+        self.client.check_pod(&self.deployment, selected)?;
+        Ok(observation)
+    }
+
+    pub(super) fn admit(
+        &self,
+        effect: &RuntimeEffect<'_>,
+        mut resources: KubernetesResourceSet,
+        previous: Option<&KubernetesResourceSet>,
+    ) -> Result<KubernetesResourceSet, KubernetesError> {
+        let selected = self.selected(&resources)?;
+        let primary = self.supervisor(&selected)?;
+        let mut runtime = self.image_runtime(&resources, &selected)?;
+        if let Some(digest) = resources.runtime_artifact_digest() {
+            runtime.runtime_digest = digest.clone();
+        }
+        let staged = effect.staged_runtime.filter(|package| {
+            resources.mode() == PrivilegeMode::Strong
+                && runtime.runtime_digest != package.release.package_digest
+                && (primary.state == AdmissionState::Closed
+                    || primary.app_server_processes.first().is_some_and(|process| {
+                        process.runtime_artifact_digest == package.release.package_digest.as_str()
+                    }))
+        });
+        if let Some(package) = staged {
+            if !package.release.valid()
+                || package.current.runtime_digest != runtime.runtime_digest
+                || package.release.architecture != runtime.architecture
+            {
+                return Err(admission());
+            }
+            runtime.runtime_digest = package.release.package_digest.clone();
+            runtime.release = package.release.release.clone();
+        }
+        let staged = staged.filter(|_| primary.state == AdmissionState::Closed);
+        let target = self.target_facts(&resources, &selected, &primary)?;
+        if let Some(previous) = previous {
+            let old = previous
+                .network_targets()
+                .iter()
+                .find(|retained| retained.target.role == KubernetesNetworkRole::Environment)
+                .map(|retained| &retained.target)
+                .or_else(|| {
+                    previous
+                        .physical()
+                        .map(|physical| &physical.network.binding.target)
+                });
+            if old.is_some_and(|old| old != &target) {
+                self.retire_network(
+                    previous,
+                    handle(previous, ResourceKind::Pod, ResourceScope::Compute)?,
+                )?;
+            }
+            if resources.mode() == PrivilegeMode::Strong {
+                resources = self.reconcile_policy_boot(previous, resources, &target)?;
+            }
+        }
+        let (resources, network) = if resources.mode() == PrivilegeMode::Strong {
+            let policy = self.prepare_policy(effect, &resources, target.clone())?;
+            let binding = policy
+                .application
+                .desired
+                .bindings
+                .policy
+                .clone()
+                .ok_or_else(admission)?;
+            let plans = spacesuit_core::network_control::compile_kubernetes_network_control(
+                policy.configuration.input.clone(),
+                target.interface_inventory_digest.clone(),
+                resources
+                    .private_control_ingress()
+                    .cloned()
+                    .into_iter()
+                    .collect(),
+                binding.clone(),
+            )
+            .map_err(|_| admission())?;
+            let private_control_ingress = if resources.private_control_ingress().is_some() {
+                self.client.hub_ingress(&self.deployment)?
+            } else {
+                Vec::new()
+            };
+            let desired = NetworkDesiredTarget {
+                target,
+                plan_fingerprint: effect.plan.fingerprint().clone(),
+                plan: NetworkPlan::Restricted(Box::new(plans.clone())),
+                bindings: KubernetesNetworkRealization {
+                    private_control_ingress,
+                    policy: Some(binding),
+                    policy_peer: None,
+                },
+                expected_program_digest: Digest::of_bytes(&[]),
+            };
+            // The primary install and policy baseline/listener startup share
+            // no mutable state. Join both exact results before opening work.
+            let primary_application = self.prepare_network(effect, desired)?;
+            let resources = resources.with_network_targets(vec![
+                primary_application.retained(),
+                policy.application.retained(),
+            ])?;
+            self.record_progress(effect, &resources)?;
+            let (policy_result, primary_result) = std::thread::scope(|scope| {
+                let primary_job = scope.spawn(|| self.apply_network(primary_application));
+                let policy_result = self.apply_network(policy.application).and_then(|baseline| {
+                    self.activate_policy(&resources, &policy.selected, &plans, &baseline)?;
+                    Ok(baseline)
+                });
+                let primary_result = primary_job
+                    .join()
+                    .map_err(|_| admission())
+                    .and_then(|result| result);
+                (policy_result, primary_result)
+            });
+            let resources = resources.with_policy_network(policy_result?)?;
+            let mut network = self.inspect_network(&primary_result?)?;
+            self.observe_policy(&resources, &mut network)?;
+            if network.policy_services
+                != spacesuit_core::network_control::KubernetesPolicyServices::Healthy
+            {
+                return Err(admission());
+            }
+            (resources, network)
+        } else {
+            let desired = self.baseline_desired(effect, &resources, target)?;
+            let application = self.prepare_network(effect, desired)?;
+            let resources = resources.with_network_targets(vec![application.retained()])?;
+            self.record_progress(effect, &resources)?;
+            let network = self.apply_network(application)?;
+            (resources, network)
+        };
+        if resources.private_control_ingress().is_some()
+            && self.client.hub_ingress(&self.deployment)?
+                != network.binding.bindings.private_control_ingress
+        {
+            return Err(admission());
+        }
+        // Recheck exact Namespace, Pod and storage ownership before this one
+        // boot-bound release. A preceding API/engine failure never opens it.
+        self.storage(&resources, &selected)?;
+        self.client.check_pod(&self.deployment, &selected)?;
+        let open = OpenRequest {
+            admission_nonce_digest: primary.admission_nonce_digest.clone(),
+            runtime_artifact_digest: runtime.runtime_digest.to_string(),
+            process_generation: effect.process_generation,
+            staged_package: staged.map(|package| spacesuit_admission_supervisor::StagedPackage {
+                digest: package.release.package_digest.to_string(),
+                release: package.release.release.clone(),
+                architecture: match package.release.architecture {
+                    spacesuit_core::operations::TargetArchitecture::Amd64 => {
+                        spacesuit_admission_supervisor::PackageArchitecture::Amd64
+                    }
+                    spacesuit_core::operations::TargetArchitecture::Arm64 => {
+                        spacesuit_admission_supervisor::PackageArchitecture::Arm64
+                    }
+                },
+            }),
+        };
+        if primary.state == AdmissionState::Open {
+            if primary.app_server_processes.len() != 1
+                || primary.app_server_processes[0].runtime_artifact_digest
+                    != runtime.runtime_digest.as_str()
+            {
+                return Err(admission());
+            }
+        } else {
+            let result = self.captured(
+                &selected,
+                &[EXECUTABLE.into(), "open".into()],
+                Zeroizing::new(serde_json::to_vec(&open).map_err(|_| admission())?),
+                1024,
+                Duration::from_secs(if staged.is_some() { 120 } else { 8 }),
+            )?;
+            if result.exit_code != Some(0) {
+                return Err(admission());
+            }
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        let primary = loop {
+            let current = self.supervisor(&selected)?;
+            if current.admission_nonce_digest != primary.admission_nonce_digest
+                || current.supervisor_identity_digest != primary.supervisor_identity_digest
+            {
+                return Err(admission());
+            }
+            if current.complete
+                && current.state == AdmissionState::Open
+                && current.app_server_processes.len() == 1
+            {
+                break current;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(admission());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        // /run is per-boot tmpfs. The image's Radio transfer directories must
+        // exist again before shared runtime inspection and session setup.
+        let initialized = self.captured(
+            &selected,
+            &[
+                "/bin/sh".into(),
+                "-c".into(),
+                "set -eu; install -d -m 0700 /run/spacesuit/radio/inbox /run/spacesuit/radio/outbox; chmod 00700 /run/spacesuit/radio/inbox /run/spacesuit/radio/outbox".into(),
+            ],
+            Zeroizing::new(Vec::new()),
+            1024,
+            Duration::from_secs(5),
+        )?;
+        if initialized.exit_code != Some(0) {
+            return Err(admission());
+        }
+        let physical = self.physical(&resources, &selected, primary, &runtime, network)?;
+        resources.observed(KubernetesProviderResponseExtension {
+            kind: ProviderResponseKind::KubernetesResponse,
+            runtime_id: self.deployment.runtime_id.clone(),
+            namespace: self.deployment.workload_namespace.clone(),
+            observation: ObservationState::Present,
+            resources: resources.handles().to_vec(),
+            application_ready: physical.supports_readiness(),
+            reason: None,
+            physical: Some(physical),
+            deletions: Vec::new(),
+        })
+    }
+}

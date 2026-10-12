@@ -1593,6 +1593,17 @@ impl RuntimeController {
         self.handle_request(request, None, None, backend)
     }
 
+    /// Resume an admitted normal stop after a crash or uncertain reply.
+    pub fn pending_stop(&self) -> Option<&RuntimeControllerRequest> {
+        self.state
+            .pending
+            .as_ref()
+            .filter(|pending| {
+                pending.request.operation == RuntimeControllerOperation::StopEnvironment
+            })
+            .map(|pending| &pending.request)
+    }
+
     /// Private administration carries a confirmed, exact component selection.
     /// It shares mutation admission, resource checks and the existing journal.
     pub fn remove_components<B: RuntimeBackend>(
@@ -2406,12 +2417,42 @@ impl RuntimeController {
                     .map(Some),
             };
         }
+        let journal_progress = self.store.mutation_progress(&pending)?;
+        let mut replayed_mutation = false;
         let observation =
             match backend.observe(&profile, &pending.request.environment_id, recorded.as_ref()) {
                 Ok(observation) => observation,
+                Err(_)
+                    if journal_progress == MutationJournalProgress::Intent
+                        && matches!(
+                            pending.request.operation,
+                            RuntimeControllerOperation::StartEnvironment
+                                | RuntimeControllerOperation::StopEnvironment
+                        ) =>
+                {
+                    // A Controller crash can precede the backend's durable
+                    // lifecycle intent. Replay only this already admitted request;
+                    // the provider still proves exact ownership before effects.
+                    let Some(recorded) = recorded.as_ref() else {
+                        return Ok(None);
+                    };
+                    let result = if pending.request.operation
+                        == RuntimeControllerOperation::StopEnvironment
+                    {
+                        backend.stop_retained(&profile, recorded, &pending.request)
+                    } else {
+                        backend.start(&profile, recorded, &pending.request)
+                    };
+                    match result {
+                        Ok(observation) => {
+                            replayed_mutation = true;
+                            observation
+                        }
+                        Err(_) => return Ok(None),
+                    }
+                }
                 Err(_) => return Ok(None),
             };
-        let journal_progress = self.store.mutation_progress(&pending)?;
         // Backends durably record their own mutation intent before reporting a
         // possibly-mutated failure. An exact pre-mutation observation therefore
         // means the controller intent survived but no backend intent or effect
@@ -2419,12 +2460,17 @@ impl RuntimeController {
         // only safe way to cross that crash boundary. Start also repeats the
         // idempotent readiness check: observing running compute alone does not
         // prove its app-server and SSH services are ready.
-        let observation = if journal_progress == MutationJournalProgress::Intent
-            && (pending.request.operation == RuntimeControllerOperation::StartEnvironment
-                || pending.request.operation == RuntimeControllerOperation::RestartEnvironment
-                    && recorded.as_ref().is_some_and(|recorded| {
-                        observation_matches_recorded(recorded, &observation)
-                    })) {
+        let observation = if !replayed_mutation
+            && journal_progress == MutationJournalProgress::Intent
+            && (matches!(
+                pending.request.operation,
+                RuntimeControllerOperation::StartEnvironment
+                    | RuntimeControllerOperation::StopEnvironment
+            ) || pending.request.operation == RuntimeControllerOperation::RestartEnvironment
+                && recorded
+                    .as_ref()
+                    .is_some_and(|recorded| observation_matches_recorded(recorded, &observation)))
+        {
             let recorded = recorded
                 .as_ref()
                 .expect("matched observation has a recorded environment");
@@ -2435,7 +2481,10 @@ impl RuntimeController {
                 RuntimeControllerOperation::RestartEnvironment => {
                     backend.restart(&profile, recorded, &pending.request)
                 }
-                _ => unreachable!("only start and restart are replayed here"),
+                RuntimeControllerOperation::StopEnvironment => {
+                    backend.stop_retained(&profile, recorded, &pending.request)
+                }
+                _ => unreachable!("only lifecycle mutations are replayed here"),
             };
             match replayed {
                 Ok(observation) => observation,
@@ -4607,6 +4656,35 @@ mod tests {
             RuntimeControllerOutcome::Restarted
         );
         assert_eq!(backend.restarts, 2);
+    }
+
+    #[test]
+    fn admitted_stop_resumes_after_crash_with_unavailable_observation() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let mut controller = controller(&directory);
+        let request = RuntimeControllerRequest {
+            operation: RuntimeControllerOperation::StopEnvironment,
+            retain_state: Some(true),
+            ..restart("protection-stop-crash")
+        };
+        controller.fault_point = Some(RuntimeControllerFaultPoint::PendingSavedBeforeIntent);
+        let mut backend = FakeBackend {
+            observe_unavailable: true,
+            ..FakeBackend::default()
+        };
+        assert!(controller.handle(request.clone(), &mut backend).is_err());
+        assert_eq!(backend.stops, 0);
+        drop(controller);
+
+        let mut recovered = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+        assert_eq!(recovered.pending_stop(), Some(&request));
+        let receipt = recovered.handle(request.clone(), &mut backend).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::StoppedRetained);
+        assert_eq!(backend.stops, 1);
+        assert!(recovered.pending_stop().is_none());
+        assert_eq!(recovered.handle(request, &mut backend).unwrap(), receipt);
+        assert_eq!(backend.stops, 1);
     }
 
     #[test]

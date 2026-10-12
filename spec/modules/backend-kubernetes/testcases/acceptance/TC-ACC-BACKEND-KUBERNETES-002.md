@@ -2,12 +2,12 @@
 id: TC-ACC-BACKEND-KUBERNETES-002
 aliases: []
 type: testcase
-title: Install operate update restore and remove the cluster deployment
+title: Install operate update and remove the cluster deployment
 status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-OPS-005, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -15,7 +15,7 @@ use_case_refs: [UC-KUBERNETES-HOSTING-001]
 automated_by: []
 ---
 
-# Install operate update restore and remove the cluster deployment
+# Install operate update and remove the cluster deployment
 
 ## Preconditions
 
@@ -26,13 +26,14 @@ No user work or real credentials belong in fixtures or reports.
 ## Steps and expected results
 
 Verify automatic setup/TLS, in-place default Codex updates with preserved tools,
-strong deferred updates, compatible upgrade/rollback, coordinated restore,
-retained reinstall and exact environment removal. Measure the common performance
+strong deferred updates, compatible upgrade/rollback,
+complete runtime uninstall, explicitly retained reinstall and exact environment
+removal. K27 defines the complete cleanup and retention checks. Measure the common performance
 limits and warm-start goal with separately reported infrastructure costs. Review
 one shared implementation and real Docker conformance. Verify signed artifacts,
 dependencies and trusted full validation before a G12 claim.
 
-Required cases: [K01](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k01), [K02](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k02), [K03](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k03), [K18](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k18), [K20](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k20), [K22](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k22), [K23](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k23), [K24](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k24), [K25](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k25), [K26](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k26), [K27](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k27), [K30](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k30), [K31](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k31), [K32](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k32), [K35](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k35).
+Required cases: [K01](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k01), [K02](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k02), [K03](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k03), [K18](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k18), [K20](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k20), [K22](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k22), [K23](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k23), [K24](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k24), [K25](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k25), [K27](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k27), [K30](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k30), [K31](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k31), [K32](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k32), [K35](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k35).
 
 ## Evidence and verdict
 
@@ -40,4 +41,8 @@ Retain exact commands, concise assertions, versions, identity comparisons and
 timings. Keep secrets, private paths, raw transcripts and bulk output private.
 PASS requires every required assertion; missing behavior or automation is
 BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim.
-Implementation adds the actual automation links when those tests exist.
+The [installation command tests](../../../../../crates/spacesuit-runtime/src/installation/live_tests.rs)
+cover public setup, retained reinstall and removal. The
+[model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs)
+covers default-mode update and actual thread continuation. These entry points
+cover their stated assertions; the complete required-case verdict remains separate.

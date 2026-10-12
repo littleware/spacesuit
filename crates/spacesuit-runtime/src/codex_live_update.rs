@@ -114,18 +114,24 @@ pub(crate) fn observe<P: RuntimeProvider + ?Sized>(
 ) -> Result<Activity, &'static str> {
     let lifetime = provider
         .process_lifetime(resources, process)
-        .map_err(|_| "the serving Codex process changed")?;
+        .map_err(observation_failure)?;
+    let mut unavailable = "Codex activity transport is unavailable; the idle interval will restart";
     let mut activity = crate::app_server_session(provider, resources, process, |request| {
-        observe_using(process, request).map_err(|_| {
+        observe_using(process, request).map_err(|reason| {
+            unavailable = reason;
             spacesuit_core::codex::CodexError::new(
                 spacesuit_core::codex::CodexErrorCode::TransportLost,
                 true,
-                "Codex activity is busy or unavailable",
+                reason,
             )
         })
     })
-    .map_err(|_| "Codex activity is busy or unavailable; the idle interval will restart")?;
-    if provider.process_lifetime(resources, process).ok().as_ref() != Some(&lifetime) {
+    .map_err(|_| unavailable)?;
+    if provider
+        .process_lifetime(resources, process)
+        .map_err(observation_failure)?
+        != lifetime
+    {
         return Err("the serving Codex process changed");
     }
     activity.fingerprint =
@@ -134,23 +140,33 @@ pub(crate) fn observe<P: RuntimeProvider + ?Sized>(
     Ok(activity)
 }
 
+fn observation_failure(failure: spacesuit_core::backend::ProviderFailure) -> &'static str {
+    // Provider diagnostics are static, redacted reasons, never upstream data.
+    failure.diagnostic.map_or(
+        "the serving Codex process could not be verified",
+        |diagnostic| diagnostic.detail,
+    )
+}
+
 fn observe_using(
     process: &AppServerProcess,
     request: &mut dyn FnMut(&str, &Value) -> Result<Value, spacesuit_core::codex::CodexError>,
-) -> Result<Activity, ()> {
+) -> Result<Activity, &'static str> {
+    const INCOMPLETE: &str =
+        "Codex activity observation is incomplete; the idle interval will restart";
     let mut list = || {
-        let response =
-            request("thread/loaded/list", &json!({"limit":MAX_THREADS})).map_err(|_| ())?;
+        let response = request("thread/loaded/list", &json!({"limit":MAX_THREADS}))
+            .map_err(|_| "Codex loaded threads could not be read")?;
         let mut ids = response
             .get("data")
             .and_then(Value::as_array)
-            .ok_or(())?
+            .ok_or(INCOMPLETE)?
             .iter()
             .map(|id| {
                 id.as_str()
                     .filter(|id| valid_thread_id(id))
                     .map(str::to_owned)
-                    .ok_or(())
+                    .ok_or(INCOMPLETE)
             })
             .collect::<Result<Vec<_>, _>>()?;
         if ids.len() > MAX_THREADS
@@ -158,29 +174,34 @@ fn observe_using(
                 .get("nextCursor")
                 .is_some_and(|value| !value.is_null())
         {
-            return Err(());
+            return Err(INCOMPLETE);
         }
         ids.sort();
         if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(());
+            return Err(INCOMPLETE);
         }
         Ok(ids)
     };
     let ids = list()?;
     let mut stamps = Vec::with_capacity(ids.len());
     for id in &ids {
-        let response =
-            request("thread/read", &json!({"threadId":id,"includeTurns":false})).map_err(|_| ())?;
-        let thread = response.get("thread").ok_or(())?;
+        let response = request("thread/read", &json!({"threadId":id,"includeTurns":false}))
+            .map_err(|_| "Codex thread activity could not be read")?;
+        let thread = response.get("thread").ok_or(INCOMPLETE)?;
         if thread.pointer("/status/type").and_then(Value::as_str) != Some("idle") {
-            return Err(());
+            return Err(
+                "Codex has active or unavailable thread activity; the idle interval will restart",
+            );
         }
-        let updated = thread.get("updatedAt").and_then(Value::as_i64).ok_or(())?;
+        let updated = thread
+            .get("updatedAt")
+            .and_then(Value::as_i64)
+            .ok_or(INCOMPLETE)?;
         let terminals = request(
             "thread/backgroundTerminals/list",
             &json!({"threadId":id,"limit":100}),
         )
-        .map_err(|_| ())?;
+        .map_err(|_| "Codex background commands could not be read")?;
         if !terminals
             .get("data")
             .and_then(Value::as_array)
@@ -189,18 +210,20 @@ fn observe_using(
                 .get("nextCursor")
                 .is_some_and(|value| !value.is_null())
         {
-            return Err(());
+            return Err(
+                "Codex has active or unavailable background commands; the idle interval will restart",
+            );
         }
         stamps.push((id, updated));
     }
-    let final_list =
-        request("thread/loaded/list", &json!({"limit":MAX_THREADS})).map_err(|_| ())?;
+    let final_list = request("thread/loaded/list", &json!({"limit":MAX_THREADS}))
+        .map_err(|_| "Codex loaded threads could not be read")?;
     let mut final_ids = final_list
         .get("data")
         .and_then(Value::as_array)
-        .ok_or(())?
+        .ok_or(INCOMPLETE)?
         .iter()
-        .map(|id| id.as_str().map(str::to_owned).ok_or(()))
+        .map(|id| id.as_str().map(str::to_owned).ok_or(INCOMPLETE))
         .collect::<Result<Vec<_>, _>>()?;
     final_ids.sort();
     if final_ids != ids
@@ -208,10 +231,10 @@ fn observe_using(
             .get("nextCursor")
             .is_some_and(|value| !value.is_null())
     {
-        return Err(());
+        return Err("Codex loaded threads changed; the idle interval will restart");
     }
     let fingerprint =
-        Digest::of_json(&json!({"process":process,"threads":stamps})).map_err(|_| ())?;
+        Digest::of_json(&json!({"process":process,"threads":stamps})).map_err(|_| INCOMPLETE)?;
     Ok(Activity {
         process: process.clone(),
         fingerprint,

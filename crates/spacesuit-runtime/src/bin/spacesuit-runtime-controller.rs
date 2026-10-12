@@ -43,9 +43,32 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Finite source helper; never opens Controller stores or listeners.
+    #[command(hide = true)]
+    SourceMaterialize {
+        #[arg(long, value_parser = ["file", "directory"])]
+        kind: String,
+        #[arg(long)]
+        digest: Option<String>,
+        #[arg(value_parser = ["inspect", "seed", "refresh"])]
+        action: String,
+    },
+    /// Fixed node-local namespace engine entrypoints.
+    NetworkEngine {
+        #[command(subcommand)]
+        command: NetworkEngineCommand,
+    },
+    /// Fixed per-environment resolver/gateway entrypoints.
+    PolicyServices {
+        #[arg(value_parser = ["serve", "request", "health"])]
+        action: String,
+    },
     Serve {
         #[command(flatten)]
         runtime: RuntimeArguments,
+        /// Generated cluster deployment mounted into the installed Controller.
+        #[arg(long, conflicts_with_all = ["runtime_id", "product", "context", "endpoint_kind", "max_environments", "max_running_environments"])]
+        deployment: Option<PathBuf>,
         #[arg(long, default_value = DEFAULT_CONTROL_SOCKET)]
         socket: PathBuf,
         #[arg(long, default_value = DEFAULT_ADMIN_SOCKET)]
@@ -54,6 +77,11 @@ enum Command {
     Health {
         #[arg(long, default_value = DEFAULT_CONTROL_SOCKET)]
         socket: PathBuf,
+        #[arg(long, conflicts_with = "socket")]
+        admin_socket: Option<PathBuf>,
+        /// Also require an authenticated response from the installed Hub.
+        #[arg(long, requires = "admin_socket")]
+        deployment: Option<PathBuf>,
     },
     Request {
         #[arg(long, default_value = DEFAULT_CONTROL_SOCKET)]
@@ -62,17 +90,39 @@ enum Command {
     Admin {
         #[arg(long, default_value = DEFAULT_ADMIN_SOCKET)]
         socket: PathBuf,
+        /// Select the installed provider's request and response types.
+        #[arg(long)]
+        deployment: Option<PathBuf>,
     },
     /// Execute one administrative operation directly against retained state.
     AdminOnce {
         #[command(flatten)]
         runtime: RuntimeArguments,
+        #[arg(long, conflicts_with_all = ["runtime_id", "product", "context", "endpoint_kind", "max_environments", "max_running_environments"])]
+        deployment: Option<PathBuf>,
     },
     /// Execute one lifecycle request directly against retained state.
     RequestOnce {
         #[command(flatten)]
         runtime: RuntimeArguments,
+        #[arg(long, conflicts_with_all = ["runtime_id", "product", "context", "endpoint_kind", "max_environments", "max_running_environments"])]
+        deployment: Option<PathBuf>,
     },
+    /// Hold the installed Pod for owner-executed one-shot cleanup, with no server.
+    #[command(hide = true)]
+    Maintenance,
+}
+
+#[derive(Debug, Subcommand)]
+enum NetworkEngineCommand {
+    Serve,
+    Connect {
+        #[arg(long)]
+        container_id: String,
+    },
+    Health,
+    InstallProfile,
+    RemoveNodeFiles,
 }
 
 #[derive(Debug, Args)]
@@ -102,21 +152,109 @@ fn main() {
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     match cli.command {
+        Command::SourceMaterialize {
+            kind,
+            digest,
+            action,
+        } => {
+            use spacesuit_core::projections::{ProjectionEntryType, materialize::live};
+            let kind = if kind == "file" {
+                ProjectionEntryType::File
+            } else {
+                ProjectionEntryType::Directory
+            };
+            println!(
+                "{}",
+                live::run(&action, kind, digest.as_deref(), std::io::stdin().lock())?
+            );
+            Ok(())
+        }
+        Command::NetworkEngine { command } => network_engine(command),
+        Command::PolicyServices { action } => policy_services(&action),
         Command::Serve {
             runtime,
+            deployment,
             socket,
             admin_socket,
-        } => serve(ServeConfiguration {
-            runtime: runtime.resolve()?,
+        } => match deployment {
+            Some(deployment) => {
+                serve_kubernetes(deployment, runtime.state_root, socket, admin_socket)
+            }
+            None => serve(ServeConfiguration {
+                runtime: runtime.resolve()?,
+                socket,
+                admin_socket,
+            }),
+        },
+        Command::Health {
             socket,
             admin_socket,
-        }),
-        Command::Health { socket } => health(socket),
+            deployment,
+        } => {
+            match admin_socket {
+                Some(socket) => admin_health(socket)?,
+                None => health(socket)?,
+            }
+            if let Some(path) = deployment {
+                let deployment = read_deployment(&path)?;
+                let material = spacesuit_core::runtime_control::private_tls::ControlTlsMaterial::load_projected(
+                    std::path::Path::new(spacesuit_provider_kubernetes::CONTROL_TLS_DIRECTORY),
+                )?;
+                spacesuit_provider_kubernetes::HubControlClient::new(&deployment)?
+                    .health(&material)?;
+            }
+            Ok(())
+        }
         Command::Request { socket } => control_request(socket),
-        Command::Admin { socket } => admin(socket),
-        Command::AdminOnce { runtime } => admin_once(runtime.resolve()?),
-        Command::RequestOnce { runtime } => request_once(runtime.resolve()?),
+        Command::Admin { socket, deployment } => admin(socket, deployment),
+        Command::AdminOnce {
+            runtime,
+            deployment,
+        } => admin_once(runtime, deployment),
+        Command::RequestOnce {
+            runtime,
+            deployment,
+        } => request_once(runtime, deployment),
+        Command::Maintenance => loop {
+            // No listener, state writer, background recovery or launch admission.
+            std::thread::park();
+        },
     }
+}
+
+#[cfg(target_os = "linux")]
+fn policy_services(action: &str) -> Result<(), Box<dyn Error>> {
+    use spacesuit_provider_kubernetes::network::policy;
+    match action {
+        "serve" => policy::serve()?,
+        "request" => policy::request()?,
+        "health" => policy::health()?,
+        _ => unreachable!("clap validates the fixed action"),
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn policy_services(_: &str) -> Result<(), Box<dyn Error>> {
+    Err("policy services require the installed Linux runtime".into())
+}
+
+#[cfg(target_os = "linux")]
+fn network_engine(command: NetworkEngineCommand) -> Result<(), Box<dyn Error>> {
+    use spacesuit_provider_kubernetes::network::engine;
+    match command {
+        NetworkEngineCommand::Serve => engine::serve()?,
+        NetworkEngineCommand::Connect { container_id } => engine::connect(container_id)?,
+        NetworkEngineCommand::Health => engine::health()?,
+        NetworkEngineCommand::InstallProfile => engine::install_profile()?,
+        NetworkEngineCommand::RemoveNodeFiles => engine::remove_node_files()?,
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn network_engine(_: NetworkEngineCommand) -> Result<(), Box<dyn Error>> {
+    Err("the namespace engine requires Linux".into())
 }
 
 struct ServeConfiguration {
@@ -179,7 +317,7 @@ mod server;
 fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
     server::serve(
         open_service(configuration.runtime)?,
-        configuration.socket,
+        server::ControlEndpoint::Socket(configuration.socket),
         configuration.admin_socket,
     )
 }
@@ -201,6 +339,89 @@ fn open_service(
             spacesuit_provider_docker::DockerFoundationProvider::new_for_mounted_engine(target),
         ),
     )
+}
+
+#[cfg(unix)]
+fn serve_kubernetes(
+    deployment_path: PathBuf,
+    state_root: PathBuf,
+    socket: PathBuf,
+    admin_socket: PathBuf,
+) -> Result<(), Box<dyn Error>> {
+    let deployment = read_deployment(&deployment_path)?;
+    let (mut service, client) = open_kubernetes_service(&deployment, state_root)?;
+    let control = if deployment.radio_enabled {
+        let acceptor = spacesuit_core::runtime_control::private_tls::ControlTlsAcceptor::default();
+        service.maintain_control_tls(
+            &deployment,
+            &client,
+            &acceptor,
+            std::time::SystemTime::now(),
+        )?;
+        server::ControlEndpoint::PrivateTls {
+            socket,
+            address: std::net::SocketAddr::from((
+                [0, 0, 0, 0],
+                spacesuit_provider_kubernetes::CONTROL_PORT,
+            )),
+            acceptor,
+            deployment: Box::new(deployment),
+            client,
+        }
+    } else {
+        server::ControlEndpoint::Socket(socket)
+    };
+    server::serve(service, control, admin_socket)
+}
+
+#[cfg(unix)]
+fn open_kubernetes_service(
+    deployment: &spacesuit_provider_kubernetes::Deployment,
+    state_root: PathBuf,
+) -> Result<
+    (
+        RuntimeControllerService<spacesuit_provider_kubernetes::KubernetesResourceSet>,
+        spacesuit_provider_kubernetes::KubernetesClient,
+    ),
+    HostControlError,
+> {
+    use spacesuit_provider_kubernetes::{KubernetesClient, KubernetesRuntimeProvider};
+    let client = KubernetesClient::in_cluster(deployment.runtime_id.clone())?;
+    let provider = KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?;
+    let service = RuntimeControllerService::open(
+        state_root,
+        deployment.runtime_id.clone(),
+        deployment.quotas,
+        Box::new(provider),
+    )?;
+    Ok((service, client))
+}
+
+fn read_deployment(
+    path: &std::path::Path,
+) -> Result<spacesuit_provider_kubernetes::Deployment, Box<dyn Error>> {
+    use std::io::Read;
+    // One generated ConfigMap, bounded by the API object limit.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("generated deployment exceeds its bound".into());
+    }
+    let deployment: spacesuit_provider_kubernetes::Deployment = serde_json::from_slice(&bytes)?;
+    deployment.validate()?;
+    Ok(deployment)
+}
+
+#[cfg(not(unix))]
+fn serve_kubernetes(
+    _deployment: PathBuf,
+    _state_root: PathBuf,
+    _socket: PathBuf,
+    _admin_socket: PathBuf,
+) -> Result<(), Box<dyn Error>> {
+    Err("the runtime controller executable must run in its Linux container".into())
 }
 
 #[cfg(unix)]
@@ -349,6 +570,25 @@ fn admin_response<R: RuntimeResources>(
         },
         ControllerAdminRequest::LaunchPrepared { launch } => {
             match service.launch_prepared(*launch) {
+                Ok(receipt) => ControllerAdminResponse::Launch {
+                    receipt,
+                    connection: None,
+                },
+                Err(error) => project_admin_failure(&error),
+            }
+        }
+        ControllerAdminRequest::LaunchRegistered {
+            project_id,
+            environment_instance,
+            idempotency_key,
+            desktop_public_key,
+        } => {
+            match service.launch_registered(
+                project_id,
+                environment_instance,
+                idempotency_key,
+                desktop_public_key,
+            ) {
                 Ok(receipt) => ControllerAdminResponse::Launch {
                     receipt,
                     connection: None,
@@ -582,10 +822,20 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(unix)]
-fn request_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+fn request_once(
+    runtime: RuntimeArguments,
+    deployment: Option<PathBuf>,
+) -> Result<(), Box<dyn Error>> {
     let request: RuntimeControllerControlRequest =
         read_bounded_runtime_controller_json(io::stdin().lock())?;
-    let response = control_response(&mut open_service(configuration)?, request);
+    let response = match deployment {
+        Some(path) => {
+            let deployment = read_deployment(&path)?;
+            let (mut service, _) = open_kubernetes_service(&deployment, runtime.state_root)?;
+            control_response(&mut service, request)
+        }
+        None => control_response(&mut open_service(runtime.resolve()?)?, request),
+    };
     write_one_shot_response(
         &response,
         matches!(response, RuntimeControllerControlResponse::Failed { .. }),
@@ -594,17 +844,37 @@ fn request_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error
 }
 
 #[cfg(not(unix))]
-fn request_once(_configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+fn request_once(
+    _runtime: RuntimeArguments,
+    _deployment: Option<PathBuf>,
+) -> Result<(), Box<dyn Error>> {
     Err("the runtime controller executable must run in its Linux container".into())
 }
 
 #[cfg(unix)]
-fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
-    let request: ControllerAdminRequest =
+fn admin_once(
+    runtime: RuntimeArguments,
+    deployment: Option<PathBuf>,
+) -> Result<(), Box<dyn Error>> {
+    // Select the physical resource type before decoding the same closed protocol.
+    match deployment {
+        Some(path) => {
+            let deployment = read_deployment(&path)?;
+            admin_once_with(|| Ok(open_kubernetes_service(&deployment, runtime.state_root)?.0))
+        }
+        None => admin_once_with(|| open_service(runtime.resolve()?)),
+    }
+}
+
+#[cfg(unix)]
+fn admin_once_with<R: RuntimeResources>(
+    open: impl FnOnce() -> Result<RuntimeControllerService<R>, HostControlError>,
+) -> Result<(), Box<dyn Error>> {
+    let request: ControllerAdminRequest<R> =
         spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
             io::stdin().lock(),
         )?;
-    let response = admin_response(&mut open_service(configuration)?, request);
+    let response = admin_response(&mut open()?, request);
     write_one_shot_response(
         &response,
         matches!(
@@ -616,7 +886,10 @@ fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>>
 }
 
 #[cfg(not(unix))]
-fn admin_once(_configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+fn admin_once(
+    _runtime: RuntimeArguments,
+    _deployment: Option<PathBuf>,
+) -> Result<(), Box<dyn Error>> {
     Err("the runtime controller executable must run in its Linux container".into())
 }
 
@@ -661,6 +934,33 @@ fn health(_socket: PathBuf) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(unix)]
+fn admin_health(socket: PathBuf) -> Result<(), Box<dyn Error>> {
+    use spacesuit_core::runtime_control::{
+        read_runtime_controller_admin_frame, write_runtime_controller_admin_frame,
+    };
+    use std::{net::Shutdown, os::unix::net::UnixStream, time::Duration};
+
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let request: ControllerAdminRequest = ControllerAdminRequest::QueryInstallationQuota;
+    write_runtime_controller_admin_frame(&mut stream, &request)?;
+    stream.shutdown(Shutdown::Write)?;
+    let response: ControllerAdminResponse = read_runtime_controller_admin_frame(&mut stream)?;
+    if let ControllerAdminResponse::InstallationQuota { quota } = response {
+        quota.validate()?;
+        Ok(())
+    } else {
+        Err("runtime controller private administration is unavailable".into())
+    }
+}
+
+#[cfg(not(unix))]
+fn admin_health(_socket: PathBuf) -> Result<(), Box<dyn Error>> {
+    Err("the runtime controller client requires Unix sockets".into())
+}
+
+#[cfg(unix)]
 fn control_request(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     use std::{net::Shutdown, os::unix::net::UnixStream};
 
@@ -685,10 +985,21 @@ fn control_request(_socket: PathBuf) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(unix)]
-fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
+fn admin(socket: PathBuf, deployment: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    match deployment {
+        Some(path) => {
+            read_deployment(&path)?;
+            admin_for::<spacesuit_provider_kubernetes::KubernetesResourceSet>(socket)
+        }
+        None => admin_for::<spacesuit_provider_docker::DockerResourceSet>(socket),
+    }
+}
+
+#[cfg(unix)]
+fn admin_for<R: RuntimeResources>(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     use std::{net::Shutdown, os::unix::net::UnixStream};
 
-    let request: ControllerAdminRequest =
+    let request: ControllerAdminRequest<R> =
         spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
             io::stdin().lock(),
         )?;
@@ -703,7 +1014,7 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     ) {
         stream.shutdown(Shutdown::Write)?;
     }
-    let response: ControllerAdminResponse = read_runtime_controller_frame(&mut stream)?;
+    let response: ControllerAdminResponse<R> = read_runtime_controller_frame(&mut stream)?;
     serde_json::to_writer(io::stdout().lock(), &response)?;
     io::stdout().lock().write_all(b"\n")?;
     if matches!(
@@ -717,7 +1028,7 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(not(unix))]
-fn admin(_socket: PathBuf) -> Result<(), Box<dyn Error>> {
+fn admin(_socket: PathBuf, _deployment: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     Err("the runtime controller client requires Unix sockets".into())
 }
 
@@ -795,6 +1106,81 @@ mod tests {
                 "unix-socket",
             ]);
             assert!(parsed.is_ok(), "{command} did not parse");
+        }
+    }
+
+    #[test]
+    fn installed_peer_health_requires_the_private_administration_path() {
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit-runtime-controller",
+                "health",
+                "--admin-socket",
+                DEFAULT_ADMIN_SOCKET,
+                "--deployment",
+                spacesuit_provider_kubernetes::DEPLOYMENT_FILE,
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit-runtime-controller",
+                "health",
+                "--deployment",
+                spacesuit_provider_kubernetes::DEPLOYMENT_FILE,
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn generated_kubernetes_deployment_selects_the_installed_target() {
+        let parsed = Cli::try_parse_from([
+            "spacesuit-runtime-controller",
+            "serve",
+            "--deployment",
+            spacesuit_provider_kubernetes::DEPLOYMENT_FILE,
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Command::Serve {
+                deployment: Some(_),
+                ..
+            }
+        ));
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit-runtime-controller",
+                "serve",
+                "--deployment",
+                "deployment.json",
+                "--context",
+                "another-target",
+            ])
+            .is_err()
+        );
+        for command in ["admin", "admin-once", "request-once"] {
+            assert!(
+                Cli::try_parse_from([
+                    "spacesuit-runtime-controller",
+                    command,
+                    "--deployment",
+                    "deployment.json",
+                ])
+                .is_ok()
+            );
+            assert!(
+                Cli::try_parse_from([
+                    "spacesuit-runtime-controller",
+                    command,
+                    "--deployment",
+                    "deployment.json",
+                    "--context",
+                    "another-target",
+                ])
+                .is_err()
+            );
         }
     }
 }

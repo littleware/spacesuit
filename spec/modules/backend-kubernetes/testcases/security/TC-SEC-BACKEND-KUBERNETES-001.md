@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 level: security
 verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
@@ -27,7 +27,7 @@ No user work or real credentials belong in fixtures or reports.
 
 Prove actual credential/API/filesystem/network denials using synthetic canaries
 and reachable positive controls. Cover runtime user, default sudo, hooks,
-app-server tools, owner exec and Codex sandbox. Every environment uses a user
+Codex/app-server tools with forced bypass and owner exec. Every environment uses a user
 namespace; strong execution has no root/capabilities/escalation. CNI NetworkPolicy
 enforcement is disabled. Neither environment authority can change governing rules.
 
@@ -35,6 +35,19 @@ Verify scoped Controller roles, automatic certificate renewal/revocation, exact
 namespace UID binding, live authentication/file access and rejection of incompatible
 strong requests. Shared live authentication exposes only the selected file;
 explicit refresh is in place and reconnect never copies stale host input.
+
+With Radio enabled, authenticate as the Controller and GET the exact system
+`pods/hub-0` and `apps/statefulsets/hub`. Deny other names, enumeration, watch,
+mutation, exec and forwarding in that namespace. Radio-disabled installation
+grants neither Hub read. A foreign owner UID, stopped or unready Hub cannot
+authorize ingress even when the object read itself succeeds.
+
+At both private service endpoints, reject missing/untrusted/wrong-name/wrong-usage
+or invalid-time certificates before dispatch and retire old connections before
+rotation/revocation succeeds. The Controller's Hub endpoint permits only the closed
+lifecycle subset; reject owner-only administration even with the Controller's
+valid identity. Keep provider credentials, private SSH keys and content out of
+responses, Controller storage and diagnostics.
 
 Verify the allowed-server/port/protocol guarantee with encryption intact, ordinary
 initial TLS-name barrier, working plain/server-first/UDP routes and protected

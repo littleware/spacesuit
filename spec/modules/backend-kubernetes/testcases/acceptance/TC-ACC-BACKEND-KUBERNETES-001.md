@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, HLR-PLATFORM-011, UC-KUBERNETES-HOSTING-001]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -27,9 +27,10 @@ No user work or real credentials belong in fixtures or reports.
 
 Use actual CLI, Desktop, Slack, phone and VS Code clients to perform useful work
 in the same environment and upstream thread, including with client A offline.
-Verify default sudo, Codex sandbox, persistent installed tools, saved runtime
-selection and independent Hub control. A second distinguishable edit plus an
-independent test proves continuation. Selected external access and optional
+Verify default sudo, Codex work with forced bypass inside Spacesuit's container,
+persistent installed tools, saved runtime selection and independent Hub control.
+Qualify explicitly selected nested Codex sandbox use separately. A second
+distinguishable edit plus an independent test proves continuation. Selected external access and optional
 collaboration preserve their existing authorization boundaries.
 
 Required cases: [K04](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k04), [K05](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k05), [K06](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k06), [K07](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k07), [K08](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k08), [K09](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k09), [K10](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k10), [K11](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k11), [K12](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k12), [K28](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k28), [K29](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k29).

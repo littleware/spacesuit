@@ -46,13 +46,31 @@ pub fn app_server_requests<P: RuntimeProvider + ?Sized>(
     process: &AppServerProcess,
     requests: &[(&str, Value)],
 ) -> Result<Vec<Value>, CodexError> {
-    with_app_server_socket(provider, resources, process, |socket| {
-        requests
-            .iter()
-            .enumerate()
-            .map(|(index, (method, params))| request_response(socket, index + 1, method, params))
-            .collect()
-    })
+    app_server_requests_bounded(provider, resources, process, requests, MAX_FRAME_BYTES)
+}
+
+pub(crate) fn app_server_requests_bounded<P: RuntimeProvider + ?Sized>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
+    process: &AppServerProcess,
+    requests: &[(&str, Value)],
+    maximum_frame_bytes: usize,
+) -> Result<Vec<Value>, CodexError> {
+    with_app_server_socket(
+        provider,
+        resources,
+        process,
+        maximum_frame_bytes,
+        |socket| {
+            requests
+                .iter()
+                .enumerate()
+                .map(|(index, (method, params))| {
+                    request_response(socket, index + 1, method, params)
+                })
+                .collect()
+        },
+    )
 }
 
 /// A bounded group of official administrative requests over one connection.
@@ -66,7 +84,7 @@ pub fn app_server_session<P: RuntimeProvider + ?Sized, T>(
         &mut dyn FnMut(&str, &Value) -> Result<Value, CodexError>,
     ) -> Result<T, CodexError>,
 ) -> Result<T, CodexError> {
-    with_app_server_socket(provider, resources, process, |socket| {
+    with_app_server_socket(provider, resources, process, MAX_FRAME_BYTES, |socket| {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut id = 0;
         operation(&mut |method, params| {
@@ -85,7 +103,7 @@ pub fn pair_remote<P: RuntimeProvider + ?Sized>(
     new_device: bool,
     mut display: impl FnMut(RemoteSetupUpdate) -> Result<(), CodexError>,
 ) -> Result<(), CodexError> {
-    with_app_server_socket(provider, resources, process, |socket| {
+    with_app_server_socket(provider, resources, process, MAX_FRAME_BYTES, |socket| {
         let (mut setup, first) = RemoteSetup::start(new_device, Instant::now());
         let outcome = drive_remote_setup(socket, &mut setup, first, &mut display);
         if outcome.is_err()
@@ -161,6 +179,7 @@ fn with_app_server_socket<P: RuntimeProvider + ?Sized, T>(
     provider: &mut P,
     resources: &P::ResourceSet,
     process: &AppServerProcess,
+    maximum_frame_bytes: usize,
     operation: impl FnOnce(&mut tungstenite::WebSocket<ProxyStream>) -> Result<T, CodexError>,
 ) -> Result<T, CodexError> {
     let mut connection = provider
@@ -184,7 +203,11 @@ fn with_app_server_socket<P: RuntimeProvider + ?Sized, T>(
         let (mut socket, _) = client_with_config(
             "ws://spacesuit-app-server/",
             stream,
-            Some(websocket_config()),
+            Some(
+                websocket_config()
+                    .max_message_size(Some(maximum_frame_bytes))
+                    .max_frame_size(Some(maximum_frame_bytes)),
+            ),
         )
         .map_err(|_| transport_error("app-server WebSocket handshake failed"))?;
         request_response(

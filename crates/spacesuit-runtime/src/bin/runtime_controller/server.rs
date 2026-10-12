@@ -1,7 +1,8 @@
 //! Socket I/O never owns Controller state. One execution loop serializes all
 //! durable work, while connections read a bounded committed capability view.
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
+    net::{SocketAddr, TcpListener},
     os::unix::net::{UnixListener, UnixStream},
     sync::{
         Arc, RwLock, Weak,
@@ -14,6 +15,7 @@ use std::{
 
 use spacesuit_core::runtime_control::{
     FreshWaitLease, RuntimeControllerCapabilitySnapshot, RuntimeControllerOutcome,
+    private_tls::ControlTlsAcceptor,
 };
 
 use super::*;
@@ -245,9 +247,20 @@ impl<R: RuntimeResources> Drop for Owner<R> {
     }
 }
 
+pub(super) enum ControlEndpoint {
+    Socket(PathBuf),
+    PrivateTls {
+        socket: PathBuf,
+        address: SocketAddr,
+        acceptor: ControlTlsAcceptor,
+        deployment: Box<spacesuit_provider_kubernetes::Deployment>,
+        client: spacesuit_provider_kubernetes::KubernetesClient,
+    },
+}
+
 pub(super) fn serve<R: RuntimeResources>(
     service: RuntimeControllerService<R>,
-    socket: PathBuf,
+    control: ControlEndpoint,
     admin_socket: PathBuf,
 ) -> Result<(), Box<dyn Error>> {
     let published = Arc::new(RwLock::new(Published {
@@ -262,11 +275,39 @@ pub(super) fn serve<R: RuntimeResources>(
         published: Arc::clone(&published),
         quota: service.installation_quota(),
     };
-    // Only Hub and Controller mount the control volume. Its socket allows the
-    // unprivileged Hub to connect without inheriting the engine socket group.
-    let control = bind_socket(&socket, 0o711, 0o666)?;
     let admin = bind_socket(&admin_socket, 0o700, 0o600)?;
-    listen(control, connections.clone(), false)?;
+    let mut private_control = None;
+    match control {
+        ControlEndpoint::Socket(socket) => {
+            // Only Hub and Controller mount the Docker control volume.
+            listen(
+                bind_socket(&socket, 0o711, 0o666)?,
+                connections.clone(),
+                false,
+            )?;
+        }
+        ControlEndpoint::PrivateTls {
+            socket,
+            address,
+            acceptor,
+            deployment,
+            client,
+        } => {
+            // Native owner exec keeps its existing private control socket when
+            // the Hub uses TLS; both transports reach the same serialized owner.
+            listen(
+                bind_socket(&socket, 0o700, 0o600)?,
+                connections.clone(),
+                false,
+            )?;
+            listen_tls(
+                TcpListener::bind(address)?,
+                acceptor.clone(),
+                connections.clone(),
+            )?;
+            private_control = Some((deployment, client, acceptor));
+        }
+    }
     listen(admin, connections, true)?;
     let mut owner = Owner {
         service,
@@ -277,9 +318,26 @@ pub(super) fn serve<R: RuntimeResources>(
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
     let mut reported_update_failure = false;
+    let mut reported_control_failure = false;
+    let mut control_renewal_at = Instant::now();
     let mut service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
     let mut cleanup_retry_at = Instant::now();
     loop {
+        if let Some((deployment, client, acceptor)) = &private_control
+            && Instant::now() >= control_renewal_at
+        {
+            let failed = owner
+                .service
+                .maintain_control_tls(deployment, client, acceptor, std::time::SystemTime::now())
+                .is_err();
+            if failed && !reported_control_failure {
+                eprintln!(
+                    "Private control TLS is unavailable; environment work and private administration remain available."
+                );
+            }
+            reported_control_failure = failed;
+            control_renewal_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -398,6 +456,40 @@ fn listen<R: RuntimeResources>(
     Ok(())
 }
 
+fn listen_tls<R: RuntimeResources>(
+    listener: TcpListener,
+    acceptor: ControlTlsAcceptor,
+    connections: Connections<R>,
+) -> io::Result<()> {
+    thread::Builder::new().name("controller-control".into()).spawn(move || {
+        let active = Arc::new(AtomicUsize::new(0));
+        let result: io::Result<()> = (|| {
+            loop {
+                let socket = match listener.accept() {
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    result => result?.0,
+                };
+                let Some(permit) = ConnectionPermit::acquire(&active) else { continue; };
+                let acceptor = acceptor.clone();
+                let connections = connections.clone();
+                thread::Builder::new().name("controller-connection".into()).spawn(move || {
+                    let _permit = permit;
+                    if let Ok(mut stream) = acceptor.accept(socket, IO_TIMEOUT) {
+                        if matches!(connections.control(&mut stream), Ok(true)) {
+                            let _ = stream.confirm_request();
+                        }
+                    }
+                })?;
+            }
+        })();
+        if result.is_err() {
+            let _ = acceptor.close();
+            eprintln!("Private control endpoint is unavailable; local administration remains available.");
+        }
+    })?;
+    Ok(())
+}
+
 fn dispatch<R: RuntimeResources>(
     mut stream: UnixStream,
     connections: Connections<R>,
@@ -419,7 +511,7 @@ fn dispatch<R: RuntimeResources>(
                 if admin {
                     connections.admin(&mut stream)
                 } else {
-                    connections.control(&mut stream)
+                    connections.control(&mut stream).map(|_| ())
                 }
             })();
         })?;
@@ -438,7 +530,8 @@ impl<R: RuntimeResources> Connections<R> {
         Ok(receiver)
     }
 
-    fn control(&self, stream: &mut UnixStream) -> io::Result<()> {
+    /// Returns whether a valid health response confirmed this protocol.
+    fn control(&self, stream: &mut (impl Read + Write)) -> io::Result<bool> {
         let response = match read_runtime_controller_frame(&mut *stream) {
             Ok(RuntimeControllerControlRequest::Health) => match self.published.read() {
                 Ok(published) => published.health(),
@@ -458,7 +551,9 @@ impl<R: RuntimeResources> Connections<R> {
                 failure: RuntimeControllerControlFailure::Invalid,
             },
         };
-        write_runtime_controller_frame(stream, &response)
+        let healthy = matches!(response, RuntimeControllerControlResponse::Healthy { .. });
+        write_runtime_controller_frame(stream, &response)?;
+        Ok(healthy)
     }
 
     fn admin(&self, stream: &mut UnixStream) -> io::Result<()> {

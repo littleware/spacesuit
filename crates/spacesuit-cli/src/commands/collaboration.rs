@@ -9,7 +9,6 @@ use spacesuit_core::{
     configuration::ConfigurationDocument,
     host_control::{HostControlError, Id},
 };
-use spacesuit_provider_docker::DockerRadioSystem;
 use spacesuit_runtime::ControllerAdministration;
 use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
 use std::{
@@ -116,7 +115,7 @@ fn installed_bundle(executable: &Path) -> Result<Bundle, HostControlError> {
 }
 
 pub(super) fn configure(
-    system: &DockerRadioSystem,
+    system: &impl ControllerAdministration,
     document: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
     let configuration = document.collaboration();

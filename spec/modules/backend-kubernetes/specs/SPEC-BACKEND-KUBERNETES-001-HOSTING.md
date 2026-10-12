@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
@@ -53,7 +53,7 @@ This is the single list of backend differences:
 | Resolver and gateway | Native policy services | One protected policy Pod and Service per strong environment |
 | Observation loss | Preserve admitted work and authenticated control of the same boot; block new authority | The same shared continuation and recovery policy |
 | Rule drift | Shared drop-all and stop semantics | Drop-all cuts existing connections, then normal stop |
-| Private Hub control | Existing Unix socket | Same bounded frames over automatically managed mutual TLS |
+| Private Hub control | Existing Unix sockets | Existing bounded requests over mutual TLS in each direction; Controller calls only the Hub lifecycle subset |
 | Native admin and SSH transport | Existing local transport | Authenticated API exec/forward to exact private endpoints |
 | Live input materialization | Selected native source | Automatically bound directory in the installation's shared source claim; same shared path/access/refresh semantics |
 | Radio file transfer | Existing protected drop paths | Bounded runtime-user file snapshots, always untrusted content |
@@ -71,12 +71,21 @@ The shared journal owns mutation retry and uncertain-result reconciliation.
 `spacesuit runtime add NAME [--context CONTEXT]` prepares an existing cluster
 without Kubernetes knowledge or manual administration. The same command reconciles
 and upgrades an existing installation and connects a further machine to it;
-`spacesuit remove runtime NAME` removes it after the ordinary preview. Shared setup
+`spacesuit remove runtime NAME` completely uninstalls Spacesuit from that cluster
+after the ordinary exact preview and confirmation. `--retain-state` explicitly
+selects removal for reinstall with preserved state, as defined in section 11. Shared setup
 code owns the command and the adapter supplies the cluster effects. It creates three dedicated namespaces, discovers and binds
 their UIDs and the cluster's network facts, configures suitable storage and node
 settings, installs the network engine, creates service identities and certificates,
 and brings up the Controller and optional Hub. The first target is local k3d;
 hosted-provider wrappers are separate work. Cluster creation itself is outside scope.
+
+Each cluster supports one Spacesuit installation. The generated namespace names
+are fixed for its system, workload and engine roles. Creating the system namespace
+first establishes the sole installation identity through the API's atomic create;
+a different installation name or RuntimeId is refused. Concurrent setup cannot
+create separate installations. Repeated setup and a further native machine reuse
+the exact saved identity. No separate cluster lock or ownership store is added.
 
 Setup generates one closed deployment record consumed by manifests and mounted
 configuration. The owner does not edit namespace identities, manifests or duplicate
@@ -106,18 +115,30 @@ Kubelet pull credentials are never mounted into the environment.
 
 ## 3. Private control and runtime authority
 
-The Hub and Controller have separate state and identities. Their private control
-Service uses the existing bounded 1-MiB frames over TLS 1.3 with mutual authentication.
-The server accepts only the installation's exact Hub SAN/clientAuth identity; the
-Hub accepts only the exact Controller SAN/serverAuth identity. Validate chain,
-validity and name; no wildcard, common-name-only identity, public roots, plaintext,
-early data or resumed unauthenticated session is accepted.
+The Hub and Controller have separate state and identities. Each existing process
+serves a private control endpoint through its own existing Service, using TLS 1.3
+with mutual authentication. Each accepts only the installation's exact opposite
+service SAN and required clientAuth/serverAuth usage. Both service certificates
+have both usages, with separate private keys. Validate chain, validity and name;
+no wildcard, common-name-only identity, public roots, plaintext, early data or
+resumed unauthenticated session is accepted.
+
+Hub-to-Controller requests retain the existing closed version-5 protocol and
+1-MiB frame limit. Controller-to-Hub requests use the existing Hub handlers and
+the closed lifecycle subset, framing and tighter bounds defined in
+IFC-BACKEND-KUBERNETES-PROVIDER-001. This permits the shared lifecycle to obtain
+an environment public SSH key before launch, publish/fence routes and reconcile
+enabled collaboration, including native-initiated work and background recovery.
+Each call is an ordinary request/reply. This transport requires no persistent
+reverse session, callback multiplexer, additional process, Service object, store
+or Kubernetes permission. Owner-only Hub administration stays on its local socket.
 
 Setup creates trust automatically. The Controller keeps signing material in its
 existing private state and renews the fixed Hub/Controller TLS Secrets before
 expiry. It needs only exact-name access to those Secrets, not arbitrary system
 resources. Services load coherent generations automatically. Rotation/revocation
-retires old connections and trust before reporting completion; uncertain retirement
+retires old connections and trust in both directions before reporting completion;
+renewal proves fresh authenticated requests in both directions. Uncertain retirement
 keeps that control path closed. No offline-authority or manual Secret/restart step
 is required. Failure disables the affected control endpoint while healthy environment
 work and private Controller administration remain available.
@@ -129,11 +150,16 @@ Secrets use private streams/files, never arguments, manifests or diagnostics.
 | Principal | Authority |
 |---|---|
 | Setup using trusted owner credentials | Exact installation resources, storage preparation, node preparation and scoped role creation |
-| Controller | Workload StatefulSet/Pod/PVC/Service/configuration effects; workload exec/forward; engine Pod reads/exec; exact-name GET of three Namespaces; renewal of the two fixed TLS Secrets |
-| Hub | Provider/session credentials and bounded private Controller client; no Kubernetes API token |
+| Controller | Workload StatefulSet/Pod/PVC/Service/configuration effects; workload exec/forward; engine Pod reads/exec; exact-name GET of three Namespaces; renewal of the two fixed TLS Secrets; when Radio is enabled, exact-name GET of system `pods/hub-0` and `apps/statefulsets/hub` |
+| Hub | Provider/session credentials, bounded private Controller client and narrow private lifecycle endpoint; no Kubernetes API token |
 | Network engine | Fixed namespace access and rule installation; no API token, node runtime socket, project data or network listener |
 | Environment, policy and source helper | No hosting API token or role; only their declared mounts and network paths |
 | Native owner | Trusted configured cluster access and bounded private administration/transport |
+
+The two Hub reads establish its current owned workload and Pod identity, readiness
+and source addresses for private ingress. They grant no system Pod/StatefulSet
+list, watch, mutation, exec or forwarding permission. A missing, stopped, foreign
+or inconsistent Hub cannot supply a new ingress binding.
 
 The Controller has no wildcard roles, nodes/proxy, Node reads, RBAC mutation,
 impersonation, token creation, system Pod create/exec or Hub-state access. Pod-create
@@ -157,8 +183,14 @@ widen it. Add a syscall only when a failing required test demonstrates the need.
 The engine installation writes only the kubelet profile directory during profile
 installation; its normal execution has no writable node-directory mount. New
 nodes receive the same pinned profile automatically. Missing engine/profile readiness
-keeps a scheduled environment closed and reconciles automatically. Codex never
-starts without its own sandbox, and an unconfined profile is not a fallback.
+keeps a scheduled environment closed and reconciles automatically. The container
+provides the sandbox; the shared headless command retains forced
+`--dangerously-bypass-approvals-and-sandbox` (`--yolo`). Nested Codex sandbox use
+is qualified separately, not required by setup or launch. The container profile
+remains mandatory, and an unconfined profile is not a fallback.
+The single installation uses `spacesuit/codex.json` below the kubelet's profile
+directory on each node. Complete uninstall removes that exact profile after
+workloads have stopped; retained removal preserves it for reinstall.
 
 ## 4. Launch path
 
@@ -196,7 +228,7 @@ writable by the agent as on Docker. Newly staged packages are verified once.
 |---|---|---|
 | Scale/schedule and exact Pod observation | Select one owned compute instance | API/scheduling duration |
 | Storage attachment and mounts | Recover acknowledged files before any work | Storage's own attach time separately. The first boot of a new disk also seeds it, reported separately |
-| Closed supervisor and sandbox readiness | Prevent work before current admission and require Codex's sandbox | Local process-start duration |
+| Closed supervisor and container protection readiness | Prevent work before current admission and require the configured container protection | Local process-start duration |
 | Policy Pod startup, strong only | Provide the mandatory hostname path | Parallel duration and added critical-path time |
 | Install/read back/compare | Establish the exact rules in this boot's namespace | Engine round-trip and kernel work |
 | Boot-bound open and service startup | Admit the verified boot and make its session available | Open-call and child-start durations |
@@ -289,9 +321,16 @@ atomic rename, SQLite WAL, exclusive attachment and user-namespace mounts.
 Register creates no environment. Launch reuses healthy work or creates missing
 compute. Fresh rejects occupied names without mutation. Stop scales to zero;
 retained start reuses data with fresh admission. A compatible Codex update never
-replaces the Pod. An explicit image change recreates a clean environment filesystem
-as Docker does, subject to independently retained volume scopes. Partial-creation
-removal uses its journaled original identity. Unregister never silently removes work.
+replaces the Pod. An explicit base-image change replaces image-derived files in
+place on the same environment disk, only after all environment writers have
+stopped. The existing seed step protects the workspace and Codex state on that
+disk before clearing the old image files, then restores those data scopes into
+the new filesystem. Separate volume scopes keep their exact claims. Reuse the
+StatefulSet and original journaled operation; a failed or interrupted replacement
+stays closed with preserved data and resumes that operation. Retaining the old
+operating system for rollback is not required. Normal restart, Pod recovery and
+Codex updates never trigger this replacement. Partial-creation removal uses its
+journaled original identity. Unregister never silently removes work.
 
 ## 8. Automatic recovery
 
@@ -347,11 +386,14 @@ facts. Dependency loss must not cause restart storms. Native API I/O has a bound
 30-second deadline; reconnect uses bounded jittered backoff only after failure.
 No wait or timeout bypasses admission, ownership or fencing.
 
-The fixed `inspect-primary` reports boot identity and managed app-server
-PID/start-time/artifact tuples. It takes no arbitrary path/PID/argv and reads no
-user content or process arguments. Bound scans to 4096 entries and 64 matches;
-inaccessible, unstable or overflowing inspection is incomplete. Exactly one managed
-app-server also requires the real session handshake.
+The fixed `inspect-primary` reports boot identity and checks only the managed
+app-server child recorded by the supervisor. Its PID, start time and executable
+must still match; failed or changed child observations are incomplete. Confirmed
+child exit supplies absence. The response contains zero or one
+PID/start-time/artifact tuple. It takes no arbitrary path/PID/argv and reads no
+user content or process arguments. Readiness also requires the real session
+handshake. The shared Codex observer checks that process's threads and background
+commands for idle; unrelated processes do not gate its identity or activity checks.
 
 | Component | CPU request/limit | Memory request/limit | Scratch bound |
 |---|---|---|---|
@@ -364,7 +406,13 @@ and 16 running environments; pending/uncertain work retains its reservation.
 Requested bounds must be enforceable. Report logical identity, phase, duration
 and typed reason; redact private paths, credentials, raw API errors and task content.
 
-## 11. Updates, backup and removal
+## 11. Updates and removal
+
+Workspace export is supported only while the environment is running. The native
+command resolves the saved runtime and the Controller's exact owned source, then
+streams `/workspace` through the existing Pod exec transport into a new local
+archive. Reuse shared ownership checks, destination protection, journal and receipt.
+A stopped environment returns an error without starting compute or a helper.
 
 Reuse shared WP-025 preparation, signature/digest verification, durable inactive
 staging, locking, observed-idle policy and notices. Default mode activates in
@@ -381,16 +429,32 @@ fallback is used.
 
 Compatible system upgrades leave healthy environments alone. A required project
 image change uses the separate host build/delivery workflow and explicit registration.
-Upgrade/rollback/restore check state compatibility and quiesce all selected writers
-for an encrypted coordinated backup of environment, system and selected shared
-input state. Restore only original retained bindings; no duplicate RuntimeId or
-cross-cluster history adoption. Independent live snapshots are not a consistent backup.
+Upgrade and rollback check declared state compatibility before accepting retained
+state. Unsupported state is refused without changing it. Preserve the original
+bindings and one RuntimeId writer; no cross-cluster history adoption.
 
-Removal previews exact selected ownership, deletes environment-lifetime storage
-through claim ownership and applies explicit volume retention. Preserve foreign
-resources and unselected source data. Network scaffolding remains until execution
-is confirmed stopped. Retained installation removal/reinstall preserves its exact
-state bindings and requires single-writer proof.
+Environment removal previews exact selected ownership, deletes environment-lifetime
+storage through claim ownership and applies explicit volume retention.
+
+Runtime removal selects the entire installation, including every environment and
+all installation-owned persistent state. Its preview names that data loss before
+confirmation. Shared removal sequencing prevents new starts and confirms execution
+and writers stopped before retiring network protection or deleting storage. Use
+the existing environment removal and claim-ownership mechanisms for its environment
+resources. Native installation authority removes the remaining owned system and
+engine workloads, Services, configuration, Secrets, accounts, roles/bindings,
+claims, three namespaces, generated storage class/configuration entry and owned
+node profile files/settings. Verify volume reclamation and exact cleanup before
+reporting complete; interrupted or unreachable cleanup remains visibly incomplete
+and resumes by original ownership. Preserve the Kubernetes cluster, foreign
+resources, pre-existing/shared infrastructure and original external source data.
+An installation-owned cluster copy of a source is included in complete removal.
+
+`--retain-state` stops all compute while preserving exact Controller, Hub,
+environment and selected source state bindings for reinstall, including environment
+StatefulSets and their claims. It previews the retained resources explicitly.
+Reinstall requires single-writer proof before starting services. Network
+scaffolding remains until execution is confirmed stopped in either removal mode.
 
 ## 12. Qualification
 
@@ -399,7 +463,7 @@ clients. Pin exact runtime/kernel/storage/image/client versions and resources.
 The storage fixture must prove user namespaces, SQLite durability and cross-node
 reattachment. The owner and cluster remain trusted.
 
-All K01-K35 cases execute automatically, including real CLI, Desktop, VS Code,
+All cases in the package's acceptance document execute automatically, including real CLI, Desktop, VS Code,
 Slack and phone actions. Useful work changes a synthetic file and runs a test
 checked independently; task continuation compares upstream identity. Missing
 automation or an unproven required behavior blocks acceptance. G12 covers only

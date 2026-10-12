@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-11'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -26,6 +26,10 @@ discovers cluster address facts, sets up suitable storage and the shared source
 claim, and installs the network
 engine and required node settings. The owner needs no Kubernetes knowledge or
 manual namespace, manifest, certificate, storage or node operation.
+
+A cluster supports exactly one Spacesuit installation. Setup connects to or
+reconciles that installation; it never creates a second installation under a
+different runtime name, including concurrent setup attempts.
 
 The resulting closed deployment record binds RuntimeId, all three Namespace UIDs,
 verified images, resource bounds, storage and discovered network facts. Startup
@@ -53,6 +57,13 @@ And namespaces certificates storage network facts and node settings need no manu
 And repeating setup preserves RuntimeId registrations and state
 And a newly added node becomes usable without owner intervention
 And a stopped Hub can restart without restarting the Controller
+```
+
+```gherkin
+Given a cluster with an existing or partially created Spacesuit installation
+When setup attempts to create another installation under a different runtime name
+Then setup refuses before creating a second installation or changing the first
+And concurrent setup attempts can establish only one installation identity
 ```
 
 ## Data, errors and verification

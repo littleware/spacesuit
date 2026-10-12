@@ -7,7 +7,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-base64.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
 serde.workspace = true
@@ -20,6 +19,7 @@ tar.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 tungstenite.workspace = true
 spacesuit-runtime = { path = "../spacesuit-runtime" }
 jsonschema.workspace = true

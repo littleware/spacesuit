@@ -14,11 +14,10 @@ use crate::{
 
 use super::{
     ContainmentDisqualifyingGrant, ContainmentEligibilityDisposition, DataPlaneFailureMode,
-    DirectUpstreamRouting, EnforcementPlacement, GovernedOrigin, HostnameRouting,
-    LocalSingleContainerTopology, NetworkError, NetworkErrorCode, NetworkId, NetworkPolicyPlan,
-    NetworkProvider, OriginClass, OriginIdentityBinding, PolicyServicePlanPlacement,
-    RealizedPrivateControlIngress, RealizedPublication, Timestamp, TlsHandling,
-    UnmatchedTrafficDisposition,
+    DirectUpstreamRouting, EnforcementPlacement, GovernedOrigin, HostnameRouting, NetworkError,
+    NetworkErrorCode, NetworkId, NetworkPolicyPlan, NetworkProvider, OriginClass,
+    OriginIdentityBinding, PolicyServicePlanPlacement, RealizedPrivateControlIngress,
+    RealizedPublication, Timestamp, TlsHandling, UnmatchedTrafficDisposition,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -355,7 +354,7 @@ pub struct NetworkReceipt {
     pub observed_interface_inventory_digest: Digest,
     pub realized_publications: Vec<RealizedPublication>,
     pub realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
-    pub observed_topology: LocalSingleContainerTopology,
+    pub observed_topology: super::NetworkControlTopology,
     pub topology_digest: Digest,
     pub admission_binding: NetworkNamespaceAdmissionBinding,
     pub observed_gateway_placement: PolicyServicePlanPlacement,
@@ -893,10 +892,12 @@ mod tests {
             }],
             private_control_ingress: Vec::new(),
             interface_inventory_digest: Digest::of_text("interface-policy"),
-            topology: LocalSingleContainerTopology::new(
+            topology: crate::network_control::LocalSingleContainerTopology::new(
                 Digest::of_text("image"),
                 RemoteAppServerTransport::Disabled,
-            ),
+            )
+            .into(),
+            listener_binding_digest: None,
             admission_gate: AdmissionGatePlan::default(),
             enforcement_placement:
                 EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,

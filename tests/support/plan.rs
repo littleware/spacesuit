@@ -11,6 +11,14 @@ pub fn compile_with_evidence(
     configuration: &spacesuit_core::configuration::ConfigurationDocument,
     evidence: &str,
 ) -> spacesuit_core::configuration::ResolvedPlan {
+    compile_with_binding(configuration, evidence, None)
+}
+
+pub fn compile_with_binding(
+    configuration: &spacesuit_core::configuration::ConfigurationDocument,
+    evidence: &str,
+    binding: Option<&spacesuit_core::configuration::KubernetesProviderBinding>,
+) -> spacesuit_core::configuration::ResolvedPlan {
     use spacesuit_core::configuration::{
         BackendCapabilityInput, CapabilityObservation, CapabilityPath, CompilationInputs, Digest,
         ObservationConsistency, ObservationSupport, OperationalSelector, ProviderKind,
@@ -57,20 +65,30 @@ pub fn compile_with_evidence(
         evidence_digest: Digest::of_text(&format!("{evidence}:{name}")),
     })
     .collect();
-    let backend = BackendCapabilityInput::new(
-        ProviderKind::Docker,
-        "1.0.0",
-        observed,
-        valid_until,
-        observations,
-    )
-    .unwrap();
+    let backend = match binding {
+        Some(binding) => BackendCapabilityInput::for_kubernetes(
+            binding.backend.runtime_id.clone(),
+            binding.backend.workload_namespace.uid.clone(),
+            binding.qualification_digest.clone(),
+            observed,
+            valid_until,
+            observations,
+        ),
+        None => BackendCapabilityInput::new(
+            ProviderKind::Docker,
+            "1.0.0",
+            observed,
+            valid_until,
+            observations,
+        ),
+    }.unwrap();
     let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
     compile_resolved_plan(
         configuration,
         &CompilationInputs {
             selector: &selector,
             backend: &backend,
+            provider_binding: binding,
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: observed,

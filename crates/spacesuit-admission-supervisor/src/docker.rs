@@ -17,14 +17,7 @@ enum Input {
     Closed,
 }
 
-fn main() {
-    if let Err(error) = run() {
-        eprintln!("Spacesuit admission supervisor failed: {error}");
-        std::process::exit(70);
-    }
-}
-
-fn run() -> io::Result<()> {
+pub(crate) fn run() -> io::Result<()> {
     write_synced(
         Path::new("/etc/resolv.conf"),
         format!("nameserver {POLICY_RESOLVER}\noptions attempts:1 timeout:1\n").as_bytes(),
@@ -33,28 +26,42 @@ fn run() -> io::Result<()> {
     write_status("closed", None)?;
 
     let receiver = read_controller_input();
-    let epoch = loop {
-        match receiver.recv() {
-            Ok(Input::Line(line)) => match parse_command(&line) {
-                Some(("open", epoch)) => break epoch.to_owned(),
-                Some(("close", _)) => return Ok(()),
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "invalid admission command",
-                    ));
-                }
-            },
-            Ok(Input::Closed) | Err(_) => {
+    let epoch = match receiver.recv() {
+        Ok(Input::Line(line)) => match parse_command(&line) {
+            Some(("open", epoch)) => epoch.to_owned(),
+            Some(("close", _)) => return Ok(()),
+            _ => {
                 return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "controller input closed",
+                    io::ErrorKind::InvalidData,
+                    "invalid admission command",
                 ));
             }
+        },
+        Ok(Input::Closed) | Err(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "controller input closed",
+            ));
         }
     };
     write_status("open", Some(&epoch))?;
     supervise_admitted(receiver, &epoch)
+}
+
+/// Fixed read-only API-exec entrypoint. The Controller binds these kernel facts
+/// to the exact API-selected Pod; no caller-supplied path or command is accepted.
+#[cfg(target_os = "linux")]
+pub(crate) fn observe_network() -> io::Result<()> {
+    println!("{}", spacesuit_admission_supervisor::network_facts()?);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn observe_network() -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "network namespaces require Linux",
+    ))
 }
 
 fn supervise_admitted(receiver: Receiver<Input>, epoch: &str) -> io::Result<()> {

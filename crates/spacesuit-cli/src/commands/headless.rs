@@ -7,6 +7,7 @@ use std::{
 
 use clap::{ArgGroup, Args, Subcommand};
 use spacesuit_core::{
+    backend::RuntimeResources,
     codex::{
         HeadlessEventCollector, HeadlessInput, HeadlessInvocation, HeadlessOutputLimits,
         HeadlessOutputMode, HeadlessTermination, MAX_HEADLESS_PROMPT_BYTES,
@@ -19,7 +20,7 @@ use spacesuit_core::{
     },
 };
 use spacesuit_provider_docker::{
-    CapturedExecResult, CodexRuntimeIdentity, DockerFoundationProvider, DockerResourceSet,
+    CapturedExecResult, CodexRuntimeIdentity, DockerFoundationProvider,
 };
 
 use crate::commands::{
@@ -67,6 +68,11 @@ pub struct CodexCommand {
         value_parser = super::native_path::parse
     )]
     project_root: Option<PathBuf>,
+
+    /// Use the saved project and session without a local checkout.
+    #[arg(long, value_name = "PROJECT_ID", value_parser = crate::commands::fresh::parse_id,
+        conflicts_with_all = ["project_root", "repo", "repository_ref", "branch", "overlay_path", "assignments"])]
+    registered_project: Option<Id>,
 
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
@@ -162,19 +168,51 @@ impl CodexCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
-        let project_root = super::foundation::resolve_project_root(self.project_root.as_deref())?;
-        let overrides = self.overrides.resolve(&project_root);
+        let registered_project = self.registered_project.clone();
+        let project_root = if registered_project.is_none() {
+            Some(super::foundation::resolve_project_root(
+                self.project_root.as_deref(),
+            )?)
+        } else {
+            None
+        };
+        let overrides = project_root
+            .as_deref()
+            .map(|root| self.overrides.resolve(root))
+            .unwrap_or_default();
         let environment_instance = self.session.selected();
         if let Some(action) = self.action {
             return match action {
                 CodexAction::Update => {
-                    let result = update_codex(&project_root, &overrides, &environment_instance)?;
+                    let result = if let Some(project) = &registered_project {
+                        let environment =
+                            Id::new(spacesuit_core::environment::derive_environment_id(
+                                project.as_str(),
+                                &environment_instance,
+                            )?)?;
+                        runtime::update_codex_through_runtime(project, &environment)?
+                    } else {
+                        update_codex(
+                            project_root.as_deref().expect("checkout selected"),
+                            &overrides,
+                            &environment_instance,
+                        )?
+                    };
                     render_update(&result, self.format, &mut std::io::stdout().lock())?;
                     Ok(())
                 }
                 CodexAction::Status => {
-                    let prepared = prepare_project(&project_root, &overrides)?;
-                    let project_id = Id::new(prepared.configuration.project_id())?;
+                    let project_id = match registered_project {
+                        Some(project) => project,
+                        None => Id::new(
+                            prepare_project(
+                                project_root.as_deref().expect("checkout selected"),
+                                &overrides,
+                            )?
+                            .configuration
+                            .project_id(),
+                        )?,
+                    };
                     let environment_id =
                         Id::new(spacesuit_core::environment::derive_environment_id(
                             project_id.as_str(),
@@ -200,27 +238,26 @@ impl CodexCommand {
             None
         };
         let request = self.normalize(stdin)?;
-        let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
+        let mut active = match registered_project {
+            Some(project) => activate_registered_project(&project, &environment_instance)?,
+            None => activate_project(
+                project_root.as_deref().expect("checkout selected"),
+                &overrides,
+                &environment_instance,
+            )?,
+        };
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
-            "environment": active.resources.environment_id,
+            "environment": active.environment_id(),
             "startedAt": &started_at,
             "arguments": request.invocation.arguments(),
         }))?;
         let run_id = Id::new(format!("run-{}", &run_digest.as_str()[7..31]))?;
-        let child = active
-            .provider
-            .spawn_headless_codex(
-                &active.resources,
-                &active.runtime,
-                request.invocation.arguments(),
-            )
-            .map_err(runtime::provider_failure)?;
-        let outcome = supervise_child(
-            child,
+        let outcome = active.execute(
+            request.invocation.arguments(),
+            true,
             request.invocation.stdin().map(<[u8]>::to_vec),
             request.limits.supervision(request.timeout_seconds)?,
-            CancellationToken::default(),
         )?;
         let completed_at = jiff::Timestamp::now().to_string();
         let termination = HeadlessTermination::from_outcome(
@@ -274,6 +311,11 @@ pub struct ExecCommand {
         value_parser = super::native_path::parse
     )]
     project_root: Option<PathBuf>,
+
+    /// Use the saved project and session without a local checkout.
+    #[arg(long, value_name = "PROJECT_ID", value_parser = crate::commands::fresh::parse_id,
+        conflicts_with_all = ["project_root", "repo", "repository_ref", "branch", "overlay_path", "assignments"])]
+    registered_project: Option<Id>,
 
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
@@ -347,24 +389,37 @@ impl ExecCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
-        let project_root = super::foundation::resolve_project_root(self.project_root.as_deref())?;
-        let overrides = self.overrides.resolve(&project_root);
+        let registered_project = self.registered_project.clone();
+        let project_root = if registered_project.is_none() {
+            Some(super::foundation::resolve_project_root(
+                self.project_root.as_deref(),
+            )?)
+        } else {
+            None
+        };
+        let overrides = project_root
+            .as_deref()
+            .map(|root| self.overrides.resolve(root))
+            .unwrap_or_default();
         let environment_instance = self.session.selected();
         let request = self.normalize()?;
-        let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let child = active
-            .provider
-            .spawn_tty_free_exec(&active.resources, &request.argv)
-            .map_err(runtime::provider_failure)?;
-        let outcome = supervise_child(
-            child,
+        let mut active = match registered_project {
+            Some(project) => activate_registered_project(&project, &environment_instance)?,
+            None => activate_project(
+                project_root.as_deref().expect("checkout selected"),
+                &overrides,
+                &environment_instance,
+            )?,
+        };
+        let outcome = active.execute(
+            &request.argv,
+            false,
             None,
             SupervisionLimits::new(
                 request.maximum_buffered_bytes,
                 request.maximum_retained_bytes,
                 Duration::from_secs(request.timeout_seconds),
             )?,
-            CancellationToken::default(),
         )?;
         let exit_code = match &outcome.process {
             NativeProcessTermination::Exit { exit_code } => i32::try_from(*exit_code).ok(),
@@ -481,10 +536,97 @@ fn render_exec(
 }
 
 /// Connection facts only; lifecycle authority stays with the selected controller.
-struct ActivatedProject {
-    provider: DockerFoundationProvider,
-    resources: DockerResourceSet,
+enum ActivatedProject {
+    Docker(Box<Activated<DockerFoundationProvider>>),
+    Kubernetes(Box<Activated<spacesuit_provider_kubernetes::KubernetesRuntimeProvider>>),
+}
+
+struct Activated<P: spacesuit_core::backend::RuntimeProvider> {
+    provider: P,
+    resources: P::ResourceSet,
     runtime: CodexRuntimeIdentity,
+}
+
+impl ActivatedProject {
+    fn environment_id(&self) -> &Id {
+        match self {
+            Self::Docker(active) => active.resources.environment_id(),
+            Self::Kubernetes(active) => active.resources.environment_id(),
+        }
+    }
+
+    fn execute(
+        &mut self,
+        argv: &[String],
+        codex: bool,
+        stdin: Option<Vec<u8>>,
+        limits: SupervisionLimits,
+    ) -> Result<spacesuit_core::process::SupervisedProcessOutcome, crate::commands::CommandError>
+    {
+        match self {
+            Self::Docker(active) => {
+                let Activated {
+                    provider,
+                    resources,
+                    runtime,
+                } = active.as_mut();
+                let child = if codex {
+                    provider.spawn_headless_codex(resources, runtime, argv)
+                } else {
+                    provider.spawn_tty_free_exec(resources, argv)
+                }
+                .map_err(runtime::provider_failure)?;
+                Ok(supervise_child(
+                    child,
+                    stdin,
+                    limits,
+                    CancellationToken::default(),
+                )?)
+            }
+            Self::Kubernetes(active) => {
+                let Activated {
+                    provider,
+                    resources,
+                    runtime,
+                } = active.as_mut();
+                let stream = if codex {
+                    provider.spawn_headless_codex(resources, runtime, argv)
+                } else {
+                    provider.spawn_tty_free_exec(resources, argv)
+                }
+                .map_err(HostControlError::from)?;
+                Ok(spacesuit_core::process::supervise_process(
+                    stream,
+                    stdin,
+                    limits,
+                    CancellationToken::default(),
+                )?)
+            }
+        }
+    }
+}
+
+fn activate_registered_project(
+    project: &Id,
+    instance: &spacesuit_core::environment::EnvironmentInstanceId,
+) -> Result<ActivatedProject, crate::commands::CommandError> {
+    let (launched, _) = super::foundation::launch_registered_environment(project, instance)?;
+    Ok(match launched {
+        runtime::NativeEnvironment::Docker(launched) => {
+            ActivatedProject::Docker(Box::new(Activated {
+                provider: launched.provider,
+                resources: launched.environment.resources,
+                runtime: launched.environment.runtime,
+            }))
+        }
+        runtime::NativeEnvironment::Kubernetes(launched) => {
+            ActivatedProject::Kubernetes(Box::new(Activated {
+                provider: launched.provider,
+                resources: launched.environment.resources,
+                runtime: launched.environment.runtime,
+            }))
+        }
+    })
 }
 
 fn activate_project(
@@ -493,22 +635,35 @@ fn activate_project(
     environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<ActivatedProject, crate::commands::CommandError> {
     let prepared = prepare_project(project_root, overrides)?;
+    if let Some(runtime) = runtime::kubernetes::for_configuration(&prepared.configuration)? {
+        let (environment, provider, _) = super::foundation::launch_kubernetes_environment(
+            prepared,
+            environment_instance,
+            false,
+            &runtime,
+        )?;
+        return Ok(ActivatedProject::Kubernetes(Box::new(Activated {
+            provider,
+            resources: environment.resources,
+            runtime: environment.runtime,
+        })));
+    }
     if prepared.configuration.network_control_enabled() {
         let controller =
             ensure_network_controller(&prepared, overrides, environment_instance, false)?;
-        return Ok(ActivatedProject {
+        return Ok(ActivatedProject::Docker(Box::new(Activated {
             provider: controller.provider()?,
             resources: controller.resources().clone(),
             runtime: controller.runtime().clone(),
-        });
+        })));
     }
     let (environment, _) =
         super::foundation::launch_runtime_environment(prepared, environment_instance, false)?;
-    Ok(ActivatedProject {
+    Ok(ActivatedProject::Docker(Box::new(Activated {
         provider: DockerFoundationProvider::new(runtime::selected_docker_target()?),
         resources: environment.resources,
         runtime: environment.runtime,
-    })
+    })))
 }
 
 fn update_codex(

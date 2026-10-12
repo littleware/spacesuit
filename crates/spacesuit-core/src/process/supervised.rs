@@ -122,6 +122,46 @@ pub struct SupervisedProcessOutcome {
     pub retained_bytes: u64,
 }
 
+/// One owned execution, either a native child or an authenticated provider
+/// stream. Output limits, input delivery and cancellation have one owner.
+pub trait SupervisedIo {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>>;
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>>;
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>>;
+    fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>>;
+    /// Return a confirmed status, or an error when remote completion is unknown.
+    fn abort(&mut self) -> io::Result<NativeProcessTermination>;
+}
+
+impl SupervisedIo for Child {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.stdin.take().map(|pipe| Box::new(pipe) as _)
+    }
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stdout.take().map(|pipe| Box::new(pipe) as _)
+    }
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stderr.take().map(|pipe| Box::new(pipe) as _)
+    }
+    fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>> {
+        self.try_wait()
+            .map(|status| status.map(process_termination))
+    }
+    fn abort(&mut self) -> io::Result<NativeProcessTermination> {
+        let _ = self.kill();
+        self.wait().map(process_termination)
+    }
+}
+
+pub fn supervise_process(
+    process: impl SupervisedIo,
+    stdin: Option<Vec<u8>>,
+    limits: SupervisionLimits,
+    cancellation: CancellationToken,
+) -> Result<SupervisedProcessOutcome, HostControlError> {
+    supervise_io(process, stdin.map(Zeroizing::new), limits, cancellation)
+}
+
 #[derive(Clone, Copy)]
 enum StreamKind {
     Stdout,
@@ -153,7 +193,16 @@ pub fn supervise_child(
 }
 
 pub(crate) fn supervise_child_zeroizing(
-    mut child: Child,
+    child: Child,
+    stdin: Option<Zeroizing<Vec<u8>>>,
+    limits: SupervisionLimits,
+    cancellation: CancellationToken,
+) -> Result<SupervisedProcessOutcome, HostControlError> {
+    supervise_io(child, stdin, limits, cancellation)
+}
+
+fn supervise_io(
+    mut child: impl SupervisedIo,
     stdin: Option<Zeroizing<Vec<u8>>>,
     limits: SupervisionLimits,
     cancellation: CancellationToken,
@@ -168,20 +217,20 @@ pub(crate) fn supervise_child_zeroizing(
     }));
     let (events_tx, events_rx) = mpsc::channel();
 
-    let Some(stdout) = child.stdout.take() else {
-        terminate_and_reap(&mut child);
+    let Some(stdout) = child.take_stdout() else {
+        let _ = child.abort();
         return Err(HostControlError::invalid(
             "supervised child stdout is not piped",
         ));
     };
-    let Some(stderr) = child.stderr.take() else {
-        terminate_and_reap(&mut child);
+    let Some(stderr) = child.take_stderr() else {
+        let _ = child.abort();
         return Err(HostControlError::invalid(
             "supervised child stderr is not piped",
         ));
     };
-    let Some(mut child_stdin) = child.stdin.take() else {
-        terminate_and_reap(&mut child);
+    let Some(mut child_stdin) = child.take_stdin() else {
+        let _ = child.abort();
         return Err(HostControlError::invalid(
             "supervised child stdin is not piped",
         ));
@@ -219,11 +268,11 @@ pub(crate) fn supervise_child_zeroizing(
     let mut controller_termination = None;
     let mut worker_error = None;
     let status = loop {
-        match child.try_wait() {
+        match child.poll_exit() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                terminate_and_reap(&mut child);
+                let _ = child.abort();
                 return Err(HostControlError::io("supervised child inspection", &error));
             }
         }
@@ -245,9 +294,8 @@ pub(crate) fn supervise_child_zeroizing(
             controller_termination = Some(SupervisedTermination::TimedOut);
         }
         if controller_termination.is_some() || worker_error.is_some() {
-            terminate(&mut child);
             break child
-                .wait()
+                .abort()
                 .map_err(|error| HostControlError::io("supervised child wait", &error))?;
         }
         thread::sleep(SUPERVISION_POLL_INTERVAL);
@@ -279,7 +327,7 @@ pub(crate) fn supervise_child_zeroizing(
         .map_err(|_| HostControlError::invalid("supervised output capture was poisoned"))?;
     Ok(SupervisedProcessOutcome {
         termination: controller_termination.unwrap_or(SupervisedTermination::Natural),
-        process: process_termination(status),
+        process: status,
         stdout: capture.stdout,
         stderr: capture.stderr,
         buffer_high_water_bytes: capture.high_water_bytes as u64,
@@ -327,15 +375,6 @@ fn spawn_reader<R: Read + Send + 'static>(
             }
         }
     })
-}
-
-fn terminate(child: &mut Child) {
-    let _ = child.kill();
-}
-
-fn terminate_and_reap(child: &mut Child) {
-    terminate(child);
-    let _ = child.wait();
 }
 
 fn join_reader(reader: thread::JoinHandle<()>) -> Result<(), HostControlError> {

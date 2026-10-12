@@ -156,6 +156,13 @@ impl fmt::Debug for ManagedCodexRequirementsIntent {
 
 /// One exact host bind selected by the accepted projection plan.
 /// The source path is private registration data and is redacted in Debug.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectionEntryType {
+    File,
+    Directory,
+}
+
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectionMount {
@@ -163,6 +170,10 @@ pub struct ProjectionMount {
     pub(crate) target_claim_id_digest: Digest,
     pub(crate) source_path: PathBuf,
     pub(crate) source_path_digest: Digest,
+    /// Captured before transport; Controllers never inspect the host path.
+    /// Older Docker registrations do not require this cluster mount fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) entry_type: Option<ProjectionEntryType>,
     pub(crate) target_path: String,
     pub(crate) writable: bool,
 }
@@ -202,6 +213,11 @@ impl ProjectionMount {
     #[must_use]
     pub fn source_path_digest(&self) -> &Digest {
         &self.source_path_digest
+    }
+
+    #[must_use]
+    pub fn entry_type(&self) -> Option<ProjectionEntryType> {
+        self.entry_type
     }
 
     #[must_use]

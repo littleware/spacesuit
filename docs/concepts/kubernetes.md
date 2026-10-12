@@ -3,14 +3,20 @@
 Spacesuit's Kubernetes hosting contract lets work run in a cluster while your
 computers are off. One command, `spacesuit runtime add NAME`, prepares the cluster
 automatically; run it again to update the installation or to connect another
-computer. The
-Radio Hub is optional and can stop and start independently of your environments.
+computer. Each cluster supports one Spacesuit installation. The Radio Hub is
+optional and can stop and start independently of your environments.
 
 Your project file names a runtime. Registration resolves it through your machine's
 connection settings and checks that the selected image is available. Launch, exec,
 codex, status, stop and remove then use the registered runtime. You do not supply
 namespace IDs, manifests, claim mappings or a runtime flag on each command.
 `spacesuit init` is unchanged.
+
+`spacesuit remove runtime NAME` completely uninstalls Spacesuit from that cluster,
+including its environments and stored data, after showing what will be removed
+and asking for confirmation. The Kubernetes cluster and unrelated resources remain.
+For a reinstall that preserves data, explicitly use `--retain-state`; all Spacesuit
+compute stops and the preview shows what is kept.
 
 Docker is not supported in Kubernetes environments. In default mode, Docker grants
 have no effect and status reports it unavailable. You have passwordless sudo inside
@@ -22,7 +28,11 @@ not kept. Explicit environment removal deletes its disk;
 separately selected volume scopes retain their configured lifetime.
 
 Official images are public. Customized images are built on your computer through
-the separate build workflow; nothing is built in the cluster. Default-mode Codex
+the separate build workflow; nothing is built in the cluster. Selecting a new
+base image refreshes the environment's operating-system files while it is stopped,
+using the same disk. Workspace files, Codex state and separately retained volumes
+survive; packages installed in the old operating system must be installed again.
+An interrupted refresh resumes before the environment can start. Default-mode Codex
 updates activate inside the existing Pod at idle and preserve installed tools and
 your thread. Live inputs can be shared explicitly between environments; a host
 refresh is deliberate and does not run simply because you reconnect.

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-09'
+updated: '2026-10-10'
 version: 7.0.0
 provided_by:
   module: host-control
@@ -239,7 +239,7 @@ receipts and durable state. Production Kubernetes support remains gated by
 WP-026; this draft does not activate an implementation. Native Docker retains
 its existing Unix socket and mount-based access boundary.
 
-Kubernetes uses a private TLS 1.3 connection with mandatory mutual certificate
+Hub-to-Controller control uses a private TLS 1.3 connection with mandatory mutual certificate
 authentication, installation-scoped trust and fixed Hub/Controller peer names.
 Complete chain, usage, name and validity checks before accepting a control
 request. Reject anonymous clients, wrong peers and plaintext; do not add caller
@@ -247,11 +247,18 @@ enrolment or a second authentication frame. Hub authorization and Controller
 target/capability checks still apply. Private administration and prepared inputs
 remain on the separate owner-only local socket; they are never accepted here.
 
+The existing shared lifecycle's Controller-to-Hub calls use the separate narrow
+endpoint on the existing Hub process and Service, as defined by
+IFC-BACKEND-KUBERNETES-PROVIDER-001. They do not extend this version-5 request
+schema or turn its replies into callbacks. The Hub alone owns its credentials
+and routes; the Controller receives only the existing bounded non-secret results.
+
 Automatic setup provisions finite-lived TLS material into the two exact
 service Secrets. The Controller renews it before expiry under the installation
 trust and activates replacement material through the affected service lifecycle.
-Renewal proves the new connection; deliberate revocation removes old trust,
-closes old connections and proves old credentials are rejected. No operator
+Renewal proves new connections in both directions; deliberate revocation removes
+old trust, closes old connections and proves old credentials are rejected at both
+endpoints. No operator
 certificate maintenance is required. Invalid TLS material makes control unavailable
 without weakening authentication or changing already-admitted operation/workload
 semantics. Hosting design section 3 defines the exact automatic provisioning,

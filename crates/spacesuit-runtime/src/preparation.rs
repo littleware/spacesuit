@@ -13,8 +13,8 @@ use spacesuit_core::{
         RuntimeResources, RuntimeTarget,
     },
     configuration::{
-        CompilationInputs, ConfigurationDocument, ConfigurationError, OperationalSelector,
-        ResolvedPlan, compile_resolved_plan,
+        CompilationInputs, ConfigurationDocument, ConfigurationError, KubernetesProviderBinding,
+        OperationalSelector, ResolvedPlan, compile_resolved_plan,
     },
     host_control::HostControlError,
     operations::{NamedRuntime, TargetArchitecture},
@@ -38,6 +38,7 @@ pub fn prepare_runtime_projections<P, E>(
     provider: &mut P,
     configuration: &ConfigurationDocument,
     local_project_root: &Path,
+    provider_binding: Option<&KubernetesProviderBinding>,
 ) -> Result<PreparedRuntimeProjections<<P::ResourceSet as RuntimeResources>::Discovery>, E>
 where
     P: RuntimeProvider + ?Sized,
@@ -66,6 +67,7 @@ where
         &CompilationInputs {
             selector: &selector,
             backend: &backend,
+            provider_binding,
             target_claims: &target_claims,
             reserved_target_claims: &[],
             observed_now: &observed_at,
@@ -101,6 +103,7 @@ pub fn prepare_project<P, T, E>(
     configuration: ConfigurationDocument,
     runtime: &NamedRuntime<<P::ResourceSet as RuntimeResources>::Target>,
     provider: &mut P,
+    provider_binding: Option<&KubernetesProviderBinding>,
     prepare_image: impl FnOnce(TargetArchitecture) -> Result<(ContainerImage, bool), E>,
     connect: impl FnOnce() -> Result<(RuntimeControllerQuota, T), E>,
 ) -> Result<(PreparedProject, T), E>
@@ -116,7 +119,12 @@ where
         mut projections,
         git_context_credential_ids,
         discovery,
-    } = prepare_runtime_projections::<_, E>(provider, &configuration, project_root)?;
+    } = prepare_runtime_projections::<_, E>(
+        provider,
+        &configuration,
+        project_root,
+        provider_binding,
+    )?;
     let workspace = prepare_workspace(&configuration, &plan)?;
     let workspace_credential = workspace
         .remote_intent()
@@ -138,6 +146,7 @@ where
         workspace,
         projections,
         authentication: None,
+        codex_egress: None,
         dev_container_attach: DevContainerAttachIdentity::for_project_root(project_root)?,
         project_quota,
     };

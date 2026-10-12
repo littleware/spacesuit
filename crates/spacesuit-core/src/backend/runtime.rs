@@ -57,7 +57,9 @@ pub trait RuntimeResources:
     fn running(&self) -> bool;
     fn compute_stopped(&self) -> bool;
     fn record_stopped(&mut self);
-    fn requires_network_admission(&self) -> bool;
+    /// Strong environments activate staged runtimes at their next admitted
+    /// start; ordinary environments can update inside the current boot.
+    fn defers_runtime_activation(&self) -> bool;
     fn requires_native_lifecycle(&self) -> bool;
     fn has_pending_storage_transfer(&self) -> bool;
     fn radio_ssh_endpoint(&self) -> Result<RuntimeRadioSshEndpoint, HostControlError>;
@@ -85,6 +87,12 @@ pub struct RuntimeEffect<'a> {
     pub operation_id: Id,
     pub idempotency_key: Id,
     pub plan: &'a crate::configuration::ResolvedPlan,
+    /// Already staged package selected by the lifecycle owner for a closed start.
+    pub staged_runtime: Option<&'a crate::codex::PreparedPackage>,
+    /// Generation chosen by the shared owner when a new closed boot opens.
+    pub process_generation: u64,
+    /// Background reconciliation may open only already desired running compute.
+    pub preserve_compute_intent: bool,
 }
 
 impl<'a> RuntimeEffect<'a> {
@@ -98,6 +106,9 @@ impl<'a> RuntimeEffect<'a> {
             operation_id,
             idempotency_key,
             plan,
+            staged_runtime: None,
+            process_generation: 1,
+            preserve_compute_intent: false,
         })
     }
 }
@@ -112,6 +123,11 @@ pub fn effect_identity(operation: &Id, kind: &str) -> Result<(Id, Id), HostContr
 
 pub type RuntimeEffectResponse<R, T> =
     super::ProviderResponse<<R as RuntimeResources>::ResponseExtension, Option<T>>;
+
+/// The existing Controller store records exact physical progress before an
+/// effect whose cleanup requires identities that disappear with compute.
+pub type RuntimeProgressRecorder<R> =
+    std::sync::Arc<dyn Fn(&RuntimeEffect<'_>, &R) -> Result<(), HostControlError> + Send + Sync>;
 
 /// Synchronous physical effects. The shared lifecycle owner selects and
 /// sequences these calls; each adapter validates its full provider envelopes
@@ -181,6 +197,11 @@ pub trait RuntimeProvider: Send {
     ) -> bool;
 
     fn fork(&self) -> Box<dyn RuntimeProvider<ResourceSet = Self::ResourceSet>>;
+    fn set_progress_recorder(
+        &mut self,
+        _recorder: Option<RuntimeProgressRecorder<Self::ResourceSet>>,
+    ) {
+    }
     fn realize(
         &mut self,
         effect: &RuntimeEffect<'_>,
@@ -257,6 +278,14 @@ pub trait RuntimeProvider: Send {
         &mut self,
         resources: &Self::ResourceSet,
     ) -> Result<Self::ResourceSet, super::ProviderFailure>;
+    /// Positive protection drift already contained by the physical network
+    /// owner requires ordinary compute stop. An observation error is not drift.
+    fn protection_requires_stop(
+        &mut self,
+        _resources: &Self::ResourceSet,
+    ) -> Result<bool, super::ProviderFailure> {
+        Ok(false)
+    }
     fn remaining_resources(
         &mut self,
         resources: &Self::ResourceSet,
@@ -272,6 +301,7 @@ pub trait RuntimeProvider: Send {
         project: &Id,
         instance: &crate::environment::EnvironmentInstanceId,
         effects: &[(Id, Id)],
+        progress: Option<&Self::ResourceSet>,
     ) -> Result<(), super::ProviderFailure>;
     fn fresh_resources_absent(
         &mut self,
@@ -650,6 +680,67 @@ pub fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
     exact.then(|| format!("ssh-ed25519 {encoded}"))
 }
 
+/// Bind the Hub's key to one environment, listener and provider-observed peer.
+/// Public key options and the forced command are never supplied by a project.
+pub fn restricted_radio_authorized_key<R: RuntimeResources>(
+    resources: &R,
+    process: &crate::codex::AppServerProcess,
+    environment_generation: u64,
+    public_key: &str,
+    hub_sources: &[std::net::IpAddr],
+) -> Option<String> {
+    if environment_generation == 0
+        || !process.running
+        || process.process_generation == 0
+        || process.primary_container_id != resources.primary_ownership().resource_id
+        || !crate::codex::process::is_managed_app_server_socket(&process.socket_path)
+        || normalize_ed25519_public_key(public_key.as_bytes()).as_deref() != Some(public_key)
+        || hub_sources.is_empty()
+        || hub_sources.len() > 2
+        || hub_sources
+            .iter()
+            .any(|address| address.is_loopback() || address.is_unspecified())
+    {
+        return None;
+    }
+    let generation = environment_generation.to_string();
+    let arguments = [
+        "/usr/local/bin/spacesuit-agent-session",
+        "--project-id",
+        resources.project_id().as_str(),
+        "--environment-id",
+        resources.environment_id().as_str(),
+        "--app-server-id",
+        process.app_server_instance_id.as_str(),
+        "--environment-generation",
+        &generation,
+        "--app-server-socket",
+        &process.socket_path,
+        "--inbox-root",
+        "/run/spacesuit/radio/inbox",
+        "--outbox-root",
+        "/run/spacesuit/radio/outbox",
+    ];
+    if arguments.iter().any(|value| {
+        value.is_empty()
+            || value.len() > 4096
+            || !value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
+            })
+    }) {
+        return None;
+    }
+    let command = arguments.join(" ");
+    let sources = hub_sources
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(format!(
+        "from=\"{sources}\",restrict,command=\"{command}\" {public_key}"
+    ))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CapturedExecRequest<R> {
     pub resources: R,
@@ -756,7 +847,8 @@ pub struct DeletionObservation {
     pub observed_at: crate::network_control::Timestamp,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum DeletionOutcome {
     Absent,
     Deleted,
@@ -834,6 +926,7 @@ pub trait RuntimeConnection: Send {
 #[derive(Clone, Debug)]
 pub struct RuntimeWorkspaceRequest<R: RuntimeResources> {
     pub configuration: crate::configuration::ConfigurationDocument,
+    pub codex_egress: Option<crate::network_control::CodexEgressRequirement>,
     pub environment_instance: crate::environment::EnvironmentInstanceId,
     pub image: ContainerImage,
     pub workspace: crate::workspace::PreparedWorkspace,
@@ -841,6 +934,9 @@ pub struct RuntimeWorkspaceRequest<R: RuntimeResources> {
     pub projections: crate::projections::PreparedProjectionSet,
     pub prior: Option<R>,
     pub rebuild: bool,
+    /// Exact scope removal already committed by the shared lifecycle owner.
+    /// A missing retained claim without this authorization is not empty storage.
+    pub cleanup: Option<crate::operations::DestructivePreview>,
 }
 
 pub fn materialize_projections<P: RuntimeProvider + ?Sized>(
@@ -908,9 +1004,13 @@ pub fn at_step(step: &str, mut error: HostControlError) -> HostControlError {
 }
 
 pub fn effect_failure(failure: super::ProviderFailure) -> HostControlError {
-    if failure.may_have_mutated {
+    let mut error = if failure.may_have_mutated {
         HostControlError::partial_state()
     } else {
         HostControlError::backend_failure(failure.retryable)
+    };
+    if let Some(diagnostic) = failure.diagnostic {
+        error.message = format!("{}: {}", diagnostic.code, diagnostic.detail);
     }
+    error
 }

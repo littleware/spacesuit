@@ -1,5 +1,7 @@
 mod contract;
 mod controller;
+pub mod hub_control;
+pub mod private_tls;
 mod store;
 mod wire;
 

@@ -1,0 +1,1067 @@
+# WP-026: Kubernetes implementation and bounded verification
+
+Implementation and qualification remain in progress. Installation, shared
+Controller execution, native commands, strong policy services and running workspace
+export are connected. The evidence below establishes only its stated bounds;
+complete public-command and real-client acceptance and G12 remain open.
+
+## Candidate checkpoint checks
+
+On 2026-10-12, `cargo fmt --all -- --check` and
+`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+passed. `cargo test --locked --workspace --all-features --quiet` passed 1,310 tests;
+39 separately invoked live tests were ignored. After adding the public setup and
+retained-reinstall test, Runtime all-target/all-feature Clippy and
+`cargo test --locked -p spacesuit-runtime --lib --quiet` passed again: 99 passed,
+six live tests ignored. The new case is compiled, not live-qualified. Its command is
+`cargo test --locked -p spacesuit-runtime --lib installation::live_tests::public_setup_reconciles_and_reinstalls_retained_state -- --ignored --exact --nocapture`.
+It consumes four explicitly pinned public candidates through the CLI's existing
+image settings and checks repeated setup, retained removal/reinstall, stable
+namespace/claim/runtime identities and full public cleanup. No imported-image
+substitute is used in this case.
+
+`python -B -m unittest discover -s release -p 'test_*.py'` passed all 19 checks.
+The changed-file credential/personal-path pattern scan had no matches. Anonymous
+manifest inspection refused the three existing default GHCR image references
+and found no `spacesuit-network-engine:latest` manifest. Public setup remains
+blocked on image delivery. The existing release publisher supports private,
+unsigned delivery; it supplies neither public visibility nor image signatures.
+
+## Current implementation work
+
+The native command paths now resolve registered Kubernetes projects, including
+selection from a second machine. Radio administration and selected-installation
+removal use the shared Controller; stopped services start for mutating requests.
+SSH reconnect can authenticate the previously admitted exact boot from its existing
+protected client registration while the Controller or engine is unavailable.
+Provider failures retain authored reason and phase through the shared launch
+diagnostic. Image pull, filesystem preparation and policy/supervisor startup
+failures have distinct bounded reasons; raw Kubernetes messages are excluded.
+Claim-provisioning diagnosis includes the environment, workspace and Codex-home
+claims selected by the exact workload template. Captured environment variables
+reach the primary workload, remain absent from the privileged seed step, and
+bind launch intent through their captured value digests.
+
+Connected registered launch exposed missing local Git initialization and an
+IP-only shared readiness check. Creation now initializes the local repository
+on `main`; shared readiness accepts the existing canonical DNS form while each
+provider retains its endpoint authority checks. Installed observation confirmed
+the local branch and absence of a remote, and the Controller recorded creation.
+The owner administration client also needed the deployed provider's request and
+response types: decoding a nonempty Kubernetes reply as Docker had broken native
+launch and inventory. Its existing deployment argument now selects those types.
+Native control retains its private Unix socket when Hub TLS is enabled. The
+installed upgrade check below verifies both native control and nonempty inventory;
+complete public launch and execution acceptance remains open.
+
+Public registered launch and execution now pass against a Controller-owned
+environment. Launch reported readiness with unchanged environment/app-server
+generations; exec verified the local branch and no remote, wrote and read a workspace
+marker, and proved that neither the runtime user nor sudo could write the projected
+SSH keys. A separate unregistered-key attempt was refused by public-key authentication.
+The native proxy flushes binary chunks, and its verifier preserves the configured
+proxy: a command-line `ProxyJump=none` had suppressed that command. Kubernetes uses
+the read-only key mount's protection because its projected directory mode is not
+usable for OpenSSH's ordinary mode check. The adapter also publishes Codex's
+standard control-socket alias to the exact observed listener, as Docker does.
+The launch and exec samples took 28.10 s and 19.33 s; they establish no p95 latency
+claim. Setup and registration still used synthetic prepared inputs and imported
+images, with no model task; complete public setup and useful-work acceptance remain open.
+
+Remote Git acquisition now shares Docker's ref parsing, exact-commit verification,
+checkout sequence and explicit credential selection. Kubernetes supplies admitted
+Pod execution and records the resolved `WorkspacePlan` in the existing Controller
+progress before checkout. Acquisition and publication have separate progress;
+recovery keeps the pinned commit, and a ready checkout bypasses acquisition.
+Changed acquisition settings keep the retained workspace ID and ownership nonce;
+the new template applies only to a subsequent acquisition. The identity correction
+also binds a newly resolved plan to the existing environment's workspace ID.
+An additional mount of the same workspace data permits publication beneath selected
+input mounts without writing to their sources. Staging stays on that disk and
+publishes Git metadata last. The helper uses existing Bash, jq, Git and coreutils;
+it adds no package, resident process, claim or store.
+
+Focused verification passed 12 shared workspace tests, 137 Docker provider tests
+(one unrelated live test ignored), and 81 Kubernetes provider tests (twelve live
+tests ignored). Copied and mounted inputs that directly overlap the provider's
+control directory are refused before cluster mutation. HTTPS credentials preserve
+DNS case semantics and bind the configured port. A Git URL-matching check selected
+the header only for the specified port. The changed-source regression compiles a
+new configuration and verifies retained claim receipts, workspace progress and
+successor lineage without Git execution. The shared workspace and Docker suites
+passed in 0.42 s and 5.45 s; the complete provider unit run also passed after the
+update-refusal correction. Its 29 provider contract tests passed in 0.72 s.
+Clippy passed in 29.63 s:
+
+```powershell
+cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-provider-kubernetes --all-targets -- -D warnings
+cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::workspace::tests::workspace_publication_recovers_interrupted_moves_and_preserves_completed_work -- --ignored --exact --nocapture
+```
+
+The filesystem test passed in 1.03 s: interrupted file and Git-metadata moves
+recovered, completed dirty/untracked work survived replay, and foreign ownership
+and symlink canaries were preserved. Its automatically removed, network-disabled
+container used image `sha256:b04cf4336482f3936f9c18c9af1071d5f69e18f960083eee990dc3bea9ec7600`
+and 64 MiB tmpfs; Python was confined to that test harness.
+
+The disk/Codex connected provider sequence passed in 794.93 s, including the
+remote-workspace check before it was separated into its own focused case:
+
+```powershell
+cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::environment_seeds_once_admits_and_preserves_disk_across_retained_restart -- --ignored --exact --nocapture
+```
+
+It captured only the declared synthetic SSH context, acquired the advertised
+default through real Git and authenticated Pod exec, and recorded the exact plan
+before checkout. An injected lost reply after the publish checkpoint was recovered
+after advancing the remote branch; the published workspace kept the original
+commit. A subsequent local commit plus dirty and untracked files survived stop and
+Pod replacement with the synthetic remote absent. The existing Codex drain/SSH,
+image replacement and both storage-transfer checks also passed. Namespace,
+volume, storage-class and native test-key cleanup were independently confirmed.
+The run used the existing environment/engine pins and successor image below,
+with the current native provider and direct fixture arrangement. It does not yet
+qualify registered remote acquisition through an installed Controller or complete
+K04/G12.
+
+The separated remote-workspace test passed in 360.92 s with a changed repository
+setting before restart:
+
+```powershell
+cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::workspace::ssh_workspace_recovers_and_keeps_work_after_source_change -- --ignored --exact --nocapture
+```
+
+The new configuration produced a different creation-template ID. The replacement
+Pod preserved the original workspace ID, immutable creation plan, local commit,
+dirty files and untracked files while the synthetic remote was absent. Namespace,
+volume, storage-class and native key-file cleanup were confirmed. This run uses
+the current native provider and the same imported environment/engine pins.
+
+The Controller image was rebuilt with the workspace implementation and identity
+correction using the runtime-stage build command below; release compilation took
+235.8 s. Imported index
+`sha256:e8f94c1eac0f2910033b20a2a300c178ed4544270dde4123e310b15e02235991`
+was verified on all three nodes. This local qualification image includes the Rust
+and Docker notices; it does not establish final OS-notice or release-distribution
+qualification.
+
+The installed Controller then passed registered remote acquisition through public
+`launch --registered-project` and `exec --registered-project`. The removal sequence
+passed in 564.41 s:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall -- --ignored --exact --nocapture
+```
+
+Registration used the ordinary owner administration request with synthetic
+prepared inputs, captured through the shared projection pipeline. Public execution
+checked the advertised branch, exact remote and commit, repository file, and
+protected SSH-key mount. It wrote a workspace marker and read it again after the
+synthetic Git server was removed. Dry-run, retained removal, interrupted uninstall
+and original-operation cleanup all passed, including exact four-claim retention
+and removal of namespaces, storage, node profiles and native selections. Runtime
+Clippy passed after the test changes in 30.25 s.
+
+The temporary Git fixture used the existing tool image
+`sha256:b04cf4336482f3936f9c18c9af1071d5f69e18f960083eee990dc3bea9ec7600`,
+a read-only root, UID 1000, zero capabilities, 32 MiB tmpfs and one ephemeral
+loopback port through Docker Desktop's host gateway. That external route avoids
+the protected node subnet. Its exact container removal and native key cleanup were
+confirmed. No user Git credential or host checkout was captured. Public
+`project register`, anonymous image availability, real model work and complete
+K04/K16/K27 acceptance remain unqualified.
+
+The live-input provider test passed in 624.40 s:
+
+```powershell
+cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::inputs::live_inputs_share_only_selected_objects_and_refresh_files_in_place -- --ignored --exact --nocapture
+```
+
+The shared capture and automatic binding selected one file, aliased by an RO and
+an RW mount, plus one directory; an optional missing source was omitted. The
+installed Controller image's transient helper seeded exactly those two objects
+and was removed before environment creation. Two environments ran on different
+nodes and saw the same file inode. User and sudo writes through the RO mount
+failed; RW writes and directory-child replacement reached the peer. Copied files,
+workspace markers and environment claims stayed independent, and native source
+files and an unselected sibling stayed unchanged.
+
+Seeding an existing source did not upload changed host bytes. Explicit refresh
+updated both live views without changing the file inode. A stopped environment
+restarted in a new Pod with the same disk, private work and cluster-source bytes
+despite stale host files. All helpers, namespaces, volumes, generated storage
+configuration and native fixture files were removed. Provider Clippy passed in
+20.94 s. This uses direct provider arrangement with the imported pins above;
+public registration, actual Codex authentication renewal, interrupted source
+publication and all K16 source-boundary cases remain open.
+
+Codex activation refusals now use the shared failed-effect contract with no
+mutation receipts. The former successful envelope made the shared updater treat
+normal deferral as uncertain failure. A strong-mode request reproduced that bug;
+the corrected request returns a valid refusal without a Kubernetes write:
+
+```powershell
+cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::storage_tests::strong_runtime_activation_returns_a_definitive_refusal_without_mutation -- --exact --nocapture
+```
+
+The regression passed in 0.61 s and provider Clippy passed in 6.68 s. A subsequent
+runtime-stage Controller build included this correction (224.6 s release
+compilation), producing imported index
+`sha256:29869b19ec45e09c255c63dc26a72a54ceb3755eeb3afd9f9e0b33234d2a6339`,
+verified on all three nodes. Full default/strong update and thread-continuation
+acceptance remains open.
+
+The physical default-update test passed in 338.21 s:
+
+```powershell
+cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::packages::default_codex_update_stages_while_running_and_activates_in_the_same_pod -- --ignored --exact --nocapture
+```
+
+The base image supplied Codex 0.157.0. The test used the official Linux amd64
+0.162.1 package (162,905,879 bytes), verified against its published digest
+`sha256:a676f5722aae0d86cbe3764332f08eab1fdd89dc0a300b3ad4ffbf48611fa3e3`.
+A running Codex process refused activation, invalid archive bytes were rejected,
+and the valid package staged without changing that process. After the ordinary
+drain/stop sequence, publication and a new app-server process succeeded inside
+the same Pod and compute instance. A standalone executable installed with sudo
+was run before and after; it and workspace/Codex-home markers survived. The old
+process lifetime was rejected, and completed publication replay kept the new one.
+Exact namespace/storage cleanup was confirmed. No model task, upstream thread,
+Controller idle scheduling or strong-mode activation is qualified by this test.
+
+Real model work through registered public `exec` passed in 927.91 s:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::registered_model_work_preserves_the_upstream_thread_after_retained_restart -- --ignored --exact --nocapture
+```
+
+This used the newer Controller index above, no Hub, and one explicitly selected
+copied Codex authentication file through the shared capture/registration pipeline.
+The test installed Python with public sudo execution, created a tiny synthetic
+repository inside the managed workspace and independently observed its failing
+test. The official CLI, invoked through registered `exec` with an explicit
+workspace sandbox and noninteractive approval selection, fixed the function.
+Independent tests passed and the original test file stayed unchanged.
+
+Public stop/start replaced the Pod while preserving exact claims, installed Python
+and the edit. Resuming the actual upstream thread produced a second distinct edit;
+independent checks verified the added behavior and unchanged original tests. Public
+retained/full runtime removal completed, retired saved runtime/project state and
+removed the copied authentication state. Namespace, volume, storage-class and all
+three node-profile removals were independently confirmed. No model text, credential
+value or raw transcript was retained.
+
+The run used a 4 MiB outer output bound. The fixture also sets the public exec
+capture bounds to 4 MiB and its inner timeout to 240 s. Those explicit arguments
+postdate this run; the extended attempts below exercised them successfully for
+both CLI edits. Runtime Clippy passed after that initial test change in 24.53 s.
+Public project registration and image delivery were
+still arranged with imported images and prepared inputs. This result does not
+qualify `spacesuit codex`, managed app-server/GUI continuation, live authentication
+renewal, or model-thread continuation across a package update.
+
+The model fixture now extends through Controller-owned idle activation and a
+third edit through the managed app-server:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::registered_model_work_preserves_thread_through_restart_and_idle_update -- --ignored --exact --nocapture
+```
+
+The first extended attempt failed in 948.78 s on a malformed test request before
+staging. The exact 0.157.0 binary's generated schema confirmed that
+`thread/resume` takes a `sandbox` string; that attempt selected `workspace-write`.
+The fixture was corrected.
+Temporary schema output and its read-only image mount were removed.
+
+The corrected attempt used Controller index
+`sha256:317fccf54e14fe66d7f5650c15d0097801c0e4eb7d7fc2067a8fbc8890856b6f`
+and the same 0.157.0 base. Both independent CLI edits and retained restart passed.
+The managed app-server resumed the actual thread. A bounded user-shell turn kept
+it busy while the Controller downloaded and staged the verified 0.162.1 package;
+the serving process and package stayed unchanged. After that work ended,
+activity observation repeatedly reset and activation did not complete within
+the 300 s bound. The whole test failed in 1318.63 s. Public retained/full removal
+completed and independent reads confirmed no remaining task namespaces or volumes.
+This is failed Controller-update qualification, not a same-thread update PASS.
+
+A shared status correction now reports manual idle progress and a pending update
+notice even when automatic scheduling is disabled. Its regression failed before
+the correction and passes afterward. All 99 runtime unit tests passed (five
+external fixtures ignored), most recently in 29.47 s; runtime Clippy and the
+native CLI build passed in 28.65 s and 43.05 s. The activity diagnostic now keeps
+static provider reasons and distinguishes thread, background-command and
+transport failures without exposing upstream content.
+
+One replay added graceful WebSocket closure and a bounded proxy-exit wait to avoid
+invalidating the global process scan. That replay still failed to activate. The
+workaround has since been removed with that scan under the owner's correction below.
+The supervisor also now sends the required
+non-escalating HUP. All nine Linux supervisor unit tests passed, including an owned
+child whose distinct HUP/TERM outcomes verify repeated non-escalating stop requests
+(1.90 s for the eight binary tests). The separate protected-boot integration test
+was ignored by that unit command. It ran in a disposable, network-disabled container:
+
+```powershell
+docker --context desktop-linux build --target helper-builder --file images/base/Dockerfile --tag spacesuit-wp026-supervisor-tests .
+docker --context desktop-linux run --rm --network none --entrypoint cargo spacesuit-wp026-supervisor-tests test --locked --offline -p spacesuit-admission-supervisor
+```
+
+The rebuilt 0.157.0 base runtime index is
+`sha256:2d319f4331e445d9131ef044f352c8673bb59dfadc38e86297d0a7e9ae031d01`.
+It includes the HUP change and reviewed upstream notices; final OS/distribution
+qualification remains separate. The Controller rebuilt successfully (223.8 s
+release compilation, 3.4 s export), with index
+`sha256:196aa8be94918605aa37d1bb9dd86cee9dfd773f06ce69cd1f545bc77cb8644c`.
+Both images and the 4 MiB managed-client frame/message limit were exercised in
+the third replay. Both CLI edits, retained restart and busy-thread staging passed;
+the Controller again failed to activate within 300 s. It reported an intermittent
+admitted-boot/process mismatch, while a separate protected inspection observed
+an open, complete boot with the original process. The whole test failed in
+1444.52 s. Public retained/full removal completed; independent reads confirmed
+only the four built-in namespaces, no persistent volumes and no task profile on
+any of the three nodes. Graceful proxy closure alone has not resolved this failure.
+No G12 or complete K23 result is claimed.
+
+The owner's October 12 correction preserves forced Codex approval/sandbox bypass
+and uses the container as the isolation boundary. Setup no longer requires the
+nested Codex sandbox canary; its user-namespace, node-profile, capability, storage
+and network checks remain. The model fixture now uses public `spacesuit codex`
+with stdin and bounded JSONL output, and requests the same bypass policy for
+managed continuation. Both independent edits, the retained thread and installed
+tools and post-update continuation passed in the corrected PID-only run below;
+the earlier sandboxed results are separate compatibility evidence.
+
+The owner also removed the all-process prerequisite. The protected supervisor now
+observes only its recorded app-server PID, start time and executable identity;
+confirmed child exit supplies absence. The schema permits zero or one managed
+process. Unrelated processes and listeners are not inspected. The shared thread
+and background-command activity checks remain. The regression with an unreadable
+unrelated executable failed on the former scanner and passes on the corrected
+implementation. All nine Linux supervisor unit tests, the targeted provider and
+runtime suites, native CLI build, formatting and Clippy passed. Trusted full
+validation of the direct contract amendment passed in 379,690 ms.
+
+The live replay uses Controller index
+`sha256:bf394a020aa36037e145d266a5b4d701e4314b7bca5c0aedcb716ebd8c366f16`
+and base fixture index
+`sha256:2537d70dfb72ccccca182497fe43c9fb70e0dfae6f25e79e0849c462dab563ac`.
+The latter replaces only both static supervisor locations in the existing 0.157.0
+fixture with the current locked build; their SHA-256 is
+`f675bd90a6dcf06ce07d846b85d73232c67bd84d738452fcfd8480f1ccfffd79`.
+The Controller uses the complete Dockerfile build. Both pins were imported and
+verified on all three nodes. The run failed in 931.82 s after both public headless
+edits, retained restart, busy-thread staging and idle activation passed. The
+updated process, same Pod, exact claims and staged-package inode checks passed;
+the first subsequent public exec failed during launch preparation.
+
+Protected inspection confirmed a complete, open boot with the new app-server PID
+and package. The shared update completion had retained the old provider resource
+snapshot, so the next launch compared the new process with the old package digest.
+Completion now refreshes that snapshot after restoring readiness and saves both
+together. Six focused idle/recovery tests passed in 27.83 s; all 99 runtime unit
+tests passed in 36.04 s, with Clippy and formatting also passing. Failed model runs
+now proceed directly to full public cleanup and preserve the original failure;
+successful runs still check retention.
+
+The corrected replay passed in **1438.18 s**, using the same base and engine with
+Controller index
+`sha256:690099f3623f248e6d56525f1685872d4eeb014a8e4a8dfe6f34a5288d945810`.
+Both public headless edits passed independent tests on the same upstream thread
+across Pod replacement. The Controller staged 0.162.1 while that managed thread
+was busy, then activated it at observed idle without replacing the Pod or claims.
+The verified staged package retained its inode and modification time. Public exec
+continued successfully, installed Python and workspace tests remained usable, one
+completion notice was retained, and the same managed thread made a third edit
+that passed independent tests. Public retained and complete removal passed; the
+test verified removal of saved runtime/project bindings. Independent checks found
+only the four original namespaces, zero persistent volumes and no owned profile
+on any of the three nodes. No raw model output or copied authentication remains
+in the fixture. This qualifies the stated default-mode update and continuation;
+strong-mode updates, public image delivery, real-client qualification and G12
+remain open.
+
+A fresh base-image build exposed two separate packaging issues. The Dockerfile's
+embedded shell requires LF line endings; `.gitattributes` now enforces them for
+both the base and Hub Dockerfiles. The build then refused 63 installed package
+entries absent from the reviewed OS notice inventory. The catalog now records
+the reviewed package recipes/source revisions and the additional libuv authors;
+the installed GitHub CLI is pinned to the version covered by its reviewed notices.
+The complete base build passed with
+`docker build --platform linux/amd64 --build-arg CODEX_RELEASE=tags/rust-v0.157.0 --tag spacesuit-base:wp026-candidate --file images/base/Dockerfile .`:
+index `sha256:8497b884888af9c61504a3f060705bb1b4afdd93685e78b084167b114cd0fb0d`.
+The executable/notice smoke check passed. Both supervisor copies have the same
+`f675bd90a6dcf06ce07d846b85d73232c67bd84d738452fcfd8480f1ccfffd79` SHA-256 as
+the supervisor in the passing live update fixture. Public or signed artifact
+delivery remains unqualified.
+
+The complete Hub build, `docker build --platform linux/amd64 --tag spacesuit-radio-hub:wp026-candidate --file images/radio-hub/Dockerfile .`, passed with index
+`sha256:721ed3c43213f83b1be47078f22ca8a86119e6f1ee67725ba7cabdc08e130a4f`.
+Its executable/notice smoke check and the same pinned Trivy 0.70.0 image scan
+described below passed: no HIGH/CRITICAL vulnerabilities or secret findings.
+The temporary scan archive was removed; only the ordinary scanner cache remains.
+
+Retained provider effects now accept a changed Controller/Hub image while keeping
+the original environment plan, exact installation identity and qualification.
+New creation still requires the complete current deployment binding. A focused
+API-backed test changes the Controller image, observes the original stopped
+environment without writes or changed resource identities, rejects stale creation
+and refuses admission after qualification changes. An installed Controller image
+change also preserved the environment Pod and all four claim/volume identities,
+and the public inventory decoded its registered environment. A subsequent public
+`exec`, which ensures launch, reproduced the old saved deployment digest failure.
+Compatible-state upgrade/rollback remains unqualified. New launches from a saved
+registration still carry the old deployment digest and are rejected after a
+system-image change. The contract decision between an image-independent environment
+binding and explicit project re-registration is pending.
+
+Explicit workspace and Codex-home volume selections now create separate PVCs,
+mount their data and seed them through the existing first-boot init step. Retained
+claim UIDs and receipts stay pinned until the shared Controller's exact confirmed
+removal preview authorizes replacement. SSH host keys follow Codex-home storage.
+Unit checks cover all four storage combinations, independent removal, missing
+claims and UID replacement. Two transient, network-disabled containers exercised
+the actual seed script against the pinned base image below: repeated seeding
+preserved workspace and Codex sentinels, the SSH key and its UID/mode in both
+environment-disk and separate-volume layouts (8.98 s; tmpfs only, automatic removal).
+That earlier check did not qualify Kubernetes volume attachment or filesystem
+replacement.
+
+Storage-layout changes now reuse the offline seed and original environment disk.
+The seed parks embedded data while copying it to a newly selected volume, or reads
+an old volume through a temporary read-only mount before restoring it onto the
+disk. The running template omits those old-source mounts. The existing Controller
+record retains exact retired claim receipts until shared import commits the
+successor; the existing transfer-completion call then verifies the successor and
+retires only those claims. Failed cleanup preserves that progress for replay.
+Filesystem tests passed partial copies, interrupted publication/restoration, both
+transfer directions, mixed scope selections and combined image replacement in
+default and strong mode. The live default-mode test passed both transfer directions,
+same-disk preservation, completed replay and exact old-claim retirement. The shared
+Controller's persisted import and the complete K11 journey remain separately unqualified.
+
+Configuration changes that keep the image, privilege mode and storage layout now
+quiesce the old workload before updating the same StatefulSet. Data claims and
+unchanged SSH configuration retain their exact receipts. The replacement Pod
+returns through closed admission; a lost template-update reply reconciles the
+same result. Focused API tests cover quiescence, retained identities and replay.
+
+Changes between default and strong mode now reuse offline preparation on the same
+disk and update the owned policy resources. Provider tests cover both directions,
+unchanged claim receipts and refusal of an unadvanced intent. The actual filesystem
+test passed interrupted preparation and replay in both directions with the same
+image, preserving data and SSH identity. This is not live strong-mode admission
+qualification. The public project contract fixes the runtime account to `developer`.
+
+Explicit image replacement now refreshes the existing environment disk while
+offline. The original embedded workspace and Codex directories are moved aside
+on that disk before replacing image-derived files, then restored. Separate data
+claims remain untouched. Durable progress permits replay after an interrupted
+copy or restore without discarding acknowledged data. No second environment
+claim or old operating-system backup is created. Routine Codex updates keep
+their existing in-place or next-start paths.
+
+The actual filesystem script passes interruption checks after workspace
+preservation, during image copying and during restoration, plus completed-operation
+replay. These check file bytes, Git metadata, permissions, inodes and SSH identity
+in a default embedded layout and a strong separate-volume layout. The seed-to-runtime
+handoff now proves the seed Pod absent at zero replicas before changing the template;
+API tests cover a lost template reply. A live run preserved the StatefulSet and claim
+UIDs, workspace files and Codex authentication while loading the successor image's
+files. Completed-operation replay passed with the same compute-instance identity;
+this bounded evidence does not establish complete K11 acceptance.
+
+The automated connected sequence passed in 564.41 s with the registered SSH
+workspace described above. Public launch and exec created and used the
+Controller-owned environment. A removal dry-run made no changes;
+retained removal stopped all compute and preserved all four exact claim/volume
+bindings. Complete uninstall was interrupted after environment removal, before the
+three installation claims were deleted. The saved preview and progress remained
+exact, setup was refused during removal, and the public command resumed cleanup.
+Assertions verified namespace and volume disappearance, node-profile removal, and
+retirement of native installation/runtime/project selections while retaining the
+cluster. Public uninstall directly from a running environment also passed without
+replay (307.44 s). These results use imported images and synthetic prepared
+registration; public setup, retained reinstall and complete K27 remain unqualified.
+
+Node cleanup requests Kubernetes' defaulted ephemeral storage explicitly. Namespace
+deletion uses one exact-UID optional metadata observation, resource-version deletion
+preconditions, and authenticated DELETE-404 as absence; changed UIDs and failed reads
+remain errors. Controller-owned environment deletion waits for ordinary garbage
+collection through the existing bounded exact-object watch, without repeating
+DELETE. The API regression covers pending deletion through completion and replay
+without mutation, alongside the other 13 storage tests. The live harness preserves
+the native `ProgramData` and `CODEX_HOME` settings used by OpenSSH and client
+registration; it changes no product directory checks.
+
+Installation qualification now waits for its exact owned check claim to bind before
+starting check Pods. This watch has a five-minute initial-provisioning bound for
+ConfigMap propagation, provisioner reload and reconciliation backoff; ordinary Pod
+startup retains its separate two-minute bound. It reuses the existing finite API
+watch and refuses a changed claim UID. No provisioner restart or infrastructure
+mutation is used to force readiness.
+
+## Candidate
+
+Checkout `3d6f727ab66e65a28042f0350b69778f085126f5` plus the accompanying
+uncommitted WP-026 changes, tested with Rust 1.94.1 on native Windows and Linux
+amd64. Live verification uses the existing disposable three-node local k3d
+Kubernetes 1.36 cell, without CNI NetworkPolicy enforcement.
+
+The installation, environment and private-control runs use namespace-engine image
+`sha256:03224940e6203b6f47067aac2fa67f3c658e1e9a4717b2d537c50ee7eeed1c09`;
+its executable digest is
+`sha256:ead756c9cf6e2fc0a51b184ae3381b1c7ed4ad378cfa5921219133854b7dc687`.
+The packet-fixture base image is
+`sha256:fb8ac524d83909e47e80474195f7cbc6058e762cebbe0716d1587921ad534e9d`.
+These are qualification inputs, not published release support claims.
+
+The later full Controller and engine builds produced local image indexes
+`sha256:e1595cc6da0efa7425c176e5e72435f645765e993101436fefabbd592ea13fc3`
+and `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`.
+Both were imported and their pins checked on all three fixture nodes. The engine
+executable, required notice files and nftables 1.1.7 smoke check passed. Its full
+build exposed changed libcap, Brotli and ncurses packages; their recipe hashes and
+source notices were reviewed and updated, and notice assembly passed. The build
+now names each unreviewed package instead of returning only a generic failure.
+These builds preceded the final native Namespace cleanup correction; no frozen
+release, anonymous registry publication or complete image acceptance is claimed.
+
+The connected launch correction used Controller index
+`sha256:6dbd10bc8c331be6fcdf71078fc9ce6e9fe50711f5d893764255b1e096eff981`.
+The installed upgrade selected
+`sha256:be586751a0a2e9c677fc7ef808fe6f4249fc80f30dd9e2560d634296c6fb69ab`,
+which includes the typed owner administration and retained native control socket.
+Both use the existing Dockerfile's `runtime` target and imported local pins;
+they do not establish complete release packaging or public image delivery.
+The subsequent public launch/exec and garbage-collection correction use Controller
+`sha256:f890b2b2006cd769162991bf22b05c315c5f02886275e2cf408880f9989d5516`,
+also built from the `runtime` target and verified on all three fixture nodes.
+Engine `548ba08a`, Hub `c215ce0e` and base `b65a68ee` remain the fixture inputs
+whose complete digests are recorded in this report.
+
+## Implemented effects
+
+- Typed installation/connection records, namespace binding, cluster discovery,
+  storage preparation, scoped authority and system workload builders.
+- The public `runtime add` parser and shared installation sequence now persist
+  connection/namespace/deployment progress in the existing operations store and
+  journal before effects. Image checks use anonymous registry access; setup
+  qualifies storage, sandbox and packet behavior before starting system workloads.
+  The executable selects the Kubernetes provider from the generated deployment.
+  Its real installed Controller answered private quota and project-list requests;
+  repeating setup preserved the Pod UID, container ID and restart count. Successful
+  public installation remains unproven.
+- The built native CLI rejects a missing context and an unavailable Controller
+  image through `spacesuit runtime add NAME --context CONTEXT --format json`.
+  Both returned exit 2; the latter named `K8S_IMAGE_UNAVAILABLE`. The four fixture
+  Namespace UIDs stayed unchanged, and no runtime, installation record or mutation
+  journal was saved for the unique test name. The unavailable image was explicitly
+  selected through `SPACESUIT_RUNTIME_CONTROLLER_IMAGE` on `registry.invalid`.
+- Generated Hub defaults now use the hosting design's own CPU, memory and scratch
+  bounds instead of the Controller's larger bounds. Runtime Clippy and formatting
+  passed; the earlier live control fixture does not qualify these resource limits.
+- An added-node test installs the engine before adding one temporary worker.
+  A check Pod remains closed with an explicit missing-seccomp-profile error, then
+  starts automatically in the same Pod after the unchanged DaemonSet installs
+  the exact profile. User-namespace mapping, active seccomp, engine executable
+  identity and token absence pass. Setup discovery also verifies the new node's
+  compatible prerequisites, shared storage and unchanged address/profile facts;
+  cleanup preserves every original Node UID. Candidate image imports are fixture preparation,
+  not public-image availability evidence. Exact Namespace, worker UID and container
+  cleanup pass, restoring the three-node fixture. This is a sandbox check Pod,
+  not Controller-driven project launch or useful Codex work.
+- The real setup qualification passed on all three nodes: a shared temporary
+  claim retained its marker and SQLite data across node changes; fsync/rename,
+  WAL/locking, user-namespace sudo, denied NET_ADMIN and Codex sandbox confinement
+  passed. Positive API/public-HTTPS controls preceded installed baseline rules;
+  the rules blocked the API while preserving public HTTPS. Temporary check
+  Pods and the claim were removed before qualification returned.
+- Installation storage retirement waits for exact Namespace absence and volume
+  reclamation, then removes only the matching generated provisioner entry under
+  UID/resourceVersion preconditions. The live fixture removed its source claim,
+  volumes and namespaces through normal garbage collection and retired that entry.
+- One continuing kube-rs executor; exact Pod/container selection, API exec and
+  SSH forwarding. Finite captured exec drains stdout/stderr concurrently with
+  stdin, shares one output limit, and closes its tasks on cancellation/timeout.
+- Independent Hub replica changes preserve its claim and do not mutate the
+  Controller. The installed private-control test authenticated both directions,
+  created an environment credential, and retained the same public key and claim
+  through an independent Hub stop/start while Controller health remained available.
+  The expanded fixture also passed authenticated Controller authority checks:
+  exact Namespace reads, workload configuration CRUD, named TLS Secret patches,
+  the two exact-name Hub reads and owned engine exec succeeded; 26 representative unauthorized API requests
+  returned 403. A short-lived token was bound to the installed Controller Pod and
+  ServiceAccount. Its actual projection was inspected, and the running Controller
+  used it to publish both TLS Secrets. Hub and engine token absence was checked
+  through actual exec as well as Pod mounts; the foreign Secret canary survived.
+  Setup's protocol readiness check passed with the Hub running and independently
+  stopped. It executes bounded health commands in both installed service Pods,
+  checking both authenticated directions while each private key stays in its Pod.
+  Readiness waits preserve the final typed failure and identify the failed direction.
+  Native private administration checks the owning StatefulSet, Pod
+  UID and pinned image before accepting stdin.
+- The shared administration adapter now uses that native Kubernetes transport
+  and the same response decoder as Docker. A real kube-rs exec framing test
+  delivers binary input above the ordinary control-frame limit, preserves EOF
+  and checks post-exchange identity. Lost status or a replaced Pod/namespace is
+  uncertain and is not replayed; foreign or unreadable targets receive no input.
+  Ordinary administration requires the serving Controller. Offline cleanup now
+  reuses its installed Pod and claim for the existing one-shot commands after
+  the serving process stops. The installed check confirms the ordinary socket is
+  closed, both one-shot protocols work, repeated maintenance keeps the same Pod,
+  and maintenance restart preserves the exact claim and volume binding.
+- API-observed Hub ingress binds the ready Pod's IPs and UID to its current owned
+  StatefulSet. The live check rejected ingress while Hub was stopped and observed
+  the replacement UID after restart. The Controller identity could read only
+  `pods/hub-0` and `apps/statefulsets/hub`; other names, lists, watches and mutations
+  remained forbidden. This qualifies the discovery adapter, not a complete
+  Controller-driven Radio environment launch.
+- Resource handles bind namespace/object UIDs, logical ownership and intent.
+  Reads distinguish exact absence from failed observation. Deletion uses a
+  fresh UID/resourceVersion precondition and preserves pending/uncertain results.
+- Retained compute scaling patches only the exact StatefulSet's replica count
+  under fresh UID/resourceVersion preconditions. It preserves the Pod template,
+  claims and storage policy, refuses unsafe retention or multiple replicas, and
+  reconciles a lost reply without another write. Its receipt does not assert
+  admission or termination; shared lifecycle observation still owns those claims.
+  Stop waits for the StatefulSet to observe its current zero-replica generation
+  as well as exact Pod absence. Partial-creation cleanup re-reads owned Pods after
+  that confirmation before it can remove storage.
+- Physical observations bind process, boot, storage, security and installed
+  network evidence to the same environment. Partial or crossed observations
+  cannot report ready; schema-derived cases cover both privilege modes.
+  The owner-approved storage correction records the PVC's bound `volumeName`
+  alongside its exact claim UID. It requires no Controller PersistentVolume read.
+- The environment adapter now creates the owned disk/StatefulSet, seeds the image
+  once, installs retained directory mounts and opens the protected supervisor only
+  after engine read-back. Retained start/stop validate the common effect envelope;
+  failures after effects retain mutation uncertainty. The live adapter test passed
+  first boot, deliberate Codex drain/restart, retained stop/start with a new boot,
+  persistence of installed-filesystem and workspace changes, and removal of
+  temporary files. Initial seeding creates the selected Codex home before opening.
+  This is physical-adapter evidence; the shared Controller launch remains open.
+- The protected supervisor distinguishes deliberate Codex drains from unexpected
+  exits. Its fixed stop/start requests bind the current boot and process generation;
+  stopping uses the managed child's kernel process descriptor. The real Linux
+  process fixture passed a same-boot drain/restart, rejected stale stop requests,
+  and still restarted closed after unexpected child failure. No credentials were
+  used. The Kubernetes adapter also passed exact listener/proxy lifetime capture,
+  connected-proxy drain and quiescence against the real Codex processes. Its shared
+  `RuntimeProvider` implementation and Controller selection now compile; the
+  installed Controller now answers administration; its project launch remains open.
+- The shared provider's process-effect envelopes now carry fresh observed
+  readiness and generation. The live adapter test also passed SSH public-key
+  projection, retained host-key comparison, and the declared API SSH forward.
+  These checks do not establish authenticated native-client useful work.
+- The shared Controller's typed owned set retains exact resource receipts across
+  Pod replacement and stop. Resource versions do not change ownership; the primary
+  receipt and boot identity fence the current Pod/container. Policy observations
+  must identify the owned policy Pod and Service, and readiness needs evidence for
+  every selected claim. Cleanup previews preserve unselected data scopes on the
+  environment disk as well as separate claims.
+- Read-only runtime discovery checks all three namespace UIDs, the supported
+  Kubernetes version and ready owned engines with pinned images. Capability inputs
+  bind the selected runtime, workload namespace and installation qualification;
+  no Node API permission or machine-local connection path enters those inputs.
+- The configuration compiler produces the Kubernetes v2 physical plan with its
+  matching backend component ID and bound installation, qualification and source
+  digests. Public configuration identity stays unchanged. Default-mode engine
+  requests remain visible but ineffective; strong engine grants fail before
+  effects. Strict plan decoding preserves both provider variants and rejects
+  mixed component IDs or changed physical bindings with stale fingerprints.
+- Closed provider request and prepared-source records validate operation-specific
+  fields, namespace/owner identities, collection bounds, source paths and the
+  installation's shared-claim binding. Discovery binds its exact deployment digest
+  into compiler preparation. A mocked-API discovery-to-plan test exercises this
+  connection; automatic source mapping and Controller-driven execution remain pending.
+- File/context publication and dedicated Codex authentication now use the shared
+  projections materializer. Docker supplies its existing ownership/admission gate
+  and exec boundary. Batching, target checks, context encoding and receipts have
+  one implementation; partial publication and invalid post-write replies preserve
+  uncertainty. Authentication bytes and their transient integrity digest travel
+  only on stdin. The Kubernetes exec adapter now gates these shared publishers on
+  current boot and network observation; the existing owned set retains its prepared
+  workspace ID for context receipts. Real file and synthetic authentication
+  publication passed, including actual contents, UID 1000 and mode 0600. Managed
+  requirements reconciliation also passed. Controller integration remains unproven.
+- The external namespace engine installs and reads back the shared baseline
+  program, detects observed drift, installs drop-all and removes only a
+  quiesced target. The node installation automatically installs the unconditional
+  sandbox profile and creates the namespace mount directory when necessary.
+- Private control TLS verifies exact service identities in both directions.
+  The Hub listener uses its existing owner queue and handlers with the closed
+  Controller action subset. Generated workloads expose the existing Hub Service
+  port and mount each service's own existing TLS Secret read-only. The Controller
+  client never retries a mutation and retains uncertainty after invalid/lost output.
+- Coherent projected credentials reload without restarting the Hub. Expired or
+  missing material closes the private endpoint; local administration continues.
+  A bounded ordinary health request also advances confirmation when the Hub is
+  disabled or the Controller restarts with unchanged trust. Renewal requires
+  fresh valid responses in both directions, not merely a handshake.
+  The installed owner loop also passed automatic renewal: a valid retained
+  generation reached its renewal deadline, both running endpoints accepted the
+  replacement and rejected old peers, and Pod/container, claim and Secret
+  identities remained unchanged. The fixture prepared the near-deadline state
+  only while its Controller was stopped; after starting that fixture generation,
+  it made no Secret edits or service restarts to drive renewal.
+  The subsequent installed run also rejected absent, untrusted, wrong-name,
+  wildcard/common-name-only, wrong/missing-usage, expired and future peers at both
+  endpoints, using the same certificate cases as the focused TLS tests. A valid
+  Controller identity could not enable the Hub through its private endpoint.
+  Interrupted second-Secret publication closed the Controller endpoint and its
+  existing connection while private administration remained available; installation
+  readiness correctly failed. Restoring the original exact permission allowed
+  automatic recovery. Both projected clients became healthy, both endpoints retired
+  old connections and credentials, and process/disk/Secret identities stayed fixed.
+- The candidate image workflow includes the existing `network-engine` Dockerfile
+  target for Linux amd64, with the same SBOM/provenance and vulnerability/secret
+  scan requirements as the other installation images. Registry publication and
+  signed-artifact qualification remain open.
+
+## Verification
+
+| Command | Outcome |
+|---|---|
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::storage_tests -- --nocapture` | PASS: 14 tests, 1.32 s, including ordinary deletion completion, replay without mutation, retained inspection after a Controller image change, stale-creation refusal and changed-qualification admission refusal |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::removal::tests::namespace_removal_observation_accepts_gc_but_refuses_replacement_and_failed_reads -- --exact` | PASS: 1 test, 0.01 s, after replacing the racy Namespace read pair with one optional metadata observation |
+| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall -- --ignored --exact --nocapture` | PASS: 564.41 s; public registered SSH acquisition/exec, exact commit, offline reuse, protected keys, dry-run, four-claim retention, interrupted uninstall and exact namespace/storage/node-profile/native-selection cleanup. Setup and registration used imported images and synthetic prepared inputs. |
+| `cargo test --locked -p spacesuit-cli --bin spacesuit commands::runtime::kubernetes::tests::ssh_binary_exchange_reaches_the_peer_before_eof -- --exact --nocapture` | PASS: 1 test; a binary frame reaches the buffered pipe's peer before the next response/EOF |
+| `cargo test --locked -p spacesuit-cli --bin spacesuit commands::foundation::desktop_ssh::tests -- --nocapture` | PASS after the verifier correction: 9 tests, 1 explicitly selected live case ignored, 42.33 s |
+| `cargo test --locked -p spacesuit-cli --bin spacesuit --quiet` | PASS: 165 tests, 4 explicitly selected cases ignored, 42.69 s after the native SSH forwarding correction |
+| `cargo test --locked -p spacesuit-runtime --lib readiness_ -- --nocapture` | PASS: 9 tests, 26.53 s, including service DNS readiness, Docker endpoint restrictions and retained readiness/recovery. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::removal::tests -- --nocapture` | PASS: 2 tests, 0.01 s; GET/DELETE garbage-collection races, exact preconditions, changed UID, denied access and API failure without replay. |
+| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::installed_controller_upgrade_preserves_registered_environment -- --ignored --exact --nocapture` | PASS: 45.07 s; native control with Hub TLS, nonempty public Kubernetes inventory, unchanged environment Pod and all four exact claim/volume bindings. A later public exec still failed the saved deployment binding after the image change; complete K24 is not claimed. |
+| `cargo clippy --locked -p spacesuit-runtime --all-targets -- -D warnings` | PASS: 57.36 s after the public-removal witness correction |
+| `cargo check --locked -p spacesuit-cli --all-targets` | PASS: 21.64 s after separate storage and the shared confirmed-removal input were connected |
+| `cargo test --locked -p spacesuit-provider-kubernetes storage_tests --lib` | PASS: 9 cases, 1.08 s after making the seed handoff one stopped-template/start update; covers scope selection, retained receipts, missing storage, selected claim provisioning, captured environment bindings, explicit image/rebuild intent, quiescence and lost-reply recovery |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib --test contract --quiet` | PASS after the SSH and garbage-collection corrections: 78 unit tests, 8 explicitly selected tests ignored, and 29 contract tests (1.49 s / 0.73 s). Includes exact claims, image/rebuild intent, quiescence, lost-reply recovery, changed storage layouts, partial retirement and ordinary deletion completion. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects -- --skip runtime::objects::seed_tests` | PASS after storage and default/strong transitions: 15 tests in 1.35 s |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::seed_tests::offline_image_refresh_preserves_data_and_recovers_interrupted_filesystem_steps -- --ignored --exact --nocapture` | PASS after default/strong transitions: 14.21 s; two transient network-disabled containers, including interrupted mode changes, restored data/metadata and completed-operation replay |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::seed_tests -- --ignored --nocapture --test-threads=1` | PASS after storage transitions: 2 tests, 17.72 s; four transient network-disabled containers covering both directions, partial copying, source retention and completed replay |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes --all-targets -- -D warnings` | PASS after the Namespace cleanup race and retained system-image binding corrections: 6.16 s; formatting and diff whitespace checks also pass |
+| `cargo build --locked -p spacesuit-cli --bin spacesuit` | PASS after the native SSH verifier correction: 16.92 s |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::seed_tests::offline_image_refresh_preserves_data_and_recovers_interrupted_filesystem_steps -- --ignored --exact --nocapture` | PASS: 7.41 s, actual Linux filesystem interruption/replay in two transient network-disabled containers; tmpfs only, automatic removal. Base image `904a33aa` below. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects -- --include-ignored` | PASS: 12 cases, 7.87 s, including the filesystem interruption test with current-supervisor image `b65a68ee`; all transient containers removed. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects -- --skip runtime::objects::seed_tests` | PASS: 12 cases, 0.91 s (30.76 s compilation), including writable-mount API defaulting while rejecting changed access |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes --all-targets -- -D warnings` | PASS: 7.45 s after the writable-mount readback correction |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-runtime -p spacesuit-cli --all-targets -- -D warnings` | PASS: 13.87 s after the SSH and garbage-collection corrections |
+| `cargo clippy --locked -p spacesuit-cli --all-targets -- -D warnings` | PASS after the native SSH verifier correction: 26.93 s |
+| `cargo fmt --all -- --check` and focused `git diff --check` | PASS after the environment-input, startup-diagnostic and native-command changes |
+| `cargo test --locked -p spacesuit-provider-kubernetes --test contract` | PASS: 29 cases, 0.76 s after separate storage wiring |
+| `cargo test --locked -p spacesuit-provider-kubernetes startup_ --lib` | PASS: 2 cases; failure phase classification and exclusion of raw status messages |
+| `cargo test --locked -p spacesuit-provider-kubernetes provider_failure_retains_authored_diagnostic --lib` | PASS: 1 case; reason/phase propagation preserves mutation uncertainty and retry semantics |
+| `cargo test --locked -p spacesuit-cli foundation::desktop_ssh::tests --bin spacesuit` | PASS: 9 unit cases; 1 installed-client case remains explicitly ignored |
+| `cargo test --locked -p spacesuit-provider-kubernetes resource_quantities_match_kubernetes_canonical_readback --lib` | PASS: 1 case; explicit scratch requests match canonical readback |
+| `cargo build --locked -p spacesuit-cli --bin spacesuit` | PASS: 72 s; native public setup refusal checks above also pass. An initial build exhausted the local drive; compressing the task's incremental compiler cache allowed the unchanged build command to succeed. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::nodes::installed_engine_prepares_added_node_and_unblocks_waiting_sandbox -- --ignored --exact --nocapture` | PASS: 162.93 s; new-node prerequisites, missing-profile refusal, automatic profile installation, same-Pod confined start, exact fixture cleanup and original Node UID preservation. Uses Controller `937f4667`, engine `229b0f6e` and base `904a33aa` image digests recorded in this report. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --quiet` | PASS: 49 unit tests and 27 contract tests; 2 explicit live tests ignored by this command |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::control::admin_exchange_tests -- --nocapture` | PASS: 6 real kube-rs framing/identity cases, 0.47 s, including deployed-provider selection and private input/EOF/status boundaries; no live-cluster claim |
+| `cargo test --locked -p spacesuit-runtime administration::tests --quiet` | PASS: 4 tests; shared response assertions run against both resource-set types |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib resources:: -- --nocapture` | PASS: 5 cases after fixture cleanup |
+| `cargo test --locked -p spacesuit-core --lib network_control:: --quiet` | PASS: 35 tests; 1 explicit live test ignored |
+| `cargo test --locked -p spacesuit-core --lib runtime_control:: --quiet` | PASS: 48 tests, including all three Hub frame bounds |
+| `cargo test --locked -p spacesuit-core --quiet` | PASS: 317 tests, including all 82 configuration tests; 1 explicit live test ignored. Supersedes the four earlier compiler failures and fixes the newly exposed typed-discriminator round-trip failure. |
+| `cargo test --locked -p spacesuit-core -p spacesuit-provider-docker --lib --quiet` | PASS after shared materializer extraction: 323 Core and 140 Docker tests; 1 explicit live test ignored in each package |
+| `cargo test --locked -p spacesuit-core projections::materialize --quiet` | PASS: 6 cases cover binary publication, both batch limits, cleanup ordering, partial effects and bounded context replies |
+| `cargo test --locked -p spacesuit-provider-docker --lib authentication --quiet` | PASS: 6 cases after moving the authentication integrity digest to private stdin |
+| `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_docker_publishes_codex_authentication_one_way_and_atomically -- --ignored --exact` | PASS: 15.40 s; real atomic publication, permissions, one-way host/environment behavior and owned cleanup |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes --all-targets -- -D warnings` | PASS after request/source records and discovery-to-plan binding |
+| `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker --all-targets -- -D warnings` | PASS after shared publication and private authentication framing; formatting and whitespace checks also pass |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-runtime --all-targets -- -D warnings` | PASS after native administration and retained compute scaling |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-radio -p spacesuit-runtime --all-targets -- -D warnings` on Windows | PASS |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-provider-docker -p spacesuit-runtime -p spacesuit-cli --all-targets -- -D warnings` on Windows | PASS after the approved schema correction and strict plan decoder fix |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-radio --all-targets -- -D warnings` on Linux | PASS |
+| `cargo test --locked -p spacesuit-radio --lib --quiet` on Linux | PASS: 521 tests; 1 explicitly ignored case |
+| `cargo test --locked -p spacesuit-runtime --test kubernetes_hub_control --bin spacesuit-runtime-controller --quiet` on Linux | PASS: 9 Controller tests and the real-Hub TLS integration test (8.28 s) |
+| `cargo test --locked -p spacesuit-runtime --lib --quiet` on Linux | PASS: 95 tests, 2 explicitly ignored cases; includes the shared activation/native-control separation and Docker status regression |
+| `cargo check --locked -p spacesuit-runtime -p spacesuit-provider-kubernetes --all-targets --quiet` on Linux | PASS; the private TLS server selection remains unused until executable wiring is complete |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::namespace_engine_installs_inspects_cuts_drift_and_removes_one_target -- --ignored --exact --nocapture` | PASS: 66.18 s with the newly built engine image, including normal namespace garbage collection |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::installation_qualifies_storage_sandbox_and_packet_protection_on_each_node -- --ignored --exact --nocapture` | PASS: 274.13 s, all three nodes, installed Controller administration, repeated setup without process replacement, offline one-shot administration with closed ordinary admission, exact claim retention across maintenance restart, and normal cleanup |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::storage::tests --quiet` | PASS: 3 cases, including exact entry retirement and preservation of unrelated configuration |
+| `cargo test --locked -p spacesuit-provider-kubernetes --test contract --quiet` | PASS: 28 cases after the approved storage observation correction |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-runtime -p spacesuit-cli --all-targets -- -D warnings` | PASS after the installer qualification, storage retirement and approved observation correction |
+| `docker --context desktop-linux run --rm --network none spacesuit-supervisor-build:wp026-provider cargo test --locked --offline -p spacesuit-admission-supervisor --lib --bin spacesuit-admission-supervisor` | PASS: 8 Linux unit tests, including kernel security facts and drained-process inventory |
+| `docker --context desktop-linux run --rm --network none spacesuit-supervisor-build:wp026-image-replacement cargo test --locked --offline -p spacesuit-admission-supervisor --lib --bin spacesuit-admission-supervisor` | PASS: 8 current-source Linux unit tests, 2.19 s after 11.55 s compilation |
+| `cargo test --locked -p spacesuit-admission-supervisor --test protected_boot -- --ignored --nocapture` | PASS: 24.63 s; closed startup, deliberate drain/restart, stale generation refusal and unexpected-child failure |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::objects::tests::resource_quantities_match_kubernetes_canonical_readback -- --exact` | PASS: resource quantities use the API's canonical representation |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-provider-docker -p spacesuit-admission-supervisor --all-targets -- -D warnings` | PASS after the environment/process adapter and shared image parser changes |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::environment_seeds_once_admits_and_preserves_disk_across_retained_restart -- --ignored --exact --nocapture` | PASS: 615.94 s, including installation qualification, admission, listener/proxy drain, fresh process-effect envelopes, shared file/authentication publication, SSH identity/API forwarding, confirmed retained stop/restart, offline image replacement on the original disk, both storage-transfer directions, completed-operation replay with unchanged compute identity, exact old-claim retirement and normal cleanup |
+| `cargo test --locked -p spacesuit-runtime --bin spacesuit-runtime-controller --quiet` on Windows | PASS: 5 tests, including generated deployment selection for serving and one-shot commands, and rejection of conflicting target arguments |
+| `docker --context desktop-linux build --progress plain --target runtime --file images/runtime-controller/Dockerfile --tag spacesuit-runtime-controller:wp026-provider .` | PASS: Linux Controller and both provider implementations compile; qualification image `sha256:911460834dff8cbfa65622b7b92f629160de4b561406b10a80d2e95b4cbb1adf` |
+| `cargo test --locked -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-provider-kubernetes --lib --tests --quiet` | PASS: 325 Core, 138 Docker, 51 Kubernetes unit and 28 Kubernetes contract cases; explicit live tests remain separately invoked |
+| `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-provider-kubernetes -p spacesuit-runtime --all-targets -- -D warnings` | PASS after the shared process/package helpers and Controller selection |
+| `docker --context desktop-linux build --progress plain --target runtime --file images/radio-hub/Dockerfile --tag spacesuit-radio-hub:wp026-provider .` | PASS: Linux Hub qualification image `sha256:fb2b0d2a22e35f35b646a46d601c1c694838f6d631e6f20b6254b12f15f4f1ec` |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::control::installed_private_control_survives_independent_hub_restart -- --ignored --exact --nocapture` | PASS: 525.14 s, including setup qualification, the approved exact-name Hub reads, 26 unauthorized-request refusals, current/replacement Hub binding, both installed TLS directions, invalid-peer/owner-action rejection, independent Hub restart, interrupted automatic renewal, readiness refusal/recovery, old-connection retirement and normal cleanup |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib --tests --quiet` | PASS after Hub discovery and offline administration: 56 unit and 28 contract cases; 6 explicitly selected live cases excluded from this command |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes -p spacesuit-runtime --all-targets -- -D warnings` | PASS after offline administration and the setup/removal interlock: 23.82 s |
+| `docker --context desktop-linux build --progress plain --file images/runtime-controller/Dockerfile --tag spacesuit-runtime-controller:wp026-provider .` | PASS: release Controller with offline administration and required third-party notices; image `sha256:ceda128bc661f1a5990f77552c325e7cec1ef9799464798a7a0e404f8ecfda18` |
+| `cargo fmt --all --check` | PASS after the added-node check |
+| `cargo clippy --locked -p spacesuit-provider-kubernetes --all-targets -- -D warnings` | PASS after the final added-node check: 4.97 s |
+| `docker --context desktop-linux build --progress plain --target network-engine --file images/runtime-controller/Dockerfile --tag spacesuit-network-engine:wp026-provider .` | PASS: current-source engine image `sha256:229b0f6ead6e34a49b226e62a9a82b2d5362bffa7d9e11b8ee569afa47efdbc7`; executable and required license-file smoke checks also pass |
+
+The offline administration run uses Controller image
+`sha256:ceda128bc661f1a5990f77552c325e7cec1ef9799464798a7a0e404f8ecfda18`,
+engine `sha256:229b0f6ead6e34a49b226e62a9a82b2d5362bffa7d9e11b8ee569afa47efdbc7`
+and the base qualification image recorded below. These are imported local
+qualification images; registry publication is not claimed. This bounded result
+does not establish the complete public runtime removal command.
+
+The current private-control run uses Controller image
+`sha256:937f466739c94dc53e2e3a8892f73d3069a3d866effc86c4985b27c7d2231094`
+and Hub image
+`sha256:c215ce0e901eeaa22323d47c66378e4c4ccadc1b60ce61f09752a3f72dc32568`.
+The engine image is `sha256:229b0f6ead6e34a49b226e62a9a82b2d5362bffa7d9e11b8ee569afa47efdbc7`.
+It supersedes the narrower earlier control runs. Normal Namespace removal, volume
+reclamation and storage-configuration retirement completed. The complete K22
+environment journey, including token/authentication refresh and protected useful
+work, remains open.
+
+An earlier interrupted-publication run failed at 417.41 s because setup checked
+only one authenticated direction and incorrectly reported readiness. Setup now
+checks both directions using each Pod's projected credentials. The first recovery
+run (438.67 s) then exposed a premature fixture completion check: current Secret
+contents and server responses can precede the Controller's projected client files.
+The existing bounded recovery wait now requires installed bidirectional readiness
+as well. The 483.31-s run passed that complete condition without service restarts
+or Secret edits after fixture preparation. Windows Clippy across Kubernetes,
+Runtime and Radio passed; the Hub parser test and Hub Clippy also passed on Linux.
+
+The candidate workflow YAML parsed locally, and all seven Bash steps in its two
+image jobs passed `bash -n`. Its new engine executable/notices check passed with
+both the earlier qualification image and the newly built engine. These are local
+checks; no hosted workflow or registry publication was run. All inputs in the 12
+Trivy steps also matched the pinned action's declared inputs.
+
+The newly built engine then passed the real namespace install/read-back,
+packet-control, drift-cutoff, binary-exec and removal test in 66.18 s. Its executable
+digest is `sha256:918968bc98c0b75ffb0e1bd990c1c84c69e3295731a9508caeadfd418d9f2f5e`.
+The image was imported into the three existing fixture nodes; this remains local
+artifact qualification, with no public registry-delivery claim.
+
+The new engine image passed Trivy 0.70.0, the version selected by the workflow's
+pinned action. The scanner image is
+`sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e`.
+`trivy image --input /scan/engine.tar --cache-dir /cache --scanners vuln,secret --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1 --format json --output /scan/result.json --no-progress --timeout 10m`
+returned 0: 50 Wolfi packages, no HIGH/CRITICAL vulnerability or secret findings.
+It detected no language-specific files, so a separate
+`trivy fs /scan/rust/Cargo.lock --cache-dir /cache --scanners vuln --pkg-types library --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1 --format json --output /scan/rust-result.json --no-progress --timeout 5m`
+checked all 354 locked Rust packages and returned 0 with no HIGH/CRITICAL findings.
+The workflow now includes that lockfile check. These results do not establish
+image signatures, public availability or complete K32 acceptance.
+
+The live command uses explicit private fixture connection settings and the
+pins above. It requires all three node engines to be ready. The existing packet
+fixture proves positive hosting-API/public-egress controls, exact program
+installation/read-back, protected-API denial with public egress retained,
+drop-all after trusted rule deletion, and quiescence before removal. It also
+passes 128 KiB of binary stdin through real API exec, receives binary stdout
+before stdin is consumed, preserves separate stderr and EOF, and observes exit 7.
+
+The separate Docker authentication command sets
+`SPACESUIT_WP008_DOCKER_CONTEXT=desktop-linux` and
+`SPACESUIT_WP008_DOCKER_IMAGE=sha256:fb8ac524d83909e47e80474195f7cbc6058e762cebbe0716d1587921ad534e9d`.
+It uses synthetic authentication bytes in one temporary environment and removes
+its owned container, workspace/session volumes, network and local test directory.
+It does not establish Kubernetes environment readiness or credential delivery.
+
+The installation qualification uses the same explicit k3d connection and engine
+pin, Controller image
+`sha256:911460834dff8cbfa65622b7b92f629160de4b561406b10a80d2e95b4cbb1adf`,
+and `SPACESUIT_K8S_NETWORK_TEST_IMAGE=docker.io/library/spacesuit-base@sha256:904a33aa5f7df80f0be95f5142cb6e3c1a6913557987a7ecfe2387a4d971e2ae`.
+The images were imported into the fixture nodes; this does not qualify registry
+delivery or a final release image. The test checks absence of qualification
+Pods/claims before starting the Controller, then confirms normal Namespace
+removal, volume reclamation and exact storage-configuration retirement.
+
+The protected process fixture sets `SPACESUIT_WP026_DOCKER_CONTEXT=desktop-linux`,
+`SPACESUIT_WP026_BASE_IMAGE=spacesuit-base:wp026-provider` (at
+`sha256:f6e9d1f94fccfa822f88ed58d6e876852402915cbf22a234b6be1de3a1a83e65`), and
+`SPACESUIT_WP026_SUPERVISOR_BUILD=spacesuit-supervisor-build:wp026-provider` (at
+`sha256:737b659ba045591593a77fdbd81138a1663c95892a1a4298cd402018b23d7716`).
+These local fixture images are not registry-delivery or release qualification.
+
+The environment adapter run uses the same explicit k3d connection and engine /
+Controller pins, with
+`SPACESUIT_K8S_NETWORK_TEST_IMAGE=docker.io/library/spacesuit-base@sha256:904a33aa5f7df80f0be95f5142cb6e3c1a6913557987a7ecfe2387a4d971e2ae`.
+Only synthetic authentication bytes are used, with no model calls; its elapsed time includes fresh
+three-node installation qualification and is not a warm-start measurement.
+
+The expanded offline image test uses a current-source static supervisor built
+with the locked workspace dependencies in
+`spacesuit-supervisor-build:wp026-image-replacement`
+(`sha256:e5263888526771f7b48017163281e4814d117a4682a151240b98a2c158b63cc5`).
+It replaces both supervisor executable locations in the existing base fixture,
+producing image `sha256:b65a68ee78fbaea1c867680813759fc2c7072b73a3ec0ffe150c3c1f1f33298f`.
+The successor adds the single `/etc/spacesuit-image-selection` file containing
+`replacement-check`, producing
+`sha256:752f1114ecff51922bc80655c23b241f9292d3560fe727fc44adf793c56548d1`.
+Use those digest-qualified `docker.io/library/spacesuit-base` references for
+`SPACESUIT_K8S_NETWORK_TEST_IMAGE` and `SPACESUIT_K8S_REPLACEMENT_IMAGE`, respectively.
+Both were imported into the existing three-node cell. These local fixture layers
+do not qualify registry delivery or a final release image.
+The deployment record uses Controller image
+`sha256:df2adfc161b2dd4a400d1ba6fdc74c19ae9dd1c6fccc28e8aea73d235007e5f5`
+and engine image `sha256:229b0f6ead6e34a49b226e62a9a82b2d5362bffa7d9e11b8ee569afa47efdbc7`.
+
+The first expanded run failed during the redundant scale-up after seed handoff
+(232.86 s); handoff now changes the prepared template and starts its closed Pod in
+one mutation after exact predecessor absence. Two subsequent runs (280.58 s and
+272.74 s) reached admission but exposed the old fixture supervisor's rejection of
+the current process-generation request. The mismatch reproduced in a transient,
+network-disabled container. Rebuilding the supervisor resolved that isolated check:
+the current request opens the boot with exactly one observed Codex process.
+The rebuilt-image runs initially stopped during setup (178.92 s and 175.93 s).
+Imported digest aliases were verified on every node, then live events identified
+an unbound check claim: the provisioner had not yet loaded its new storage-class
+configuration. The next run recovered through the existing provisioner and reached
+retained restart, but failed an outdated assertion that treated the stable
+StatefulSet UID as a Pod UID (293.22 s). The corrected assertion requires the
+StatefulSet UID to remain unchanged and the Pod UID/admission nonce to change.
+Completed-image replay also checks unchanged compute-instance identity. Namespace
+and volume cleanup completed; the assertion panic skipped storage-configuration
+retirement for that attempt. The separate storage-readiness wait addresses the
+observed setup race without changing admission.
+
+The next run passed provisioning after approximately 198 seconds and completed
+the image replacement, then failed completed-operation replay (512.28 s total).
+A server-side dry-run showed that Kubernetes omits writable mounts' `readOnly:
+false` field; the strict comparison had treated that API default as drift. The
+comparison now accepts omitted false values for that field while rejecting true.
+All current-run namespaces, volumes and storage configuration were normally
+removed. The exact configuration entry skipped by the earlier assertion panic
+was separately retired after confirming namespace, storage-class and volume
+absence, with UID/resourceVersion protection and unrelated entries preserved.
+
+The final expanded run passed in 511.65 s. It completed offline image replacement
+and replay with the same StatefulSet and claim UIDs, preserved workspace bytes and
+Codex authentication, and loaded the successor image's marker while removing the
+old image-derived marker. Retained restart changed the Pod UID and admission
+nonce without replacing the StatefulSet. Normal namespace, volume and generated
+storage-configuration cleanup completed.
+
+The subsequent live storage-transfer expansion preserved bytes, permissions,
+authentication and the admitted replay in both transfer directions, then failed
+old-claim retirement (522.50 s). The deletion wait only supported Pods and rejected
+an ordinary pending PVC deletion. It now watches the exact claim until disappearance;
+the API regression retains claims after DELETE and emits their deletion through
+that watch. The focused regression passed (0.79 s), including partial cleanup and
+foreign-UID refusal. Normal namespace, volume and configuration cleanup completed.
+The corrected live expansion passed in 615.94 s. Transfers into separate workspace
+and Codex claims and back onto the environment disk preserved authentication,
+file contents and permissions, plus the acknowledged operating-system marker.
+Replaying each original request kept the admitted compute identity and later
+acknowledged writes. Exact old claims survived until the transfer-completion call
+and were absent afterward. The original StatefulSet and environment claim remained;
+final Namespace, volume and storage-configuration cleanup completed normally.
+
+An earlier run exposed a 4-KiB aggregate command-output limit: the installed
+rules read back as 5,570 bytes. The engine now uses its intended 1-MiB aggregate
+limit. The resulting live install/read-back passes. Another run exposed an
+absent namespace mount directory on the server before its first ordinary Pod;
+the installation now creates that directory through the declared hostPath.
+
+The API fault cases cover foreign ownership, namespace replacement, denied reads,
+UID/resourceVersion races and a lost mutation reply. They verify no adapter
+retry or replacement. Resource scope/kind/group checks compare directly with
+the canonical JSON Schema. Synthetic cases do not establish live acceptance.
+
+Normal cleanup waits for authenticated absence of the exact fixture namespaces.
+After the live run, only the four initial namespaces remain. The owned cluster,
+its node profile files, image/build caches and shared storage fixture remain
+available for subsequent qualification.
+
+## Remaining work
+
+The owner approved the configuration-schema correction on 2026-10-10. Each
+resolved-plan variant now requires its matching provider component ID. Focused
+schema checks accept both matching pairs and reject both mixed pairs; full trusted
+validation passed before updating the embedded schema and compiler. The tests
+above establish the plan boundary. Kubernetes registration and provider execution
+are now connected; their complete public-command qualification remains open.
+
+Qualify public setup, retained reinstall and the remaining installation assertions
+through product commands. The prepared-fixture public removal sequence, automatic
+certificate renewal and independent Hub lifecycle have the bounded installed
+evidence above. Anonymous `docker manifest inspect --verbose` with an empty native
+Docker configuration returned exit 1 for all four default image references; the
+Controller reference returned `denied`. Public image availability remains unproven.
+Remote Git acquisition has the implementation and connected provider verification
+above; registered public-command qualification remains open.
+
+On 2026-10-11 the owner approved exact-name Controller GET of system `pods/hub-0`
+and `apps/statefulsets/hub` for API-observed Hub ingress. The owner also selected
+complete runtime uninstall, covering all Spacesuit-owned cluster resources and
+data. The direct contract now makes retention explicit with `--retain-state` and
+requires complete node/storage cleanup before uninstall success. This amendment
+passed full trusted validation before Hub discovery implementation. The bounded
+live discovery result is recorded above; complete runtime uninstall remains in progress.
+
+The owner approved the narrow private Hub endpoint on 2026-10-10. It reuses the
+Hub process, handlers and Service for the Controller's existing lifecycle calls,
+with separate service keys and mutual TLS in both directions. The directly
+affected contract and K22 intent passed full trusted validation before transport
+implementation. Initial Kubernetes Secret projection and both installed endpoints
+passed, as did automatic renewal, old-connection retirement, refusal of retired
+credentials and recovery from interrupted publication. Public installation and
+the complete K22 workload journey remain pending.
+The private request/reply transport introduces no additional process, Service
+object, store or Kubernetes permission; Hub ingress discovery has the separate
+two exact-name reads described above.
+
+The preimplementation validation used `GITHUB_BASE_REF=main` and:
+
+```powershell
+& $Python -I -B $TrustedBootstrap --repo-root $RepoRoot --git-executable $Git `
+  --base-commit 8a3c2d4b3e65b11e3e9fbe28eb96f16a655bfb24 `
+  --head-commit 3d6f727ab66e65a28042f0350b69778f085126f5
+```
+
+Receipt: `passed`, validator exit 0, 370,520 ms, enforcement root
+`sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`.
+
+The same command and pinned revisions validated the approved resolved-plan
+correction before compiler work resumed: `passed`, validator exit 0, 414,808 ms,
+with the same enforcement root.
+
+The owner-approved PVC storage observation correction passed that same trusted
+command before implementation: `passed`, validator exit 0, 396,883 ms, with the
+same enforcement root. Focused JSON Schema checks also passed the required volume
+name field's valid forms and length/grammar boundaries. Existing claim ownership
+and writer-fencing requirements remain unchanged.
+
+The same full trusted command passed over the subsequent renewal, readiness,
+authority and engine-artifact changes: validator exit 0, 382,735 ms, with the same
+enforcement root and pinned revisions plus the local amendments. The later Hub
+default-resource correction passed `cargo fmt --all --check` and
+`cargo clippy --locked -p spacesuit-runtime --all-targets -- -D warnings` (26.28 s).
+
+The subsequent owner-approved Hub-read and complete-uninstall contract passed the
+same full trusted command before implementation: validator exit 0, 382,895 ms,
+with the same enforcement root and pinned revisions plus the local amendments.
+
+The owner's single-installation-per-cluster correction passed that same command
+before setup identity code changed: validator exit 0, 401,018 ms, with the same
+enforcement root and pinned revisions. The fixed node profile path is retained;
+no per-installation profile path or multi-installation tracking is introduced.
+
+The owner's offline, in-place base-image replacement amendment passed the same
+full trusted command before implementation: validator exit 0, 393,769 ms, with
+the same enforcement root and pinned revisions plus the local amendments.
+
+The removal of backup/restore from WP-026 passed the same full trusted command:
+validator exit 0, 425,389 ms, with the same enforcement root and pinned revisions.
+The initial check identified missing HLR-PLATFORM-011 and NFR-PLATFORM-REL-004
+entries in the package's change list; those declarations were corrected. Focused
+schema, trace and acceptance-anchor checks also passed. This scope amendment
+added no runtime code or dependency.
+
+The container-boundary amendment passed the same full trusted command before
+implementation: validator exit 0, 379,589 ms, with the same enforcement root and
+pinned revisions plus local amendments. A shortened requirement ID in a live-test
+comment was corrected to the existing workspace requirement IDs. The focused
+drift check reported a Windows decoding warning for unchanged
+NFR-PLATFORM-OPS-004; an independent byte comparison confirmed it matches the base.
+
+The packet fixture is not a supervised project launch or useful Codex work. It
+does not prove autonomous monitor timing, cuts to existing connections, persisted
+environments, recovery, real-client continuation or complete package acceptance.

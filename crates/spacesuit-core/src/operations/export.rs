@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+mod archive;
+pub use archive::WorkspaceArchive;
+
 use crate::{
     configuration::Digest,
     host_control::{

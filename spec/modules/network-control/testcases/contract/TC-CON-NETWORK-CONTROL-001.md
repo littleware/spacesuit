@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-10'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -21,6 +21,12 @@ automated_by: []
 
 - `spec/system/interfaces/network-control/schema.json`
 - The corresponding Rust types and semantic validators.
+
+Kubernetes desired targets and observations use the same closed physical bindings.
+Validate exact logical-route realization, role-specific policy/peer requirements,
+and rejection of crossed identities before compilation. Kernel read-back compares
+all semantic expressions, chain hooks/priorities and rule order with the compiled
+program; preserving a rule count or identity comment cannot conceal changed rules.
 
 ## Steps
 

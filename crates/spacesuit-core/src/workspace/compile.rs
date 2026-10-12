@@ -19,6 +19,38 @@ pub enum PreparedWorkspace {
 }
 
 impl PreparedWorkspace {
+    /// Recheck a captured selector before credential, network or storage I/O.
+    pub fn validate_source(&self) -> Result<(), WorkspaceError> {
+        match self {
+            Self::Local(plan) => {
+                let expected = WorkspacePlan::new(
+                    plan.workspace_id().to_owned(),
+                    ResolvedWorkspaceCreation::LocalOnly {
+                        initial_branch: "main".to_owned(),
+                    },
+                )?;
+                if *plan != expected {
+                    return Err(WorkspaceError::source(
+                        "/workspace",
+                        "local acquisition requires the local-only plan",
+                    ));
+                }
+            }
+            Self::Remote(intent) => {
+                RemoteWorkspaceIntent::new(
+                    intent.workspace_id(),
+                    intent.repository().canonical_remote().clone(),
+                    intent.repository().credential_handle().map(str::to_owned),
+                    intent.requested_ref().cloned(),
+                    intent.submodules(),
+                    intent.lfs(),
+                )?
+                .with_clone_depth(intent.shallow(), intent.depth())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Validate a private prepared input using the same configuration mapping.
     pub fn validate_for(
         &self,

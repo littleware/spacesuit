@@ -33,7 +33,6 @@ use spacesuit_core::{
         ImageCompatibility, LifecycleState, ResolvedSchemaVersions, ResourceActivity,
         ResourceObservation, TargetArchitecture,
     },
-    projections::{ProjectionError, SecretBytes},
 };
 
 const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
@@ -573,86 +572,23 @@ pub fn configure_workspace_credentials(
     files: &[spacesuit_core::projections::ProjectionFile],
     forwarded: &mut Vec<spacesuit_core::projections::ForwardedSecret>,
 ) -> Result<(), HostControlError> {
-    use spacesuit_core::workspace::GitRemoteKind;
-    let Some(intent) = workspace.remote_intent() else {
-        return Ok(());
+    use spacesuit_core::workspace::credentials::{
+        WorkspaceCredential, select_workspace_credential,
     };
-    match intent.repository().canonical_remote().kind() {
-        GitRemoteKind::Https => {
-            if let Some(handle) = intent.repository().credential_handle() {
-                let position = forwarded
-                    .iter()
-                    .position(|secret| secret.projection_id().as_str() == handle)
-                    .ok_or_else(|| {
-                        HostControlError::invalid(
-                            "the selected workspace credential is unavailable",
-                        )
-                    })?;
-                let (id, _claim, consumer, value) = forwarded.remove(position).into_parts();
-                provider.configure_workspace_https_credential(id, consumer, value)?;
-            }
-        }
-        GitRemoteKind::Ssh => {
-            let handle = intent.repository().credential_handle().ok_or_else(|| {
-                HostControlError::invalid(
-                    "an SSH workspace requires an explicit selected SSH context",
-                )
-            })?;
-            let (key, known_hosts) = selected_workspace_ssh_material(files, handle)
-                .map_err(|error| HostControlError::invalid(error.to_string()))?;
-            let host = crate::provider::ssh_remote_authority(intent.repository())
-                .ok_or_else(|| HostControlError::invalid("an SSH workspace remote is invalid"))?;
-            provider.configure_workspace_ssh_credential(
-                Id::new(handle)?,
-                host.to_owned(),
-                key,
-                known_hosts,
-            )?;
-        }
+    match select_workspace_credential(workspace, files, forwarded)? {
+        Some(WorkspaceCredential::Https {
+            handle,
+            authority,
+            token,
+        }) => provider.configure_workspace_https_credential(handle, authority, token),
+        Some(WorkspaceCredential::Ssh {
+            handle,
+            host,
+            key,
+            known_hosts,
+        }) => provider.configure_workspace_ssh_credential(handle, host, key, known_hosts),
+        None => Ok(()),
     }
-    Ok(())
-}
-
-fn selected_workspace_ssh_material(
-    projection_files: &[spacesuit_core::projections::ProjectionFile],
-    handle: &str,
-) -> Result<(SecretBytes, SecretBytes), ProjectionError> {
-    let selected = projection_files
-        .iter()
-        .filter(|file| file.projection_id().as_str() == handle)
-        .collect::<Vec<_>>();
-    if selected.is_empty() || selected.iter().any(|file| file.permissions() != 0o400) {
-        return Err(ProjectionError::context(
-            "the selected SSH context must contain read-only files",
-        ));
-    }
-    let known_hosts = selected
-        .iter()
-        .copied()
-        .filter(|file| file.target_path().ends_with("/.ssh/known_hosts"))
-        .collect::<Vec<_>>();
-    let private_keys = selected
-        .iter()
-        .copied()
-        .filter(|file| {
-            let Some((parent, name)) = file.target_path().rsplit_once('/') else {
-                return false;
-            };
-            parent.ends_with("/.ssh")
-                && name != "known_hosts"
-                && name != "config"
-                && !name.ends_with(".pub")
-        })
-        .collect::<Vec<_>>();
-    if known_hosts.len() != 1 || private_keys.len() != 1 {
-        return Err(ProjectionError::context(
-            "the selected SSH context must contain one key and one known_hosts file",
-        ));
-    }
-    Ok((
-        private_keys[0].try_clone_content()?,
-        known_hosts[0].try_clone_content()?,
-    ))
 }
 
 /// Build a transient report from inspected Docker facts; this grants no lifecycle authority.

@@ -28,6 +28,18 @@ pub struct EnvironmentSummary<O = ()> {
     pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
 }
 
+impl<O> EnvironmentSummary<O> {
+    pub fn map_observation<N>(self, map: impl FnOnce(O) -> N) -> EnvironmentSummary<N> {
+        EnvironmentSummary {
+            provider_observation: self.provider_observation.map(map),
+            plan_fingerprint: self.plan_fingerprint,
+            authentication_source_version: self.authentication_source_version,
+            environment: self.environment,
+            environment_instance: self.environment_instance,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedProject<O = ()> {
@@ -46,6 +58,39 @@ pub struct ListReport<O = ()> {
 }
 
 impl<O: Clone> ListReport<O> {
+    pub fn map_observations<N: Clone>(self, mut map: impl FnMut(O) -> N) -> ListReport<N> {
+        ListReport {
+            schema: self.schema,
+            scope: self.scope,
+            projects: self
+                .projects
+                .into_iter()
+                .map(|project| ListedProject {
+                    project_id: project.project_id,
+                    environments: project
+                        .environments
+                        .into_iter()
+                        .map(|entry| entry.map_observation(&mut map))
+                        .collect(),
+                    unfinished_environment: project.unfinished_environment,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn merge(reports: impl IntoIterator<Item = Self>) -> Self {
+        let mut projects: Vec<_> = reports
+            .into_iter()
+            .flat_map(|report| report.projects)
+            .collect();
+        projects.sort_by(|left, right| left.project_id.cmp(&right.project_id));
+        Self {
+            schema: "spacesuit.list/v3",
+            scope: "global",
+            projects,
+        }
+    }
+
     pub fn from_inventory(
         projects: Vec<RuntimeProjectCapability>,
         environments: Vec<EnvironmentSummary<O>>,

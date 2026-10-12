@@ -370,6 +370,7 @@ impl NetworkRoute {
 #[serde(rename_all = "kebab-case")]
 pub enum NetworkProvider {
     Docker,
+    KubernetesHosting,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -828,16 +829,24 @@ pub enum NetAdminCapability {
 kebab_enum!(LocalTopologyKind {
     LocalSinglePersistentContainer
 });
-kebab_enum!(ControllerPlacement { NativeHostProcess });
+kebab_enum!(ControllerPlacement {
+    NativeHostProcess,
+    SystemNamespacePod
+});
 kebab_enum!(KernelStateSource {
-    ExternallyInstalled
+    ExternallyInstalled,
+    SharedCompilerNamespaceEngine
 });
 kebab_enum!(LocalKernelStatePlacement {
     PrimaryNetworkNamespaceKernelWorkloadInaccessible
 });
-kebab_enum!(PolicyServicePlacement { NativeHostProcess });
+kebab_enum!(PolicyServicePlacement {
+    NativeHostProcess,
+    DedicatedPolicyPod
+});
 kebab_enum!(AutonomousRestart {
-    DisabledControllerGated
+    DisabledControllerGated,
+    ClosedBootstrapOnly
 });
 kebab_enum!(AppServerPortPublication { Forbidden });
 kebab_enum!(RadioAppServerTransport {
@@ -893,6 +902,11 @@ impl LocalSingleContainerTopology {
             && self.installer.granted_capabilities == [NetAdminCapability::NetAdmin];
         if self.primary_environment_container_count == 1
             && self.persistent_control_plane_sidecar_count == 0
+            && self.controller_placement == ControllerPlacement::NativeHostProcess
+            && self.kernel_state_source == KernelStateSource::ExternallyInstalled
+            && self.policy_gateway_placement == PolicyServicePlacement::NativeHostProcess
+            && self.policy_resolver_placement == PolicyServicePlacement::NativeHostProcess
+            && self.autonomous_restart == AutonomousRestart::DisabledControllerGated
             && helper_is_restricted
         {
             Ok(())
@@ -903,6 +917,89 @@ impl LocalSingleContainerTopology {
                 "local topology or network-setup authority is broader than allowed",
                 true,
             ))
+        }
+    }
+}
+
+kebab_enum!(KubernetesTopologyKind { KubernetesHosted });
+kebab_enum!(NetworkEnginePlacement {
+    DedicatedNamespaceDaemonset
+});
+kebab_enum!(NetworkEngineControl {
+    PrivateApiExecStdio
+});
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KubernetesHostedTopology {
+    pub kind: KubernetesTopologyKind,
+    pub controller_placement: ControllerPlacement,
+    pub primary_environment_container_count: u8,
+    pub persistent_control_plane_sidecar_count: u8,
+    pub kernel_state_source: KernelStateSource,
+    pub kernel_state_placement: LocalKernelStatePlacement,
+    pub network_engine_placement: NetworkEnginePlacement,
+    pub network_engine_control: NetworkEngineControl,
+    pub policy_gateway_placement: PolicyServicePlacement,
+    pub policy_resolver_placement: PolicyServicePlacement,
+    pub autonomous_restart: AutonomousRestart,
+    pub app_server_port_publication: AppServerPortPublication,
+}
+
+impl Default for KubernetesHostedTopology {
+    fn default() -> Self {
+        Self {
+            kind: KubernetesTopologyKind::KubernetesHosted,
+            controller_placement: ControllerPlacement::SystemNamespacePod,
+            primary_environment_container_count: 1,
+            persistent_control_plane_sidecar_count: 0,
+            kernel_state_source: KernelStateSource::SharedCompilerNamespaceEngine,
+            kernel_state_placement:
+                LocalKernelStatePlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+            network_engine_placement: NetworkEnginePlacement::DedicatedNamespaceDaemonset,
+            network_engine_control: NetworkEngineControl::PrivateApiExecStdio,
+            policy_gateway_placement: PolicyServicePlacement::DedicatedPolicyPod,
+            policy_resolver_placement: PolicyServicePlacement::DedicatedPolicyPod,
+            autonomous_restart: AutonomousRestart::ClosedBootstrapOnly,
+            app_server_port_publication: AppServerPortPublication::Forbidden,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NetworkControlTopology {
+    Local(LocalSingleContainerTopology),
+    Kubernetes(KubernetesHostedTopology),
+}
+
+impl From<LocalSingleContainerTopology> for NetworkControlTopology {
+    fn from(value: LocalSingleContainerTopology) -> Self {
+        Self::Local(value)
+    }
+}
+
+impl NetworkControlTopology {
+    pub fn local(&self) -> Result<&LocalSingleContainerTopology, NetworkError> {
+        match self {
+            Self::Local(topology) => Ok(topology),
+            Self::Kubernetes(_) => Err(NetworkError::invalid(
+                "/topology",
+                "local installer requires Docker topology",
+            )),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), NetworkError> {
+        match self {
+            Self::Local(topology) => topology.validate(),
+            Self::Kubernetes(topology) if topology == &KubernetesHostedTopology::default() => {
+                Ok(())
+            }
+            Self::Kubernetes(_) => Err(NetworkError::invalid(
+                "/topology",
+                "Kubernetes topology exceeds its fixed authority",
+            )),
         }
     }
 }
@@ -932,7 +1029,8 @@ kebab_enum!(GatewayOwnership {
 });
 kebab_enum!(PolicyServicePlanPlacement {
     NativeHostProcess,
-    ProviderOuterControlPlane
+    ProviderOuterControlPlane,
+    DedicatedPolicyPod
 });
 kebab_enum!(HostnameRouting {
     HostPolicyGatewayOnly
@@ -947,16 +1045,21 @@ kebab_enum!(ProductControlDisposition {
     PrivateNotContainerPublished
 });
 kebab_enum!(AdmissionSupervisorMode {
-    SolePrimaryContainerProcessBeforeAdmission
+    SolePrimaryContainerProcessBeforeAdmission,
+    TrustedPrimaryBootstrapTreeBeforeAdmission
 });
 kebab_enum!(AdmissionInitialState { Closed });
 kebab_enum!(AdmissionNoncePolicy {
-    FreshSingleUsePerNetworkNamespace
+    FreshSingleUsePerNetworkNamespace,
+    FreshSingleUsePerContainerBoot
 });
 kebab_enum!(NamespaceChangeDisposition {
     RevokeRegateReinstallReverify
 });
-kebab_enum!(RestartDisposition { ControllerGated });
+kebab_enum!(RestartDisposition {
+    ControllerGated,
+    ClosedBootstrapOnly
+});
 kebab_enum!(AdmissionGateScope {
     WorkCredentialsAttachCodexRadioHooksServices
 });
@@ -981,6 +1084,17 @@ impl Default for AdmissionGatePlan {
             namespace_change_disposition: NamespaceChangeDisposition::RevokeRegateReinstallReverify,
             restart_disposition: RestartDisposition::ControllerGated,
             gate_scope: AdmissionGateScope::WorkCredentialsAttachCodexRadioHooksServices,
+        }
+    }
+}
+
+impl AdmissionGatePlan {
+    pub fn kubernetes() -> Self {
+        Self {
+            supervisor_mode: AdmissionSupervisorMode::TrustedPrimaryBootstrapTreeBeforeAdmission,
+            nonce_policy: AdmissionNoncePolicy::FreshSingleUsePerContainerBoot,
+            restart_disposition: RestartDisposition::ClosedBootstrapOnly,
+            ..Self::default()
         }
     }
 }
@@ -1012,7 +1126,9 @@ pub struct NetworkPolicyPlan {
     pub rules: Vec<EnforcementRule>,
     pub private_control_ingress: Vec<PrivateControlIngress>,
     pub interface_inventory_digest: Digest,
-    pub topology: LocalSingleContainerTopology,
+    pub topology: NetworkControlTopology,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener_binding_digest: Option<Digest>,
     pub admission_gate: AdmissionGatePlan,
     pub enforcement_placement: EnforcementPlacement,
     pub unmatched_traffic_disposition: UnmatchedTrafficDisposition,
@@ -1023,14 +1139,32 @@ pub struct NetworkPolicyPlan {
 impl NetworkPolicyPlan {
     pub fn validate(&self) -> Result<(), NetworkError> {
         self.input.validate()?;
-        if self.provider != NetworkProvider::Docker
+        let provider_matches = match (&self.topology, self.provider) {
+            (NetworkControlTopology::Local(_), NetworkProvider::Docker) => {
+                self.listener_binding_digest.is_none()
+                    && self.admission_gate == AdmissionGatePlan::default()
+            }
+            (NetworkControlTopology::Kubernetes(_), NetworkProvider::KubernetesHosting) => {
+                self.listener_binding_digest.is_some()
+                    && self.admission_gate == AdmissionGatePlan::kubernetes()
+                    && self.input.routes.len() <= 256
+                    && self.input.governed_origins.len() <= 64
+            }
+            _ => false,
+        };
+        if !provider_matches
+            || self
+                .input
+                .governed_origins
+                .iter()
+                .any(|origin| origin.provider != self.provider)
             || self.enforcement_placement
                 != EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible
             || self.rules.is_empty()
         {
             return Err(NetworkError::invalid(
                 "/networkPolicyPlan",
-                "local policy topology, enforcement placement, or mandatory program is invalid",
+                "policy topology, enforcement placement, or mandatory program is invalid",
             ));
         }
         self.topology.validate()?;
@@ -1100,7 +1234,7 @@ impl NetworkPolicyPlan {
                 })
             })
             .collect();
-        Digest::of_json(&serde_json::json!({
+        let mut value = serde_json::json!({
             "input": {
                 "defaultEgress": input.default_egress,
                 "routes": &input.routes,
@@ -1124,8 +1258,11 @@ impl NetworkPolicyPlan {
             "unmatchedTrafficDisposition": self.unmatched_traffic_disposition,
             "originIdentityBinding": self.origin_identity_binding,
             "dataPlaneFailureMode": self.data_plane_failure_mode,
-        }))
-        .map_err(|_| {
+        });
+        if let Some(binding) = &self.listener_binding_digest {
+            value["listenerBindingDigest"] = serde_json::json!(binding);
+        }
+        Digest::of_json(&value).map_err(|_| {
             NetworkError::invalid(
                 "/networkPolicyPlan",
                 "network resource intent is not canonical JSON",
@@ -1204,6 +1341,8 @@ pub struct GatewayPlan {
     pub inspects_tls_plaintext: bool,
     pub enforcement_placement: EnforcementPlacement,
     pub data_plane_failure_mode: DataPlaneFailureMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listener_binding: Option<super::KubernetesPolicyListenerBinding>,
 }
 
 impl GatewayPlan {
@@ -1234,14 +1373,29 @@ impl GatewayPlan {
             enforcement_placement:
                 EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
             data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+            listener_binding: None,
         }
     }
 
     pub fn validate(&self) -> Result<(), NetworkError> {
-        let exact = self.provider == NetworkProvider::Docker
-            && self.ownership == GatewayOwnership::ControllerOwned
-            && self.gateway_placement == PolicyServicePlanPlacement::NativeHostProcess
-            && self.resolver_placement == PolicyServicePlanPlacement::NativeHostProcess
+        let placement = match (self.provider, &self.listener_binding) {
+            (NetworkProvider::Docker, None) => PolicyServicePlanPlacement::NativeHostProcess,
+            (NetworkProvider::KubernetesHosting, Some(binding))
+                if binding.policy_id == self.policy_id =>
+            {
+                binding.validate()?;
+                PolicyServicePlanPlacement::DedicatedPolicyPod
+            }
+            _ => {
+                return Err(NetworkError::invalid(
+                    "/gatewayPlan",
+                    "gateway provider and listener binding disagree",
+                ));
+            }
+        };
+        let exact = self.ownership == GatewayOwnership::ControllerOwned
+            && self.gateway_placement == placement
+            && self.resolver_placement == placement
             && !self.generic_forward_proxy
             && !self.injects_trust_anchor
             && !self.inspects_tls_plaintext

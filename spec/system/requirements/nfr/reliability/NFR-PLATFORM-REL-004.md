@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-11'
 category: reliability
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -41,9 +41,9 @@ Spacesuit start path.
 Storage must support exclusive attachment, idmapped user-namespace access, fsync,
 locks, atomic rename and Codex SQLite WAL. ReadWriteOncePod alone is not execution
 fencing. Trusted-cluster failure and loss of the durable storage system are outside
-the recovery guarantee. Backup recovery has RPO equal to the backup point.
+the recovery guarantee.
 
-K07, K11-K13 and K18-K27 compare exact identities, storage UIDs, installed tools,
+K07, K11-K13, K18-K25 and K27 compare exact identities, storage UIDs, installed tools,
 fsynced files and upstream thread identity before and after faults. Distinguish
 a partition from actual node shutdown. Assert automatic recovery after cluster
 release, at most one writer and zero replay. Record concise outcomes and durations,

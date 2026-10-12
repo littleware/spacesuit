@@ -49,20 +49,7 @@ pub fn invoke<P: Provider>(
                     },
                 )?;
             }
-            return Err(HostControlError::new(
-                if failure.may_have_mutated {
-                    HostControlErrorCode::PartialState
-                } else {
-                    HostControlErrorCode::BackendFailure
-                },
-                ErrorCategory::Backend,
-                if failure.may_have_mutated {
-                    "provider outcome is uncertain and requires inspection"
-                } else {
-                    "provider operation failed before a mutation was observed"
-                },
-                failure.retryable && !failure.may_have_mutated,
-            ));
+            return Err(super::effect_failure(failure));
         }
     };
 
@@ -230,6 +217,7 @@ mod tests {
             self.calls += 1;
             if self.uncertain {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });

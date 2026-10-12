@@ -26,7 +26,7 @@ pub use diagnostics::{
     DiagnosticBundleResult, DiagnosticDestination, DiagnosticManifestEntry, DiagnosticPreview,
     DiagnosticRecordKind, DiagnosticSnapshot,
 };
-pub use export::{ExportExecution, ExportExecutor, ExportPreview, ExportReceipt};
+pub use export::{ExportExecution, ExportExecutor, ExportPreview, ExportReceipt, WorkspaceArchive};
 pub use logs::{
     BoundedLogStore, ENVIRONMENT_LOG_BYTES, GLOBAL_LOG_BYTES, LOG_RETENTION_SECONDS,
     LOG_SEGMENT_BYTES, LogAppendDisposition, LogAppendResult, LogLevel, LogOutcome, LogRecord,

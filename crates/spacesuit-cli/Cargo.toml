@@ -25,6 +25,7 @@ sha2.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
 spacesuit-provider-docker = { path = "../spacesuit-provider-docker" }
+spacesuit-provider-kubernetes = { path = "../spacesuit-provider-kubernetes" }
 spacesuit-runtime = { path = "../spacesuit-runtime" }
 spacesuit-radio = { path = "../spacesuit-radio" }
 zeroize.workspace = true

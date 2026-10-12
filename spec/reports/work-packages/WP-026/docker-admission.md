@@ -36,6 +36,45 @@ and mutating requests are not retried.
 
 ## Validation
 
+### Shared inspector correction during T003, 2026-10-10
+
+The T003 extraction found that the initial Docker read-back checked rule counts
+and identity comments without comparing every expression. The earlier packet
+result above remains historical evidence, but did not establish that stronger
+read-back claim. The shared Core compiler now emits nftables JSON and computes
+the expected normalized program before installation. Both admission and the
+running-state monitor use its inspector. It compares expressions, rule order,
+chain hooks, priorities and policies; only kernel-assigned handles, version
+metadata and other providers' tables are excluded. Unknown objects in the governed
+table are drift. Host CIDRs compile to the address form emitted by nftables.
+
+The owner selected the latest stable nftables release: 1.1.7, released
+2026-09-01 in the [upstream release list](https://netfilter.org/projects/nftables/downloads.html).
+The base and namespace-engine builds pin `nftables=1.1.7-r0`. The packet fixture
+uses `sha256:fef9e3f7f0d26437ddbc69460293fc7926302896124bd44fba5ddff4f612c9c0`,
+the existing 1.1.7 qualification image with the current admission supervisor.
+The packet test's pre-admission request now binds its selected observation
+context, so it reaches the intended closed-admission check.
+
+- `cargo test --locked -p spacesuit-core network_control::kernel -- --include-ignored --nocapture`
+  with `SPACESUIT_TEST_NFT_IMAGE=spacesuit-network-tools:wp026-1.1.7`: PASS, five
+  tests, including actual kernel round-trips for restricted, baseline and drop-all
+  programs; IPv4/IPv6 host and zero-length prefixes; and same-count rule mutation.
+- `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_docker_enforces_the_network_policy_in_the_primary_namespace -- --ignored --exact --nocapture`
+  with the selected context and fixture digest: PASS, 262.72 s, including packet,
+  continuation, recovery and drift assertions and exact owned cleanup.
+
+This correction does not constitute Kubernetes acceptance or a new timing claim.
+
+The same Docker packet command passed again in 270.00 s after the supervisor was
+compiled statically for Kubernetes' protected executable mount. The fixture image
+was `sha256:fb8ac524d83909e47e80474195f7cbc6058e762cebbe0716d1587921ad534e9d`
+with `SPACESUIT_WP010_DOCKER_CONTEXT=desktop-linux` and that digest as
+`SPACESUIT_WP010_DOCKER_IMAGE`. The packet, continuation, recovery, drift and
+ownership-scoped cleanup assertions passed. ELF program-header inspection found no
+dynamic interpreter, and its fixed network-observation command ran as UID/GID 1000
+with all capabilities dropped and a read-only root.
+
 | Command | Result |
 |---|---|
 | `cargo test --workspace --quiet` | PASS: 1,131 passed; 22 explicitly ignored, before the final controller contention fix |

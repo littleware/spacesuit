@@ -753,7 +753,11 @@ impl EnsureNetworkedWorkspaceRequest {
         if plans.policy.policy_id != services.policy_id
             || plans.policy.policy_id != plans.gateway.policy_id
             || plans.policy.policy_id != plans.publications.policy_id
-            || plans.policy.topology.installer.image_digest != workspace.image.digest()
+            || !plans
+                .policy
+                .topology
+                .local()
+                .is_ok_and(|topology| topology.installer.image_digest == workspace.image.digest())
             || admission.supervisor_identity_digest
                 != workspace.image.admission_supervisor_identity()
             || workspace.network_access != DockerNetworkAccess::Isolated

@@ -5,7 +5,7 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-10'
+updated: '2026-10-12'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
@@ -21,7 +21,7 @@ complete, so production work is open from T002.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Align requirements, designs, schemas, threat model, diagrams, user documentation and all 35 acceptance cases. Run trusted full validation and obtain ratification before production implementation.
+  1. Align requirements, designs, schemas, threat model, diagrams, user documentation and all acceptance cases. Run trusted full validation and obtain ratification before production implementation.
 - Definition of done:
   - The contract is coherent, validated and ratified; every mechanism and automation path is specified and each trial result is in the feasibility record.
 - Status: complete.
@@ -43,13 +43,14 @@ complete, so production work is open from T002.
 ### T003 - Deliver installation and the physical provider
 - Depends on: [T002]
 - Impacts:
-  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-RUNTIME-002]
-  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001]
+  - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002, TC-CON-CONFIGURATION-POLICY-001]
 - Steps:
   1. Implement `spacesuit runtime add` and `spacesuit remove runtime`, generated connection/deployment records, namespaces, address/storage discovery, the shared source claim, certificates and automatic renewal, exact RBAC and node preparation. Install the unconditional node filter from the shared Docker definition, including new nodes. Implement typed provider transport and single-environment engine apply/inspect/remove. Keep startup closed until exact namespace read-back and node readiness. Prove no network plugin dependency.
 - Definition of done:
-  - K01-K03 and installation, transport, certificate and authority assertions in K14/K17/K22/K32 pass without manual Kubernetes operations.
+  - K01-K03 and installation, transport, certificate and authority assertions in K14/K17/K22/K32 pass without manual Kubernetes operations. K27 installation cleanup and explicit retained removal pass through the public command; complete environment qualification follows T004.
+- Status: in progress. The [installation report](../../reports/work-packages/WP-026/installation.md) records installed-provider evidence and passing public removal with a prepared environment fixture. Complete public setup, retained reinstall and artifact qualification remain open.
 
 ### T004 - Deliver default environments and live inputs
 - Depends on: [T003]
@@ -58,9 +59,10 @@ complete, so production work is open from T002.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-CONFIGURATION-POLICY-PLAN-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Implement the environment disk: the first-boot seed step, the mounts over each top-level directory, the read-only root and the on-delete update strategy. Implement user-namespace sudo without Pod NET_ADMIN/NET_RAW, the Codex sandbox and the static closed supervisor held outside the disk. Reuse image runtime contents and shared setup. Verify images before registration effects. Bind shared live inputs automatically from the shared source claim and implement explicit in-place host refresh. Stage Codex updates durably, verify once and activate at observed idle inside the same Pod; preserve installed tools and the thread.
+  1. Implement the environment disk: the first-boot seed step, the mounts over each top-level directory, the read-only root and the on-delete update strategy. Reuse that seed step for explicit offline base-image replacement on the same disk, preserving workspace and Codex state through interruption. Implement user-namespace sudo without Pod NET_ADMIN/NET_RAW, container isolation with unchanged headless Codex bypass, and the static closed supervisor held outside the disk. Inspect only its recorded managed app-server child and use the shared Codex activity checks for idle. Qualify nested Codex sandbox use separately from setup and primary useful work. Reuse image runtime contents and shared setup. Verify images before registration effects. Bind shared live inputs automatically from the shared source claim and implement explicit in-place host refresh. Stage Codex updates durably, verify once and activate at observed idle inside the same Pod; preserve installed tools and the thread.
 - Definition of done:
   - K04-K05/K13/K16/K28 and the default-mode, native-client assertions in K06/K07/K11/K15/K17/K23 pass, including useful work, package persistence, baseline isolation, exact source boundaries and in-place updates.
+- Status: in progress. Physical persistence, storage transitions and Controller-driven native launch/exec have bounded live evidence. Remote Git acquisition and interrupted publication passed through the live provider, including retained identity, local commits and dirty work after a changed repository setting and Pod replacement. Installed Controller acquisition also passed through public registered launch/exec with synthetic prepared registration. Live-input checks passed shared RO/RW access, independent copies, in-place refresh and retained restart across two nodes. Public headless Codex with forced bypass made two independently verified edits on one upstream thread across Pod replacement. The Controller staged a newer official package while that thread was busy, activated it at idle in the same Pod, delivered one completion notice and continued the managed thread through a third verified edit with tools and data preserved. Public registration, complete input journeys and real-client qualification remain open.
 
 ### T005 - Connect real clients through saved registrations
 - Depends on: [T004]
@@ -72,6 +74,7 @@ complete, so production work is open from T002.
   1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Automate actual CLI, Desktop, VS Code, Slack and phone interactions through the paths named in acceptance, while the originating machine is off.
 - Definition of done:
   - K08-K10/K29 and the Slack assertions in K06 prove useful same-environment and same-thread work through the required real clients. Missing automation is BLOCKED.
+- Status: in progress. Saved-runtime commands and transport are connected; the required real-client automation and continuation remain unqualified.
 
 ### T006 - Complete strong-mode admission and policy services
 - Depends on: [T005]
@@ -83,6 +86,7 @@ complete, so production work is open from T002.
   1. Use the shared network compiler, inspector, resolver and gateway. Create the policy Pod together with the environment Pod, give it the environment's address when known, install its baseline rules through the same engine, and overlap startup with primary rule installation. Open only after matching read-back and policy readiness. Enforce user namespace, no root/capabilities/escalation, exact strong-request refusal, protected resolver answers and the declared hostname/server guarantee. Deliver next-start update activation: the closed supervisor verifies the staged package against the Controller's digest and switches before opening.
 - Definition of done:
   - K33-K34 and strong-mode assertions in K07/K11/K15/K17/K23/K31 pass; launch contains no packet probes and every allowed protocol remains usable.
+- Status: in progress. Enforcement and policy components are implemented; complete strong-mode launch, restrictions and update activation remain unqualified.
 
 ### T007 - Qualify recovery, security and operations
 - Depends on: [T006]
@@ -91,9 +95,10 @@ complete, so production work is open from T002.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-OPERATIONS-001]
   - Tests: [TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Inject drift, control/policy/engine/API loss, boot replacement, uncertain replies, quotas, full storage and address/UID races. Verify drop-all cuts open connections, closed restart, automatic cluster-driven node recovery, exclusive storage and zero uncertain-turn replay. Exercise compatible upgrades, quiesced backup/restore and exact claim-owned deletion beside foreign canaries.
+  1. Inject drift, control/policy/engine/API loss, boot replacement, uncertain replies, quotas, full storage and address/UID races. Verify drop-all cuts open connections, closed restart, automatic cluster-driven node recovery, exclusive storage and zero uncertain-turn replay. Exercise compatible upgrades and exact claim-owned deletion beside foreign canaries.
 - Definition of done:
-  - K12/K18-K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
+  - K12/K18-K25/K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
+- Status: in progress. Focused failure, ownership and cleanup checks have bounded evidence; complete recovery, resource-limit and compatible-upgrade acceptance remains open.
 
 ### T008 - Run complete release acceptance
 - Depends on: [T007]
@@ -102,6 +107,7 @@ complete, so production work is open from T002.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Freeze the candidate and reference-cell versions. Run K01-K35 automatically on local k3d, the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, timing against both limits and the goal, identity checks and ownership-proven cleanup. Confirm the user documentation matches the delivered behavior and carries the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
+  1. Freeze the candidate and reference-cell versions. Run all acceptance cases automatically on local k3d, the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, timing against both limits and the goal, identity checks and ownership-proven cleanup. Confirm the user documentation matches the delivered behavior and carries the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
+- Status: pending. No complete frozen-candidate acceptance run or G12 verdict has been recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.

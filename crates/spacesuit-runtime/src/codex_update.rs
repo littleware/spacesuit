@@ -191,6 +191,7 @@ pub(crate) fn backend_failure(
     failure: spacesuit_core::runtime_control::RuntimeBackendFailure,
 ) -> HostControlError {
     spacesuit_core::backend::effect_failure(spacesuit_core::backend::ProviderFailure {
+        diagnostic: None,
         retryable: failure.retryable,
         may_have_mutated: failure.may_have_mutated,
     })

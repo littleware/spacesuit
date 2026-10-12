@@ -134,7 +134,7 @@ impl RuntimeResources for DockerResourceSet {
         }
     }
     fn requires_native_lifecycle(&self) -> bool {
-        self.requires_network_admission()
+        self.defers_runtime_activation()
     }
     fn has_pending_storage_transfer(&self) -> bool {
         self.pending_storage_predecessor.is_some()
@@ -156,7 +156,7 @@ impl RuntimeResources for DockerResourceSet {
         resources.private_control_ingress = ingress;
         resources
     }
-    fn requires_network_admission(&self) -> bool {
+    fn defers_runtime_activation(&self) -> bool {
         self.network_access == DockerNetworkAccess::Isolated
     }
     fn private_control_ingress(&self) -> Option<&PrivateControlIngress> {
@@ -487,6 +487,7 @@ impl RuntimeProvider for DockerFoundationProvider {
         project: &Id,
         instance: &EnvironmentInstanceId,
         effects: &[(Id, Id)],
+        _progress: Option<&DockerResourceSet>,
     ) -> Result<(), ProviderFailure> {
         DockerFoundationProvider::remove_creation_resources(self, project, instance, effects)
     }
@@ -812,6 +813,7 @@ impl DockerFoundationProvider {
         let payload = select(response.payload);
         if payload.is_none() && !rejected {
             return Err(ProviderFailure {
+                diagnostic: None,
                 retryable: false,
                 may_have_mutated: true,
             });
@@ -826,6 +828,7 @@ impl DockerFoundationProvider {
 
 fn invalid_effect(_: HostControlError) -> ProviderFailure {
     ProviderFailure {
+        diagnostic: None,
         retryable: false,
         may_have_mutated: false,
     }

@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-10'
 version: 10.0.0
 provided_by:
   module: configuration-policy
@@ -70,7 +70,10 @@ binds RuntimeId, exact namespace UIDs and deployment digest, without credentials
 Pod fragments or grants. Capability observations bind current runtime/qualification
 facts; stale or mismatched observations confer no authority.
 
-`ResolvedPlan` has Docker's v1 and Kubernetes v2 physical variants. The Kubernetes
+`ResolvedPlan` has Docker's v1 and Kubernetes v2 physical variants. Their backend
+component requires the matching provider interface ID: IFC-BACKEND-DOCKER-PROVIDER-001
+for v1 and IFC-BACKEND-KUBERNETES-PROVIDER-001 for v2. Mixed provider/component
+bindings are invalid. The Kubernetes
 `providerBinding` includes backend identity, qualification and automatically prepared
 source-binding digest. Public configuration identity includes the runtime name but
 no machine-specific facts. Physical bindings enter the applicable plan/request

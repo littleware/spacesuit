@@ -46,7 +46,7 @@ impl SshPrepareCommand {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ConnectionSelector {
     version: u8,
-    project_root: PathBuf,
+    project_root: Option<PathBuf>,
     pub(super) project_id: Id,
     pub(super) environment_id: Id,
     pub(super) session: EnvironmentInstanceId,
@@ -61,7 +61,23 @@ impl ConnectionSelector {
     ) -> Result<Self, CommandError> {
         let selector = Self {
             version: 1,
-            project_root: project_root.to_path_buf(),
+            project_root: Some(project_root.to_path_buf()),
+            project_id,
+            environment_id,
+            session,
+        };
+        selector.validate()?;
+        Ok(selector)
+    }
+
+    pub(super) fn registered(
+        project_id: Id,
+        environment_id: Id,
+        session: EnvironmentInstanceId,
+    ) -> Result<Self, CommandError> {
+        let selector = Self {
+            version: 1,
+            project_root: None,
             project_id,
             environment_id,
             session,
@@ -72,7 +88,10 @@ impl ConnectionSelector {
 
     fn validate(&self) -> Result<(), CommandError> {
         if self.version != 1
-            || !self.project_root.is_absolute()
+            || self
+                .project_root
+                .as_ref()
+                .is_some_and(|root| !root.is_absolute())
             || self.environment_id.as_str()
                 != derive_environment_id(self.project_id.as_str(), &self.session)?
         {
@@ -109,16 +128,23 @@ impl ConnectionSelector {
 }
 
 fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint, CommandError> {
-    let prepared = prepare_project(
-        &selector.project_root,
-        &ProjectConfigurationOverrides::default(),
-    )?;
-    if prepared.configuration.project_id() != selector.project_id.as_str() {
+    let prepared = selector
+        .project_root
+        .as_ref()
+        .map(|root| prepare_project(root, &ProjectConfigurationOverrides::default()))
+        .transpose()?;
+    if prepared
+        .as_ref()
+        .is_some_and(|prepared| prepared.configuration.project_id() != selector.project_id.as_str())
+    {
         return Err(invalid(
             "the SSH alias no longer identifies the selected project",
         ));
     }
-    if !prepared.configuration.network_control_enabled() {
+    if prepared
+        .as_ref()
+        .is_none_or(|prepared| !prepared.configuration.network_control_enabled())
+    {
         if let Some(endpoint) = desktop_ssh::saved_endpoint(selector)?
             && desktop_ssh::verify_connection(
                 &desktop_ssh::selector_alias(selector),
@@ -146,7 +172,10 @@ fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint,
             &selector.environment_id,
         )?;
         let registration = desktop_ssh::register(&identity, current.ssh, Some(selector))?;
-        identity.record_container(&runtime::selected_docker_target()?, &current.resources)?;
+        identity.record_container(
+            &runtime::runtime_for_project(&selector.project_id)?.target,
+            &current.resources,
+        )?;
         return Ok(registration.endpoint().clone());
     }
     let store = OperationsStore::for_current_user()?;
@@ -180,8 +209,11 @@ fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint,
             "the retained SSH container is stopped or replaced; run spacesuit launch explicitly",
         ));
     }
-    controller::existing(&prepared, &selector.session)
-        .map(|controller| controller.desktop_ssh().endpoint().clone())
+    controller::existing(
+        prepared.as_ref().expect("native strong checkout selected"),
+        &selector.session,
+    )
+    .map(|controller| controller.desktop_ssh().endpoint().clone())
 }
 
 fn inspect(

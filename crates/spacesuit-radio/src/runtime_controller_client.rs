@@ -1,6 +1,7 @@
-use std::{fmt, path::PathBuf};
+use std::{fmt, net::SocketAddr, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
+use spacesuit_core::{configuration::Digest, runtime_control::private_tls::ControlTlsIdentity};
 
 #[cfg(any(unix, test))]
 use spacesuit_core::runtime_control::{
@@ -15,7 +16,12 @@ use spacesuit_core::runtime_control::{
 };
 
 #[cfg(unix)]
-use std::{net::Shutdown, os::unix::net::UnixStream, time::Duration};
+use std::{
+    io::{self, Read, Write},
+    net::{Shutdown, TcpStream},
+    os::unix::net::UnixStream,
+    time::Duration,
+};
 
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
@@ -76,9 +82,36 @@ impl std::error::Error for RuntimeControllerClientError {}
 
 /// Client for the provider-neutral Runtime Controller control endpoint shared
 /// privately by Hub and Controller. It has no profile-registration authority.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct RuntimeControllerClient {
-    socket: PathBuf,
+    endpoint: Endpoint,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+enum Endpoint {
+    Socket(PathBuf),
+    PrivateTls {
+        address: SocketAddr,
+        identity: ControlTlsIdentity,
+        directory: PathBuf,
+    },
+}
+
+impl fmt::Debug for RuntimeControllerClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.endpoint {
+            Endpoint::Socket(_) => "RuntimeControllerClient(unix-socket)",
+            Endpoint::PrivateTls { .. } => "RuntimeControllerClient(private-tls)",
+        })
+    }
+}
+
+impl Default for RuntimeControllerClient {
+    fn default() -> Self {
+        Self {
+            endpoint: Endpoint::Socket(DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET.into()),
+        }
+    }
 }
 
 impl RuntimeControllerClient {
@@ -91,12 +124,30 @@ impl RuntimeControllerClient {
                 "Runtime Controller socket path is invalid",
             ));
         }
-        Ok(Self { socket })
+        Ok(Self {
+            endpoint: Endpoint::Socket(socket),
+        })
     }
 
-    #[must_use]
-    pub fn socket(&self) -> &std::path::Path {
-        &self.socket
+    pub fn private_tls(
+        address: SocketAddr,
+        installation: &Digest,
+        directory: PathBuf,
+    ) -> Result<Self, RuntimeControllerClientError> {
+        if address.port() == 0 || !directory.is_absolute() || directory.as_os_str().len() > 4_096 {
+            return Err(RuntimeControllerClientError::new(
+                RuntimeControllerClientErrorCode::Configuration,
+                false,
+                "Runtime Controller TLS endpoint is invalid",
+            ));
+        }
+        Ok(Self {
+            endpoint: Endpoint::PrivateTls {
+                address,
+                identity: ControlTlsIdentity::new(installation),
+                directory,
+            },
+        })
     }
 
     /// Confirms that the endpoint speaks this binary's exact provider-neutral
@@ -151,34 +202,51 @@ impl RuntimeControllerClient {
         &self,
         request: &RuntimeControllerControlRequest,
     ) -> Result<RuntimeControllerControlResponse, RuntimeControllerClientError> {
-        let lifecycle_request = matches!(request, RuntimeControllerControlRequest::Runtime { .. });
-        let mut stream = UnixStream::connect(&self.socket).map_err(|_| unavailable())?;
-        configure_io_timeout(&stream, request)?;
-        write_runtime_controller_frame(&mut stream, request).map_err(|_| {
-            if lifecycle_request {
-                outcome_unknown()
-            } else {
-                unavailable()
+        let timeout = Some(request_timeout(request));
+        match &self.endpoint {
+            Endpoint::Socket(socket) => {
+                let stream = UnixStream::connect(socket).map_err(|_| unavailable())?;
+                configure_io_timeout(&stream, request)?;
+                exchange_frames(request, stream, |stream| stream.shutdown(Shutdown::Write))
             }
-        })?;
-        stream.shutdown(Shutdown::Write).map_err(|_| {
-            if lifecycle_request {
-                outcome_unknown()
-            } else {
-                unavailable()
+            Endpoint::PrivateTls {
+                address,
+                identity,
+                directory,
+            } => {
+                use spacesuit_core::runtime_control::private_tls::{
+                    ControlTlsMaterial, ControlTlsRole,
+                };
+                let material =
+                    ControlTlsMaterial::load_projected(directory).map_err(|_| unavailable())?;
+                let socket = TcpStream::connect_timeout(address, HEALTH_IO_TIMEOUT)
+                    .map_err(|_| unavailable())?;
+                // Authentication failure is known to precede lifecycle delivery.
+                let stream = material
+                    .connect(identity, ControlTlsRole::Hub, socket, HEALTH_IO_TIMEOUT)
+                    .map_err(|_| unavailable())?;
+                stream
+                    .sock
+                    .set_read_timeout(timeout)
+                    .map_err(|_| unavailable())?;
+                stream
+                    .sock
+                    .set_write_timeout(timeout)
+                    .map_err(|_| unavailable())?;
+                exchange_frames(request, stream, |stream| {
+                    stream.conn.send_close_notify();
+                    stream.flush()
+                })
             }
-        })?;
-        read_runtime_controller_frame(&mut stream).map_err(|_| {
-            if lifecycle_request {
-                outcome_unknown()
-            } else {
-                RuntimeControllerClientError::new(
-                    RuntimeControllerClientErrorCode::Protocol,
-                    true,
-                    "Runtime Controller returned an invalid response",
-                )
-            }
-        })
+        }
+    }
+}
+
+#[cfg(unix)]
+fn request_timeout(request: &RuntimeControllerControlRequest) -> Duration {
+    match request {
+        RuntimeControllerControlRequest::Health => HEALTH_IO_TIMEOUT,
+        RuntimeControllerControlRequest::Runtime { .. } => LIFECYCLE_IO_TIMEOUT,
     }
 }
 
@@ -187,14 +255,40 @@ fn configure_io_timeout(
     stream: &UnixStream,
     request: &RuntimeControllerControlRequest,
 ) -> Result<(), RuntimeControllerClientError> {
-    let timeout = Some(match request {
-        RuntimeControllerControlRequest::Health => HEALTH_IO_TIMEOUT,
-        RuntimeControllerControlRequest::Runtime { .. } => LIFECYCLE_IO_TIMEOUT,
-    });
+    let timeout = Some(request_timeout(request));
     stream
         .set_read_timeout(timeout)
         .map_err(|_| unavailable())?;
     stream.set_write_timeout(timeout).map_err(|_| unavailable())
+}
+
+#[cfg(unix)]
+fn exchange_frames<S: Read + Write>(
+    request: &RuntimeControllerControlRequest,
+    mut stream: S,
+    finish_request: impl FnOnce(&mut S) -> io::Result<()>,
+) -> Result<RuntimeControllerControlResponse, RuntimeControllerClientError> {
+    let lifecycle = matches!(request, RuntimeControllerControlRequest::Runtime { .. });
+    write_runtime_controller_frame(&mut stream, request)
+        .and_then(|()| finish_request(&mut stream))
+        .map_err(|_| {
+            if lifecycle {
+                outcome_unknown()
+            } else {
+                unavailable()
+            }
+        })?;
+    read_runtime_controller_frame(stream).map_err(|_| {
+        if lifecycle {
+            outcome_unknown()
+        } else {
+            RuntimeControllerClientError::new(
+                RuntimeControllerClientErrorCode::Protocol,
+                true,
+                "Runtime Controller returned an invalid response",
+            )
+        }
+    })
 }
 
 #[cfg(any(unix, test))]

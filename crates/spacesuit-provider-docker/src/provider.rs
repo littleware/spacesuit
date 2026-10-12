@@ -1,8 +1,20 @@
 pub use spacesuit_core::backend::normalize_ed25519_public_key;
+use spacesuit_core::codex::package::{self, CODEX_QUIESCENCE_SCRIPT};
+#[cfg(test)]
+use spacesuit_core::codex::package::{
+    CODEX_IMAGE_PACKAGE_NAME, CODEX_RUNTIME_FACTS_SCRIPT, CODEX_RUNTIME_USER_CHECK_SCRIPT,
+};
+pub(crate) use spacesuit_core::codex::package::{
+    CODEX_PACKAGE_INSPECTION_SCRIPT, CODEX_UPDATE_SCRIPT,
+};
+use spacesuit_core::codex::process::{
+    APP_SERVER_PROXY_OBSERVATION_SCRIPT, CODEX_PROCESS_ACTION_SCRIPT, ObservedAppServer,
+    app_server_proxy_peer_matches, is_managed_app_server_socket, parse_app_servers,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus},
@@ -14,7 +26,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine as _, engine::general_purpose};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -32,16 +43,17 @@ use spacesuit_core::{
         require_exact_ownership,
     },
     network_control::{
-        ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting,
-        EnforcementPlacement, GatewayTransport, HostPolicyServiceBinding, HostPolicyServiceHealth,
-        HostnameRouting, IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt,
-        NetworkRoute, NetworkVerification, NetworkVerificationVerdict, OriginClass,
-        OriginQuiesceProof, PolicyServicePlanPlacement, PrivateControlIdentityBinding,
-        PrivateControlIngress, PrivateControlPeer, ProvenOriginQuiesceObservation,
-        ProvenQuiesceState, PublicationProtocol, QuiesceAction, QuiesceProof, QuiesceProofKind,
-        QuiesceReason, QuiesceRequest, RealizedPrivateControlIngress, RealizedPublication,
-        RequestedPublication, Timestamp as NetworkTimestamp, TlsHandling,
-        UnverifiedOriginQuiesceObservation, UnverifiedQuiesceState,
+        ContainmentDisposition, DataPlaneFailureMode, DirectUpstreamRouting, EnforcementPlacement,
+        GatewayTransport, HostPolicyServiceBinding, HostPolicyServiceHealth, HostnameRouting,
+        IpAddress, KernelIngress, KernelNetworkProgram, KernelRouteTranslation,
+        KernelServiceBindings, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt,
+        NetworkVerification, NetworkVerificationVerdict, OriginClass, OriginQuiesceProof,
+        PolicyServicePlanPlacement, PrivateControlIdentityBinding, PrivateControlIngress,
+        PrivateControlPeer, ProvenOriginQuiesceObservation, ProvenQuiesceState,
+        PublicationProtocol, QuiesceAction, QuiesceProof, QuiesceProofKind, QuiesceReason,
+        QuiesceRequest, RealizedPrivateControlIngress, RealizedPublication, RequestedPublication,
+        Timestamp as NetworkTimestamp, TlsHandling, TransportProtocol,
+        UnverifiedOriginQuiesceObservation, UnverifiedQuiesceState, observed_kernel_program_digest,
     },
     operations::{
         ExportExecutor, ExportPreview, ExportReceipt, ResourceObservation, current_timestamp,
@@ -52,14 +64,22 @@ use spacesuit_core::{
     },
     projections::{
         AuthenticationMaterialization, AuthenticationSnapshot, ContextInjectionFile,
-        MaterializationReceipt, OpaqueHandle, PreparedManagedCodexRequirements,
-        ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision, SecretBytes,
-        SourceVersion,
+        MaterializationReceipt, PreparedManagedCodexRequirements, ProjectionEnvironment,
+        ProjectionFile, ProjectionMount, SecretBytes, SourceVersion,
+        materialize::{self, safe_absolute_container_path},
     },
     workspace::{
         ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
         RemoteWorkspaceIntent, RepositoryIdentity, ResolvedWorkspaceCreation, WorkspaceContract,
         WorkspaceExport, WorkspacePlan, WorkspaceRef, WorkspaceRefKind,
+        credentials::{
+            https_authorization_header, https_remote_authority, ssh_remote_authority,
+            valid_git_credential_authority, valid_git_credential_host,
+        },
+        git::{
+            RemoteAcquisition, parse_default_remote_resolution, parse_explicit_remote_resolution,
+            remote_resolution_arguments,
+        },
     },
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -78,10 +98,6 @@ use crate::{
     EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, ProjectionFileRecord,
     RemoveWorkspaceRequest, RuntimeRadioSshEndpoint, RuntimeSshEndpoint, RuntimeSshReady,
     TargetArchitecture,
-    codex_image::{
-        CODEX_RUNTIME_CONTRACT_PATH, CodexPackageManifest, CodexRuntimeContract,
-        IMAGE_CONTRACT_PATH, ImageContract,
-    },
     radio_system::{
         RADIO_HUB_COMMAND, RADIO_HUB_COMPOSE_IMAGE_LABEL, RADIO_HUB_COMPOSE_PROJECT_LABEL,
         RADIO_HUB_COMPOSE_SERVICE, RADIO_HUB_COMPOSE_SERVICE_LABEL, RADIO_HUB_CONTAINER,
@@ -101,11 +117,8 @@ mod runtime;
 
 #[path = "provider_collaboration.rs"]
 mod collaboration;
-const CODEX_PACKAGE_PATH: &str = "/opt/spacesuit/codex-package";
-const CODEX_IMAGE_PACKAGE_NAME: &str = "codex-package-image";
 const CODEX_RUNTIME_PACKAGE_PREFIX: &str = "codex-package-runtime-";
 const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex-package/bin/codex";
-const CODEX_PACKAGE_MANIFEST_PATH: &str = "/opt/spacesuit/codex-package/codex-package.json";
 const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
 const DESKTOP_SSH_DIRECTORY_NAME: &str = "spacesuit-ssh";
 const APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -157,11 +170,6 @@ const PRIVATE_ENGINE_ENVIRONMENT: &str =
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
 const OWNED_NETWORK_SUBNET_ATTEMPTS: u16 = 64;
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
-const AGENT_SESSION_PATH: &str = "/usr/local/bin/spacesuit-agent-session";
-const CONTEXT_INJECTOR_PATH: &str = "/usr/local/bin/spacesuit-context-injector";
-const CODEX_MANAGED_REQUIREMENTS_PATH: &str = "/etc/codex/requirements.toml";
-const CODEX_MANAGED_REQUIREMENTS_STATE: &str = "/var/lib/spacesuit/codex-requirements.sha256";
-const MAX_CODEX_MANAGED_REQUIREMENTS_BYTES: usize = 64 * 1024;
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
 const ADMISSION_MONITOR_POLL: Duration = Duration::from_millis(500);
 const ADMISSION_INSPECTION_INTERVAL: Duration = Duration::from_secs(30);
@@ -205,145 +213,6 @@ fn bounded_lifecycle_observation<T, E>(
     }
     Ok(None)
 }
-const MAX_PROJECTION_BATCH_FILES: usize = 128;
-const MAX_PROJECTION_BATCH_CONTENT_BYTES: usize = 8 * 1024 * 1024;
-const CODEX_MANAGED_REQUIREMENTS_SCRIPT: &str = r#"set -eu
-action=$1
-expected=$2
-suffix=$3
-target=$4
-state=$5
-test "$target" = /etc/codex/requirements.toml
-test "$state" = /var/lib/spacesuit/codex-requirements.sha256
-
-exists() {
-    test -e "$1" || test -L "$1"
-}
-
-root_regular() {
-    test -f "$1" && test ! -L "$1" && test "$(stat -c %u:%g -- "$1")" = 0:0
-}
-
-valid_digest() {
-    test "${#1}" -eq 64
-    case "$1" in *[!0-9a-f]*) return 1 ;; esac
-}
-
-case "$action" in
-present)
-    valid_digest "$expected"
-    test -d /etc
-    test ! -L /etc
-    if exists /etc/codex; then
-        test -d /etc/codex
-        test ! -L /etc/codex
-        test "$(stat -c %u:%g -- /etc/codex)" = 0:0
-    else
-        mkdir -m 0755 -- /etc/codex
-    fi
-    if exists /var/lib/spacesuit; then
-        test -d /var/lib/spacesuit
-        test ! -L /var/lib/spacesuit
-        test "$(stat -c %u:%g -- /var/lib/spacesuit)" = 0:0
-    else
-        mkdir -m 0700 -- /var/lib/spacesuit
-    fi
-
-    target_exists=0
-    state_exists=0
-    exists "$target" && target_exists=1
-    exists "$state" && state_exists=1
-    test "$target_exists" -eq "$state_exists"
-    if test "$target_exists" -eq 1; then
-        root_regular "$target"
-        root_regular "$state"
-        stored=$(cat -- "$state")
-        valid_digest "$stored"
-        current=$(sha256sum -- "$target")
-        current=${current%% *}
-        test "$current" = "$stored"
-    fi
-
-    target_stage=/etc/codex/.requirements.toml.spacesuit-stage-$suffix
-    state_stage=/var/lib/spacesuit/.codex-requirements.spacesuit-stage-$suffix
-    target_backup=/etc/codex/.requirements.toml.spacesuit-backup-$suffix
-    state_backup=/var/lib/spacesuit/.codex-requirements.spacesuit-backup-$suffix
-    for path in "$target_stage" "$state_stage" "$target_backup" "$state_backup"; do
-        ! exists "$path"
-    done
-    target_replaced=0
-    state_replaced=0
-    cleanup_present() {
-        code=$?
-        trap - EXIT HUP INT TERM
-        rm -f -- "$target_stage" "$state_stage"
-        if test "$code" -ne 0; then
-            if test "$target_replaced" -eq 1; then
-                if test "$target_exists" -eq 1; then
-                    mv -fT -- "$target_backup" "$target" || true
-                else
-                    rm -f -- "$target"
-                fi
-            fi
-            if test "$state_replaced" -eq 1; then
-                if test "$state_exists" -eq 1; then
-                    mv -fT -- "$state_backup" "$state" || true
-                else
-                    rm -f -- "$state"
-                fi
-            fi
-        fi
-        rm -f -- "$target_backup" "$state_backup"
-        exit "$code"
-    }
-    trap cleanup_present EXIT HUP INT TERM
-    if test "$target_exists" -eq 1; then
-        cp --preserve=mode,ownership -- "$target" "$target_backup"
-        cp --preserve=mode,ownership -- "$state" "$state_backup"
-    fi
-    umask 077
-    cat > "$target_stage"
-    test "$(wc -c < "$target_stage")" -le 65536
-    stage_digest=$(sha256sum -- "$target_stage")
-    stage_digest=${stage_digest%% *}
-    test "$stage_digest" = "$expected"
-    chown 0:0 -- "$target_stage"
-    chmod 0444 -- "$target_stage"
-    printf '%s\n' "$expected" > "$state_stage"
-    chown 0:0 -- "$state_stage"
-    chmod 0400 -- "$state_stage"
-    mv -fT -- "$target_stage" "$target"
-    target_replaced=1
-    mv -fT -- "$state_stage" "$state"
-    state_replaced=1
-    ;;
-absent)
-    if ! exists "$state"; then
-        exit 0
-    fi
-    root_regular "$state"
-    root_regular "$target"
-    stored=$(cat -- "$state")
-    valid_digest "$stored"
-    current=$(sha256sum -- "$target")
-    current=${current%% *}
-    test "$current" = "$stored"
-    target_removed=/etc/codex/.requirements.toml.spacesuit-remove-$suffix
-    state_removed=/var/lib/spacesuit/.codex-requirements.spacesuit-remove-$suffix
-    ! exists "$target_removed"
-    ! exists "$state_removed"
-    mv -T -- "$target" "$target_removed"
-    if ! mv -T -- "$state" "$state_removed"; then
-        mv -T -- "$target_removed" "$target" || true
-        exit 1
-    fi
-    rm -f -- "$target_removed" "$state_removed"
-    ;;
-*)
-    exit 64
-    ;;
-esac
-"#;
 const DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT: &str = r#"set -eu
 directory=$1
 private=$2
@@ -395,434 +264,6 @@ ps --no-headers -p "$expected_pid" -o args | grep --fixed-strings --line-regexp 
 test "$(ps --no-headers -eo args | grep --fixed-strings --line-regexp --count -- "$expected")" -eq 1
 exec "$runtime" app-server proxy --sock "$socket"
 "#;
-// Process names remain observable across UIDs without ptrace capabilities.
-// A live official Codex/helper name vetoes updates; it grants no authority.
-const CODEX_QUIESCENCE_SCRIPT: &str = r#"set -eu
-processes=$(ps --no-headers -eo stat,comm)
-test -n "$processes"
-while read -r state command; do
-    case "$state" in Z*|X*) continue ;; esac
-    case "$command" in
-        codex|codex-*) exit 75 ;;
-    esac
-done <<PROCESSES
-$processes
-PROCESSES
-exit 0
-"#;
-const CODEX_RUNTIME_FACTS_SCRIPT: &str = r#"set -eu
-cat -- "$1"
-printf '\0'
-cat -- "$2"
-printf '\0'
-readlink -- "$3"
-printf '\0'
-cat -- "$4"
-printf '\0'
-shift 4
-stat --dereference --format=%u:%a -- "$@"
-"#;
-
-const CODEX_RUNTIME_USER_CHECK_SCRIPT: &str = r#"set -eu
-stat --dereference --format=%u:%a -- "$1" "$2"
-printf '\0'
-exec "$3" --version
-"#;
-
-// Both publication and interrupted-update confirmation use this inspection
-// while holding the same package lock. No unprivileged process can rewrite it.
-pub(crate) const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
-inspect_active_codex() {
-    inspect_release=$1
-    inspect_arch=$2
-    inspect_digest=$3
-    inspect_target=$4
-    active=/opt/spacesuit/codex-package
-    inspect_link=$(readlink "$active") || return 1
-    case "$inspect_link" in
-        codex-package-image) ;;
-        codex-package-runtime-*)
-            test "$inspect_link" = "codex-package-runtime-$(printf '%s' "$inspect_digest" | cut -c8-31)" || return 1 ;;
-        *) return 1 ;;
-    esac
-    inspect_codex_package "$active" "$inspect_release" "$inspect_arch" "$inspect_digest" "$inspect_target"
-}
-inspect_codex_package() {
-    active=$1
-    inspect_release=$2
-    inspect_arch=$3
-    inspect_digest=$4
-    inspect_target=$5
-    jq -e --arg release "$inspect_release" --arg architecture "$inspect_arch" --arg digest "$inspect_digest" \
-        '.kind == "spacesuit-codex-runtime" and .contractVersion == 1 and .release == $release and .architecture == $architecture and .packageDigest == $digest' \
-        "$active/.spacesuit-runtime.json" >/dev/null || return 1
-    jq -e --arg release "$inspect_release" --arg target "$inspect_target" \
-        '.layoutVersion == 1 and .version == $release and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
-        "$active/codex-package.json" >/dev/null || return 1
-    for path in "$active" "$active/bin" "$active/codex-path" "$active/codex-resources" \
-        "$active/bin/codex" "$active/bin/codex-code-mode-host" "$active/codex-path/rg" \
-        "$active/codex-resources/bwrap" "$active/codex-resources/zsh/bin/zsh"; do
-        test "$(stat -Lc '%u:%a' "$path")" = 0:555 || return 1
-    done
-    for path in "$active/.spacesuit-runtime.json" "$active/codex-package.json"; do
-        test "$(stat -Lc '%u:%a' "$path")" = 0:444 || return 1
-    done
-    test "$("$active/bin/codex" --version)" = "codex-cli $inspect_release"
-}
-"#;
-pub(crate) const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
-release=$1
-target_triple=$2
-architecture=$3
-expected_digest=$4
-target_name=$5
-suffix=$6
-quiescence=$7
-previous_release=$8
-previous_digest=$9
-mode=${10:-install}
-case "$mode" in install|stage|publish) ;; *) exit 76 ;; esac
-root=/opt/spacesuit
-active=$root/codex-package
-target=$root/$target_name
-stage=$root/.codex-update-$suffix
-archive=$root/.codex-archive-$suffix.tar.gz
-link=$root/.codex-link-$suffix
-
-umask 077
-test ! -L "$root/.codex-update.lock"
-exec 9>"$root/.codex-update.lock"
-if ! flock -n 9; then cat >/dev/null; exit 75; fi
-# A retry of an already published exact package is an observation, not a write.
-if inspect_active_codex "$release" "$architecture" "sha256:$expected_digest" "$target_triple"; then
-    cat >/dev/null
-    exit 0
-fi
-if ! inspect_active_codex "$previous_release" "$architecture" "$previous_digest" "$target_triple"; then cat >/dev/null; exit 76; fi
-# The inspection helper uses shell variables; restore the publication path.
-active=$root/codex-package
-previous_target=$(readlink "$active")
-if test "$mode" != stage && ! /bin/sh -c "$quiescence"; then cat >/dev/null; exit 75; fi
-
-publish_codex() {
-    inspect_codex_package "$target" "$release" "$architecture" "sha256:$expected_digest" "$target_triple"
-    active=$root/codex-package
-    /bin/sh -c "$quiescence"
-    ln -s -- "$target_name" "$link"
-    mv -Tf -- "$link" "$active"
-    sync -f "$root"
-}
-if test "$mode" = publish; then
-    cat >/dev/null
-    publish_codex
-    exit 0
-fi
-# An already verified inactive candidate needs no transfer or extraction.
-if test ! -L "$target" && inspect_codex_package "$target" "$release" "$architecture" "sha256:$expected_digest" "$target_triple"; then
-    cat >/dev/null
-    active=$root/codex-package
-    if test "$mode" = install; then publish_codex; fi
-    exit 0
-fi
-active=$root/codex-package
-
-publication_started=false
-cleanup() {
-    result=$?
-    trap - EXIT HUP INT TERM
-    if test -d "$stage"; then chmod -R u+w -- "$stage"; fi
-    rm -rf -- "$stage" "$archive" "$link"
-    if test "$result" -ne 0; then
-        if test "$publication_started" = false; then
-            if test "$result" -eq 75; then exit 75; fi
-            exit 76
-        fi
-        exit 1
-    fi
-}
-trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
-
-# Only updater-owned, root-controlled paths are eligible for cleanup. Keep the
-# active package while preparing one candidate. A crashed extraction
-# cannot accumulate a new directory on each attempt.
-for old in "$root"/codex-package-runtime-* "$root"/.codex-update-*; do
-    test "$old" = "$root/$previous_target" && continue
-    test ! -L "$old"
-    test -d "$old" || continue
-    chmod -R u+w -- "$old"
-    rm -rf -- "$old"
-done
-for old in "$root"/.codex-archive-*.tar.gz; do
-    test ! -L "$old"
-    test -f "$old" || continue
-    test "$(stat -c %u -- "$old")" = 0
-    rm -f -- "$old"
-done
-umask 077
-cat > "$archive"
-printf '%s  %s\n' "$expected_digest" "$archive" | sha256sum --check --strict
-package_members=$(tar --list --gzip --file "$archive")
-package_members=$(printf '%s\n' "$package_members" | LC_ALL=C sort)
-core_members=$(printf '%s\n' \
-    'bin/' \
-    'bin/codex' \
-    'bin/codex-code-mode-host' \
-    'codex-package.json' \
-    'codex-path/' \
-    'codex-path/rg' \
-    'codex-resources/' \
-    'codex-resources/bwrap' \
-    'codex-resources/zsh/' \
-    'codex-resources/zsh/bin/' \
-    'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)
-voice_members=$(printf '%s\n' \
-    'codex-resources/voice/' \
-    'codex-resources/voice/NOTICE.md' \
-    'codex-resources/voice/bin/' \
-    'codex-resources/voice/bin/codex-voice-host' \
-    'codex-resources/voice/lib/' \
-    'codex-resources/voice/lib/gstreamer-1.0/' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstapp.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstopus.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstrtp.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstrtpmanager.so' \
-    'codex-resources/voice/lib/libffi.so.8' \
-    'codex-resources/voice/lib/libgio-2.0.so.0' \
-    'codex-resources/voice/lib/libglib-2.0.so.0' \
-    'codex-resources/voice/lib/libgmodule-2.0.so.0' \
-    'codex-resources/voice/lib/libgobject-2.0.so.0' \
-    'codex-resources/voice/lib/libgstallocators-1.0.so.0' \
-    'codex-resources/voice/lib/libgstapp-1.0.so.0' \
-    'codex-resources/voice/lib/libgstaudio-1.0.so.0' \
-    'codex-resources/voice/lib/libgstbase-1.0.so.0' \
-    'codex-resources/voice/lib/libgstnet-1.0.so.0' \
-    'codex-resources/voice/lib/libgstpbutils-1.0.so.0' \
-    'codex-resources/voice/lib/libgstreamer-1.0.so.0' \
-    'codex-resources/voice/lib/libgstrtp-1.0.so.0' \
-    'codex-resources/voice/lib/libgsttag-1.0.so.0' \
-    'codex-resources/voice/lib/libgstvideo-1.0.so.0' \
-    'codex-resources/voice/lib/libintl.so.8' \
-    'codex-resources/voice/lib/libopus.so.0' \
-    'codex-resources/voice/lib/libpcre2-8.so.0' \
-    'codex-resources/voice/lib/libz.so.1' \
-    'codex-resources/voice/licenses/' \
-    'codex-resources/voice/licenses/LGPL-2.1.txt' \
-    'codex-resources/voice/licenses/Opus.txt' \
-    'codex-resources/voice/licenses/PCRE2.md' \
-    'codex-resources/voice/licenses/libffi.txt' \
-    'codex-resources/voice/licenses/proxy-libintl.txt' \
-    'codex-resources/voice/licenses/sljit.txt' \
-    'codex-resources/voice/licenses/zlib.txt' \
-    'codex-resources/voice/manifest.json' \
-    'codex-resources/voice/runtime.json' \
-    'codex-resources/voice/sources.json')
-test "$package_members" = "$core_members" \
-    || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"
-package_listing=$(tar --list --verbose --gzip --file "$archive")
-test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"
-mkdir --mode 0700 -- "$stage"
-tar --extract --gzip --file "$archive" --directory "$stage" \
-    --no-same-owner --no-same-permissions
-jq -e \
-    --arg version "$release" \
-    --arg target "$target_triple" \
-    '.layoutVersion == 1 and .version == $version and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
-    "$stage/codex-package.json" >/dev/null
-test "$("$stage/bin/codex" --version)" = "codex-cli $release"
-jq -n \
-    --arg release "$release" \
-    --arg architecture "$architecture" \
-    --arg package_digest "sha256:$expected_digest" \
-    '{kind: "spacesuit-codex-runtime", contractVersion: 1, release: $release, architecture: $architecture, packageDigest: $package_digest}' \
-    > "$stage/.spacesuit-runtime.json"
-chown -R root:root -- "$stage"
-find "$stage" -type d -exec chmod 0555 '{}' +
-find "$stage" -type f -exec chmod 0444 '{}' +
-chmod 0555 \
-    "$stage/bin/codex" \
-    "$stage/bin/codex-code-mode-host" \
-    "$stage/codex-path/rg" \
-    "$stage/codex-resources/bwrap" \
-    "$stage/codex-resources/zsh/bin/zsh"
-if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
-    chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
-fi
-
-if test "$mode" != stage; then /bin/sh -c "$quiescence"; fi
-publication_started=true
-if test -e "$target" || test -L "$target"; then
-    test ! -L "$target"
-    test -d "$target"
-    test "$(readlink "$active")" != "$target_name"
-    chmod -R u+w -- "$target"
-    rm -rf -- "$target"
-fi
-mv -T -- "$stage" "$target"
-sync -f "$root"
-if test "$mode" != stage; then publish_codex; fi
-
-"#;
-const PROJECTION_PUBLISH_SCRIPT: &str = r#"set -eu
-target=$1
-staging=$2
-parent=$3
-mode=$4
-expected=$5
-shift 5
-cleanup() { rm -f -- "$staging"; }
-trap cleanup EXIT HUP INT TERM
-for ancestor do
-    test ! -L "$ancestor"
-done
-mkdir -p -- "$parent"
-for ancestor do
-    test ! -L "$ancestor"
-    test -d "$ancestor"
-done
-umask 077
-dd "of=$staging" bs=65536 status=none conv=fsync,excl oflag=nofollow
-test ! -L "$staging"
-test -f "$staging"
-chmod "$mode" "$staging"
-actual=$(sha256sum -- "$staging")
-actual=${actual%% *}
-test "$actual" = "$expected"
-test "$(stat -c %a -- "$staging")" = "$mode"
-mv --force --no-target-directory -- "$staging" "$target"
-trap - EXIT HUP INT TERM
-"#;
-const AUTHENTICATION_COMPARE_SCRIPT: &str = r#"set -eu
-target=$1
-shift
-for ancestor do
-    test ! -L "$ancestor"
-    if ! test -e "$ancestor"; then
-        cat > /dev/null
-        printf 'different\n'
-        exit 0
-    fi
-    test -d "$ancestor"
-done
-test ! -L "$target"
-if ! test -e "$target"; then
-    cat > /dev/null
-    printf 'different\n'
-    exit 0
-fi
-test -f "$target"
-test "$(stat -c %u:%a -- "$target")" = "$(id -u):600"
-before=$(stat -c '%d:%i:%s:%y:%z:%f:%u:%g' -- "$target")
-result=0
-cmp -s -- "$target" - || result=$?
-cat > /dev/null
-test "$result" -le 1
-test "$before" = "$(stat -c '%d:%i:%s:%y:%z:%f:%u:%g' -- "$target")"
-for ancestor do
-    test ! -L "$ancestor"
-    test -d "$ancestor"
-done
-if test "$result" -eq 0; then
-    printf 'same\n'
-else
-    printf 'different\n'
-fi
-"#;
-const AUTHENTICATION_PUBLISH_SCRIPT: &str = r#"set -eu
-target=$1
-staging=$2
-parent=$3
-expected=$4
-shift 4
-cleanup() { rm -f -- "$staging"; }
-trap cleanup EXIT HUP INT TERM
-for ancestor do
-    test ! -L "$ancestor"
-done
-mkdir -p -- "$parent"
-for ancestor do
-    test ! -L "$ancestor"
-    test -d "$ancestor"
-done
-chmod 0700 -- "$parent"
-umask 077
-dd "of=$staging" bs=65536 status=none conv=fsync,excl oflag=nofollow
-test ! -L "$staging"
-test -f "$staging"
-chmod 0600 -- "$staging"
-actual=$(sha256sum -- "$staging")
-actual=${actual%% *}
-test "$actual" = "$expected"
-test "$(stat -c %a -- "$staging")" = 600
-mv --force --no-target-directory -- "$staging" "$target"
-trap - EXIT HUP INT TERM
-"#;
-const PROJECTION_BATCH_PUBLISH_SCRIPT: &str = r#"set -eu
-batch=$1
-count=$2
-suffix=$3
-shift 3
-current_staging=
-cleanup() {
-    if [ -n "$current_staging" ]; then
-        rm -f -- "$current_staging"
-    fi
-    rm -rf -- "$batch"
-}
-trap cleanup EXIT HUP INT TERM
-mkdir --mode=0700 -- "$batch"
-tar --extract --file - --directory "$batch" --no-same-owner --no-same-permissions
-test "$(find "$batch" -mindepth 1 -maxdepth 1 | wc -l)" -eq "$count"
-index=0
-while [ "$index" -lt "$count" ]; do
-    target=$1
-    mode=$2
-    expected=$3
-    shift 3
-    source=$batch/$index
-    test ! -L "$source"
-    test -f "$source"
-    actual=$(sha256sum -- "$source")
-    actual=${actual%% *}
-    test "$actual" = "$expected"
-    parent=${target%/*}
-    if [ -z "$parent" ]; then parent=/; fi
-    ancestor=$parent
-    while [ "$ancestor" != / ]; do
-        test ! -L "$ancestor"
-        ancestor=${ancestor%/*}
-        if [ -z "$ancestor" ]; then ancestor=/; fi
-    done
-    mkdir -p -- "$parent"
-    ancestor=$parent
-    while [ "$ancestor" != / ]; do
-        test ! -L "$ancestor"
-        test -d "$ancestor"
-        ancestor=${ancestor%/*}
-        if [ -z "$ancestor" ]; then ancestor=/; fi
-    done
-    current_staging=$target.spacesuit-staging-$suffix
-    umask 077
-    dd "if=$source" "of=$current_staging" bs=65536 status=none conv=fsync,excl oflag=nofollow
-    test ! -L "$current_staging"
-    test -f "$current_staging"
-    chmod "$mode" "$current_staging"
-    actual=$(sha256sum -- "$current_staging")
-    actual=${actual%% *}
-    test "$actual" = "$expected"
-    test "$(stat -c %a -- "$current_staging")" = "$mode"
-    mv --force --no-target-directory -- "$current_staging" "$target"
-    current_staging=
-    index=$((index + 1))
-done
-test "$#" -eq 0
-rm -rf -- "$batch"
-trap - EXIT HUP INT TERM
-"#;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CommandOutput {
     exit_code: Option<i32>,
@@ -836,46 +277,6 @@ pub struct DockerResultFile {
     pub display_name: String,
     pub bytes: Vec<u8>,
     pub content_digest: Digest,
-}
-
-struct SensitiveArchive(Zeroizing<Vec<u8>>);
-
-impl SensitiveArchive {
-    fn with_capacity(capacity: usize) -> Self {
-        Self(Zeroizing::new(Vec::with_capacity(capacity)))
-    }
-
-    fn into_inner(self) -> Zeroizing<Vec<u8>> {
-        self.0
-    }
-}
-
-impl Write for SensitiveArchive {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-struct PublishedProjection {
-    projection_id: Id,
-    target_claim_id_digest: Digest,
-    target_path: String,
-    source_version: spacesuit_core::projections::SourceVersion,
-}
-
-struct PendingContextPublication {
-    projection_id: Id,
-    source_identity: Digest,
-    source_version: spacesuit_core::projections::SourceVersion,
-}
-
-struct ContextAssignment {
-    source_identity: Digest,
-    target: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1291,7 +692,7 @@ pub enum DockerRadioHubAttachmentRestoreOutcome {
 pub struct DockerWorkspaceExporter {
     provider: DockerFoundationProvider,
     resources: DockerResourceSet,
-    destination: PathBuf,
+    destination: spacesuit_core::operations::WorkspaceArchive,
 }
 
 impl DockerWorkspaceExporter {
@@ -1306,26 +707,7 @@ impl DockerWorkspaceExporter {
                 "Docker export requires matching resources and an absolute destination",
             ));
         }
-        let file_name = destination.file_name().ok_or_else(|| {
-            HostControlError::invalid("Docker export destination must name one archive file")
-        })?;
-        let parent = destination.parent().ok_or_else(|| {
-            HostControlError::invalid("Docker export destination has no parent directory")
-        })?;
-        let parent = fs::canonicalize(parent).map_err(|_| {
-            HostControlError::invalid("Docker export destination parent is unavailable")
-        })?;
-        if !parent.is_dir() {
-            return Err(HostControlError::invalid(
-                "Docker export destination parent is not a directory",
-            ));
-        }
-        let destination = parent.join(file_name);
-        if destination.exists() {
-            return Err(HostControlError::invalid(
-                "Docker export destination already exists",
-            ));
-        }
+        let destination = spacesuit_core::operations::WorkspaceArchive::new(destination)?;
         Ok(Self {
             provider: DockerFoundationProvider::new(target),
             resources,
@@ -1337,18 +719,6 @@ impl DockerWorkspaceExporter {
         let compute = self.resources.compute_instance_id.as_ref().ok_or_else(|| {
             HostControlError::invalid("workspace export requires observed compute")
         })?;
-        let file_name = self
-            .destination
-            .file_name()
-            .ok_or_else(|| HostControlError::invalid("Docker export destination is invalid"))?;
-        let mut stage_name = file_name.to_os_string();
-        stage_name.push(format!(".spacesuit-partial-{}", std::process::id()));
-        let stage = self.destination.with_file_name(stage_name);
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&stage)
-            .map_err(|_| HostControlError::invalid("Docker export staging file is unavailable"))?;
         let arguments = vec![
             "--context".to_owned(),
             self.provider.target.context().to_owned(),
@@ -1357,66 +727,33 @@ impl DockerWorkspaceExporter {
             format!("{compute}:/workspace/."),
             "-".to_owned(),
         ];
-        let mut child = match native_docker_command(&arguments)
-            .and_then(|command| command.spawn_piped().map_err(|_| ()))
-        {
-            Ok(child) => child,
-            Err(()) => {
-                let _ = fs::remove_file(&stage);
+        self.destination.write(|writer| {
+            let mut child = native_docker_command(&arguments)
+                .and_then(|command| command.spawn_piped().map_err(|_| ()))
+                .map_err(|_| HostControlError::provider_unavailable())?;
+            drop(child.stdin.take());
+            let mut stdout = child.stdout.take().ok_or_else(|| {
+                let _ = child.kill();
+                let _ = child.wait();
+                HostControlError::provider_unavailable()
+            })?;
+            let stderr = child.stderr.take().ok_or_else(|| {
+                let _ = child.kill();
+                let _ = child.wait();
+                HostControlError::provider_unavailable()
+            })?;
+            let stderr_worker = drain_admission_output(stderr);
+            let copied = io::copy(&mut stdout, writer);
+            if copied.is_err() {
+                let _ = child.kill();
+            }
+            let status = child.wait();
+            let _ = stderr_worker.join();
+            if copied.is_err() || status.is_err() || status.is_ok_and(|status| !status.success()) {
                 return Err(HostControlError::provider_unavailable());
             }
-        };
-        drop(child.stdin.take());
-        let mut stdout = child.stdout.take().ok_or_else(|| {
-            let _ = fs::remove_file(&stage);
-            HostControlError::provider_unavailable()
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = fs::remove_file(&stage);
-            HostControlError::provider_unavailable()
-        })?;
-        let stderr_worker = drain_admission_output(stderr);
-        let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; 64 * 1024];
-        let copied = (|| -> io::Result<()> {
-            loop {
-                let length = stdout.read(&mut buffer)?;
-                if length == 0 {
-                    break;
-                }
-                file.write_all(&buffer[..length])?;
-                hasher.update(&buffer[..length]);
-            }
-            file.sync_all()
-        })();
-        if copied.is_err() {
-            let _ = child.kill();
-        }
-        let status = child.wait();
-        let _ = stderr_worker.join();
-        drop(file);
-        if copied.is_err() || status.is_err() || status.is_ok_and(|status| !status.success()) {
-            let _ = fs::remove_file(&stage);
-            return Err(HostControlError::provider_unavailable());
-        }
-        if fs::hard_link(&stage, &self.destination).is_err() {
-            let _ = fs::remove_file(&stage);
-            return Err(HostControlError::invalid(
-                "Docker export destination could not be published without overwrite",
-            ));
-        }
-        if fs::remove_file(&stage).is_err() {
-            return Err(HostControlError::partial_state());
-        }
-        let mut value = String::with_capacity(71);
-        value.push_str("sha256:");
-        for byte in hasher.finalize() {
-            write!(&mut value, "{byte:02x}")
-                .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        }
-        Digest::try_from(value).map_err(|_| HostControlError::provider_contract_mismatch())
+            Ok(())
+        })
     }
 
     fn git_output(&mut self, arguments: &[&str]) -> Option<String> {
@@ -1550,7 +887,7 @@ impl ExportExecutor for DockerWorkspaceExporter {
 
 struct WorkspaceHttpsCredential {
     handle: Id,
-    host: String,
+    authority: String,
     authorization_header: SecretBytes,
 }
 
@@ -1898,28 +1235,19 @@ impl DockerFoundationProvider {
     pub fn configure_workspace_https_credential(
         &mut self,
         handle: Id,
-        host: String,
+        authority: String,
         token: SecretBytes,
     ) -> Result<(), spacesuit_core::host_control::HostControlError> {
-        if self.workspace_https_credential.is_some() || !valid_git_credential_host(&host) {
+        if self.workspace_https_credential.is_some() || !valid_git_credential_authority(&authority)
+        {
             return Err(spacesuit_core::host_control::HostControlError::invalid(
                 "the workspace HTTPS credential binding is invalid",
             ));
         }
-        let token = token.into_zeroizing();
-        let mut basic = Zeroizing::new(b"x-access-token:".to_vec());
-        basic.extend_from_slice(&token);
-        let encoded = Zeroizing::new(general_purpose::STANDARD.encode(&basic));
-        let mut header = Zeroizing::new(b"Authorization: Basic ".to_vec());
-        header.extend_from_slice(encoded.as_bytes());
-        let authorization_header = SecretBytes::new(header.to_vec()).map_err(|_| {
-            spacesuit_core::host_control::HostControlError::invalid(
-                "the workspace HTTPS credential is outside its bounded contract",
-            )
-        })?;
+        let authorization_header = https_authorization_header(token)?;
         self.workspace_https_credential = Some(WorkspaceHttpsCredential {
             handle,
-            host,
+            authority,
             authorization_header,
         });
         Ok(())
@@ -2241,7 +1569,7 @@ impl DockerFoundationProvider {
             .map_err(ObservationIssue::Failure)?;
         let ruleset: serde_json::Value = serde_json::from_slice(&output.stdout)
             .map_err(|_| ObservationIssue::Failure(provider_contract()))?;
-        if digest_json(&ruleset).map_err(ObservationIssue::Failure)?
+        if observed_kernel_program_digest(&ruleset).map_err(|_| ObservationIssue::Mismatch)?
             != receipt.admission_binding.kernel_program_digest
         {
             return Err(ObservationIssue::Mismatch);
@@ -2733,7 +2061,11 @@ impl DockerFoundationProvider {
                 != digest_json(&resources.container_ownership)?
             || record.snapshot.context.supervisor_identity_digest
                 != resources.image.admission_supervisor_identity()
-            || record.policy.topology.installer.image_digest != resources.image.digest()
+            || !record
+                .policy
+                .topology
+                .local()
+                .is_ok_and(|topology| topology.installer.image_digest == resources.image.digest())
             || binding.gateway_identity_digest != record.services.gateway_identity_digest
             || binding.resolver_identity_digest != record.services.resolver_identity_digest
         {
@@ -3305,47 +2637,11 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         snapshot: &AuthenticationSnapshot,
     ) -> Result<bool, ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
-            return Err(provider_contract());
-        }
-        let parent = format!("/home/{}/.codex", resources.runtime_user.as_str());
-        let target = format!("{parent}/auth.json");
-        if snapshot.target_path() != target {
-            return Err(provider_contract());
-        }
-        let mut arguments = strings([
-            "--context",
-            self.execution_context.as_str(),
-            "container",
-            "exec",
-            "--interactive",
-            "--user",
-            resources.runtime_user.as_str(),
-            resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            AUTHENTICATION_COMPARE_SCRIPT,
-            "spacesuit-authentication-compare",
-            target.as_str(),
-        ]);
-        arguments.extend(absolute_path_ancestors(&parent).ok_or_else(provider_contract)?);
-        let secret = snapshot
-            .try_clone_content()
-            .map_err(|_| provider_contract())?;
-        let outcome = self
-            .runner
-            .run_with_secret(&arguments, secret)
-            .map_err(|()| provider_contract())?;
-        match (
-            outcome.exit_code,
-            outcome.stdout.as_slice(),
-            outcome.stderr.is_empty(),
-        ) {
-            (Some(0), b"same\n", true) => Ok(true),
-            (Some(0), b"different\n", true) => Ok(false),
-            _ => Err(provider_contract()),
-        }
+        materialize::authentication_matches(
+            &recorded.runtime_user,
+            snapshot,
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
     }
 
     /// Seed on launch unless the same source already seeded a retained owned home.
@@ -3378,24 +2674,9 @@ impl DockerFoundationProvider {
         &mut self,
         recorded: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
-            return Err(provider_contract());
-        }
-        let parent = format!("/home/{}/.codex", resources.runtime_user.as_str());
-        let target = format!("{parent}/auth.json");
-        let outcome = self.docker(strings([
-            "container", "exec", "--user", resources.runtime_user.as_str(),
-            resources.container_name.as_str(),
-            "/bin/sh", "-c",
-            "test ! -L \"$1\" && test ! -L \"$2\" && test -f \"$1\" && test -s \"$1\" && test \"$(stat -c %u:%a -- \"$1\")\" = \"$(id -u):600\"",
-            "spacesuit-authentication-present", target.as_str(), parent.as_str(),
-        ]))?;
-        match outcome.exit_code {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(uncertain()),
-        }
+        materialize::has_authentication(&recorded.runtime_user, &mut |gate, argv, input| {
+            self.projection_command(recorded, gate, argv, input)
+        })
     }
 
     /// Publish one already captured official Codex authentication snapshot to
@@ -3406,104 +2687,15 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         snapshot: AuthenticationSnapshot,
     ) -> Result<AuthenticationMaterialization, ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::Credentials)? {
-            return Err(provider_contract());
-        }
-        let expected_target = format!("/home/{}/.codex/auth.json", resources.runtime_user.as_str());
-        let (
-            projection_id,
-            plan_fingerprint,
-            target_claim_id_digest,
-            target_path,
-            source_version,
-            prior_source_version,
-            integrity_digest,
-            secret,
-        ) = snapshot.into_parts();
-        if target_path != expected_target || secret.is_empty() {
-            return Err(provider_contract());
-        }
-        let Some(parent) = target_path.rsplit_once('/').map(|(parent, _)| parent) else {
-            return Err(provider_contract());
-        };
-        let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
-
-        let mut arguments = strings([
-            "container",
-            "exec",
-            "--interactive",
-            "--user",
-            resources.runtime_user.as_str(),
-            "--workdir",
-            WORKSPACE_PATH,
-            resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            AUTHENTICATION_PUBLISH_SCRIPT,
-            "spacesuit-authentication-publisher",
-            target_path.as_str(),
-            staging.as_str(),
-            parent,
-            integrity_digest
-                .as_str()
-                .strip_prefix("sha256:")
-                .ok_or_else(provider_contract)?,
-        ]);
-        arguments.extend(absolute_path_ancestors(parent).ok_or_else(provider_contract)?);
-        if self
-            .successful_docker_with_secret(arguments, secret)
-            .is_err()
-        {
-            return Err(uncertain());
-        }
-
-        let target_id = derived_id(
-            "auth-target",
-            &json!({
-                "containerId": resources.container_ownership.resource_id,
-                "targetPath": target_path,
-            }),
-        )?;
-        let ownership_id = derived_id("ownership", &resources.container_ownership)?;
-        let opaque_handle = OpaqueHandle::from_binding(&json!({
-            "projectionId": projection_id,
-            "planFingerprint": plan_fingerprint,
-            "containerIdDigest": Digest::of_text(resources.container_ownership.resource_id.as_str()),
-            "targetClaimIdDigest": target_claim_id_digest,
-            "sourceVersion": source_version,
-        }))
-        .map_err(|_| provider_contract())?;
-        let receipt_id = derived_id(
-            "auth-receipt",
-            &json!({
-                "projectionId": projection_id,
-                "targetId": target_id,
-                "resultRef": opaque_handle,
-                "sourceVersion": source_version,
-            }),
-        )?;
-        let receipt = MaterializationReceipt::new(
-            receipt_id,
-            projection_id.clone(),
-            target_id,
-            opaque_handle,
-            Timestamp::now().to_string(),
-            ownership_id,
-        );
-        Ok(AuthenticationMaterialization {
-            decision: RefreshDecision::synchronized(
-                projection_id,
-                source_version,
-                prior_source_version,
-            ),
-            receipt,
-        })
+        materialize::publish_authentication(
+            &recorded.container_ownership,
+            &recorded.runtime_user,
+            snapshot,
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
     }
 
-    /// Publish accepted-plan-bound file projections after one ownership and
-    /// admission check. Bounded ordered batches cross stdin-only container
-    /// boundaries; content never enters argv, a host staging file, or logs.
+    /// Publish through the shared materializer after exact Docker admission.
     pub fn publish_projection_files(
         &mut self,
         recorded: &DockerResourceSet,
@@ -3512,45 +2704,11 @@ impl DockerFoundationProvider {
         if files.is_empty() {
             return Ok(Vec::new());
         }
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::Projections)? {
-            return Err(provider_contract());
-        }
-
-        let mut receipts = Vec::with_capacity(files.len());
-        let mut batch = Vec::new();
-        let mut batch_content_bytes = 0usize;
-        for file in files {
-            let content_len = file.content_len();
-            if content_len > MAX_PROJECTION_BATCH_CONTENT_BYTES {
-                if !batch.is_empty() {
-                    receipts.extend(
-                        self.publish_projection_batch_owned(
-                            &resources,
-                            std::mem::take(&mut batch),
-                        )?,
-                    );
-                    batch_content_bytes = 0;
-                }
-                receipts.push(self.publish_projection_file_owned(&resources, file)?);
-                continue;
-            }
-            if batch.len() == MAX_PROJECTION_BATCH_FILES
-                || batch_content_bytes.saturating_add(content_len)
-                    > MAX_PROJECTION_BATCH_CONTENT_BYTES
-            {
-                receipts.extend(
-                    self.publish_projection_batch_owned(&resources, std::mem::take(&mut batch))?,
-                );
-                batch_content_bytes = 0;
-            }
-            batch_content_bytes += content_len;
-            batch.push(file);
-        }
-        if !batch.is_empty() {
-            receipts.extend(self.publish_projection_batch_owned(&resources, batch)?);
-        }
-        Ok(receipts)
+        materialize::publish_files(
+            &recorded.container_ownership,
+            files,
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
     }
 
     pub fn reconcile_projection_files(
@@ -3559,24 +2717,15 @@ impl DockerFoundationProvider {
         prior: &[ProjectionFileRecord],
         files: Vec<ProjectionFile>,
     ) -> Result<Vec<ProjectionFileRecord>, ProviderFailure> {
-        let current: Vec<_> = files.iter().map(ProjectionFileRecord::from).collect();
-        let removed: Vec<_> = prior
-            .iter()
-            .filter(|prior| {
-                !current
-                    .iter()
-                    .any(|file| file.target_path == prior.target_path)
-            })
-            .cloned()
-            .collect();
-        if !removed.is_empty() {
-            self.check_projection_targets(recorded, &removed, true, false, None)?;
+        if prior.is_empty() && files.is_empty() {
+            return Ok(Vec::new());
         }
-        self.publish_projection_files(recorded, files)?;
-        if !removed.is_empty() {
-            self.check_projection_targets(recorded, &removed, true, true, None)?;
-        }
-        Ok(current)
+        materialize::reconcile_files(
+            &recorded.container_ownership,
+            prior,
+            files,
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
     }
 
     pub fn projection_files_match(
@@ -3584,203 +2733,85 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         files: &[ProjectionFileRecord],
     ) -> Result<bool, ProviderFailure> {
-        // Callers first verify that the authored sources are unchanged. Codex
-        // maintains this file at runtime; its path, owner and mode still matter,
-        // but its current bytes are not a reason to restart healthy work.
-        let codex_config = format!("/home/{}/.codex/config.toml", recorded.runtime_user);
-        self.check_projection_targets(recorded, files, false, false, Some(&codex_config))
-    }
-
-    fn check_projection_targets(
-        &mut self,
-        recorded: &DockerResourceSet,
-        files: &[ProjectionFileRecord],
-        allow_missing: bool,
-        remove: bool,
-        mutable_content_target: Option<&str>,
-    ) -> Result<bool, ProviderFailure> {
         if files.is_empty() {
             return Ok(true);
         }
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::AttachOrExec)? {
-            return Err(provider_contract());
-        }
-        let script = r#"set -eu
-allow_missing=$1
-remove=$2
-mutable_content_target=$3
-shift 3
-while test "$#" -gt 0; do
-    target=$1
-    expected=$2
-    mode=$3
-    shift 3
-    parent=${target%/*}
-    while test -n "$parent"; do
-        test ! -L "$parent" || exit 2
-        parent=${parent%/*}
-    done
-    if test ! -e "$target" && test ! -L "$target"; then
-        test "$allow_missing" = yes && continue
-        exit 1
-    fi
-    test -f "$target" && test ! -L "$target" || exit 2
-    test "$(stat -c %u -- "$target")" = "$(id -u)" || exit 2
-    if test "$target" != "$mutable_content_target"; then
-        actual=$(sha256sum -- "$target")
-        actual=${actual%% *}
-        test "$actual" = "$expected" || exit 1
-    fi
-    test "$(stat -c %a -- "$target")" = "$mode" || exit 1
-    if test "$remove" = yes; then rm -- "$target"; fi
-done
-"#;
-        let mut arguments = strings([
-            "container",
-            "exec",
-            "--user",
-            resources.runtime_user.as_str(),
-            resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            script,
-            "spacesuit-projection-reconcile",
-            if allow_missing { "yes" } else { "no" },
-            if remove { "yes" } else { "no" },
-            mutable_content_target.unwrap_or(""),
-        ]);
-        for file in files {
-            if !safe_absolute_container_path(&file.target_path) || file.permissions > 0o777 {
-                return Err(provider_contract());
-            }
-            arguments.extend([
-                file.target_path.clone(),
-                file.integrity_digest.as_str()[7..].to_owned(),
-                format!("{:o}", file.permissions),
-            ]);
-        }
-        let result = self.docker(arguments)?;
-        match result.exit_code {
-            Some(0) => Ok(true),
-            Some(1) if !allow_missing => Ok(false),
-            _ => Err(if remove {
-                uncertain()
-            } else {
-                provider_contract()
-            }),
-        }
+        // Codex owns its current configuration bytes; path, mode and owner still match.
+        let codex_config = format!("/home/{}/.codex/config.toml", recorded.runtime_user);
+        materialize::check_targets(
+            files,
+            false,
+            false,
+            Some(&codex_config),
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
     }
 
-    /// Publish one projection. Kept as the narrow public adapter for callers
-    /// that do not already have an ordered projection batch.
     pub fn publish_projection_file(
         &mut self,
         recorded: &DockerResourceSet,
         file: ProjectionFile,
     ) -> Result<MaterializationReceipt, ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::Projections)? {
-            return Err(provider_contract());
-        }
-        self.publish_projection_file_owned(&resources, file)
+        materialize::publish_file(
+            &recorded.container_ownership,
+            file,
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
     }
 
-    /// Materialize the ordered project context view in the running workspace.
-    /// The in-image Rust helper owns collision checks, atomic reservation, Git
-    /// isolation, idempotent repair, and ownership-safe cleanup.
     pub fn publish_context_injection(
         &mut self,
         recorded: &DockerResourceSet,
         files: Vec<ContextInjectionFile>,
     ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
-        if files.len() > 64
-            || files
-                .iter()
-                .map(ContextInjectionFile::content_len)
-                .sum::<usize>()
-                > 32 * 1024 * 1024
-        {
-            return Err(provider_contract());
-        }
+        materialize::publish_context(
+            &recorded.container_ownership,
+            &recorded.workspace_id,
+            files,
+            &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
+        )
+    }
+
+    fn projection_command(
+        &mut self,
+        recorded: &DockerResourceSet,
+        gate: WorkloadGate,
+        argv: Vec<String>,
+        input: Option<SecretBytes>,
+    ) -> Result<CapturedExecResult, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources, WorkloadGate::Projections)? {
+        if !self.require_network_admission(&resources, gate)? {
             return Err(provider_contract());
         }
-
-        let mut input = Zeroizing::new(Vec::new());
-        input.extend_from_slice(b"SPCTX01\0");
-        append_context_u32(&mut input, files.len())?;
-        let mut pending = Vec::with_capacity(files.len());
-        for file in files {
-            let (
-                projection_id,
-                source_identity,
-                preferred_name,
-                source_version,
-                integrity_digest,
-                content,
-            ) = file.into_parts();
-            let key = source_identity
-                .as_str()
-                .strip_prefix("sha256:")
-                .filter(|value| valid_lower_hex(value, 64))
-                .ok_or_else(provider_contract)?;
-            if !safe_context_preferred_name(&preferred_name)
-                || !integrity_digest
-                    .as_str()
-                    .strip_prefix("sha256:")
-                    .is_some_and(|value| valid_lower_hex(value, 64))
-            {
-                return Err(provider_contract());
-            }
-            append_context_text(&mut input, key)?;
-            append_context_text(&mut input, &preferred_name)?;
-            append_context_u32(&mut input, content.len())?;
-            content.expose(|bytes| input.extend_from_slice(bytes));
-            pending.push(PendingContextPublication {
-                projection_id,
-                source_identity,
-                source_version,
-            });
-        }
-
-        let arguments = strings([
+        let mut arguments = strings([
+            "--context",
+            self.execution_context.as_str(),
             "container",
             "exec",
-            "--interactive",
+        ]);
+        if input.is_some() {
+            arguments.push("--interactive".into());
+        }
+        arguments.extend(strings([
             "--user",
             resources.runtime_user.as_str(),
             "--workdir",
             WORKSPACE_PATH,
             resources.container_name.as_str(),
-            CONTEXT_INJECTOR_PATH,
-            WORKSPACE_PATH,
-        ]);
-        let secret = SecretBytes::new_zeroizing(input).map_err(|_| provider_contract())?;
-        let output = self.successful_docker_with_secret(arguments, secret)?;
-        let assigned = parse_context_assignments(&output.stdout, pending.len())?;
-        pending
-            .into_iter()
-            .zip(assigned)
-            .map(|(publication, assignment)| {
-                if publication.source_identity != assignment.source_identity {
-                    return Err(provider_contract());
-                }
-                projection_receipt(
-                    &resources,
-                    PublishedProjection {
-                        projection_id: publication.projection_id,
-                        target_claim_id_digest: Digest::of_text(&format!(
-                            "context-injection:{}:{}",
-                            resources.workspace_id, assignment.source_identity
-                        )),
-                        target_path: format!("{WORKSPACE_PATH}/{}", assignment.target),
-                        source_version: publication.source_version,
-                    },
-                )
-            })
-            .collect()
+        ]));
+        arguments.extend(argv);
+        let output = match input {
+            Some(input) => self.runner.run_with_secret(&arguments, input),
+            None => self.runner.run(&arguments),
+        }
+        .map_err(|()| uncertain())?;
+        Ok(CapturedExecResult {
+            exit_code: output.exit_code,
+            stdout_digest: Digest::of_bytes(&output.stdout),
+            stderr_digest: Digest::of_bytes(&output.stderr),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
     }
 
     /// Reconcile the optional root-owned Codex requirements policy before any
@@ -3795,228 +2826,37 @@ done
         if !self.require_network_admission(&resources, WorkloadGate::Authority)? {
             return Err(provider_contract());
         }
-        let suffix = random_suffix()?;
-        match requirements {
-            Some(requirements) => {
-                if requirements.content_len() > MAX_CODEX_MANAGED_REQUIREMENTS_BYTES {
-                    return Err(provider_contract());
-                }
-                let (integrity_digest, content) = requirements.into_parts();
-                let expected = integrity_digest
-                    .as_str()
-                    .strip_prefix("sha256:")
-                    .filter(|value| valid_lower_hex(value, 64))
-                    .ok_or_else(provider_contract)?;
-                let arguments = strings([
-                    "container",
-                    "exec",
-                    "--interactive",
-                    "--user",
-                    "0:0",
-                    "--workdir",
-                    "/",
-                    resources.container_name.as_str(),
-                    "/bin/sh",
-                    "-c",
-                    CODEX_MANAGED_REQUIREMENTS_SCRIPT,
-                    "spacesuit-codex-requirements-reconciler",
-                    "present",
-                    expected,
-                    suffix.as_str(),
-                    CODEX_MANAGED_REQUIREMENTS_PATH,
-                    CODEX_MANAGED_REQUIREMENTS_STATE,
-                ]);
-                self.successful_docker_with_secret(arguments, content)?;
-            }
-            None => {
-                let arguments = strings([
-                    "container",
-                    "exec",
-                    "--user",
-                    "0:0",
-                    "--workdir",
-                    "/",
-                    resources.container_name.as_str(),
-                    "/bin/sh",
-                    "-c",
-                    CODEX_MANAGED_REQUIREMENTS_SCRIPT,
-                    "spacesuit-codex-requirements-reconciler",
-                    "absent",
-                    "-",
-                    suffix.as_str(),
-                    CODEX_MANAGED_REQUIREMENTS_PATH,
-                    CODEX_MANAGED_REQUIREMENTS_STATE,
-                ]);
-                self.successful_docker(arguments, true)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn publish_projection_batch_owned(
-        &mut self,
-        resources: &DockerResourceSet,
-        files: Vec<ProjectionFile>,
-    ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
-        if files.is_empty()
-            || files.len() > MAX_PROJECTION_BATCH_FILES
-            || files.iter().map(ProjectionFile::content_len).sum::<usize>()
-                > MAX_PROJECTION_BATCH_CONTENT_BYTES
-        {
-            return Err(provider_contract());
-        }
-
-        let content_bytes = files.iter().map(ProjectionFile::content_len).sum::<usize>();
-        let archive_capacity =
-            content_bytes.saturating_add(files.len().saturating_add(2).saturating_mul(1024));
-        let archive = SensitiveArchive::with_capacity(archive_capacity);
-        let mut builder = tar::Builder::new(archive);
-        builder.mode(tar::HeaderMode::Deterministic);
-        let mut published = Vec::with_capacity(files.len());
-        let mut publish_arguments = Vec::with_capacity(files.len() * 3);
-
-        for (index, file) in files.into_iter().enumerate() {
-            let (
-                projection_id,
-                target_claim_id_digest,
-                target_path,
-                permissions,
-                source_version,
-                integrity_digest,
-                content,
-            ) = file.into_parts();
-            if !safe_absolute_container_path(&target_path) || permissions > 0o777 {
-                return Err(provider_contract());
-            }
-            let expected_digest = integrity_digest
-                .as_str()
-                .strip_prefix("sha256:")
-                .ok_or_else(provider_contract)?;
-            let mut header = tar::Header::new_gnu();
-            header.set_size(content.len() as u64);
-            header.set_mode(0o600);
-            header.set_uid(0);
-            header.set_gid(0);
-            header.set_mtime(0);
-            header.set_cksum();
-            content
-                .expose(|bytes| {
-                    builder.append_data(&mut header, index.to_string(), Cursor::new(bytes))
-                })
-                .map_err(|_| provider_contract())?;
-            publish_arguments.extend([
-                target_path.clone(),
-                format!("{permissions:o}"),
-                expected_digest.to_owned(),
+        materialize::reconcile_managed_requirements(requirements, &mut |_, argv, input| {
+            let mut arguments = strings([
+                "--context",
+                self.execution_context.as_str(),
+                "container",
+                "exec",
             ]);
-            published.push(PublishedProjection {
-                projection_id,
-                target_claim_id_digest,
-                target_path,
-                source_version,
-            });
-        }
-        builder.finish().map_err(|_| provider_contract())?;
-        let archive = builder.into_inner().map_err(|_| provider_contract())?;
-        let secret =
-            SecretBytes::new_zeroizing(archive.into_inner()).map_err(|_| provider_contract())?;
-        let suffix = random_suffix()?;
-        let batch_path = format!("/tmp/spacesuit-projections-{suffix}");
-        let count = published.len().to_string();
-        let mut arguments = strings([
-            "container",
-            "exec",
-            "--interactive",
-            "--user",
-            resources.runtime_user.as_str(),
-            "--workdir",
-            WORKSPACE_PATH,
-            resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            PROJECTION_BATCH_PUBLISH_SCRIPT,
-            "spacesuit-projection-batch-publisher",
-            batch_path.as_str(),
-            count.as_str(),
-            suffix.as_str(),
-        ]);
-        arguments.extend(publish_arguments);
-        if self
-            .successful_docker_with_secret(arguments, secret)
-            .is_err()
-        {
-            return Err(uncertain());
-        }
-        published
-            .into_iter()
-            .map(|publication| projection_receipt(resources, publication))
-            .collect()
-    }
-
-    fn publish_projection_file_owned(
-        &mut self,
-        resources: &DockerResourceSet,
-        file: ProjectionFile,
-    ) -> Result<MaterializationReceipt, ProviderFailure> {
-        let (
-            projection_id,
-            target_claim_id_digest,
-            target_path,
-            permissions,
-            source_version,
-            integrity_digest,
-            content,
-        ) = file.into_parts();
-        if !safe_absolute_container_path(&target_path) || permissions > 0o777 {
-            return Err(provider_contract());
-        }
-        let parent = target_path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .filter(|parent| !parent.is_empty())
-            .ok_or_else(provider_contract)?;
-        let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
-        let ancestors = absolute_path_ancestors(parent).ok_or_else(provider_contract)?;
-        let expected_digest = integrity_digest
-            .as_str()
-            .strip_prefix("sha256:")
-            .ok_or_else(provider_contract)?;
-        let mode = format!("{permissions:o}");
-        let mut arguments = strings([
-            "container",
-            "exec",
-            "--interactive",
-            "--user",
-            resources.runtime_user.as_str(),
-            "--workdir",
-            WORKSPACE_PATH,
-            resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            PROJECTION_PUBLISH_SCRIPT,
-            "spacesuit-projection-publisher",
-            target_path.as_str(),
-            staging.as_str(),
-            parent,
-            mode.as_str(),
-            expected_digest,
-        ]);
-        arguments.extend(ancestors);
-        if self
-            .successful_docker_with_secret(arguments, content)
-            .is_err()
-        {
-            return Err(uncertain());
-        }
-        projection_receipt(
-            resources,
-            PublishedProjection {
-                projection_id,
-                target_claim_id_digest,
-                target_path,
-                source_version,
-            },
-        )
+            if input.is_some() {
+                arguments.push("--interactive".into());
+            }
+            arguments.extend(strings([
+                "--user",
+                "0:0",
+                "--workdir",
+                "/",
+                resources.container_name.as_str(),
+            ]));
+            arguments.extend(argv);
+            let output = match input {
+                Some(input) => self.runner.run_with_secret(&arguments, input),
+                None => self.runner.run(&arguments),
+            }
+            .map_err(|()| uncertain())?;
+            Ok(CapturedExecResult {
+                exit_code: output.exit_code,
+                stdout_digest: Digest::of_bytes(&output.stdout),
+                stderr_digest: Digest::of_bytes(&output.stderr),
+                stdout: output.stdout,
+                stderr: output.stderr,
+            })
+        })
     }
 
     pub fn start_desktop_ssh(
@@ -4157,6 +2997,7 @@ done
                 Some(41) => return Err(provider_contract()),
                 _ => {
                     return Err(ProviderFailure {
+                        diagnostic: None,
                         retryable: true,
                         may_have_mutated: false,
                     });
@@ -4549,6 +3390,7 @@ done
             .map_err(|_| provider_contract())?
             .spawn_piped()
             .map_err(|_| ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             })?;
@@ -4579,6 +3421,7 @@ done
         ];
         exact.extend(arguments);
         self.runner.run(&exact).map_err(|()| ProviderFailure {
+            diagnostic: None,
             retryable: true,
             may_have_mutated: false,
         })
@@ -4604,7 +3447,8 @@ done
                 .as_ref()
                 .ok_or_else(provider_contract)?,
         );
-        if credential.handle.as_str() != handle || !credential.host.eq_ignore_ascii_case(authority)
+        if credential.handle.as_str() != handle
+            || !credential.authority.eq_ignore_ascii_case(authority)
         {
             return Err(provider_contract());
         }
@@ -4615,6 +3459,7 @@ done
                 &credential.authorization_header,
             )
             .map_err(|()| ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             })
@@ -4630,7 +3475,7 @@ done
             .as_ref()
             .filter(|credential| {
                 credential.handle.as_str() == handle
-                    && credential.host.eq_ignore_ascii_case(authority)
+                    && credential.authority.eq_ignore_ascii_case(authority)
             })
     }
 
@@ -4681,6 +3526,7 @@ done
             .runner
             .run_with_environment(&exact, environment)
             .map_err(|()| ProviderFailure {
+                diagnostic: None,
                 retryable: !may_have_mutated,
                 may_have_mutated,
             })?;
@@ -4688,6 +3534,7 @@ done
             Ok(outcome)
         } else {
             Err(ProviderFailure {
+                diagnostic: None,
                 retryable: !may_have_mutated,
                 may_have_mutated,
             })
@@ -4709,6 +3556,7 @@ done
             .runner
             .run_with_input(&exact, input)
             .map_err(|()| ProviderFailure {
+                diagnostic: None,
                 retryable: !may_have_mutated,
                 may_have_mutated,
             })?;
@@ -4716,6 +3564,7 @@ done
             Ok(outcome)
         } else {
             Err(ProviderFailure {
+                diagnostic: None,
                 retryable: !may_have_mutated,
                 may_have_mutated,
             })
@@ -4785,6 +3634,7 @@ done
             }
         }
         command.spawn_piped().map_err(|_| ProviderFailure {
+            diagnostic: None,
             retryable: true,
             may_have_mutated: false,
         })
@@ -4803,6 +3653,7 @@ done
             Ok(outcome)
         } else {
             Err(ProviderFailure {
+                diagnostic: None,
                 retryable: !may_have_mutated,
                 may_have_mutated,
             })
@@ -4822,6 +3673,7 @@ done
         )?;
         let version: ServerVersion =
             serde_json::from_slice(&version_output.stdout).map_err(|_| ProviderFailure {
+                diagnostic: None,
                 retryable: false,
                 may_have_mutated: false,
             })?;
@@ -4835,6 +3687,7 @@ done
         )?;
         let info: EngineInfo =
             serde_json::from_slice(&info_output.stdout).map_err(|_| ProviderFailure {
+                diagnostic: None,
                 retryable: false,
                 may_have_mutated: false,
             })?;
@@ -4862,6 +3715,7 @@ done
             )
         {
             return Err(ProviderFailure {
+                diagnostic: None,
                 retryable: false,
                 may_have_mutated: false,
             });
@@ -5237,26 +4091,7 @@ done
             workspace_id,
             &acquisition_digest,
         );
-        let remote = intent.repository().canonical_remote().url();
-        let mut git_arguments = strings(["-c", "http.followRedirects=false", "ls-remote"]);
-        if let Some(reference) = intent.requested_ref() {
-            git_arguments.push("--exit-code".to_owned());
-            git_arguments.push(remote.to_owned());
-            let Some(remote_ref) = remote_ref_name(reference) else {
-                return Ok(RemoteResolutionAttempt::Rejected(Box::new(
-                    Handled::rejected(
-                        FoundationRejectionCode::DkrContractMismatch,
-                        "the selected remote ref is not an exact repository-local ref",
-                    ),
-                )));
-            };
-            git_arguments.push(remote_ref.clone());
-            if reference.kind() == WorkspaceRefKind::Tag {
-                git_arguments.push(format!("{remote_ref}^{{}}"));
-            }
-        } else {
-            git_arguments.extend(strings(["--symref", "--exit-code", remote, "HEAD"]));
-        }
+        let git_arguments = remote_resolution_arguments(intent).ok_or_else(provider_contract)?;
         let outcome = if intent.repository().canonical_remote().kind() == GitRemoteKind::Ssh {
             self.ssh_remote_git(
                 helper_name.as_str(),
@@ -6900,7 +5735,7 @@ done
             false,
         )?;
         let (listeners, proxies) =
-            parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())?;
+            parse_app_servers(&outcome.stdout).map_err(|_| provider_contract())?;
         match listeners.as_slice() {
             [listener]
                 if listener.pid == drain.listener.pid
@@ -6982,6 +5817,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             Some(0) => Ok(true),
             Some(1) => Ok(false),
             _ => Err(ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             }),
@@ -7031,46 +5867,14 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         resources: &DockerResourceSet,
     ) -> Result<Option<CodexRuntimeIdentity>, ProviderFailure> {
         let image_architecture = self.container_image_architecture(&resources.image)?;
-        let root_paths = [
-            (CODEX_PACKAGE_PATH, "0:555"),
-            ("/opt/spacesuit/codex-package/bin", "0:555"),
-            ("/opt/spacesuit/codex-package/codex-path", "0:555"),
-            ("/opt/spacesuit/codex-package/codex-resources", "0:555"),
-            (CODEX_INSTALL_PATH, "0:555"),
-            (
-                "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
-                "0:555",
-            ),
-            ("/opt/spacesuit/codex-package/codex-path/rg", "0:555"),
-            (
-                "/opt/spacesuit/codex-package/codex-resources/bwrap",
-                "0:555",
-            ),
-            (
-                "/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh",
-                "0:555",
-            ),
-            (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
-            (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
-            (IMAGE_CONTRACT_PATH, "0:444"),
-            (AGENT_SESSION_PATH, "0:555"),
-        ];
         let mut arguments = strings([
             "container",
             "exec",
             "--user",
             "root",
             resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            CODEX_RUNTIME_FACTS_SCRIPT,
-            "spacesuit-runtime-inspection",
-            IMAGE_CONTRACT_PATH,
-            CODEX_RUNTIME_CONTRACT_PATH,
-            CODEX_PACKAGE_PATH,
-            CODEX_PACKAGE_MANIFEST_PATH,
         ]);
-        arguments.extend(root_paths.iter().map(|(path, _)| (*path).to_owned()));
+        arguments.extend(package::runtime_facts_command());
         let mut outcome = self.docker(arguments)?;
         let valid_output = outcome.exit_code == Some(0) && outcome.stderr.is_empty();
         outcome.stderr.zeroize();
@@ -7078,45 +5882,10 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         if !valid_output {
             return Ok(None);
         }
-        // Fixed NUL framing keeps JSON and newlines separate without a parser
-        // in the container. Reject extra fields and retain each file's bound.
-        let fields = facts.split(|byte| *byte == 0).take(6).collect::<Vec<_>>();
-        let [image, runtime, target, manifest, modes] = fields.as_slice() else {
+        let Some(runtime) = package::parse_runtime_facts(&facts, image_architecture) else {
             return Ok(None);
         };
-        if image.len() > 64 * 1024 || runtime.len() > 4096 || manifest.len() > 4096 {
-            return Ok(None);
-        }
-        let (Ok(contract), Ok(runtime), Ok(manifest), Ok(active_target), Ok(modes)) = (
-            ImageContract::parse(image, image_architecture),
-            CodexRuntimeContract::parse(runtime, image_architecture),
-            serde_json::from_slice::<CodexPackageManifest>(manifest),
-            std::str::from_utf8(target),
-            std::str::from_utf8(modes),
-        ) else {
-            return Ok(None);
-        };
-        let active_target = active_target.trim();
-        let target_matches = if active_target == CODEX_IMAGE_PACKAGE_NAME {
-            runtime.release == contract.release
-        } else {
-            let digest_suffix = runtime
-                .package_digest
-                .as_str()
-                .strip_prefix("sha256:")
-                .map(|digest| &digest[..24]);
-            active_target
-                .strip_prefix(CODEX_RUNTIME_PACKAGE_PREFIX)
-                .zip(digest_suffix)
-                .is_some_and(|(target, expected)| target == expected)
-        };
-        if !target_matches
-            || !modes.lines().eq(root_paths.iter().map(|(_, mode)| *mode))
-            || !manifest.matches_runtime(&runtime)
-        {
-            return Ok(None);
-        }
-        let mut outcome = self.docker(strings([
+        let mut arguments = strings([
             "container",
             "exec",
             "--user",
@@ -7124,27 +5893,13 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             "--workdir",
             WORKSPACE_PATH,
             resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            CODEX_RUNTIME_USER_CHECK_SCRIPT,
-            "spacesuit-runtime-user-inspection",
-            "/run/spacesuit/radio/inbox",
-            "/run/spacesuit/radio/outbox",
-            CODEX_INSTALL_PATH,
-        ]))?;
+        ]);
+        arguments.extend(package::runtime_user_check_command());
+        let mut outcome = self.docker(arguments)?;
         let valid_output = outcome.exit_code == Some(0) && outcome.stderr.is_empty();
         outcome.stderr.zeroize();
         let checks = zeroize::Zeroizing::new(outcome.stdout);
-        let Some((modes, version)) = std::str::from_utf8(&checks)
-            .ok()
-            .and_then(|value| value.split_once('\0'))
-        else {
-            return Ok(None);
-        };
-        if !valid_output
-            || !modes.lines().eq(["1000:700", "1000:700"])
-            || version.trim() != format!("codex-cli {}", runtime.release)
-        {
+        if !valid_output || !package::valid_runtime_user_check(&checks, &runtime.release) {
             return Ok(None);
         }
 
@@ -7656,7 +6411,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             false,
         )?;
         let (listeners, proxies) =
-            parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())?;
+            parse_app_servers(&outcome.stdout).map_err(|_| provider_contract())?;
         for &proxy_pid in &proxies {
             let [listener] = listeners.as_slice() else {
                 return Err(provider_contract());
@@ -8939,6 +7694,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             }
         }
         Err(ProviderFailure {
+            diagnostic: None,
             retryable: true,
             may_have_mutated: false,
         })
@@ -9240,11 +7996,10 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         self.successful_docker(arguments, true)?;
         self.successful_docker(strings(["container", "start", helper_name.as_str()]), true)?;
         self.inspect_network_installer(expected, request, &helper_name, &labels)?;
-        let installation_source = if replace_existing {
-            format!("delete table inet spacesuit\n{}", program.source)
-        } else {
-            program.source.clone()
-        };
+        let installation_source = program
+            .kernel
+            .installation(replace_existing)
+            .map_err(|_| provider_contract())?;
         self.successful_docker_with_input(
             strings([
                 "container",
@@ -9254,10 +8009,11 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 "0",
                 helper_name.as_str(),
                 "/usr/sbin/nft",
+                "--json",
                 "--file",
                 "-",
             ]),
-            installation_source.into_bytes(),
+            installation_source,
             true,
         )?;
         let installed = self.successful_docker(
@@ -9276,12 +8032,13 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         )?;
         let ruleset: serde_json::Value =
             serde_json::from_slice(&installed.stdout).map_err(|_| uncertain())?;
-        validate_observed_ruleset(
-            &ruleset,
-            program.expected_rule_count,
-            &program.identity_marker,
-        )
-        .map_err(|_| uncertain())?;
+        if !program
+            .kernel
+            .matches_observation(&ruleset)
+            .map_err(|_| uncertain())?
+        {
+            return Err(uncertain());
+        }
         self.successful_docker(
             strings(["container", "stop", "--time", "1", helper_name.as_str()]),
             true,
@@ -9390,14 +8147,11 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         )?;
         let ruleset: serde_json::Value =
             serde_json::from_slice(&outcome.stdout).map_err(|_| provider_contract())?;
-        let digest = Digest::of_json(&ruleset).map_err(|_| provider_contract())?;
-        Ok(validate_observed_ruleset(
-            &ruleset,
-            program.expected_rule_count,
-            &program.identity_marker,
-        )
-        .is_ok()
-        .then_some(digest))
+        Ok(program
+            .kernel
+            .matches_observation(&ruleset)
+            .is_ok_and(|matched| matched)
+            .then(|| program.kernel.digest().clone()))
     }
 
     fn inspect_network_namespace(
@@ -9567,219 +8321,21 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         expected: &ExpectedWorkspace,
         remote: &RemoteAcquisition,
     ) -> Result<(), ProviderFailure> {
-        let selected = remote.resolution.selected();
-        let url = remote.repository.canonical_remote().url();
-        let mut clone_arguments = strings([
-            "clone",
-            "--no-local",
-            "--origin",
-            "origin",
-            "--no-checkout",
-            "--no-recurse-submodules",
-        ]);
-        if selected.kind() == WorkspaceRefKind::Branch {
-            // A shallow clone otherwise tracks only the advertised default branch.
-            clone_arguments.push(format!("--branch={}", selected.value()));
-        }
-        if remote.shallow {
-            clone_arguments.push(format!("--depth={}", remote.depth));
-        }
-        clone_arguments.extend([url.to_owned(), WORKSPACE_PATH.to_owned()]);
-        self.remote_git(
-            expected,
-            &remote.repository,
-            "bridge",
-            clone_arguments,
-            true,
-        )?;
-
-        let (fetch_source, fetch_destination) = match selected.kind() {
-            WorkspaceRefKind::Commit => (selected.value().to_owned(), None),
-            WorkspaceRefKind::Branch => (
-                remote_ref_name(selected).ok_or_else(provider_contract)?,
-                Some(format!("refs/remotes/origin/{}", selected.value())),
-            ),
-            WorkspaceRefKind::Tag => (
-                remote_ref_name(selected).ok_or_else(provider_contract)?,
-                Some(format!("refs/tags/{}", selected.value())),
-            ),
-            WorkspaceRefKind::RemoteRef | WorkspaceRefKind::PullRequest => (
-                remote_ref_name(selected).ok_or_else(provider_contract)?,
-                Some("refs/spacesuit/acquired".to_owned()),
-            ),
-        };
-        let fetch_spec = fetch_destination.as_ref().map_or_else(
-            || fetch_source.clone(),
-            |destination| format!("+{fetch_source}:{destination}"),
-        );
-        let mut fetch_arguments = strings([
-            "-C",
+        let matches = spacesuit_core::workspace::git::initialize_remote_git(
+            remote,
             WORKSPACE_PATH,
-            "fetch",
-            "--force",
-            "--no-recurse-submodules",
-        ]);
-        if remote.shallow {
-            fetch_arguments.push(format!("--depth={}", remote.depth));
-        }
-        fetch_arguments.extend(["origin".to_owned(), fetch_spec]);
-        self.remote_git(
-            expected,
-            &remote.repository,
-            "bridge",
-            fetch_arguments,
-            true,
+            |command| {
+                self.remote_git(
+                    expected,
+                    &remote.repository,
+                    if command.networked { "bridge" } else { "none" },
+                    command.argv,
+                    command.mutates,
+                )
+                .map(|output| output.stdout)
+            },
         )?;
-
-        let fetched = fetch_destination.as_deref().unwrap_or("FETCH_HEAD");
-        let fetched_commit = self.remote_git(
-            expected,
-            &remote.repository,
-            "none",
-            strings([
-                "-C",
-                WORKSPACE_PATH,
-                "rev-parse",
-                "--verify",
-                &format!("{fetched}^{{commit}}"),
-            ]),
-            false,
-        )?;
-        if trim_ascii(&fetched_commit.stdout) != remote.resolution.commit().as_bytes() {
-            return Err(uncertain());
-        }
-
-        match selected.kind() {
-            WorkspaceRefKind::Branch => {
-                self.remote_git(
-                    expected,
-                    &remote.repository,
-                    "none",
-                    strings([
-                        "-C",
-                        WORKSPACE_PATH,
-                        "checkout",
-                        "--force",
-                        "-B",
-                        selected.value(),
-                        remote.resolution.commit(),
-                    ]),
-                    true,
-                )?;
-                self.remote_git(
-                    expected,
-                    &remote.repository,
-                    "none",
-                    strings([
-                        "-C",
-                        WORKSPACE_PATH,
-                        "branch",
-                        &format!("--set-upstream-to=origin/{}", selected.value()),
-                        selected.value(),
-                    ]),
-                    true,
-                )?;
-            }
-            WorkspaceRefKind::Tag
-            | WorkspaceRefKind::Commit
-            | WorkspaceRefKind::RemoteRef
-            | WorkspaceRefKind::PullRequest => {
-                self.remote_git(
-                    expected,
-                    &remote.repository,
-                    "none",
-                    strings([
-                        "-C",
-                        WORKSPACE_PATH,
-                        "checkout",
-                        "--detach",
-                        "--force",
-                        remote.resolution.commit(),
-                    ]),
-                    true,
-                )?;
-            }
-        }
-        if matches!(
-            selected.kind(),
-            WorkspaceRefKind::RemoteRef | WorkspaceRefKind::PullRequest
-        ) {
-            self.remote_git(
-                expected,
-                &remote.repository,
-                "none",
-                strings([
-                    "-C",
-                    WORKSPACE_PATH,
-                    "update-ref",
-                    "-d",
-                    "refs/spacesuit/acquired",
-                ]),
-                true,
-            )?;
-        }
-        if remote.submodules {
-            self.remote_git(
-                expected,
-                &remote.repository,
-                "none",
-                strings([
-                    "-c",
-                    "protocol.file.allow=never",
-                    "-C",
-                    WORKSPACE_PATH,
-                    "submodule",
-                    "sync",
-                    "--recursive",
-                ]),
-                true,
-            )?;
-            self.remote_git(
-                expected,
-                &remote.repository,
-                "bridge",
-                strings([
-                    "-c",
-                    "protocol.file.allow=never",
-                    "-C",
-                    WORKSPACE_PATH,
-                    "submodule",
-                    "update",
-                    "--init",
-                    "--recursive",
-                    "--force",
-                ]),
-                true,
-            )?;
-        }
-        if remote.lfs {
-            self.remote_git(
-                expected,
-                &remote.repository,
-                "bridge",
-                strings([
-                    "-C",
-                    WORKSPACE_PATH,
-                    "lfs",
-                    "fetch",
-                    "origin",
-                    remote.resolution.commit(),
-                ]),
-                true,
-            )?;
-            self.remote_git(
-                expected,
-                &remote.repository,
-                "none",
-                lfs_git_arguments(["-C", WORKSPACE_PATH, "lfs", "checkout"]),
-                true,
-            )?;
-        }
-        if self.remote_workspace_matches(expected, remote)? {
-            Ok(())
-        } else {
-            Err(uncertain())
-        }
+        if matches { Ok(()) } else { Err(uncertain()) }
     }
 
     fn remote_workspace_matches(
@@ -9787,104 +8343,14 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         expected: &ExpectedWorkspace,
         remote: &RemoteAcquisition,
     ) -> Result<bool, ProviderFailure> {
-        let head = self.remote_git(
-            expected,
-            &remote.repository,
-            "none",
-            strings([
-                "-C",
-                WORKSPACE_PATH,
-                "rev-parse",
-                "--verify",
-                "HEAD^{commit}",
-            ]),
-            false,
-        );
-        let Ok(head) = head else {
-            return Ok(false);
-        };
-        if trim_ascii(&head.stdout) != remote.resolution.commit().as_bytes() {
-            return Ok(false);
-        }
-        let origin = self.remote_git(
-            expected,
-            &remote.repository,
-            "none",
-            strings(["-C", WORKSPACE_PATH, "remote", "get-url", "origin"]),
-            false,
-        );
-        let Ok(origin) = origin else {
-            return Ok(false);
-        };
-        if trim_ascii(&origin.stdout) != remote.repository.canonical_remote().url().as_bytes() {
-            return Ok(false);
-        }
-        if remote.resolution.selected().kind() == WorkspaceRefKind::Branch {
-            let branch = self.remote_git(
-                expected,
-                &remote.repository,
-                "none",
-                strings(["-C", WORKSPACE_PATH, "symbolic-ref", "--short", "HEAD"]),
-                false,
-            );
-            let Ok(branch) = branch else {
-                return Ok(false);
-            };
-            if trim_ascii(&branch.stdout) != remote.resolution.selected().value().as_bytes() {
-                return Ok(false);
-            }
-        }
-        if remote.submodules {
-            let submodules = self.remote_git(
-                expected,
-                &remote.repository,
-                "none",
-                strings(["-C", WORKSPACE_PATH, "submodule", "status", "--recursive"]),
-                false,
-            );
-            let Ok(submodules) = submodules else {
-                return Ok(false);
-            };
-            if submodules.stdout.split(|byte| *byte == b'\n').any(|line| {
-                trim_ascii(line)
-                    .first()
-                    .is_some_and(|byte| matches!(byte, b'-' | b'+' | b'U'))
-            }) {
-                return Ok(false);
-            }
-        }
-        if remote.lfs
-            && self
-                .remote_git(
-                    expected,
-                    &remote.repository,
-                    "none",
-                    strings(["-C", WORKSPACE_PATH, "lfs", "fsck"]),
-                    false,
-                )
-                .is_err()
-        {
-            return Ok(false);
-        }
-        let status_arguments = [
-            "-C",
+        Ok(spacesuit_core::workspace::git::remote_workspace_matches(
+            remote,
             WORKSPACE_PATH,
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-        ];
-        let status = self.remote_git(
-            expected,
-            &remote.repository,
-            "none",
-            if remote.lfs {
-                lfs_git_arguments(status_arguments)
-            } else {
-                strings(status_arguments)
+            |command| {
+                self.remote_git(expected, &remote.repository, "none", command.argv, false)
+                    .map(|output| output.stdout)
             },
-            false,
-        );
-        Ok(status.is_ok_and(|outcome| trim_ascii(&outcome.stdout).is_empty()))
+        ))
     }
 
     fn remote_git(
@@ -9972,6 +8438,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             Ok(outcome)
         } else {
             Err(ProviderFailure {
+                diagnostic: None,
                 retryable: !may_have_mutated,
                 may_have_mutated,
             })
@@ -11453,6 +9920,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 return Ok(None);
             }
             return Err(ObservationIssue::Failure(ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             }));
@@ -11484,6 +9952,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 return Ok(None);
             }
             return Err(ObservationIssue::Failure(ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             }));
@@ -11515,6 +9984,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 return Ok(None);
             }
             return Err(ObservationIssue::Failure(ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             }));
@@ -11526,9 +9996,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
 }
 
 struct CompiledNftablesProgram {
-    source: String,
-    expected_rule_count: usize,
-    identity_marker: String,
+    kernel: KernelNetworkProgram,
     realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
 }
 
@@ -11588,7 +10056,7 @@ fn network_installer_receipt_id(
     let digest = Digest::of_json(&json!({
         "helper": helper_name,
         "image": request.workspace.image.as_str(),
-        "program": Digest::of_bytes(program.source.as_bytes()),
+        "program": program.kernel.digest(),
         "policy": request.plans.policy.policy_id,
     }))
     .map_err(|_| provider_contract())?;
@@ -11655,269 +10123,69 @@ fn compile_nftables_program(
         }
         _ => return Err(provider_contract()),
     };
-    let mut program = String::new();
-    writeln!(program, "add table inet spacesuit").expect("writing a string cannot fail");
-    for declaration in [
-        "add chain inet spacesuit output_nat { type nat hook output priority -150; policy accept; }",
-        "add chain inet spacesuit input_filter { type filter hook input priority filter; policy drop; }",
-        "add chain inet spacesuit output_filter { type filter hook output priority filter; policy drop; }",
-        "add chain inet spacesuit forward_filter { type filter hook forward priority filter; policy drop; }",
-    ] {
-        writeln!(program, "{declaration}").expect("writing a string cannot fail");
-    }
-    for protocol in ["tcp", "udp"] {
-        writeln!(
-            program,
-            "add rule inet spacesuit output_nat meta nfproto ipv4 {protocol} dport 53 dnat ip to {host_gateway}:{}",
-            request.services.resolver_host_loopback_port,
-        )
-        .expect("writing a string cannot fail");
-    }
-    for binding in &request.services.routes {
-        let protocol = match binding.protocol {
-            GatewayTransport::Tcp => "tcp",
-            GatewayTransport::Udp => "udp",
-        };
-        writeln!(
-            program,
-            "add rule inet spacesuit output_nat ip daddr {} {protocol} dport {} dnat ip to {host_gateway}:{}",
-            binding.synthetic_ipv4,
-            binding.destination_port,
-            binding.host_loopback_port,
-        )
-        .expect("writing a string cannot fail");
-    }
-    for declaration in [
-        "add rule inet spacesuit input_filter meta iiftype loopback accept",
-        "add rule inet spacesuit input_filter ct state established,related accept",
-        "add rule inet spacesuit output_filter meta oiftype loopback accept",
-        "add rule inet spacesuit output_filter ct state established,related accept",
-    ] {
-        writeln!(program, "{declaration}").expect("writing a string cannot fail");
-    }
-    writeln!(
-        program,
-        "add rule inet spacesuit output_filter ip daddr {host_gateway} tcp dport {} accept",
-        request.services.resolver_host_loopback_port,
-    )
-    .expect("writing a string cannot fail");
-    writeln!(
-        program,
-        "add rule inet spacesuit output_filter ip daddr {host_gateway} udp dport {} accept",
-        request.services.resolver_host_loopback_port,
-    )
-    .expect("writing a string cannot fail");
-    for binding in &request.services.routes {
-        let protocol = match binding.protocol {
-            GatewayTransport::Tcp => "tcp",
-            GatewayTransport::Udp => "udp",
-        };
-        writeln!(
-            program,
-            "add rule inet spacesuit output_filter ip daddr {host_gateway} {protocol} dport {} accept",
-            binding.host_loopback_port,
-        )
-        .expect("writing a string cannot fail");
-    }
-    for route in &request.plans.policy.input.routes {
-        match route {
-            NetworkRoute::Transport(route) => {
-                let address = direct_nft_destination(&route.destination)?;
-                if address.is_none() {
-                    continue;
-                }
-                let address = address.expect("direct destination was checked");
-                for protocol in &route.protocols {
-                    let protocol = match protocol {
-                        spacesuit_core::network_control::TransportProtocol::Tcp => "tcp",
-                        spacesuit_core::network_control::TransportProtocol::Udp => "udp",
-                    };
-                    for port in &route.ports {
-                        writeln!(
-                            program,
-                            "add rule inet spacesuit output_filter {address} {protocol} dport {port} accept"
-                        )
-                        .expect("writing a string cannot fail");
-                    }
-                }
-            }
-            NetworkRoute::Icmp(route) => {
-                let Some(address) = direct_nft_destination(&route.destination)? else {
-                    return Err(provider_contract());
-                };
-                let protocol = if address.starts_with("ip6 ") {
-                    "meta l4proto ipv6-icmp"
-                } else {
-                    "meta l4proto icmp"
-                };
-                writeln!(
-                    program,
-                    "add rule inet spacesuit output_filter {address} {protocol} accept"
-                )
-                .expect("writing a string cannot fail");
-            }
-        }
-    }
-    append_input_filter_rules(
-        &mut program,
+    let services = KernelServiceBindings {
+        address: host_gateway,
+        resolver_port: request.services.resolver_host_loopback_port,
+        routes: request
+            .services
+            .routes
+            .iter()
+            .map(|route| KernelRouteTranslation {
+                synthetic_address: route.synthetic_ipv4,
+                protocol: match route.protocol {
+                    GatewayTransport::Tcp => TransportProtocol::Tcp,
+                    GatewayTransport::Udp => TransportProtocol::Udp,
+                },
+                destination_port: route.destination_port,
+                listener_port: route.host_loopback_port,
+            })
+            .collect(),
+    };
+    let ingress = network_ingress(
         host_gateway,
         bridge_gateway,
         &realized_private_control_ingress,
         &request.plans.publications.requests,
-    )?;
-    let expected_rule_count = program
-        .lines()
-        .filter(|line| line.starts_with("add rule inet spacesuit "))
-        .count();
-    let identity_marker = format!(
-        "spacesuit-program:{}",
-        Digest::of_bytes(program.as_bytes()).as_str()
     );
-    let source = program
-        .lines()
-        .map(|line| {
-            if line.starts_with("add rule inet spacesuit ") {
-                format!("{line} comment \"{identity_marker}\"")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
+    let kernel =
+        KernelNetworkProgram::restricted(&request.plans.policy.input.routes, &services, &ingress)
+            .map_err(|_| provider_contract())?;
     Ok(CompiledNftablesProgram {
-        source,
-        expected_rule_count,
-        identity_marker,
+        kernel,
         realized_private_control_ingress,
     })
 }
 
-fn append_input_filter_rules(
-    program: &mut String,
+fn network_ingress(
     host_gateway: std::net::Ipv4Addr,
     bridge_gateway: std::net::Ipv4Addr,
     private_control: &[RealizedPrivateControlIngress],
-    publications: &[spacesuit_core::network_control::RequestedPublication],
-) -> Result<(), ProviderFailure> {
-    for realized in private_control {
-        let IpAddress::Ipv4 { address } = realized.source_address else {
-            return Err(provider_contract());
-        };
-        let protocol = match realized.protocol {
-            PublicationProtocol::Tcp => "tcp",
-            PublicationProtocol::Udp => "udp",
-        };
-        writeln!(
-            program,
-            "add rule inet spacesuit input_filter ip saddr {address} {protocol} dport {} accept",
-            realized.environment_port,
-        )
-        .expect("writing a string cannot fail");
-    }
-    // Published host traffic can be translated through the owned bridge rather
-    // than the separate address used to reach host policy services.
-    let host_sources = BTreeSet::from([host_gateway, bridge_gateway]);
-    for publication in publications {
-        let protocol = match publication.protocol {
-            PublicationProtocol::Tcp => "tcp",
-            PublicationProtocol::Udp => "udp",
-        };
-        for source in &host_sources {
-            writeln!(
-                program,
-                "add rule inet spacesuit input_filter ip saddr {source} {protocol} dport {} accept",
-                publication.environment_port,
-            )
-            .expect("writing a string cannot fail");
-        }
-    }
-    Ok(())
-}
-
-fn direct_nft_destination(destination: &Destination) -> Result<Option<String>, ProviderFailure> {
-    Ok(match destination {
-        Destination::DnsName { .. } => None,
-        Destination::HostService { .. } => return Err(provider_contract()),
-        Destination::Ip { address } => Some(match address {
-            IpAddress::Ipv4 { address } => format!("ip daddr {address}"),
-            IpAddress::Ipv6 { address } => format!("ip6 daddr {address}"),
-        }),
-        Destination::Cidr { network } => Some(match network {
-            spacesuit_core::network_control::CidrNetwork::Ipv4 {
-                address,
-                prefix_length,
-            } => format!("ip daddr {address}/{prefix_length}"),
-            spacesuit_core::network_control::CidrNetwork::Ipv6 {
-                address,
-                prefix_length,
-            } => format!("ip6 daddr {address}/{prefix_length}"),
-        }),
-    })
-}
-
-fn validate_observed_ruleset(
-    value: &serde_json::Value,
-    expected_rule_count: usize,
-    expected_identity_marker: &str,
-) -> Result<(), ProviderFailure> {
-    let entries = value
-        .get("nftables")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(provider_contract)?;
-    let table = entries.iter().any(|entry| {
-        entry
-            .pointer("/table/family")
-            .and_then(serde_json::Value::as_str)
-            == Some("inet")
-            && entry
-                .pointer("/table/name")
-                .and_then(serde_json::Value::as_str)
-                == Some("spacesuit")
-    });
-    let expected = BTreeMap::from([
-        ("input_filter", "drop"),
-        ("output_filter", "drop"),
-        ("forward_filter", "drop"),
-        ("output_nat", "accept"),
-    ]);
-    let observed: BTreeMap<_, _> = entries
+    publications: &[RequestedPublication],
+) -> Vec<KernelIngress> {
+    let protocol = |value| match value {
+        PublicationProtocol::Tcp => TransportProtocol::Tcp,
+        PublicationProtocol::Udp => TransportProtocol::Udp,
+    };
+    let mut ingress = private_control
         .iter()
-        .filter_map(|entry| {
-            let chain = entry.get("chain")?;
-            if chain.get("family")?.as_str()? != "inet"
-                || chain.get("table")?.as_str()? != "spacesuit"
-            {
-                return None;
-            }
-            Some((chain.get("name")?.as_str()?, chain.get("policy")?.as_str()?))
-        })
-        .collect();
-    let rules = entries
-        .iter()
-        .filter_map(|entry| entry.get("rule"))
-        .filter(|rule| {
-            rule.get("family").and_then(serde_json::Value::as_str) == Some("inet")
-                && rule.get("table").and_then(serde_json::Value::as_str) == Some("spacesuit")
+        .map(|realized| KernelIngress {
+            source: realized.source_address.clone(),
+            protocol: protocol(realized.protocol),
+            port: realized.environment_port,
         })
         .collect::<Vec<_>>();
-    let rules_are_bounded = rules.len() == expected_rule_count
-        && rules.iter().all(|rule| {
-            rule.get("chain")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|chain| expected.contains_key(chain))
-                && rule
-                    .get("expr")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|expressions| !expressions.is_empty())
-                && rule.get("comment").and_then(serde_json::Value::as_str)
-                    == Some(expected_identity_marker)
-        });
-    if table && expected == observed && rules_are_bounded {
-        Ok(())
-    } else {
-        Err(provider_contract())
+    // Published traffic may enter through the owned bridge gateway rather than
+    // the separate address used to reach the native policy services.
+    for publication in publications {
+        for source in BTreeSet::from([host_gateway, bridge_gateway]) {
+            ingress.push(KernelIngress {
+                source: IpAddress::Ipv4 { address: source },
+                protocol: protocol(publication.protocol),
+                port: publication.environment_port,
+            });
+        }
     }
+    ingress
 }
 
 fn parse_network_namespace_inventory(
@@ -12388,6 +10656,7 @@ impl Provider for DockerFoundationProvider {
                 handled.status,
             )
             .map_err(|_| ProviderFailure {
+                diagnostic: None,
                 retryable: false,
                 may_have_mutated: true,
             })?;
@@ -12493,16 +10762,6 @@ impl WorkspacePreparation {
 enum RemoteResolutionAttempt {
     Ready(RemoteRefResolution),
     Rejected(Box<Handled>),
-}
-
-#[derive(Clone)]
-struct RemoteAcquisition {
-    repository: RepositoryIdentity,
-    resolution: RemoteRefResolution,
-    shallow: bool,
-    depth: u32,
-    submodules: bool,
-    lfs: bool,
 }
 
 #[derive(Clone)]
@@ -13195,55 +11454,6 @@ fn remote_acquisition_rejection(
     None
 }
 
-fn https_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
-    if repository.canonical_remote().kind() != GitRemoteKind::Https {
-        return None;
-    }
-    repository
-        .canonical_remote()
-        .url()
-        .strip_prefix("https://")?
-        .split_once('/')
-        .map(|(authority, _)| authority)
-}
-
-pub(crate) fn ssh_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
-    if repository.canonical_remote().kind() != GitRemoteKind::Ssh {
-        return None;
-    }
-    let remote = repository.canonical_remote().url();
-    if let Some(authority) = remote.strip_prefix("ssh://") {
-        let authority = authority.split_once('/')?.0;
-        let authority = authority
-            .rsplit_once('@')
-            .map_or(authority, |(_, host)| host);
-        return Some(
-            authority
-                .split_once(':')
-                .map_or(authority, |(host, _)| host),
-        );
-    }
-    let authority = remote.split_once(':')?.0;
-    Some(
-        authority
-            .rsplit_once('@')
-            .map_or(authority, |(_, host)| host),
-    )
-}
-
-fn valid_git_credential_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 255
-        && host.split('.').all(|label| {
-            !label.is_empty()
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        })
-}
-
 fn append_workspace_https_credential_arguments(
     arguments: &mut Vec<String>,
     repository: &RepositoryIdentity,
@@ -13278,70 +11488,6 @@ fn remote_resolution_from_labels(
         RefSource::AdvertisedDefault
     };
     RemoteRefResolution::new(selected, labels.get(LABEL_REMOTE_COMMIT)?.clone(), source).ok()
-}
-
-fn remote_ref_name(reference: &WorkspaceRef) -> Option<String> {
-    match reference.kind() {
-        WorkspaceRefKind::Branch => Some(format!("refs/heads/{}", reference.value())),
-        WorkspaceRefKind::Tag => Some(format!("refs/tags/{}", reference.value())),
-        WorkspaceRefKind::RemoteRef if reference.value().starts_with("refs/") => {
-            Some(reference.value().to_owned())
-        }
-        WorkspaceRefKind::PullRequest => Some(format!("refs/pull/{}/head", reference.value())),
-        WorkspaceRefKind::Commit | WorkspaceRefKind::RemoteRef => None,
-    }
-}
-
-fn parse_default_remote_resolution(output: &[u8]) -> Option<RemoteRefResolution> {
-    let mut branch = None;
-    let mut commit = None;
-    for (value, name) in git_remote_records(output)? {
-        if name != "HEAD" {
-            continue;
-        }
-        if let Some(reference) = value.strip_prefix("ref: refs/heads/") {
-            branch = Some(reference.to_owned());
-        } else {
-            commit = Some(value.to_owned());
-        }
-    }
-    RemoteRefResolution::new(
-        WorkspaceRef::new(WorkspaceRefKind::Branch, branch?).ok()?,
-        commit?,
-        RefSource::AdvertisedDefault,
-    )
-    .ok()
-}
-
-fn parse_explicit_remote_resolution(
-    output: &[u8],
-    selected: &WorkspaceRef,
-) -> Option<RemoteRefResolution> {
-    let remote_ref = remote_ref_name(selected)?;
-    let peeled = format!("{remote_ref}^{{}}");
-    let mut direct = None;
-    let mut dereferenced = None;
-    for (value, name) in git_remote_records(output)? {
-        if name == remote_ref {
-            direct = Some(value.to_owned());
-        } else if name == peeled {
-            dereferenced = Some(value.to_owned());
-        }
-    }
-    let commit = if selected.kind() == WorkspaceRefKind::Tag {
-        dereferenced.or(direct)?
-    } else {
-        direct?
-    };
-    RemoteRefResolution::new(selected.clone(), commit, RefSource::Authored).ok()
-}
-
-fn git_remote_records(output: &[u8]) -> Option<Vec<(&str, &str)>> {
-    let text = std::str::from_utf8(output).ok()?;
-    text.lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| line.trim_end_matches('\r').split_once('\t'))
-        .collect()
 }
 
 fn remote_resolver_labels(
@@ -15072,50 +13218,13 @@ fn restricted_radio_authorized_key(
     public_key: &str,
     hub_source_ipv4: std::net::Ipv4Addr,
 ) -> Option<String> {
-    if environment_generation == 0
-        || !process.running
-        || process.process_generation == 0
-        || process.primary_container_id != resources.container_ownership.resource_id
-        || !process.socket_path.starts_with(APP_SERVER_ROOT)
-        || normalize_ed25519_public_key(public_key.as_bytes()).as_deref() != Some(public_key)
-    {
-        return None;
-    }
-    let generation = environment_generation.to_string();
-    let arguments = [
-        AGENT_SESSION_PATH,
-        "--project-id",
-        resources.owner_id.as_str(),
-        "--environment-id",
-        resources.environment_id.as_str(),
-        "--app-server-id",
-        process.app_server_instance_id.as_str(),
-        "--environment-generation",
-        generation.as_str(),
-        "--app-server-socket",
-        process.socket_path.as_str(),
-        "--inbox-root",
-        RADIO_ATTACHMENT_ROOT.trim_end_matches('/'),
-        "--outbox-root",
-        RADIO_RESULT_ROOT.trim_end_matches('/'),
-    ];
-    let command = arguments
-        .into_iter()
-        .map(restricted_ssh_command_word)
-        .collect::<Option<Vec<_>>>()?
-        .join(" ");
-    Some(format!(
-        "from=\"{hub_source_ipv4}\",restrict,command=\"{command}\" {public_key}"
-    ))
-}
-
-fn restricted_ssh_command_word(value: &str) -> Option<&str> {
-    (!value.is_empty()
-        && value.len() <= 4096
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
-        }))
-    .then_some(value)
+    spacesuit_core::backend::restricted_radio_authorized_key(
+        resources,
+        process,
+        environment_generation,
+        public_key,
+        &[hub_source_ipv4.into()],
+    )
 }
 
 fn ssh_keyscan_contains(output: &str, expected: &str) -> bool {
@@ -15164,74 +13273,6 @@ fn binding_address_matches(observed: &str, expected: &IpAddress) -> bool {
         IpAddress::Ipv4 { address } => observed.parse::<std::net::Ipv4Addr>() == Ok(*address),
         IpAddress::Ipv6 { address } => observed.parse::<std::net::Ipv6Addr>() == Ok(*address),
     }
-}
-
-fn projection_receipt(
-    resources: &DockerResourceSet,
-    published: PublishedProjection,
-) -> Result<MaterializationReceipt, ProviderFailure> {
-    let PublishedProjection {
-        projection_id,
-        target_claim_id_digest,
-        target_path,
-        source_version,
-    } = published;
-    let target_id = derived_id(
-        "projection-target",
-        &json!({
-            "containerId": resources.container_ownership.resource_id,
-            "targetPath": target_path,
-        }),
-    )?;
-    let result_ref = OpaqueHandle::from_binding(&json!({
-        "projectionId": projection_id,
-        "targetClaimIdDigest": target_claim_id_digest,
-        "sourceVersion": source_version,
-        "containerIdDigest": Digest::of_text(resources.container_ownership.resource_id.as_str()),
-    }))
-    .map_err(|_| provider_contract())?;
-    let receipt_id = derived_id(
-        "projection-receipt",
-        &json!({
-            "projectionId": projection_id,
-            "targetId": target_id,
-            "resultRef": result_ref,
-            "sourceVersion": source_version,
-        }),
-    )?;
-    Ok(MaterializationReceipt::new(
-        receipt_id,
-        projection_id,
-        target_id,
-        result_ref,
-        Timestamp::now().to_string(),
-        derived_id("ownership", &resources.container_ownership)?,
-    ))
-}
-
-fn safe_absolute_container_path(path: &str) -> bool {
-    path.starts_with('/')
-        && path != "/"
-        && !path.ends_with('/')
-        && path.len() <= 4096
-        && !path.chars().any(char::is_control)
-        && !path
-            .split('/')
-            .any(|component| component == "." || component == "..")
-}
-
-fn absolute_path_ancestors(path: &str) -> Option<Vec<String>> {
-    if !safe_absolute_container_path(path) {
-        return None;
-    }
-    let mut current = String::new();
-    let mut ancestors = Vec::new();
-    for component in path.split('/').filter(|component| !component.is_empty()) {
-        current.push('/');
-        current.push_str(component);
-        ancestors.push(current.clone());
-    }
-    Some(ancestors)
 }
 
 fn runtime_home_path(resources: &DockerResourceSet, path: &str) -> bool {
@@ -15323,67 +13364,6 @@ fn parse_result_file_stat(bytes: &[u8]) -> Result<DockerResultFileStat, Provider
     })
 }
 
-fn append_context_u32(output: &mut Vec<u8>, value: usize) -> Result<(), ProviderFailure> {
-    let value = u32::try_from(value).map_err(|_| provider_contract())?;
-    output.extend_from_slice(&value.to_be_bytes());
-    Ok(())
-}
-
-fn append_context_text(output: &mut Vec<u8>, value: &str) -> Result<(), ProviderFailure> {
-    append_context_u32(output, value.len())?;
-    output.extend_from_slice(value.as_bytes());
-    Ok(())
-}
-
-fn parse_context_assignments(
-    bytes: &[u8],
-    expected: usize,
-) -> Result<Vec<ContextAssignment>, ProviderFailure> {
-    if expected == 0 {
-        return if trim_ascii(bytes).is_empty() {
-            Ok(Vec::new())
-        } else {
-            Err(provider_contract())
-        };
-    }
-    let text = std::str::from_utf8(bytes).map_err(|_| provider_contract())?;
-    let mut assignments = Vec::with_capacity(expected);
-    let mut keys = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    for line in text.lines() {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        if fields.len() != 3
-            || !valid_lower_hex(fields[0], 64)
-            || !safe_context_preferred_name(fields[1])
-            || !(valid_lower_hex(fields[2], 40) || valid_lower_hex(fields[2], 64))
-            || !keys.insert(fields[0])
-            || !targets.insert(fields[1])
-        {
-            return Err(provider_contract());
-        }
-        assignments.push(ContextAssignment {
-            source_identity: Digest::try_from(format!("sha256:{}", fields[0]))
-                .map_err(|_| provider_contract())?,
-            target: fields[1].to_owned(),
-        });
-    }
-    if assignments.len() == expected {
-        Ok(assignments)
-    } else {
-        Err(provider_contract())
-    }
-}
-
-fn safe_context_preferred_name(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 240
-        && !value.starts_with('.')
-        && !matches!(value, "." | "..")
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-}
-
 fn valid_lower_hex(value: &str, length: usize) -> bool {
     value.len() == length
         && value
@@ -15393,21 +13373,6 @@ fn valid_lower_hex(value: &str, length: usize) -> bool {
 
 fn strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     values.into_iter().map(str::to_owned).collect()
-}
-
-fn lfs_git_arguments<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut arguments = strings([
-        "-c",
-        "filter.lfs.process=git-lfs filter-process",
-        "-c",
-        "filter.lfs.required=true",
-        "-c",
-        "filter.lfs.clean=git-lfs clean -- %f",
-        "-c",
-        "filter.lfs.smudge=git-lfs smudge --skip -- %f",
-    ]);
-    arguments.extend(values.into_iter().map(str::to_owned));
-    arguments
 }
 
 fn random_suffix() -> Result<String, ProviderFailure> {
@@ -15422,11 +13387,6 @@ fn random_suffix() -> Result<String, ProviderFailure> {
     Ok(encoded)
 }
 
-fn derived_id(prefix: &str, binding: &impl Serialize) -> Result<Id, ProviderFailure> {
-    let digest = Digest::of_json(&json!({"binding": binding})).map_err(|_| provider_contract())?;
-    Id::new(format!("{prefix}-{}", &digest.as_str()[7..39])).map_err(|_| provider_contract())
-}
-
 fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
     while bytes.first().is_some_and(u8::is_ascii_whitespace) {
         bytes = &bytes[1..];
@@ -15435,12 +13395,6 @@ fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
         bytes = &bytes[..bytes.len() - 1];
     }
     bytes
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct ObservedAppServer {
-    pid: u32,
-    socket_path: String,
 }
 
 fn app_server_socket(request: &AppServerRequest) -> String {
@@ -15458,178 +13412,6 @@ fn app_server_socket_generation(instance_id: &Id, socket: &str) -> Option<u64> {
     let value = socket.strip_prefix(&prefix)?.strip_suffix(".sock")?;
     let generation = value.parse::<u64>().ok()?;
     (generation > 0 && generation.to_string() == value).then_some(generation)
-}
-
-// Read kernel metadata without opening a session, inspecting credentials, or
-// changing the process. Recheck PID lifetimes and identities after the socket
-// snapshot so process exit/reuse cannot turn a mixed observation into proof.
-const APP_SERVER_PROXY_OBSERVATION_SCRIPT: &str = r#"set -eu
-runtime=$(/usr/bin/readlink -f -- "$1")
-proxy=$2
-listener=$3
-socket=$4
-resolved_socket=$(/usr/bin/readlink -f -- "$socket")
-start_time() {
-    /usr/bin/awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat"
-}
-check_processes() {
-    test "$runtime" = "$(/usr/bin/readlink -f -- "$1")"
-    test "$resolved_socket" = "$(/usr/bin/readlink -f -- "$socket")"
-    test -S "$resolved_socket"
-    test "/proc/$proxy/exe" -ef "$runtime"
-    test "/proc/$listener/exe" -ef "$runtime"
-    test "$(/usr/bin/stat -c %u -- "/proc/$proxy")" = "$(/usr/bin/id -u)"
-    test "$(/usr/bin/stat -c %u -- "/proc/$listener")" = "$(/usr/bin/id -u)"
-    test "$(/usr/bin/readlink -- "/proc/$proxy/exe")" = "$runtime"
-    test "$(/usr/bin/readlink -- "/proc/$listener/exe")" = "$runtime"
-    proxy_args=$(/usr/bin/tr '\000' '\n' <"/proc/$proxy/cmdline")
-    test "$proxy_args" = "$(printf 'codex\napp-server\nproxy')" \
-        || test "$proxy_args" = "$(printf '%s\napp-server\nproxy\n--sock\n%s' "$1" "$socket")"
-    test "$(/usr/bin/tr '\000' '\n' <"/proc/$listener/cmdline")" = "$(printf '%s\napp-server\n--listen\nunix://%s' "$1" "$socket")"
-}
-proxy_start=$(start_time "$proxy")
-listener_start=$(start_time "$listener")
-case "$proxy_start:$listener_start" in *[!0-9:]*|:*|*:) exit 1;; esac
-check_processes "$1"
-peers=$(/usr/bin/ss -Hxnp)
-check_processes "$1"
-test "$proxy_start" = "$(start_time "$proxy")"
-test "$listener_start" = "$(start_time "$listener")"
-printf '%s\n' "$resolved_socket" "$peers"
-"#;
-
-const CODEX_PROCESS_ACTION_SCRIPT: &str = r#"set -eu
-runtime=$(readlink -f -- "$1")
-pid=$2
-expected=$3
-role=$4
-socket=$5
-action=$6
-start_time() { awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat"; }
-before=$(start_time)
-case "$before" in ''|*[!0-9]*) exit 1 ;; esac
-test -z "$expected" || test "$expected" = "$before"
-test "/proc/$pid/exe" -ef "$runtime"
-test "$(readlink -- "/proc/$pid/exe")" = "$runtime"
-test "$(stat -c %u -- "/proc/$pid")" = "$(id -u)"
-case "$role" in
-    listener) argv=$(printf '%s\napp-server\n--listen\nunix://%s' "$1" "$socket") ;;
-    proxy)
-        argv=$(tr '\000' '\n' <"/proc/$pid/cmdline")
-        test "$argv" = "$(printf 'codex\napp-server\nproxy')" \
-            || test "$argv" = "$(printf '%s\napp-server\nproxy\n--sock\n%s' "$1" "$socket")" ;;
-    *) exit 1 ;;
-esac
-test "$(tr '\000' '\n' <"/proc/$pid/cmdline")" = "$argv"
-test "$before" = "$(start_time)"
-case "$role:$action" in
-    listener:hup) kill -HUP "$pid" ;;
-    proxy:close) kill -TERM "$pid" ;;
-    listener:observe|proxy:observe) ;;
-    *) exit 1 ;;
-esac
-printf '%s\n' "$before"
-"#;
-
-fn app_server_proxy_peer_matches(
-    output: &[u8],
-    proxy_pid: u32,
-    listener: &ObservedAppServer,
-) -> bool {
-    let Ok(output) = std::str::from_utf8(output) else {
-        return false;
-    };
-    let Some((resolved_socket, peers)) = output.split_once('\n') else {
-        return false;
-    };
-    if !resolved_socket.starts_with('/') || resolved_socket.chars().any(char::is_control) {
-        return false;
-    }
-    let sockets = peers
-        .lines()
-        .filter_map(|line| {
-            let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
-            if fields.len() != 9 || fields[0] != "u_str" || fields[1] != "ESTAB" {
-                return None;
-            }
-            let inode = fields[5].parse::<u64>().ok().filter(|inode| *inode > 0)?;
-            let peer = fields[7].parse::<u64>().ok().filter(|inode| *inode > 0)?;
-            let owner = fields[8]
-                .strip_prefix("users:((\"codex\",pid=")?
-                .strip_suffix("))")?;
-            let (pid, fd) = owner.split_once(",fd=")?;
-            let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 0)?;
-            fd.parse::<u32>().ok()?;
-            Some((fields[4], inode, peer, pid))
-        })
-        .collect::<Vec<_>>();
-    sockets.iter().any(|&(path, inode, peer, pid)| {
-        path == "*"
-            && pid == proxy_pid
-            && sockets.iter().any(|&(path, other_inode, other_peer, pid)| {
-                path == resolved_socket
-                    && pid == listener.pid
-                    && other_inode == peer
-                    && other_peer == inode
-            })
-    })
-}
-
-fn parse_app_servers(output: &[u8]) -> Result<(Vec<ObservedAppServer>, Vec<u32>), ()> {
-    let output = std::str::from_utf8(output).map_err(|_| ())?;
-    let mut observed = Vec::new();
-    let mut proxies = Vec::new();
-    for line in output.lines() {
-        let mut fields = line.trim().splitn(2, char::is_whitespace);
-        let Some(pid) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
-            continue;
-        };
-        let arguments = fields.next().unwrap_or_default();
-        let tokens = arguments.split_ascii_whitespace().collect::<Vec<_>>();
-        if tokens == ["codex", "app-server", "proxy"] {
-            proxies.push(pid);
-            continue;
-        }
-        if tokens.first().copied() != Some(CODEX_INSTALL_PATH)
-            || tokens.get(1).copied() != Some("app-server")
-        {
-            if tokens.windows(2).any(|pair| {
-                (pair[0] == "codex" || pair[0].ends_with("/codex")) && pair[1] == "app-server"
-            }) {
-                return Err(());
-            }
-            continue;
-        }
-        if tokens.len() == 5
-            && tokens[2] == "proxy"
-            && tokens[3] == "--sock"
-            && is_managed_app_server_socket(tokens[4])
-        {
-            proxies.push(pid);
-            continue;
-        }
-        if tokens.len() != 4 || tokens[2] != "--listen" {
-            return Err(());
-        }
-        let socket_path = tokens
-            .get(3)
-            .and_then(|value| value.strip_prefix("unix://"))
-            .filter(|value| is_managed_app_server_socket(value))
-            .ok_or(())?;
-        observed.push(ObservedAppServer {
-            pid,
-            socket_path: socket_path.to_owned(),
-        });
-    }
-    Ok((observed, proxies))
-}
-
-fn is_managed_app_server_socket(path: &str) -> bool {
-    path.strip_prefix(APP_SERVER_ROOT)
-        .and_then(|suffix| suffix.strip_prefix('/'))
-        .is_some_and(|name| {
-            name.ends_with(".sock") && !name.contains('/') && !name.chars().any(char::is_control)
-        })
 }
 
 pub(super) fn digest_file(path: &Path) -> Result<Digest, ()> {
@@ -15794,6 +13576,7 @@ fn target_product_matches(
 
 fn provider_contract() -> ProviderFailure {
     ProviderFailure {
+        diagnostic: None,
         retryable: false,
         may_have_mutated: false,
     }
@@ -15801,6 +13584,7 @@ fn provider_contract() -> ProviderFailure {
 
 fn uncertain() -> ProviderFailure {
     ProviderFailure {
+        diagnostic: None,
         retryable: false,
         may_have_mutated: true,
     }
@@ -16677,10 +14461,9 @@ mod tests {
         ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
         dev_container_attach_matches, docker_host_path_argument, environment_container_name,
         environment_container_name_is_supported, environment_container_name_matches,
-        owned_network_subnet, parse_app_servers, parse_context_assignments,
-        parse_default_remote_resolution, parse_explicit_remote_resolution, parse_result_file_stat,
-        parse_result_names, parse_snapshotter, radio_result_child_path, radio_result_path,
-        recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
+        owned_network_subnet, parse_app_servers, parse_result_file_stat, parse_result_names,
+        parse_snapshotter, radio_result_child_path, radio_result_path,
+        recorded_dev_container_attach_matches, restricted_radio_authorized_key,
         same_engine_platform, target_product_matches,
     };
 
@@ -17565,31 +15348,6 @@ mod tests {
     }
 
     #[test]
-    fn context_assignment_output_is_ordered_and_closed() {
-        let first = "a".repeat(64);
-        let second = "b".repeat(64);
-        let output = format!(
-            "{first}\tPROJECT-{}.md\t{}\n{second}\tSECURITY-{}.md\t{}\n",
-            "1".repeat(32),
-            "c".repeat(40),
-            "2".repeat(32),
-            "d".repeat(40),
-        );
-        let assignments = parse_context_assignments(output.as_bytes(), 2).unwrap();
-        assert_eq!(assignments.len(), 2);
-        assert_eq!(
-            assignments[0].source_identity.as_str(),
-            format!("sha256:{first}")
-        );
-        assert_eq!(
-            assignments[1].target,
-            format!("SECURITY-{}.md", "2".repeat(32))
-        );
-        assert!(parse_context_assignments(output.as_bytes(), 1).is_err());
-        assert!(parse_context_assignments(b"not-closed\n", 1).is_err());
-    }
-
-    #[test]
     fn ordinary_docker_host_path_is_preserved() {
         let path = std::path::Path::new("ordinary/cache/codex");
         assert_eq!(docker_host_path_argument(path).as_deref(), path.to_str());
@@ -17982,7 +15740,19 @@ mod tests {
             input: SecretBytes,
         ) -> Result<CommandOutput, ()> {
             self.calls.lock().unwrap().push(arguments.to_vec());
-            if !input.expose(|bytes| bytes == self.expected_secret) {
+            let publication = arguments
+                .iter()
+                .any(|argument| argument == "spacesuit-authentication-publisher");
+            if !input.expose(|bytes| {
+                if publication {
+                    bytes
+                        .strip_prefix(self.expected_digest.as_bytes())
+                        .and_then(|bytes| bytes.strip_prefix(b"\n"))
+                        == Some(self.expected_secret.as_slice())
+                } else {
+                    bytes == self.expected_secret
+                }
+            }) {
                 return Err(());
             }
             *self.secret_seen.lock().unwrap() = true;
@@ -19128,7 +16898,9 @@ mod tests {
             topology: LocalSingleContainerTopology::new(
                 Digest::of_text("selected-image"),
                 RemoteAppServerTransport::Disabled,
-            ),
+            )
+            .into(),
+            listener_binding_digest: None,
             admission_gate: AdmissionGatePlan::default(),
             enforcement_placement:
                 EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
@@ -19196,7 +16968,14 @@ mod tests {
                     )])
                     .unwrap()
             },
-            |policy| policy.topology.installer.image_digest = Digest::of_text("different-image"),
+            |policy| {
+                let spacesuit_core::network_control::NetworkControlTopology::Local(topology) =
+                    &mut policy.topology
+                else {
+                    panic!("Docker topology required")
+                };
+                topology.installer.image_digest = Digest::of_text("different-image");
+            },
             |policy| policy.rules[0].action = EnforcementAction::AllowRoute,
             |policy| {
                 policy
@@ -19921,37 +17700,38 @@ mod tests {
         let desktop =
             spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh().unwrap();
         for bridge_gateway in ["198.18.1.1", "192.168.65.254"] {
-            let mut program = String::new();
-            super::append_input_filter_rules(
-                &mut program,
+            let ingress = super::network_ingress(
                 "192.168.65.254".parse().unwrap(),
                 bridge_gateway.parse().unwrap(),
                 std::slice::from_ref(&realized),
                 std::slice::from_ref(&desktop),
-            )
-            .unwrap();
+            );
             let expected: BTreeSet<_> = ["198.18.1.14", "192.168.65.254", bridge_gateway]
                 .into_iter()
-                .map(|source| {
-                    format!("add rule inet spacesuit input_filter ip saddr {source} tcp dport 2222 accept")
+                .map(|source| spacesuit_core::network_control::IpAddress::Ipv4 {
+                    address: source.parse().unwrap(),
                 })
                 .collect();
-            assert_eq!(program.lines().count(), expected.len());
+            assert_eq!(ingress.len(), expected.len());
             assert_eq!(
-                program.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+                ingress
+                    .iter()
+                    .map(|entry| entry.source.clone())
+                    .collect::<BTreeSet<_>>(),
                 expected
             );
+            assert!(ingress.iter().all(|entry| entry.port == 2222
+                && entry.protocol == spacesuit_core::network_control::TransportProtocol::Tcp));
         }
-        let mut no_publication = String::new();
-        super::append_input_filter_rules(
-            &mut no_publication,
-            "192.168.65.254".parse().unwrap(),
-            "198.18.1.1".parse().unwrap(),
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert!(no_publication.is_empty());
+        assert!(
+            super::network_ingress(
+                "192.168.65.254".parse().unwrap(),
+                "198.18.1.1".parse().unwrap(),
+                &[],
+                &[],
+            )
+            .is_empty()
+        );
         realized.validate_against(&route).unwrap();
     }
 
@@ -20610,41 +18390,6 @@ mod tests {
         assert!(config.contains("StrictHostKeyChecking yes"));
         assert!(config.contains("IdentityAgent none"));
         assert!(config.contains("GlobalKnownHostsFile /dev/null"));
-    }
-
-    #[test]
-    fn remote_resolution_parsers_require_the_exact_advertised_ref() {
-        let default = parse_default_remote_resolution(
-            b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n",
-        )
-        .unwrap();
-        assert_eq!(default.selected().kind(), WorkspaceRefKind::Branch);
-        assert_eq!(default.selected().value(), "main");
-        assert_eq!(default.commit(), "0123456789abcdef0123456789abcdef01234567");
-
-        let tag = WorkspaceRef::new(WorkspaceRefKind::Tag, "v1.0.0").unwrap();
-        let resolved = parse_explicit_remote_resolution(
-            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v1.0.0\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\trefs/tags/v1.0.0^{}\n",
-            &tag,
-        )
-        .unwrap();
-        assert_eq!(
-            resolved.commit(),
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-        );
-        assert!(
-            parse_explicit_remote_resolution(
-                b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/other\n",
-                &tag,
-            )
-            .is_none()
-        );
-
-        let pull_request = WorkspaceRef::new(WorkspaceRefKind::PullRequest, "184").unwrap();
-        assert_eq!(
-            remote_ref_name(&pull_request).as_deref(),
-            Some("refs/pull/184/head")
-        );
     }
 
     #[test]
@@ -22721,6 +20466,7 @@ mod tests {
                 .as_bytes()
                 .windows(canary.len())
                 .any(|window| window == canary)
+                && !argument.contains(&Digest::of_bytes(canary).as_str()[7..])
         }));
         let publication_calls = calls
             .iter()

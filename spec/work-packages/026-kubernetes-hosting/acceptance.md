@@ -1,7 +1,7 @@
 # WP-026 acceptance
 
 These are required assertions for the implementation. Each backend-kubernetes
-testcase lists the cases it requires. All K01–K35 run automatically on the local
+testcase lists the cases it requires. All cases below run automatically on the local
 k3d cell described below, including the real-client actions. A missing required
 observable or automation path is BLOCKED; a contradictory result is FAIL. PASS
 requires every assertion in a cell.
@@ -36,8 +36,13 @@ and finite test deadline before the run; operation timeout remains pending/uncer
 never a second operation. Product latency limits are K25's. Read logical identity
 through the single spacesuit.list/v3 format and physical identity through its
 optional provider observation plus exact authenticated reads. Ready flags alone
-do not prove useful work. One app-server needs complete process inspection and a
-real authenticated session handshake bound to its current boot.
+do not prove useful work. The supervisor's managed app-server needs a current
+child identity check and a real authenticated session handshake bound to its boot.
+
+Primary Codex journeys retain Spacesuit's forced approval/sandbox bypass
+(`--yolo`) and prove the container's isolation. Explicitly selected nested Codex
+sandbox use is a separate compatibility qualification, not an installation,
+launch or primary useful-work prerequisite.
 
 Real-client cases drive the actual clients: VS Code through its own extension test
 runner with the Remote SSH extension; the Desktop app through Windows UI Automation;
@@ -82,6 +87,9 @@ effective syscall policy with Docker's common definition.
 Exercise wrong runtime/context and same-name replacement of each namespace,
 including replacement between identity read and mutation. Test denied reads,
 unavailable API, incompatible storage/image/node policy and foreign name collisions.
+Attempt setup under a second runtime name in the same cluster, including concurrent
+initial setup. Exactly one Spacesuit installation identity may be established;
+the rejected attempt does not change the winning installation.
 Fail before credentials or project execution; never adopt foreign objects. Reconcile
 uncertain effects by original identity. Read-only status/doctor performs no repair,
 active packet check or credential capture. Retain already-admitted work on a
@@ -106,7 +114,8 @@ with machine-local connection details and confirm that no environment is created
 An unavailable image fails before effects and names that image. Nothing is built in
 the cluster. Launch and use exec, codex, status, stop and remove through saved selection,
 without a runtime flag. A default Docker grant is ineffective and reported as
-unavailable. A real Codex task edits and tests the fixture with its own sandbox.
+unavailable. A real task through `spacesuit codex` edits and tests the fixture
+with its existing forced bypass inside Spacesuit's container.
 Inside the user-namespace Pod, passwordless sudo installs a small package and
 ordinary administration succeeds; neither runtime user nor sudo can change the
 governing network rules. K07/K11/K21 prove package and filesystem persistence.
@@ -188,8 +197,13 @@ rule installation/read-back and one app-server. The package runs, all markers
 survive and the actual prior thread makes a second useful edit. Repeat in strong
 mode with writable home/workspace. Test failed filesystem preparation and full
 storage: no project code, sshd or Codex starts. Replace service-start files on the
-persistent filesystem with sudo; the next boot still starts closed. An explicit new-image recreation
-starts a clean environment filesystem while selected volume scopes retain data.
+persistent filesystem with sudo; the next boot still starts closed. Explicitly
+replace the base image while the environment is offline. Verify the same
+StatefulSet and environment-claim UIDs, new image-derived files, preserved workspace
+and Codex state, and exact retained volume claims. Interrupt filesystem replacement
+and lose the completion reply; the environment stays closed, preserved data remains
+recoverable, and replay completes the original operation without replacing its
+disk or discarding acknowledged state.
 
 <a id="k12"></a>
 
@@ -229,6 +243,11 @@ Use synthetic secrets and authenticated API requests. Environment, policy, helpe
 Hub and engine have no hosting API token. The Controller can read exactly the
 three named Namespace objects, manipulate declared workload objects and reach the
 engine through scoped exec. It can renew only the two fixed control TLS Secrets.
+When Radio is enabled it can GET only system `pods/hub-0` and
+`apps/statefulsets/hub` for the current Hub ingress binding. Deny other system
+Pod/StatefulSet names, list/watch, mutation, exec and forwarding. No Hub reads
+are granted without Radio. Reject a foreign owner UID or stopped/unready Hub
+before using its addresses for new ingress.
 Deny unrelated namespaces/Secrets, namespace enumeration/mutation, node access,
 RBAC/token creation, impersonation and system Pod create/exec. Check actual mounts,
 credentials and denied effects as well as generated roles. Preserve foreign canaries.
@@ -238,8 +257,8 @@ credentials and denied effects as well as generated roles. Preserve foreign cana
 ## K15 — Enforce baseline network and peer isolation
 
 With CNI NetworkPolicy enforcement disabled, run positive-control traffic and
-denied traffic from the runtime user, default sudo, project hooks, app-server tools,
-owner exec and Codex's sandbox. Deny other environments, system/engine addresses,
+denied traffic from the runtime user, default sudo, project hooks, Codex/app-server
+tools with forced bypass and owner exec. Deny other environments, system/engine addresses,
 hosting API, nodes, metadata and undeclared ingress through routed, bridged and
 Service paths. Real Hub SSH succeeds; API forwarding alone is insufficient.
 Both modes install/read back/compare the program before opening. Launch creates
@@ -330,8 +349,11 @@ taint cannot substitute.
 Drive certificate expiry/renewal through the product's automatic path. New coherent
 material becomes active without editing Secrets or restarting services by hand.
 Reject absent, untrusted, wrong-name, wrong-usage, expired and not-yet-valid peers
-before dispatch; control never accepts private admin frames. Exercise revocation:
-old credentials fail and existing old connections close before success. Interrupted
+before dispatch in both Hub-to-Controller and Controller-to-Hub directions.
+Prove the Hub endpoint's closed lifecycle subset and rejection of owner-only
+administration with an otherwise valid Controller identity. Exercise revocation:
+old credentials fail at both endpoints and existing old connections close before
+success; renewal proves new authenticated requests in both directions. Interrupted
 rotation stays closed where uncertain. Verify token/authentication refresh and
 private redaction without exposing real values; running work remains protected.
 
@@ -344,6 +366,8 @@ unknown, stage the verified update once and defer activation. At observed idle,
 stop Codex, switch to the durable staged version and restart it inside the same
 Pod. Verify unchanged Pod UID, usable installed tool, workspace and upstream thread,
 then perform a second useful edit. Default agent writes to Codex files are allowed.
+Unrelated operating-system processes do not prevent checking the managed
+app-server's identity or its thread/background-command activity.
 Exercise invalid package, lost reply and recoverable activation failure. Strong
 running work reports deferred. At the next start the closed supervisor verifies the
 staged package against the Controller's digest and switches before opening, as UID
@@ -355,8 +379,8 @@ staged package against the Controller's digest and switches before opening, as U
 
 Upgrade signed Controller/Hub artifacts with a supported state version; healthy
 environments and their disks stay intact. Verify same-thread useful continuation.
-Rollback only when retained state is compatible; otherwise refuse and require the
-coordinated restore. No automatic project-image rollout, duplicate RuntimeId writer
+Rollback only when retained state is compatible; otherwise refuse and preserve the
+retained state. No automatic project-image rollout, duplicate RuntimeId writer
 or silent downgrade occurs. New image recreation follows explicit selection and
 the accepted environment/volume lifetime rules.
 
@@ -374,25 +398,23 @@ filesystem work; state each wait's reliability reason. Verify event-based readin
 and no per-start runtime recopy/reverification. Measure ten-minute idle and active
 product resources separately from the cluster/storage fixture.
 
-<a id="k26"></a>
-
-## K26 — Restore a coordinated backup with one writer
-
-Quiesce every selected environment/system/shared-input writer, create an encrypted
-coordinated backup and restore into the exact retained bindings. Reject incompatible
-state, wrong claim/namespace UID or a second RuntimeId writer. Resume the original
-thread and independently test preserved files/packages. An independently timed
-live snapshot is not accepted as a consistent backup. Keep backup contents private.
-
 <a id="k27"></a>
 
-## K27 — Retain installation state through reinstall
+## K27 — Completely uninstall or explicitly retain installation state
 
-Remove and reinstall the system with retention selected. Preserve exact Controller,
-Hub, environment and selected source bindings; never delete an environment
-StatefulSet as part of retained maintenance. Reconcile ownership and enforce one
-writer before service startup. Foreign objects remain untouched. Explicit purge
-requires the ordinary exact preview and selection, including environment removal.
+Run `spacesuit remove runtime NAME` through its exact preview and confirmation.
+Include all installation-owned environments and persistent data. Verify the full
+cleanup set and ordering in hosting design section 11: no active compute/writers,
+owned API resources, unreclaimed volumes, generated storage entry or owned node
+profile/settings remain when success is reported. Keep foreign canaries, external
+source originals and the underlying cluster unchanged. Interrupt removal and retry;
+reconcile original ownership without deleting replacement objects or claiming
+completion while cleanup is pending.
+
+Separately remove with `--retain-state` and reinstall. Stop all compute and preserve
+exact Controller, Hub, environment and selected source bindings; never delete an
+environment StatefulSet as part of retained maintenance. The preview identifies
+what is retained. Reconcile ownership and enforce one writer before service startup.
 
 <a id="k28"></a>
 
@@ -450,7 +472,7 @@ conformance command; no passing result is inferred from schema validation.
 
 Verify immutable image/release signatures, SBOMs/licenses, dependency/MSRV bounds,
 published instructions and clean secret/public-content scans. Run trusted full
-specification validation at the candidate head. Execute all K01-K35 automatically
+specification validation at the candidate head. Execute every case in this document automatically
 in the frozen cell and report every assertion. G12 may cover only fully passing
 cells, independently of G9; missing prerequisites/automation are visible BLOCKED
 results. Do not claim physical power/storage-array or production-HA qualification
@@ -468,14 +490,14 @@ listeners open only after it has the environment's address and its baseline;
 opening waits for matching rules and ready protected policy services. No launch
 probe runs. Test wrong/stale digests, new engine incarnation and changed Pod/container
 identity: remain closed. Every new boot starts closed. Prove non-root/zero-capability/
-no-escalation authority, Codex sandbox, real edit/test and offline-native Slack Fresh.
+no-escalation authority, Codex work with forced bypass, real edit/test and offline-native Slack Fresh.
 
 <a id="k34"></a>
 
 ## K34 — Prove allowed servers ports and protocols
 
 Use reachable positive controls and actual packets for runtime user, hooks,
-app-server tools, owner exec and Codex sandbox. Connections reach only servers
+Codex/app-server tools with forced bypass and owner exec. Connections reach only servers
 behind allowed names/addresses on declared ports/protocols; everything else,
 including non-loopback IPv6, is denied. The guarantee does not decide which site
 an agent uses on a shared server. A DNS answer is never itself a direct grant.

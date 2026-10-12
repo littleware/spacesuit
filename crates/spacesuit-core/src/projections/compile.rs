@@ -45,6 +45,44 @@ pub fn projection_target_claims(
     Ok(derive(configuration)?.target_claims)
 }
 
+/// Read only the selected source metadata before binding a provider plan.
+/// Accepted-plan preparation repeats these same checks before any publication.
+pub fn prepare_live_mounts(
+    configuration: &ConfigurationDocument,
+    project_root: &std::path::Path,
+) -> Result<Vec<super::ProjectionMount>, ProjectionError> {
+    let derived = derive(configuration)?;
+    compile_target_claims(&derived.target_claims, &[])
+        .map_err(|_| ProjectionError::target("live source targets collide"))?;
+    let mut mounts = Vec::new();
+    for declaration in &derived.declarations {
+        if let ProjectionDeclaration::Mount { value, writable } = declaration {
+            super::prepare::prepare_mount(
+                value,
+                *writable,
+                project_root,
+                runtime_user(configuration.resolved_value())?,
+                &derived.descriptors,
+                &mut mounts,
+            )?;
+        }
+    }
+    if let Some(authentication) = derived.authentication
+        && authentication.delivery == AuthenticationDelivery::Live
+    {
+        let path = authentication_source_path(&authentication.source)?;
+        mounts.push(super::source::authentication_mount(
+            Id::new(authentication.projection_id)
+                .map_err(|_| ProjectionError::contract("invalid authentication source identity"))?,
+            Digest::of_text(&authentication.target_claim_id),
+            &path,
+            authentication.target_path,
+        )?);
+    }
+    mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
+    Ok(mounts)
+}
+
 /// Validate transported selected inputs without reopening any host source.
 /// The caller is the private registration boundary, never the Hub request path.
 pub fn validate_prepared_projections(
@@ -863,7 +901,21 @@ fn resolve_authentication(
     declaration: AuthenticationDeclaration,
     plan_fingerprint: Digest,
 ) -> Result<AuthenticationIntent, ProjectionError> {
-    let source_path = match declaration.source {
+    let source_path = authentication_source_path(&declaration.source)?;
+    Ok(AuthenticationIntent {
+        delivery: declaration.delivery,
+        projection_id: Id::new(declaration.projection_id).map_err(|_| {
+            ProjectionError::contract("the authentication projection identifier is invalid")
+        })?,
+        plan_fingerprint,
+        target_claim_id_digest: Digest::of_text(&declaration.target_claim_id),
+        source_path,
+        target_path: declaration.target_path,
+    })
+}
+
+fn authentication_source_path(source: &AuthenticationSource) -> Result<PathBuf, ProjectionError> {
+    Ok(match source {
         AuthenticationSource::OfficialCodexHome => official_codex_home()?.join("auth.json"),
         AuthenticationSource::Explicit { base, path } => match base.as_str() {
             "host-home" => dirs::home_dir()
@@ -884,16 +936,6 @@ fn resolve_authentication(
                 ));
             }
         },
-    };
-    Ok(AuthenticationIntent {
-        delivery: declaration.delivery,
-        projection_id: Id::new(declaration.projection_id).map_err(|_| {
-            ProjectionError::contract("the authentication projection identifier is invalid")
-        })?,
-        plan_fingerprint,
-        target_claim_id_digest: Digest::of_text(&declaration.target_claim_id),
-        source_path,
-        target_path: declaration.target_path,
     })
 }
 

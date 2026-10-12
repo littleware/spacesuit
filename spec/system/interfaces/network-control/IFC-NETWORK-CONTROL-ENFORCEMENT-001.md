@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-10'
 version: 5.0.0
 provided_by:
   module: network-control
@@ -32,7 +32,8 @@ deprecation_date: null
 
 Version 5 additionally publishes `NetworkPlan`, `BaselineIsolationPlan`,
 `BaselineIsolationObservation`, `KubernetesHostedTopology`,
-`KubernetesNetworkTarget`, `KubernetesEngineBinding`, `KubernetesNetworkBinding`,
+`KubernetesNetworkTarget`, `KubernetesEngineBinding`, `KubernetesNetworkRealization`,
+`KubernetesNetworkBinding`,
 `KubernetesPolicyListenerBinding`, `PolicyRouteListener` and
 `KubernetesNetworkObservation`. The hosting provider uses the explicit
 `kubernetes-hosting` discriminator, distinct from external target access.
@@ -263,6 +264,19 @@ the effect. Successful admission requires the actual normalized program matched
 and installed, fresh for at most 2000 ms by monotonic elapsed time. Restricted
 admission additionally requires healthy policy listeners. A cached Ready Pod or
 timestamp is not evidence. Shared host-control checks the same receipt and plan.
+
+`KubernetesNetworkRealization` carries Controller-observed physical bindings in
+both the desired target and the matching observation. Its `privateControlIngress`
+exactly realizes the logical routes, including source address and provider handle.
+A default environment has no policy binding. A restricted environment requires
+`policy` and rejects `policyPeer`. A policy target uses a baseline plan, requires
+`policy` plus the exact environment `policyPeer`, and has no private Hub ingress.
+Runtime, namespace, environment, role and every route/protocol/port must agree;
+unknown or crossed bindings fail before effects. The policy Pod admits only that
+peer's addresses to its resolver and declared route listeners. Its baseline
+observation uses `policyServices: not-required`; service readiness is checked when
+admitting the restricted environment. These physical bindings are inputs to exact
+compilation, not independent route grants.
 
 `KubernetesPolicyListenerBinding` maps each declared route to exact Service and
 unprivileged listener addresses/ports. Route IDs and protocol/port pairs are

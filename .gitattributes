@@ -1,4 +1,6 @@
 AGENTS.md text eol=lf
+images/base/Dockerfile text eol=lf
+images/radio-hub/Dockerfile text eol=lf
 images/runtime-controller/Dockerfile text eol=lf
 SPACESUIT_PROJECT.md text eol=lf
 spec/** text eol=lf

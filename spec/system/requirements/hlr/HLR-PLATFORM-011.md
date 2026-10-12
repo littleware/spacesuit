@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 priority: must
 ---
 
@@ -31,7 +31,9 @@ work package; nothing is built in the cluster. `spacesuit init` is unchanged.
 Default Kubernetes environments
 provide passwordless sudo inside a Pod user namespace without network-administration
 permissions. Strong environments have no sudo, capabilities or privilege escalation.
-Codex does not start without its sandbox.
+Spacesuit's container supplies the sandbox. Preserve forced headless Codex
+approval/sandbox bypass; nested Codex sandbox use is qualified separately and is
+not an installation or execution prerequisite.
 
 ## Success criteria
 
@@ -47,7 +49,7 @@ Codex does not start without its sandbox.
   enforces permitted servers, ports and protocols while preserving encryption.
 - Stop, automatic recovery, independent Hub control, upgrade, rollback and exact
   removal preserve identity, retention and uncertainty semantics.
-- K01-K35 pass automatically in the frozen reference cell before G12 acceptance.
+- All package acceptance cases pass automatically in the frozen reference cell before G12 acceptance.
 
 ## Stakeholders
 

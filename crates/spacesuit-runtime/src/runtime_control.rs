@@ -58,6 +58,8 @@ mod collaboration;
 // Reserved at both public entry points. The journal preserves this identity
 // even if the Controller dies before the backend writes its pending record.
 const SERVICE_RECOVERY_PREFIX: &str = "service-recovery-";
+const COMPUTE_RECOVERY_PREFIX: &str = "compute-recovery-";
+const PROTECTION_STOP_PREFIX: &str = "protection-stop-";
 
 /// Exact, non-secret identity of an already provisioned environment.
 /// Retains the accepted plan used for physical calls even when the project's
@@ -217,6 +219,10 @@ impl EnvironmentReadinessRegistration {
             .ssh_endpoint
             .host_address
             .parse::<std::net::IpAddr>()
+            .is_ok()
+            || spacesuit_core::network_control::DnsName::new(
+                self.ssh_endpoint.host_address.as_str(),
+            )
             .is_ok();
         let exact_host_key = normalize_ed25519_public_key(self.ssh_host_public_key.as_bytes())
             .as_deref()
@@ -357,6 +363,14 @@ struct PendingRuntimeMutation<R: RuntimeResources = DockerResourceSet> {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, bound = "")]
+struct PhysicalEffectProgress<R: RuntimeResources> {
+    operation_id: Id,
+    idempotency_key: Id,
+    resources: R,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[serde(bound = "")]
 struct RuntimeBackendState<R: RuntimeResources = DockerResourceSet> {
@@ -366,12 +380,25 @@ struct RuntimeBackendState<R: RuntimeResources = DockerResourceSet> {
     environments: BTreeMap<Id, RuntimeEnvironmentState<R>>,
     pending: Option<PendingRuntimeMutation<R>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    physical_effect: Option<PhysicalEffectProgress<R>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     collaboration: Option<collaboration::DeploymentState>,
     #[serde(default)]
     codex_preparation: crate::codex_preparation::PreparationState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    control_certificates: Option<spacesuit_provider_kubernetes::ControlCertificates>,
 }
 
 impl<R: RuntimeResources> RuntimeBackendState<R> {
+    fn clear_physical_effect(&mut self, environment: &Id) {
+        if self
+            .physical_effect
+            .as_ref()
+            .is_some_and(|progress| progress.resources.environment_id() == environment)
+        {
+            self.physical_effect = None;
+        }
+    }
     fn new(target: R::Target) -> Self {
         Self {
             contract_version: BACKEND_STATE_VERSION.to_owned(),
@@ -379,12 +406,40 @@ impl<R: RuntimeResources> RuntimeBackendState<R> {
             realizations: BTreeMap::new(),
             environments: BTreeMap::new(),
             pending: None,
+            physical_effect: None,
             collaboration: None,
             codex_preparation: crate::codex_preparation::PreparationState::default(),
+            control_certificates: None,
         }
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        if let Some(progress) = &self.physical_effect {
+            let resources = &progress.resources;
+            if resources.target_fingerprint() != self.target.fingerprint()
+                || resources.primary_ownership().owner_id != *resources.project_id()
+                || spacesuit_core::environment::derive_environment_id(
+                    resources.project_id().as_str(),
+                    resources.environment_instance_id(),
+                )
+                .map_err(|_| HostControlError::provider_contract_mismatch())?
+                    != resources.environment_id().as_str()
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+        }
+        if self
+            .control_certificates
+            .as_ref()
+            .is_some_and(|certificates| {
+                self.target.provider() != spacesuit_core::backend::ProviderKind::Kubernetes
+                    || certificates.installation() != self.target.fingerprint()
+            })
+        {
+            return Err(HostControlError::invalid(
+                "private control identity belongs to another installation",
+            ));
+        }
         if let Some(collaboration) = &self.collaboration {
             collaboration.validate()?;
         }
@@ -530,6 +585,7 @@ fn retained_resource_lineage_matches<R: RuntimeResources>(current: &R, next: &R)
     current.lineage_matches(next, None)
 }
 
+#[derive(Clone)]
 struct RuntimeBackendStore {
     root: PathBuf,
     state_path: PathBuf,
@@ -578,8 +634,10 @@ impl RuntimeBackendStore {
         sync: impl FnOnce(&Path) -> Result<(), HostControlError>,
     ) -> Result<(), HostControlError> {
         state.validate()?;
-        let bytes = serde_json::to_vec(state)
-            .map_err(|_| HostControlError::invalid("runtime backend state cannot serialize"))?;
+        let bytes =
+            zeroize::Zeroizing::new(serde_json::to_vec(state).map_err(|_| {
+                HostControlError::invalid("runtime backend state cannot serialize")
+            })?);
         if bytes.len() as u64 > MAX_BACKEND_STATE_BYTES {
             return Err(HostControlError::invalid(
                 "runtime backend state exceeds its byte bound",
@@ -711,8 +769,16 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     let (mut runtime, mut existing_process) = provider
         .inspect_app_server_runtime(&resources, &instance)
         .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
-    let mut last_launch_codex_update = None;
-    if let Some((release, archive)) = cached {
+    let mut last_launch_codex_update = operation
+        .staged_runtime
+        .filter(|package| package.release.package_digest == runtime.runtime_digest)
+        .map(|package| crate::codex_update::CodexUpdateResult {
+            disposition: crate::codex_update::CodexUpdateDisposition::Updated,
+            previous_release: package.current.release.clone(),
+            release: runtime.release.clone(),
+            reason: None,
+        });
+    if let Some((release, archive)) = cached.filter(|_| !resources.defers_runtime_activation()) {
         if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
             && release.architecture == runtime.architecture
             && provider
@@ -882,6 +948,36 @@ struct SharedRuntimeBackend<R: RuntimeResources = DockerResourceSet> {
 }
 
 impl<R: RuntimeResources> SharedRuntimeBackend<R> {
+    fn with_physical_progress<T, E>(
+        &mut self,
+        run: impl FnOnce(&mut dyn RuntimeProvider<ResourceSet = R>) -> Result<T, E>,
+    ) -> Result<Result<T, E>, HostControlError> {
+        let checkpoint = std::sync::Arc::new(std::sync::Mutex::new(self.state.clone()));
+        let recorded = checkpoint.clone();
+        let store = self.store.clone();
+        self.provider
+            .set_progress_recorder(Some(std::sync::Arc::new(move |effect, resources| {
+                let mut current = recorded
+                    .lock()
+                    .map_err(|_| HostControlError::partial_state())?;
+                let mut next = current.clone();
+                next.physical_effect = Some(PhysicalEffectProgress {
+                    operation_id: effect.operation_id.clone(),
+                    idempotency_key: effect.idempotency_key.clone(),
+                    resources: resources.clone(),
+                });
+                store.save(&next)?;
+                *current = next;
+                Ok(())
+            })));
+        let result = run(self.provider.as_mut());
+        self.provider.set_progress_recorder(None);
+        self.state = checkpoint
+            .lock()
+            .map_err(|_| HostControlError::partial_state())?
+            .clone();
+        Ok(result)
+    }
     fn environment_plan(&self, resources: &R) -> Result<ResolvedPlan, HostControlError> {
         let environment = self
             .state
@@ -910,6 +1006,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             operation_id: Id::new(format!("codex-inspect-{}", &identity.as_str()[7..31]))?,
             idempotency_key: Id::new(format!("codex-inspect-key-{}", &identity.as_str()[7..31]))?,
             plan: &plan,
+            staged_runtime: None,
+            process_generation: 1,
+            preserve_compute_intent: false,
         };
         let response = self
             .provider
@@ -1210,6 +1309,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             environment.resources.environment_id().clone(),
             environment.clone(),
         );
+        next.clear_physical_effect(environment.resources.environment_id());
         if let Some(previous) = previous_realization
             && !next
                 .environments
@@ -1459,6 +1559,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                 .unwrap_or_default(),
         };
         let mut next = self.state.clone();
+        next.clear_physical_effect(&pending.request.environment_id);
         next.environments
             .insert(pending.request.environment_id, environment.clone());
         next.pending = None;
@@ -1552,7 +1653,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         use crate::codex_live_update::UpdateNotice;
         use crate::codex_update::{CodexUpdateDisposition, CodexUpdateResult, PreparedCodexUpdate};
         if request.operation != RuntimeControllerOperation::UpdateCodex
-            || environment.resources.requires_network_admission()
+            || environment.resources.defers_runtime_activation()
             || activation.package.current.primary_container_id
                 != environment
                     .resources
@@ -1690,6 +1791,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             recorded.environment_generation,
             generation,
         )?;
+        // Persist the provider's current package/process observation together
+        // with readiness, so a later launch or restart cannot reuse the old one.
+        environment.resources = self.inspect(request, environment.resources.clone())?;
         if environment.readiness.radio_authorized_public_key.is_some() {
             refresh_hub_environment(
                 self.provider.as_mut(),
@@ -1738,11 +1842,53 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         let plan = self
             .environment_plan(&resources)
             .map_err(|_| definitive_failure())?;
-        let effect = RuntimeEffect::new(&request.idempotency_key, "start", &plan)
+        let mut effect = RuntimeEffect::new(&request.idempotency_key, "start", &plan)
             .map_err(|_| definitive_failure())?;
+        effect.process_generation = self
+            .state
+            .pending
+            .as_ref()
+            .ok_or_else(definitive_failure)?
+            .target_app_server_process_generation;
+        effect.preserve_compute_intent = is_compute_recovery(request);
+        let mut staged = None;
+        if resources.defers_runtime_activation() && !resources.requires_native_lifecycle() {
+            let mut pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
+            if pending.codex_update.is_none() {
+                let environment = self
+                    .state
+                    .environments
+                    .get(resources.environment_id())
+                    .ok_or_else(definitive_failure)?;
+                let project = self
+                    .prepared_project(&request.runtime_id, resources.project_id())
+                    .map_err(|_| definitive_failure())?;
+                if (project.configuration.codex_auto_update_enabled()
+                    || environment.codex_live.manual)
+                    && let Some(package) = environment.codex_live.prepared.clone()
+                {
+                    pending.codex_update =
+                        Some(crate::codex_update::PreparedCodexUpdate::Package {
+                            current: package.current,
+                            release: package.release,
+                            explicit: environment.codex_live.manual,
+                        });
+                    self.save_pending(pending.clone())?;
+                }
+            }
+            if let Some(crate::codex_update::PreparedCodexUpdate::Package {
+                current,
+                release,
+                ..
+            }) = pending.codex_update
+            {
+                staged = Some(crate::codex_live_update::PreparedPackage { current, release });
+            }
+            effect.staged_runtime = staged.as_ref();
+        }
         let response = self
-            .provider
-            .start_compute(&effect, resources.clone())
+            .with_physical_progress(|provider| provider.start_compute(&effect, resources.clone()))
+            .map_err(|_| uncertain_failure())?
             .map_err(runtime_effect_failure)?;
         let resources = accept_resource_effect(
             &effect,
@@ -1751,7 +1897,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             ProviderOperation::Start,
             response,
         )?;
-        if resources.running() {
+        if resources.running() || is_compute_recovery(request) && resources.compute_stopped() {
             Ok(resources)
         } else {
             Err(uncertain_failure())
@@ -1896,6 +2042,43 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         mut readiness: EnvironmentReadinessRegistration,
     ) -> Result<EnvironmentReadinessRegistration, RuntimeBackendFailure> {
         use crate::codex_update::{CodexUpdateResult, PreparedCodexUpdate};
+        if resources.defers_runtime_activation() && !resources.requires_native_lifecycle() {
+            let pending = self.state.pending.as_ref().ok_or_else(definitive_failure)?;
+            let Some(PreparedCodexUpdate::Package {
+                current, release, ..
+            }) = &pending.codex_update
+            else {
+                return Ok(readiness);
+            };
+            let (runtime, _) = self
+                .provider
+                .inspect_app_server_runtime(resources, &readiness.app_server_instance_id)
+                .map_err(runtime_effect_failure)?;
+            if runtime.release != release.release
+                || runtime.runtime_digest != release.package_digest
+                || runtime.architecture != release.architecture
+            {
+                return Err(uncertain_failure());
+            }
+            readiness.app_server_runtime_digest = runtime.runtime_digest;
+            if let Some(environment) = self.state.environments.get_mut(&request.environment_id) {
+                environment.last_launch_codex_update = Some(CodexUpdateResult {
+                    disposition: crate::codex_update::CodexUpdateDisposition::Updated,
+                    previous_release: current.release.clone(),
+                    release: runtime.release.clone(),
+                    reason: None,
+                });
+                environment.codex_live.prepared = None;
+                environment.codex_live.manual = false;
+                environment.codex_live.reason = None;
+                environment.codex_live.notice = Some(crate::codex_live_update::UpdateNotice {
+                    previous_release: current.release.clone(),
+                    release: runtime.release,
+                    threads: Vec::new(),
+                });
+            }
+            return Ok(readiness);
+        }
         let policy = self
             .prepared_project(&request.runtime_id, resources.project_id())
             .ok();
@@ -2051,8 +2234,16 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             return Err(definitive_failure());
         }
         let recovery_only = is_service_recovery(request);
+        let compute_recovery = is_compute_recovery(request);
         let starting = request.operation == RuntimeControllerOperation::StartEnvironment;
-        let prior = if recovery_only || starting {
+        let prior = if compute_recovery {
+            if self.state.target.provider() != spacesuit_core::backend::ProviderKind::Kubernetes
+                || !environment.resources.running()
+            {
+                return Err(definitive_failure());
+            }
+            environment.resources.clone()
+        } else if recovery_only || starting {
             let resources = self.inspect(request, environment.resources.clone())?;
             if recovery_only
                 && (!resources.running()
@@ -2074,7 +2265,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         } else {
             environment.resources
         };
-        let current_process = if starting && prior.running() {
+        let current_process = if starting && prior.running() && !compute_recovery {
             self.discover_registered_app_server(&prior, &environment.readiness)?
         } else {
             None
@@ -2107,6 +2298,12 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         })?;
         match self.reconcile_pending_restart(profile) {
             Ok(observation) => Ok(observation),
+            Err(mut failure) if compute_recovery => {
+                // This admitted recovery keeps its original journal identity
+                // through an outage, including a failure before its first effect.
+                failure.may_have_mutated = true;
+                Err(failure)
+            }
             Err(failure) if !failure.may_have_mutated => {
                 self.clear_pending()?;
                 Err(failure)
@@ -2120,6 +2317,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         profile: &RegisteredEnvironmentProfile,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
+        let compute_recovery = is_compute_recovery(&pending.request);
         let realization = self.realization(profile)?;
         let mut readiness = self
             .state
@@ -2127,7 +2325,34 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             .get(&pending.request.environment_id)
             .map(|environment| environment.readiness.clone())
             .ok_or_else(definitive_failure)?;
-        let resources = if let Some(resources) = pending.resources {
+        let start_effect =
+            spacesuit_core::backend::effect_identity(&pending.request.idempotency_key, "start")
+                .map_err(|_| definitive_failure())?;
+        let interrupted = self
+            .state
+            .physical_effect
+            .as_ref()
+            .filter(|progress| {
+                (
+                    progress.operation_id.clone(),
+                    progress.idempotency_key.clone(),
+                ) == start_effect
+                    && progress.resources.environment_id() == &pending.request.environment_id
+            })
+            .map(|progress| progress.resources.clone());
+        let resources = if let Some(resources) = interrupted {
+            self.start(&pending.request, resources)
+                .map_err(|_| uncertain_failure())?
+        } else if compute_recovery {
+            self.start(
+                &pending.request,
+                pending
+                    .resources
+                    .clone()
+                    .unwrap_or_else(|| pending.prior.clone()),
+            )
+            .map_err(|_| uncertain_failure())?
+        } else if let Some(resources) = pending.resources {
             self.inspect(&pending.request, resources)?
         } else {
             if pending.recovery_only {
@@ -2153,7 +2378,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                 .map_err(|_| uncertain_failure())?;
             resources
         };
-        let resources = if resources.running() {
+        let resources = if resources.running() || compute_recovery {
             resources
         } else {
             if pending.recovery_only {
@@ -2162,6 +2387,20 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             self.start(&pending.request, resources)
                 .map_err(|_| uncertain_failure())?
         };
+        if compute_recovery {
+            let same_boot = resources.compute_instance_id() == pending.prior.compute_instance_id();
+            let mut updated = self.state.pending.clone().ok_or_else(definitive_failure)?;
+            if same_boot || resources.compute_stopped() {
+                updated.target_app_server_process_generation =
+                    readiness.app_server_process_generation;
+                updated.codex_update = None;
+            }
+            updated.resources = Some(resources.clone());
+            self.save_pending(updated)?;
+            if resources.compute_stopped() {
+                return self.finish_pending(resources, readiness);
+            }
+        }
         if self
             .state
             .pending
@@ -2181,7 +2420,11 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                 &resources,
                 &readiness,
                 pending.environment_generation,
-                pending.target_app_server_process_generation,
+                self.state
+                    .pending
+                    .as_ref()
+                    .ok_or_else(definitive_failure)?
+                    .target_app_server_process_generation,
             )
             .map_err(|_| uncertain_failure())?;
         self.finish_pending(resources, readiness)
@@ -2373,12 +2616,26 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
             )
             .map_err(|_| unavailable_failure())?;
         }
+        let progress = self.state.physical_effect.as_ref().filter(|progress| {
+            effects.iter().any(|(operation, key)| {
+                operation == &progress.operation_id && key == &progress.idempotency_key
+            }) && progress.resources.environment_id() == &request.environment_id
+        });
         self.provider
-            .remove_creation_resources(project, instance, &effects)
+            .remove_creation_resources(
+                project,
+                instance,
+                &effects,
+                progress.map(|progress| &progress.resources),
+            )
             .map_err(|failure| RuntimeBackendFailure {
                 retryable: failure.retryable,
                 may_have_mutated: failure.may_have_mutated,
             })?;
+        let mut next = self.state.clone();
+        next.clear_physical_effect(&request.environment_id);
+        self.store.save(&next).map_err(|_| uncertain_failure())?;
+        self.state = next;
         if let Some(environment) = &environment
             && environment.readiness.radio_authorized_public_key.is_some()
         {
@@ -2622,7 +2879,11 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         {
             return Err(definitive_failure());
         }
-        if environment.readiness.radio_authorized_public_key.is_some() {
+        let protection_stop = request
+            .idempotency_key
+            .as_str()
+            .starts_with(PROTECTION_STOP_PREFIX);
+        if !protection_stop && environment.readiness.radio_authorized_public_key.is_some() {
             fence_hub_environment(
                 self.provider.as_mut(),
                 &recorded.project_id,
@@ -2633,7 +2894,18 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
             .map_err(|_| unavailable_failure())?;
         }
         let resources = self.stop(request, environment.resources)?;
+        if protection_stop && environment.readiness.radio_authorized_public_key.is_some() {
+            fence_hub_environment(
+                self.provider.as_mut(),
+                &recorded.project_id,
+                &recorded.environment_id,
+                recorded.environment_generation,
+                &request.idempotency_key,
+            )
+            .map_err(|_| uncertain_failure())?;
+        }
         let mut next = self.state.clone();
+        next.clear_physical_effect(&request.environment_id);
         let updated = next
             .environments
             .get_mut(&request.environment_id)
@@ -3411,8 +3683,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                     .get_mut(id)
                     .expect("observed environment");
                 entry.codex_live.prepared = Some(package);
-                entry.codex_live.reason =
-                    Some("package prepared; waiting for the configured idle interval".to_owned());
+                entry.codex_live.reason = Some(if entry.resources.defers_runtime_activation() {
+                    "verified package staged; activation is deferred until the next admitted start"
+                } else {
+                    "package prepared; waiting for the configured idle interval"
+                }.to_owned());
                 self.backend.store.save(&self.backend.state)?;
             }
             Ok(WorkResult::Notified(remaining)) => {
@@ -3546,7 +3821,10 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .get(&id)
             .cloned()
             .expect("selected environment");
-        if !environment.resources.running() || environment.resources.requires_network_admission() {
+        if !environment.resources.running()
+            || environment.resources.defers_runtime_activation()
+                && environment.resources.requires_native_lifecycle()
+        {
             self.live_worker.reset(&id);
             return Ok(());
         }
@@ -3561,7 +3839,9 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         let enabled =
             project.configuration.codex_auto_update_enabled() || environment.codex_live.manual;
         if environment.codex_live.notice.is_none()
-            && (!enabled || project.configuration.codex_update_on_start())
+            && (!enabled
+                || project.configuration.codex_update_on_start()
+                    && !environment.resources.defers_runtime_activation())
         {
             self.live_worker.reset(&id);
             return Ok(());
@@ -3599,6 +3879,10 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                         && prepared.current.runtime_digest == process.runtime_digest
                 })
             {
+                if environment.resources.defers_runtime_activation() {
+                    self.live_worker.reset(&id);
+                    return self.live_reason(&id, Some("verified package staged; activation is deferred until the next admitted start"));
+                }
                 WorkKind::Observe
             } else {
                 self.live_worker.reset(&id);
@@ -3855,7 +4139,14 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                     result.disposition == crate::codex_update::CodexUpdateDisposition::Updated
                         && Some(&result.release) == current_release.as_ref()
                 });
-        let reason = if staged && !enabled {
+        let manual = self
+            .backend
+            .state
+            .environments
+            .get(environment_id)
+            .filter(|entry| entry.resources.project_id() == project_id)
+            .is_some_and(|entry| entry.codex_live.manual);
+        let reason = if staged && !current && !enabled && !manual {
             Some("automatic updates are disabled for this project".to_owned())
         } else if state.reason.is_some() {
             state.reason.clone()
@@ -3866,9 +4157,19 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .state
                 .environments
                 .get(environment_id)
-                .is_some_and(|entry| entry.resources.requires_network_admission())
+                .is_some_and(|entry| entry.resources.defers_runtime_activation())
         {
-            Some("Codex activation requires the environment's native network admission".to_owned())
+            Some(
+                if self.backend.state.environments[environment_id]
+                    .resources
+                    .requires_native_lifecycle()
+                {
+                    "Codex activation requires native network admission"
+                } else {
+                    "Codex activation is deferred until the next admitted start"
+                }
+                .to_owned(),
+            )
         } else if staged && current {
             self.backend.state.environments.get(environment_id)
                 .and_then(|entry| entry.codex_live.notice.as_ref().map(|_| {
@@ -4032,6 +4333,29 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             return Err(HostControlError::destructive_refused());
         }
         self.admit_prepared_launch(launch, true, None)
+    }
+
+    pub fn launch_registered(
+        &mut self,
+        project_id: Id,
+        environment_instance: EnvironmentInstanceId,
+        idempotency_key: Id,
+        desktop_public_key: Option<String>,
+    ) -> Result<FreshReceipt, HostControlError> {
+        let project = self.prepared_project(&project_id)?;
+        self.admit_prepared_launch(
+            crate::PreparedLaunch {
+                project,
+                environment_instance,
+                idempotency_key,
+                rebuild: false,
+                cleanup: None,
+                desktop_public_key,
+                source_ref: None,
+            },
+            false,
+            None,
+        )
     }
 
     fn admit_prepared_launch(
@@ -4821,6 +5145,100 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         self.controller.installation_quota()
     }
 
+    /// Keep private control trust in the same durable Controller state as its
+    /// other installation authority. Failure closes only this endpoint.
+    pub fn maintain_control_tls(
+        &mut self,
+        deployment: &spacesuit_provider_kubernetes::Deployment,
+        client: &spacesuit_provider_kubernetes::KubernetesClient,
+        acceptor: &spacesuit_core::runtime_control::private_tls::ControlTlsAcceptor,
+        now: std::time::SystemTime,
+    ) -> Result<bool, HostControlError> {
+        let maintain = (|| {
+            if self.backend.state.target.provider()
+                != spacesuit_core::backend::ProviderKind::Kubernetes
+                || self.backend.state.target.fingerprint()
+                    != &deployment
+                        .target_fingerprint()
+                        .map_err(HostControlError::from)?
+                || deployment.control_tls.is_none()
+            {
+                return Err(HostControlError::invalid(
+                    "private control requires the selected Kubernetes installation",
+                ));
+            }
+            if self
+                .backend
+                .state
+                .control_certificates
+                .as_ref()
+                .is_none_or(|certificates| certificates.renewal_due(now))
+            {
+                let certificates =
+                    spacesuit_provider_kubernetes::ControlCertificates::issue(deployment, now)
+                        .map_err(HostControlError::from)?;
+                let mut next = self.backend.state.clone();
+                next.control_certificates = Some(certificates);
+                // No certificate is published before its signing material and
+                // complete generation are durable. Recovery reuses these bytes.
+                self.backend.store.save(&next)?;
+                self.backend.state = next;
+            }
+            let certificates = self
+                .backend
+                .state
+                .control_certificates
+                .as_ref()
+                .expect("issued above");
+            let generation = certificates.generation();
+            let io_error = |_| {
+                HostControlError::backend_rejected("private control TLS generation is unavailable")
+            };
+            if acceptor.generation().map_err(io_error)?.as_ref() != Some(&generation) {
+                acceptor.close().map_err(io_error)?;
+                client
+                    .publish_control_certificates(deployment, certificates)
+                    .map_err(HostControlError::from)?;
+            }
+            // Local validation checks expiry even while the API is unavailable;
+            // a healthy installed generation needs no API round trip to continue.
+            acceptor
+                .install(
+                    &certificates
+                        .controller_material()
+                        .map_err(HostControlError::from)?,
+                    &certificates.identity(),
+                    spacesuit_core::runtime_control::private_tls::ControlTlsRole::Controller,
+                )
+                .map_err(io_error)?;
+            if acceptor.confirmed_generation().map_err(io_error)?.as_ref() != Some(&generation) {
+                return Ok(false);
+            }
+            // Both projected service identities and both accepting endpoints
+            // must have retired the old generation before renewal is complete.
+            // A stopped Hub or a lagging projection leaves renewal pending.
+            let Ok(projected) =
+                spacesuit_core::runtime_control::private_tls::ControlTlsMaterial::load_projected(
+                    std::path::Path::new(spacesuit_provider_kubernetes::CONTROL_TLS_DIRECTORY),
+                )
+            else {
+                return Ok(false);
+            };
+            if projected.generation() != generation {
+                return Ok(false);
+            }
+            let hub = spacesuit_provider_kubernetes::HubControlClient::new(deployment)
+                .map_err(HostControlError::from)?;
+            Ok(hub.health(&projected).is_ok())
+        })();
+        if maintain.is_err() && acceptor.close().is_err() {
+            return Err(HostControlError::backend_rejected(
+                "private control retirement is uncertain; endpoint remains closed",
+            ));
+        }
+        maintain
+    }
+
     pub fn capability_snapshot(
         &self,
     ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
@@ -4832,7 +5250,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .state
                 .environments
                 .get(&environment.environment_id)
-                .is_some_and(|stored| !stored.resources.requires_network_admission())
+                .is_some_and(|stored| !stored.resources.requires_native_lifecycle())
             {
                 environment.delete_supported = true;
             }
@@ -5108,6 +5526,13 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .backend
             .inspect(&request, resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
+            && !resources.running()
+        {
+            return Err(HostControlError::invalid(
+                "Kubernetes workspace export requires a running environment",
+            ));
+        }
         Ok(ControllerAdminResponse::ExportSource {
             target: self.backend.state.target.clone(),
             resources: Box::new(resources),
@@ -5190,6 +5615,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
             configuration_digest: applied.project.configuration.configuration_digest().clone(),
+            provider_binding: applied.project.plan.provider_binding().cloned(),
             backend,
         })
     }
@@ -5247,7 +5673,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .state
             .environments
             .iter()
-            .filter(|(_, environment)| environment.resources.requires_network_admission())
+            .filter(|(_, environment)| environment.resources.requires_native_lifecycle())
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -5778,7 +6204,8 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             );
             self.backend.store.save(&self.backend.state)?;
         }
-        let prior = self.backend.state.environments.get(environment_id);
+        let retained_prior = self.backend.state.environments.get(environment_id).cloned();
+        let prior = retained_prior.as_ref();
         if launch.rebuild
             && let Some(prior) = prior
             && prior.readiness.radio_authorized_public_key.is_some()
@@ -5798,6 +6225,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             prior.map(|entry| &entry.resources),
             launch.rebuild,
         )?;
+        ensure.cleanup = launch.cleanup.clone();
         ensure.image = if !launch.rebuild
             && prior.is_some_and(|prior| {
                 prior.resources.image().clone() == selection.image
@@ -5807,27 +6235,61 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         } else {
             selection.image
         };
+        let ensure_effect = spacesuit_core::backend::effect_identity(
+            &spacesuit_core::backend::launch_operation_id(request)?,
+            "ensure-workspace",
+        )?;
+        if let Some(progress) = self
+            .backend
+            .state
+            .physical_effect
+            .as_ref()
+            .filter(|progress| {
+                (
+                    progress.operation_id.clone(),
+                    progress.idempotency_key.clone(),
+                ) == ensure_effect
+                    && progress.resources.environment_id() == environment_id
+            })
+        {
+            ensure.prior = Some(progress.resources.clone());
+        }
         let operation = RuntimeEffect {
             operation_id: spacesuit_core::backend::launch_operation_id(request)?,
             idempotency_key: request.idempotency_key.clone(),
             plan: &project.plan,
+            staged_runtime: prior
+                .filter(|entry| {
+                    !launch.rebuild
+                        && entry.resources.defers_runtime_activation()
+                        && (automatic || entry.codex_live.manual)
+                })
+                .and_then(|entry| entry.codex_live.prepared.as_ref()),
+            process_generation: prior
+                .map_or(Some(1), |entry| {
+                    entry.readiness.app_server_process_generation.checked_add(1)
+                })
+                .ok_or_else(HostControlError::provider_contract_mismatch)?,
+            preserve_compute_intent: false,
         };
         let authentication_source_version = project
             .authentication
             .as_ref()
             .map(|snapshot| snapshot.source_version().clone())
             .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
-        let (launched, key) = launch_environment(
-            self.backend.provider.as_ref(),
-            project,
-            &operation,
-            ensure,
-            launch.desktop_public_key.as_deref(),
-            prior,
-            applied.as_ref().map(|applied| &applied.project),
-            launch.cleanup.as_ref(),
-            cached,
-        )?;
+        let (launched, key) = self.backend.with_physical_progress(|provider| {
+            launch_environment(
+                provider,
+                project,
+                &operation,
+                ensure,
+                launch.desktop_public_key.as_deref(),
+                prior,
+                applied.as_ref().map(|applied| &applied.project),
+                launch.cleanup.as_ref(),
+                cached,
+            )
+        })??;
         let readiness = EnvironmentReadinessRegistration::for_clients(
             &launched.process,
             &launched.ssh,
@@ -5928,8 +6390,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 return Ok(None);
             }
         }
+        if let Some(pending) = self.controller.pending_stop().cloned() {
+            return self.controller.handle(pending, &mut self.backend).map(Some);
+        }
         if let Some(pending) = &self.backend.state.pending {
-            return if pending.recovery_only {
+            return if pending.recovery_only || is_compute_recovery(&pending.request) {
                 self.controller
                     .handle(pending.request.clone(), &mut self.backend)
                     .map(Some)
@@ -5971,6 +6436,70 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .ok_or_else(|| HostControlError::backend_failure(false))?;
         let observed_request = observation_request(&profile, &capability.environment_id)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
+            && environment.resources.running()
+        {
+            if self
+                .backend
+                .provider
+                .protection_requires_stop(&environment.resources)
+                == Ok(true)
+            {
+                let digest = Digest::of_json(&serde_json::json!({
+                    "environment": capability.environment_id,
+                    "generation": capability.environment_generation,
+                    "boot": environment.resources.compute_instance_id(),
+                }))
+                .map_err(|_| HostControlError::backend_failure(false))?;
+                let request = RuntimeControllerRequest {
+                    operation: RuntimeControllerOperation::StopEnvironment,
+                    project_id: Some(profile.project_id.clone()),
+                    profile_generation: Some(profile.generation),
+                    expected_environment_generation: Some(capability.environment_generation),
+                    creation_idempotency_key: None,
+                    retain_state: Some(true),
+                    idempotency_key: Id::new(format!(
+                        "{PROTECTION_STOP_PREFIX}{}",
+                        &digest.as_str()[7..39]
+                    ))?,
+                    ..observed_request
+                };
+                return self.controller.handle(request, &mut self.backend).map(Some);
+            }
+            match self
+                .backend
+                .provider
+                .observe_cleanup_resources(&environment.resources)
+            {
+                Ok(resources) if resources.running() => (),
+                Ok(_) => {
+                    return self
+                        .controller
+                        .handle(observed_request, &mut self.backend)
+                        .map(Some);
+                }
+                Err(failure) if failure.retryable => return Ok(None),
+                Err(_) => {
+                    let mut nonce = [0u8; 16];
+                    getrandom::getrandom(&mut nonce)
+                        .map_err(|_| HostControlError::backend_failure(true))?;
+                    let digest = Digest::of_bytes(&nonce);
+                    let request = RuntimeControllerRequest {
+                        operation: RuntimeControllerOperation::StartEnvironment,
+                        project_id: Some(profile.project_id.clone()),
+                        profile_generation: Some(profile.generation),
+                        expected_environment_generation: Some(capability.environment_generation),
+                        creation_idempotency_key: None,
+                        idempotency_key: Id::new(format!(
+                            "{COMPUTE_RECOVERY_PREFIX}{}",
+                            &digest.as_str()[7..39]
+                        ))?,
+                        ..observed_request
+                    };
+                    return self.controller.handle(request, &mut self.backend).map(Some);
+                }
+            }
+        }
         // Recreated Hubs lose network endpoints for both stopped and running
         // environments. The existing provider operation proves ownership and
         // restores only that attachment; it never starts or creates compute.
@@ -6315,6 +6844,8 @@ pub struct PolicyObservation {
     pub environment_id: Id,
     pub configuration_digest: Digest,
     pub backend: spacesuit_core::configuration::BackendCapabilityInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_binding: Option<spacesuit_core::configuration::KubernetesProviderBinding>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -6374,6 +6905,12 @@ pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
     },
     LaunchPrepared {
         launch: Box<crate::PreparedLaunch>,
+    },
+    LaunchRegistered {
+        project_id: Id,
+        environment_instance: EnvironmentInstanceId,
+        idempotency_key: Id,
+        desktop_public_key: Option<String>,
     },
     QueryLaunch {
         idempotency_key: Id,
@@ -6676,10 +7213,20 @@ fn is_service_recovery(request: &RuntimeControllerRequest) -> bool {
         .starts_with(SERVICE_RECOVERY_PREFIX)
 }
 
+fn is_compute_recovery(request: &RuntimeControllerRequest) -> bool {
+    request
+        .idempotency_key
+        .as_str()
+        .starts_with(COMPUTE_RECOVERY_PREFIX)
+}
+
 fn reject_service_recovery_key(key: &Id) -> Result<(), HostControlError> {
-    if key.as_str().starts_with(SERVICE_RECOVERY_PREFIX) {
+    if key.as_str().starts_with(SERVICE_RECOVERY_PREFIX)
+        || key.as_str().starts_with(COMPUTE_RECOVERY_PREFIX)
+        || key.as_str().starts_with(PROTECTION_STOP_PREFIX)
+    {
         return Err(HostControlError::invalid(
-            "service recovery identity is reserved for local reconciliation",
+            "recovery identity is reserved for local reconciliation",
         ));
     }
     Ok(())
@@ -7303,6 +7850,8 @@ mod tests {
 
     #[derive(Default)]
     struct FakeDockerState {
+        progress: Option<spacesuit_core::backend::RuntimeProgressRecorder<DockerResourceSet>>,
+        record_start_progress: bool,
         collaboration: CollaborationFake,
         hub_attachment_missing: bool,
         calls: Vec<&'static str>,
@@ -7372,6 +7921,7 @@ mod tests {
             {
                 self.failure = None;
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });
@@ -7949,7 +8499,11 @@ mod tests {
             Some(Box::new(std::io::empty()))
         }
         fn try_wait(&mut self) -> std::io::Result<Option<spacesuit_core::backend::RuntimeExit>> {
-            Ok(None)
+            Ok(self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.is_finished())
+                .then_some(spacesuit_core::backend::RuntimeExit { exit_code: Some(0) }))
         }
         fn terminate(&mut self) {
             let _ = self.stream.shutdown(std::net::Shutdown::Both);
@@ -7966,6 +8520,13 @@ mod tests {
 
     impl RuntimeProvider for FakeDockerLifecycle {
         type ResourceSet = DockerResourceSet;
+
+        fn set_progress_recorder(
+            &mut self,
+            recorder: Option<spacesuit_core::backend::RuntimeProgressRecorder<DockerResourceSet>>,
+        ) {
+            self.state.lock().unwrap().progress = recorder;
+        }
         fn target(&self) -> DockerTarget {
             target()
         }
@@ -7978,6 +8539,7 @@ mod tests {
             let matches = state.codex_runtime.as_ref() == Some(expected);
             if matches && state.fail_codex_after_publish {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });
@@ -8038,6 +8600,7 @@ mod tests {
                     } => {}
                 Some(_) => {
                     return Err(ProviderFailure {
+                        diagnostic: None,
                         retryable: false,
                         may_have_mutated: false,
                     });
@@ -8089,6 +8652,7 @@ mod tests {
                 state.fail_next_ssh = false;
                 state.ssh_failures_remaining = state.ssh_failures_remaining.saturating_sub(1);
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });
@@ -8112,6 +8676,7 @@ mod tests {
                 Some(process)
             );
             let activity = state.codex_activity.clone().ok_or(ProviderFailure {
+                diagnostic: None,
                 retryable: true,
                 may_have_mutated: false,
             })?;
@@ -8163,6 +8728,7 @@ mod tests {
                     || process.runtime_digest != *runtime_digest
             }) {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: false,
                     may_have_mutated: false,
                 });
@@ -8183,16 +8749,19 @@ mod tests {
                 .get(&resources.environment_id)
                 .cloned()
                 .ok_or(ProviderFailure {
+                    diagnostic: None,
                     retryable: false,
                     may_have_mutated: false,
                 })?;
-            let runtime = crate::CodexRuntimeIdentity {
-                primary_container_id: resources.container_ownership.resource_id.clone(),
-                installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
-                release: "0.153.2".to_owned(),
-                architecture: crate::TargetArchitecture::Arm64,
-                runtime_digest: process.runtime_digest,
-            };
+            let runtime = self.state.lock().unwrap().codex_runtime.clone().unwrap_or(
+                crate::CodexRuntimeIdentity {
+                    primary_container_id: resources.container_ownership.resource_id.clone(),
+                    installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+                    release: "0.153.2".to_owned(),
+                    architecture: crate::TargetArchitecture::Arm64,
+                    runtime_digest: process.runtime_digest,
+                },
+            );
             let process =
                 self.discover_app_server(resources, instance_id, &runtime.runtime_digest)?;
             Ok((runtime, process))
@@ -8252,6 +8821,7 @@ mod tests {
             state.calls.push("observe-engine");
             if state.fail_engine_observation {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: false,
                 });
@@ -8292,6 +8862,7 @@ mod tests {
             state.calls.push("cleanup-observe");
             if state.fresh_absence_error {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: false,
                 });
@@ -8305,6 +8876,7 @@ mod tests {
                     Ok(observed.clone())
                 }
                 Some(_) => Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: false,
                     may_have_mutated: false,
                 }),
@@ -8334,6 +8906,7 @@ mod tests {
             _: &Id,
             _: &spacesuit_core::environment::EnvironmentInstanceId,
             _: &[(Id, Id)],
+            _: Option<&DockerResourceSet>,
         ) -> Result<(), ProviderFailure> {
             panic!("unexpected unfinished-creation removal")
         }
@@ -8349,6 +8922,7 @@ mod tests {
                 .push((project.clone(), environment.clone()));
             if state.fresh_absence_error {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: false,
                 });
@@ -8399,6 +8973,7 @@ mod tests {
             assert_eq!(state.codex_runtime.as_ref(), Some(&package.current));
             if state.fail_codex_before_publish {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });
@@ -8408,6 +8983,7 @@ mod tests {
             state.codex_runtime = Some(updated.clone());
             if state.fail_codex_after_publish {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });
@@ -8446,6 +9022,20 @@ mod tests {
             resources: DockerResourceSet,
         ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
         {
+            let recorder = {
+                let state = self.state.lock().unwrap();
+                state
+                    .record_start_progress
+                    .then(|| state.progress.clone())
+                    .flatten()
+            };
+            if let Some(record) = recorder {
+                record(effect, &resources).map_err(|_| ProviderFailure {
+                    diagnostic: None,
+                    retryable: false,
+                    may_have_mutated: false,
+                })?;
+            }
             self.resource_effect(effect, DockerFoundationRequest::Start(resources))
         }
         fn stop_compute(
@@ -8626,6 +9216,7 @@ mod tests {
                     state.calls.push("inspect");
                     if state.hub_attachment_missing && recorded.private_control_ingress.is_some() {
                         return Err(ProviderFailure {
+                            diagnostic: None,
                             retryable: true,
                             may_have_mutated: false,
                         });
@@ -8662,6 +9253,7 @@ mod tests {
                     if state.uncertain_before_next_start {
                         state.uncertain_before_next_start = false;
                         return Err(ProviderFailure {
+                            diagnostic: None,
                             retryable: true,
                             may_have_mutated: true,
                         });
@@ -8673,6 +9265,7 @@ mod tests {
                     if state.uncertain_after_next_start {
                         state.uncertain_after_next_start = false;
                         return Err(ProviderFailure {
+                            diagnostic: None,
                             retryable: true,
                             may_have_mutated: true,
                         });
@@ -8718,6 +9311,7 @@ mod tests {
                     let current = state.codex_runtime.clone().expect("explicit Codex fixture");
                     if state.fail_codex_after_publish && current.release != "1.0.0" {
                         return Err(ProviderFailure {
+                            diagnostic: None,
                             retryable: true,
                             may_have_mutated: true,
                         });
@@ -8733,6 +9327,7 @@ mod tests {
                     assert_eq!(state.codex_runtime.as_ref(), Some(&request.previous));
                     if state.fail_codex_before_publish {
                         return Err(ProviderFailure {
+                            diagnostic: None,
                             retryable: true,
                             may_have_mutated: true,
                         });
@@ -8748,6 +9343,7 @@ mod tests {
                     state.codex_runtime = Some(updated.clone());
                     if state.fail_codex_after_publish {
                         return Err(ProviderFailure {
+                            diagnostic: None,
                             retryable: true,
                             may_have_mutated: true,
                         });
@@ -8850,6 +9446,7 @@ mod tests {
                 mounts: vec![], environment: vec![], files: vec![], context_injection: vec![],
                 forwarded_secrets: vec![], authentication: None, managed_codex_requirements: None,
             },
+            codex_egress: None,
             authentication: None,
             dev_container_attach: crate::DevContainerAttachIdentity::for_project_root(root).unwrap(),
             project_quota,
@@ -8878,6 +9475,7 @@ mod tests {
                 configuration,
                 &runtime,
                 service.backend.provider.as_mut(),
+                None,
                 |architecture| {
                     assert_eq!(architecture, crate::TargetArchitecture::Arm64);
                     checked.set(true);
@@ -9256,6 +9854,71 @@ mod tests {
     impl Drop for FreshFixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    // TC-CON-BACKEND-KUBERNETES-001: the shared Controller retains the physical
+    // target before provider effects, including when the effect reply is lost.
+    #[test]
+    fn physical_progress_survives_lost_reply_and_precedes_provider_effects() {
+        for checkpoint_fails in [false, true] {
+            let mut fixture = FreshFixture::new();
+            let mut resources = *fixture.imported_resources().resources;
+            resources.running = false;
+            {
+                let mut fake = fixture.fake.lock().unwrap();
+                fake.record_start_progress = true;
+                fake.uncertain_after_next_start = true;
+                fake.environments
+                    .insert(resources.environment_id.clone(), resources.clone());
+            }
+            if checkpoint_fails {
+                let unavailable = fixture.root.join("unavailable-checkpoint");
+                fs::create_dir(&unavailable).unwrap();
+                fixture.service.backend.store.state_path = unavailable;
+            }
+            let plan = test_plan("resolved-project-plan-1");
+            let effect = RuntimeEffect {
+                operation_id: Id::new("physical-start").unwrap(),
+                idempotency_key: Id::new("physical-start-key").unwrap(),
+                plan: &plan,
+                staged_runtime: None,
+                process_generation: 1,
+                preserve_compute_intent: false,
+            };
+            let error = fixture
+                .service
+                .backend
+                .with_physical_progress(|provider| {
+                    provider.start_compute(&effect, resources.clone())
+                })
+                .unwrap()
+                .err()
+                .expect("lost reply or checkpoint failure");
+            assert_eq!(error.may_have_mutated, !checkpoint_fails);
+            {
+                let fake = fixture.fake.lock().unwrap();
+                assert_eq!(fake.calls.contains(&"start"), !checkpoint_fails);
+                assert!(fake.progress.is_none());
+            }
+            if checkpoint_fails {
+                assert!(fixture.service.backend.state.physical_effect.is_none());
+            } else {
+                fixture.reopen();
+                let retained = fixture
+                    .service
+                    .backend
+                    .state
+                    .physical_effect
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(retained.operation_id, effect.operation_id);
+                assert_eq!(retained.idempotency_key, effect.idempotency_key);
+                assert_eq!(retained.resources, resources);
+                assert!(
+                    fixture.fake.lock().unwrap().environments[&resources.environment_id].running
+                );
+            }
         }
     }
 
@@ -10857,6 +11520,8 @@ mod tests {
             1
         );
         assert_eq!(calls.iter().filter(|call| **call == "start-app").count(), 1);
+        let started = calls.iter().position(|call| *call == "start-app").unwrap();
+        assert!(calls[started + 1..].contains(&"inspect"));
         assert!(!calls.contains(&"stop"));
         fs::remove_dir_all(root).unwrap();
     }
@@ -11006,6 +11671,60 @@ mod tests {
             Some(waiting)
         );
         assert!(!fake.lock().unwrap().calls.contains(&"hup-codex"));
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_manual_update_status_reports_idle_progress_with_automatic_updates_disabled() {
+        let (root, mut service, _, activity) = live_codex_fixture();
+        codex_policy(&mut service, false, "between-turns");
+        let capability = service.capability_snapshot().unwrap();
+        let selected = &capability.environments[0];
+        let mut update = request(
+            RuntimeControllerOperation::UpdateCodex,
+            "manual-codex",
+            Some(1),
+        );
+        update.profile_generation = Some(selected.profile_generation);
+        update.expected_environment_generation = Some(selected.environment_generation);
+        let project = selected.project_id.clone();
+        let environment = selected.environment_id.clone();
+        service.update_codex(update).unwrap();
+        let now = std::time::Instant::now();
+        idle_event(&mut service, &activity, now);
+        let status = service.codex_update_status(&project, &environment).unwrap();
+        assert_eq!(status.phase, crate::CodexUpdatePhase::Deferred);
+        assert!(
+            status
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("configured idle interval")),
+            "{status:?}"
+        );
+        assert_eq!(status.next_check_unix, None);
+        let idle_seconds = service
+            .prepared_project(&project)
+            .unwrap()
+            .configuration
+            .codex_update_idle_seconds();
+        for seconds in 1..=idle_seconds {
+            idle_event(
+                &mut service,
+                &activity,
+                now + std::time::Duration::from_secs(seconds),
+            );
+        }
+        let status = service.codex_update_status(&project, &environment).unwrap();
+        assert_eq!(status.phase, crate::CodexUpdatePhase::Applied);
+        assert!(
+            status
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("completion notice")),
+            "{status:?}"
+        );
+        assert_eq!(status.next_check_unix, None);
         drop(service);
         fs::remove_dir_all(root).unwrap();
     }
@@ -12795,6 +13514,27 @@ mod tests {
         );
         drop(state);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn readiness_accepts_service_dns_without_changing_docker_endpoint_authority() {
+        // WP-026: the shared readiness record carries the Kubernetes Service
+        // name; the physical provider still verifies its own exact endpoint.
+        let resources = fake_resources(&target(), true);
+        let mut registration = readiness(&resources, 7);
+        for host in ["127.0.0.1", "::1", "session.spacesuit-workload.svc"] {
+            registration.ssh_endpoint.host_address = host.into();
+            registration.validate().unwrap();
+        }
+        assert!(registration.validate_for_resources(&resources).is_err());
+        registration.ssh_endpoint.host_address = "192.0.2.1".into();
+        assert!(registration.validate_for_resources(&resources).is_err());
+        registration.ssh_endpoint.host_address = "127.0.0.1".into();
+        registration.validate_for_resources(&resources).unwrap();
+        for host in ["", "session name", "*.spacesuit-workload.svc", "host:2222"] {
+            registration.ssh_endpoint.host_address = host.into();
+            assert!(registration.validate().is_err());
+        }
     }
 
     #[test]

@@ -1,32 +1,38 @@
 use std::collections::BTreeSet;
 
+use crate::configuration::Digest;
 use serde::Deserialize;
-use spacesuit_core::configuration::Digest;
 
-use crate::TargetArchitecture;
+use crate::operations::TargetArchitecture;
 
-pub(crate) const IMAGE_CONTRACT_PATH: &str = "/opt/spacesuit/image-contract.json";
-pub(crate) const IMAGE_CONTRACT_VERSION: u8 = 1;
-pub(crate) const CODEX_RUNTIME_CONTRACT_PATH: &str =
+pub const IMAGE_CONTRACT_PATH: &str = "/opt/spacesuit/image-contract.json";
+pub const IMAGE_CONTRACT_VERSION: u8 = 1;
+pub const CODEX_RUNTIME_CONTRACT_PATH: &str =
     "/opt/spacesuit/codex-package/.spacesuit-runtime.json";
 const CODEX_RUNTIME_CONTRACT_VERSION: u8 = 1;
 
 const REQUIRED_FEATURES: [&str; 4] = ["app-server", "network-control", "radio-session", "ssh"];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidImageContract;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ImageContract {
+pub struct ImageContract {
     kind: String,
     contract_version: u8,
-    pub(crate) release: String,
+    pub release: String,
     environment_platform: String,
-    pub(crate) architecture: TargetArchitecture,
+    pub architecture: TargetArchitecture,
     features: BTreeSet<String>,
 }
 
 impl ImageContract {
-    pub(crate) fn parse(bytes: &[u8], host_architecture: TargetArchitecture) -> Result<Self, ()> {
-        let contract: Self = serde_json::from_slice(bytes).map_err(|_| ())?;
+    pub fn parse(
+        bytes: &[u8],
+        host_architecture: TargetArchitecture,
+    ) -> Result<Self, InvalidImageContract> {
+        let contract: Self = serde_json::from_slice(bytes).map_err(|_| InvalidImageContract)?;
         let release_valid = !contract.release.is_empty()
             && contract.release.len() <= 64
             && contract
@@ -45,24 +51,27 @@ impl ImageContract {
         {
             Ok(contract)
         } else {
-            Err(())
+            Err(InvalidImageContract)
         }
     }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct CodexRuntimeContract {
+pub struct CodexRuntimeContract {
     kind: String,
     contract_version: u8,
-    pub(crate) release: String,
-    pub(crate) architecture: TargetArchitecture,
-    pub(crate) package_digest: Digest,
+    pub release: String,
+    pub architecture: TargetArchitecture,
+    pub package_digest: Digest,
 }
 
 impl CodexRuntimeContract {
-    pub(crate) fn parse(bytes: &[u8], host_architecture: TargetArchitecture) -> Result<Self, ()> {
-        let contract: Self = serde_json::from_slice(bytes).map_err(|_| ())?;
+    pub fn parse(
+        bytes: &[u8],
+        host_architecture: TargetArchitecture,
+    ) -> Result<Self, InvalidImageContract> {
+        let contract: Self = serde_json::from_slice(bytes).map_err(|_| InvalidImageContract)?;
         if contract.kind == "spacesuit-codex-runtime"
             && contract.contract_version == CODEX_RUNTIME_CONTRACT_VERSION
             && contract.architecture == host_architecture
@@ -70,7 +79,7 @@ impl CodexRuntimeContract {
         {
             Ok(contract)
         } else {
-            Err(())
+            Err(InvalidImageContract)
         }
     }
 }
@@ -85,7 +94,7 @@ fn valid_release(release: &str) -> bool {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct CodexPackageManifest {
+pub struct CodexPackageManifest {
     layout_version: u8,
     version: String,
     target: String,
@@ -96,7 +105,7 @@ pub(crate) struct CodexPackageManifest {
 }
 
 impl CodexPackageManifest {
-    pub(crate) fn matches_runtime(&self, contract: &CodexRuntimeContract) -> bool {
+    pub fn matches_runtime(&self, contract: &CodexRuntimeContract) -> bool {
         self.matches_release(&contract.release, contract.architecture)
     }
 

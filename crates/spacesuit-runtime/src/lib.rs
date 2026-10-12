@@ -3,7 +3,9 @@
 mod codex_live_update;
 mod codex_preparation;
 pub mod codex_update;
+pub mod installation;
 pub mod native_inputs;
+pub mod native_kubernetes;
 pub mod preparation;
 mod project;
 pub mod registration;
@@ -31,7 +33,9 @@ pub use runtime_control::{
 };
 
 mod administration;
-pub use administration::ControllerAdministration;
+pub use administration::{
+    ControllerAdministration, HubAdministration, KubernetesControllerAdministration,
+};
 
 mod tunnel;
 pub use tunnel::{

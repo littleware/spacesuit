@@ -7,9 +7,9 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 level: contract
-verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION]
+verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
 automated_by: []
@@ -27,6 +27,10 @@ No user work or real credentials belong in fixtures or reports.
 
 Validate closed documents for both privilege modes against the schema and provider
 invariants INV-1 through INV-12.
+Verify that two different installation names contend for the same system
+namespace and only one original identity can be created. A later or concurrent
+second installation is refused without changing the first installation. Repeated
+setup with the original identity preserves its Namespace UIDs.
 Use the single shared provider envelope and inventory format on both backends;
 check common definition fingerprints and current Radio-bearing requests. Exercise
 every RuntimeBackend mapping, one-environment engine operation and automatic
@@ -38,6 +42,17 @@ UID-preconditioned cleanup, unsafe paths, quota races and current-form partial
 creation. Exact authenticated absence differs from Forbidden/timeout. One shared
 service owns registration, preparation, setup, updates and replay decisions.
 
+Export a running environment's workspace through its existing Pod transport and
+verify the local archive digest and selected claim ownership. Refuse stopped
+environments without starting a Pod, preserve existing destination files, and
+leave interrupted streams without a successful archive receipt.
+
+Storage observations preserve the exact PVC UID and its API-reported bound
+volume name. Validate the name's current schema, reject a changed claim UID,
+and retain unknown/unbound storage as unavailable for readiness. Exercise this
+through Controller permissions without cluster-scoped PersistentVolume reads;
+the volume name never substitutes for claim ownership or writer fencing.
+
 Test request/frame/queue bounds, expiry/relist, cancellation, projected credential
 refresh and continuing transport progress. Admission installs/read-backs/compares
 the common compiler's program without launch probes. Both backends preserve same-boot
@@ -45,6 +60,28 @@ remote control during observation loss and reject new authority. Binding include
 current namespace and boot identity, with policy
 baseline protection and current process/session proof. Automatic TLS rotation must
 preserve bounded frames, identity checks and uncertainty recovery.
+
+Observe the supervisor's managed app-server child through its recorded PID,
+start time and executable. A replaced, unreadable or unexpectedly missing child
+is unavailable; a confirmed child exit is absent. Unrelated processes, including
+processes with inaccessible executable metadata, do not affect that observation.
+The existing real session handshake and Codex thread/background-command checks
+still establish useful readiness and idle activity.
+
+Exercise Controller-to-Hub calls through the existing Hub handlers, covering
+native-initiated launch, Hub-initiated launch and background route reconciliation.
+Derive the action allowlist from `HubControlHeader`; reject an unknown action,
+owner-only administration, extra fields, malformed bodies and header/body/response
+lengths above their bounds. At the bound, preserve the exact frame bytes. A lost
+reply performs no transport retry. A stopped Hub leaves existing deferred cleanup
+visible and never causes Hub-state mounting or system-Pod exec.
+
+Engine apply requests carry the exact observed Hub ingress and applicable policy
+listener/peer bindings. Reject missing addresses, mismatched routes/protocols/ports,
+crossed environment/namespace/role identities and surplus fields before effects.
+Read-back observations retain the same physical bindings. A policy Pod's baseline
+can be established while its own services remain closed; its restricted environment
+additionally requires the verified listener readiness.
 
 Required cases: [K01](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k01), [K02](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k02), [K03](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k03), [K04](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k04), [K05](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k05), [K06](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k06), [K13](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k13), [K15](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k15), [K17](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k17), [K18](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k18), [K20](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k20), [K31](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k31), [K33](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k33), [K35](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k35).
 

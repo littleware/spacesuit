@@ -50,10 +50,10 @@ use spacesuit_provider_docker::{
     DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
     DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
     DockerNetworkAdmissionRecord, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
-    DockerProduct, DockerRadioHubStatus, DockerRadioSystem, DockerResourceSet,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, NetworkAdmissionEvidence,
-    RemoveWorkspaceRequest, RuntimeSshReady, local_interface_inventory_digest,
+    DockerProduct, DockerRadioSystem, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoveWorkspaceRequest, RuntimeServiceStatus,
+    RuntimeSshReady, local_interface_inventory_digest,
 };
 use tungstenite::{
     Message,
@@ -2358,7 +2358,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
         .unwrap();
     assert_eq!(
         radio_system.hub_status().unwrap(),
-        DockerRadioHubStatus::Healthy
+        RuntimeServiceStatus::Healthy
     );
     for environment in [a, b] {
         let network = environment.network_name.as_deref().unwrap();
@@ -3091,7 +3091,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         TIMESTAMP,
         TIMESTAMP,
         bind_request(
-            &DockerTarget::new(DockerProduct::DockerDesktop, cleanup.context.clone()).unwrap(),
+            &target,
             Id::new("exec-before-admission").unwrap(),
             Id::new("exec-before-admission-key").unwrap(),
             DockerFoundationRequest::Exec(
@@ -3859,7 +3859,9 @@ fn bind_request(
     )
     .unwrap();
     let plan = plan_fixture::compile(&configuration);
-    payload.bind(target, &plan, operation, key).unwrap()
+    payload
+        .bind(target, &plan, operation.clone(), key)
+        .unwrap_or_else(|error| panic!("binding operation {operation} failed: {error:?}"))
 }
 
 fn invoke_operation(
@@ -4703,7 +4705,9 @@ fn wp010_network_plans(
         topology: LocalSingleContainerTopology::new(
             selected_image_digest,
             RemoteAppServerTransport::Disabled,
-        ),
+        )
+        .into(),
+        listener_binding_digest: None,
         admission_gate: AdmissionGatePlan::default(),
         enforcement_placement:
             EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,

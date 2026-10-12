@@ -168,6 +168,11 @@ impl DockerRadioHubEnsure {
 }
 
 impl DockerRadioSystem {
+    #[must_use]
+    pub fn target(&self) -> &DockerTarget {
+        &self.target
+    }
+
     pub fn open(target: DockerTarget, root: impl Into<PathBuf>) -> Result<Self, HostControlError> {
         let root = root.into();
         if !root.is_absolute() {
@@ -206,7 +211,7 @@ impl DockerRadioSystem {
         let deadline = Instant::now() + HUB_READY_TIMEOUT;
         loop {
             match self.container_observation(RADIO_HUB_CONTAINER)? {
-                (DockerRadioHubStatus::Healthy, Some(current_id)) => {
+                (RuntimeServiceStatus::Healthy, Some(current_id)) => {
                     let checkpoint = read_project_control_checkpoint(
                         &self.root.join(PROJECT_CONTROL_CHECKPOINT),
                     )?;
@@ -216,18 +221,23 @@ impl DockerRadioSystem {
                         container_id: current_id,
                     });
                 }
-                (DockerRadioHubStatus::Healthy, None) => {
+                (RuntimeServiceStatus::Healthy, None) => {
                     return Err(HostControlError::backend_failure(true));
                 }
-                (DockerRadioHubStatus::Stopped | DockerRadioHubStatus::Unhealthy, _) => {
+                (
+                    RuntimeServiceStatus::Stopped
+                    | RuntimeServiceStatus::Stopping
+                    | RuntimeServiceStatus::Unhealthy,
+                    _,
+                ) => {
                     return Err(HostControlError::backend_failure(true));
                 }
-                (DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting, _)
+                (RuntimeServiceStatus::Absent | RuntimeServiceStatus::Starting, _)
                     if Instant::now() < deadline =>
                 {
                     thread::sleep(Duration::from_millis(250));
                 }
-                (DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting, _) => {
+                (RuntimeServiceStatus::Absent | RuntimeServiceStatus::Starting, _) => {
                     return Err(HostControlError::backend_failure(true));
                 }
             }
@@ -263,7 +273,7 @@ impl DockerRadioSystem {
         ensured: &DockerRadioHubEnsure,
     ) -> Result<(), HostControlError> {
         match self.container_observation(RADIO_HUB_CONTAINER)? {
-            (DockerRadioHubStatus::Healthy, Some(current_id))
+            (RuntimeServiceStatus::Healthy, Some(current_id))
                 if current_id == ensured.container_id =>
             {
                 publish_project_control_checkpoint(
@@ -306,16 +316,18 @@ impl DockerRadioSystem {
         let deadline = Instant::now() + RUNTIME_CONTROLLER_READY_TIMEOUT;
         loop {
             match self.runtime_controller_status()? {
-                DockerRadioHubStatus::Healthy => return Ok(()),
-                DockerRadioHubStatus::Stopped | DockerRadioHubStatus::Unhealthy => {
+                RuntimeServiceStatus::Healthy => return Ok(()),
+                RuntimeServiceStatus::Stopped
+                | RuntimeServiceStatus::Stopping
+                | RuntimeServiceStatus::Unhealthy => {
                     return Err(HostControlError::backend_failure(true));
                 }
-                DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting
+                RuntimeServiceStatus::Absent | RuntimeServiceStatus::Starting
                     if Instant::now() < deadline =>
                 {
                     thread::sleep(Duration::from_millis(250));
                 }
-                DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting => {
+                RuntimeServiceStatus::Absent | RuntimeServiceStatus::Starting => {
                     return Err(HostControlError::backend_failure(true));
                 }
             }
@@ -344,7 +356,7 @@ impl DockerRadioSystem {
             self.compose_command(RADIO_HUB_REMOVE_ARGUMENTS)?,
             None,
         )?)?;
-        if self.hub_status()? != DockerRadioHubStatus::Absent {
+        if self.hub_status()? != RuntimeServiceStatus::Absent {
             return Err(HostControlError::backend_failure(true));
         }
         Ok(())
@@ -357,7 +369,7 @@ impl DockerRadioSystem {
             self.compose_command(RUNTIME_CONTROLLER_REMOVE_ARGUMENTS)?,
             None,
         )?)?;
-        if self.runtime_controller_status()? != DockerRadioHubStatus::Absent {
+        if self.runtime_controller_status()? != RuntimeServiceStatus::Absent {
             return Err(HostControlError::backend_failure(true));
         }
         Ok(())
@@ -371,7 +383,7 @@ impl DockerRadioSystem {
             None,
         )?)?;
         for container in [RADIO_HUB_CONTAINER, RUNTIME_CONTROLLER_CONTAINER] {
-            if self.container_status(container)? != DockerRadioHubStatus::Absent {
+            if self.container_status(container)? != RuntimeServiceStatus::Absent {
                 return Err(HostControlError::backend_failure(true));
             }
         }
@@ -381,11 +393,11 @@ impl DockerRadioSystem {
         Ok(())
     }
 
-    pub fn hub_status(&self) -> Result<DockerRadioHubStatus, HostControlError> {
+    pub fn hub_status(&self) -> Result<RuntimeServiceStatus, HostControlError> {
         self.container_status(RADIO_HUB_CONTAINER)
     }
 
-    pub fn runtime_controller_status(&self) -> Result<DockerRadioHubStatus, HostControlError> {
+    pub fn runtime_controller_status(&self) -> Result<RuntimeServiceStatus, HostControlError> {
         self.container_status(RUNTIME_CONTROLLER_CONTAINER)
     }
 
@@ -444,7 +456,7 @@ impl DockerRadioSystem {
         decode_controller_response(outcome)
     }
 
-    fn container_status(&self, container: &str) -> Result<DockerRadioHubStatus, HostControlError> {
+    fn container_status(&self, container: &str) -> Result<RuntimeServiceStatus, HostControlError> {
         Ok(self.container_observation(container)?.0)
     }
 
@@ -468,7 +480,7 @@ impl DockerRadioSystem {
     fn container_observation(
         &self,
         container: &str,
-    ) -> Result<(DockerRadioHubStatus, Option<String>), HostControlError> {
+    ) -> Result<(RuntimeServiceStatus, Option<String>), HostControlError> {
         container_observation(self.target.context(), container)
     }
 
@@ -557,7 +569,7 @@ impl DockerRadioSystem {
 fn container_observation(
     context: &str,
     container: &str,
-) -> Result<(DockerRadioHubStatus, Option<String>), HostControlError> {
+) -> Result<(RuntimeServiceStatus, Option<String>), HostControlError> {
     let filter = format!("name=^/{container}$");
     let listing = run(
         docker_command(
@@ -576,7 +588,7 @@ fn container_observation(
         None,
     )?;
     let Some(listed_id) = parse_named_resource_listing(&listing, container)? else {
-        return Ok((DockerRadioHubStatus::Absent, None));
+        return Ok((RuntimeServiceStatus::Absent, None));
     };
     let outcome = run(
         docker_command(
@@ -613,16 +625,16 @@ pub fn hub_reconcile_for_context(
     body: Zeroizing<Vec<u8>>,
 ) -> Result<Vec<u8>, HostControlError> {
     match container_observation(context, RADIO_HUB_CONTAINER)?.0 {
-        DockerRadioHubStatus::Healthy => hub_admin_for_context(context, arguments, body),
-        DockerRadioHubStatus::Absent | DockerRadioHubStatus::Stopped => {
+        RuntimeServiceStatus::Healthy => hub_admin_for_context(context, arguments, body),
+        RuntimeServiceStatus::Absent | RuntimeServiceStatus::Stopped => {
             let image = std::env::var(RADIO_HUB_IMAGE_ENV).map_err(|_| {
                 HostControlError::invalid("the configured Radio Hub image is unavailable")
             })?;
             hub_admin_once_for_context(context, &image, arguments, body)
         }
-        DockerRadioHubStatus::Starting | DockerRadioHubStatus::Unhealthy => {
-            Err(HostControlError::backend_failure(true))
-        }
+        RuntimeServiceStatus::Starting
+        | RuntimeServiceStatus::Stopping
+        | RuntimeServiceStatus::Unhealthy => Err(HostControlError::backend_failure(true)),
     }
 }
 
@@ -800,14 +812,7 @@ fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, Ho
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DockerRadioHubStatus {
-    Absent,
-    Stopped,
-    Starting,
-    Healthy,
-    Unhealthy,
-}
+pub use spacesuit_core::backend::RuntimeServiceStatus;
 
 fn parse_named_resource_listing(
     outcome: &SupervisedProcessOutcome,
@@ -832,12 +837,12 @@ fn parse_named_resource_listing(
     Ok(Some(id.to_owned()))
 }
 
-fn parse_container_status(status: &str) -> Result<DockerRadioHubStatus, HostControlError> {
+fn parse_container_status(status: &str) -> Result<RuntimeServiceStatus, HostControlError> {
     match status {
-        "healthy" => Ok(DockerRadioHubStatus::Healthy),
-        "starting" | "running" => Ok(DockerRadioHubStatus::Starting),
-        "stopped" => Ok(DockerRadioHubStatus::Stopped),
-        "unhealthy" => Ok(DockerRadioHubStatus::Unhealthy),
+        "healthy" => Ok(RuntimeServiceStatus::Healthy),
+        "starting" | "running" => Ok(RuntimeServiceStatus::Starting),
+        "stopped" => Ok(RuntimeServiceStatus::Stopped),
+        "unhealthy" => Ok(RuntimeServiceStatus::Unhealthy),
         _ => Err(HostControlError::backend_failure(false)),
     }
 }
@@ -1295,11 +1300,11 @@ mod tests {
     fn stopped_and_unhealthy_container_states_remain_distinct() {
         assert_eq!(
             parse_container_status("stopped").unwrap(),
-            super::DockerRadioHubStatus::Stopped
+            super::RuntimeServiceStatus::Stopped
         );
         assert_eq!(
             parse_container_status("unhealthy").unwrap(),
-            super::DockerRadioHubStatus::Unhealthy
+            super::RuntimeServiceStatus::Unhealthy
         );
     }
 

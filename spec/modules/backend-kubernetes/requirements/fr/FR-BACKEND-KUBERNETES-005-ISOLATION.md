@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -33,7 +33,10 @@ compiler/inspector tests, acceptance and the installation setup check.
 Default mode permits sudo inside a Pod user namespace while denying NET_ADMIN and
 NET_RAW over its network. Strong mode has zero capabilities, no root or sudo and
 no privilege escalation. The filter installed automatically on each eligible node
-must permit Codex's sandbox; failure leaves the environment closed.
+is required container protection; missing or mismatched protection leaves the
+environment closed. Codex runs inside that isolation with its own approvals and
+sandbox bypassed. Nested Codex sandbox compatibility is qualified separately and
+does not authorize or gate the container's admission.
 
 In strong mode, an agent can open connections only to the servers behind the names
 and addresses the project allows, on the allowed ports and protocols. Everything

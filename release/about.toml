@@ -83,3 +83,28 @@ license = "MIT"
 path = "LICENSE.txt"
 license = "MIT"
 checksum = "3bb1e548250b3acc43febde65a5cdba9f2e0a3288018aa41f009a3c59ffab51a"
+
+# Preserve the original attributed grant in rcgen's combined license file.
+[rcgen.clarify]
+license = "MIT"
+[[rcgen.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "debe6fed7ac143217c7f533759c54b14f18cd01d5fe195c51d83c2ae2d136cb4"
+
+# The parser's top-level notice retains its new attribution, while the two
+# inherited MIT grants live in hidden files in the published source archive.
+[granit-parser.clarify]
+license = "MIT"
+[[granit-parser.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "1af262e6647807eecaec988ecf2b783fb8fdbdecba396d582c1aab90615f6845"
+[[granit-parser.clarify.files]]
+path = ".licenses/ChenYuheng-MIT"
+license = "MIT"
+checksum = "70480dc70c2fe1d9bbb64dab9a0abce266332905ffef9cabeae26dd027716ecb"
+[[granit-parser.clarify.files]]
+path = ".licenses/Ethiraric-MIT"
+license = "MIT"
+checksum = "90f4ea53f408858ba4886f57b8e3ceac876eefbb59c20f0844f0abbfa59e2749"

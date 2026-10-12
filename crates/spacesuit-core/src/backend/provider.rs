@@ -63,6 +63,15 @@ pub struct ProviderResponse<E, A> {
 pub struct ProviderFailure {
     pub retryable: bool,
     pub may_have_mutated: bool,
+    pub diagnostic: Option<ProviderDiagnostic>,
+}
+
+/// Authored provider context only. Dynamic API/command output cannot enter
+/// the shared receipt through this in-process failure boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProviderDiagnostic {
+    pub code: &'static str,
+    pub detail: &'static str,
 }
 
 pub trait Provider {

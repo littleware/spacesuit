@@ -5,6 +5,31 @@ use spacesuit_core::{
     operations::{NamedRuntime, OperationsStore},
 };
 
+/// Decode the two existing saved target shapes at the native dispatch boundary.
+/// Each provider keeps its own validated target and on-disk representation.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum NativeTarget {
+    Docker(spacesuit_provider_docker::DockerTarget),
+    Kubernetes(spacesuit_provider_kubernetes::KubernetesTarget),
+}
+
+impl RuntimeTarget for NativeTarget {
+    fn provider(&self) -> spacesuit_core::backend::ProviderKind {
+        match self {
+            Self::Docker(target) => target.provider(),
+            Self::Kubernetes(target) => target.provider(),
+        }
+    }
+
+    fn fingerprint(&self) -> &spacesuit_core::configuration::Digest {
+        match self {
+            Self::Docker(target) => target.fingerprint(),
+            Self::Kubernetes(target) => target.fingerprint(),
+        }
+    }
+}
+
 pub fn resolve_runtime<T: RuntimeTarget>(
     store: &OperationsStore,
     name: &str,

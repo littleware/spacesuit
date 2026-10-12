@@ -1632,15 +1632,41 @@
         "nodeName": {"type": "string", "minLength": 1, "maxLength": 253}
       }
     },
+    "KubernetesNetworkRealization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["privateControlIngress"],
+      "properties": {
+        "privateControlIngress": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/RealizedPrivateControlIngress"},
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "policy": {"$ref": "#/$defs/KubernetesPolicyListenerBinding"},
+        "policyPeer": {"$ref": "#/$defs/KubernetesNetworkTarget"}
+      },
+      "dependentRequired": {"policyPeer": ["policy"]},
+      "description": "Controller-observed physical bindings for the logical plan. Exact target, namespace, environment, role, route and peer agreement is validated before compilation."
+    },
     "KubernetesNetworkBinding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["target", "engine"],
+      "required": ["target", "engine", "bindings"],
       "properties": {
         "target": {"$ref": "#/$defs/KubernetesNetworkTarget"},
         "engine": {"$ref": "#/$defs/KubernetesEngineBinding"},
-        "policy": {"$ref": "#/$defs/KubernetesPolicyListenerBinding"}
-      }
+        "bindings": {"$ref": "#/$defs/KubernetesNetworkRealization"}
+      },
+      "allOf": [{
+        "if": {"properties": {"target": {"properties": {"role": {"const": "policy"}}}}},
+        "then": {"properties": {"bindings": {
+          "required": ["policy", "policyPeer"],
+          "properties": {"privateControlIngress": {"maxItems": 0}, "policyPeer": {"properties": {"role": {"const": "environment"}}}}
+        }}},
+        "else": {"properties": {"bindings": {"not": {"required": ["policyPeer"]}}}}
+      }]
     },
     "KubernetesNetworkObservation": {
       "type": "object",
@@ -1675,7 +1701,7 @@
         {
           "if": {"required": ["policyServices"], "properties": {"policyServices": {"enum": ["healthy"]}}},
           "then": {
-            "properties": {"listenerBindingDigest": {"$ref": "#/$defs/Digest"}, "binding": {"required": ["policy"]}}
+            "properties": {"listenerBindingDigest": {"$ref": "#/$defs/Digest"}, "binding": {"properties": {"bindings": {"required": ["policy"]}}}}
           }
         },
         {
@@ -1683,7 +1709,10 @@
           "then": {
             "properties": {
               "listenerBindingDigest": {"type": "null"},
-              "binding": {"not": {"anyOf": [{"required": ["policy"]}]}}
+              "binding": {
+                "if": {"properties": {"target": {"properties": {"role": {"const": "environment"}}}}},
+                "then": {"properties": {"bindings": {"not": {"required": ["policy"]}}}}
+              }
             }
           }
         }

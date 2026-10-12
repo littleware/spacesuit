@@ -23,6 +23,8 @@ static OPERATIONAL_SELECTOR: LazyLock<Validator> =
     LazyLock::new(|| validator_for_definition("OperationalSelector"));
 static BACKEND_INPUT: LazyLock<Validator> =
     LazyLock::new(|| validator_for_definition("BackendCapabilityInput"));
+static KUBERNETES_BACKEND: LazyLock<Validator> =
+    LazyLock::new(|| validator_for_definition("KubernetesBackendConfiguration"));
 static RESOLVED_PLAN: LazyLock<Validator> =
     LazyLock::new(|| validator_for_definition("ResolvedPlan"));
 static PLAN_DIFF: LazyLock<Validator> = LazyLock::new(|| validator_for_definition("PlanDiff"));
@@ -82,6 +84,10 @@ pub(crate) fn validate_operational_selector(value: &Value) -> Result<(), Configu
 
 pub(crate) fn validate_backend_input(value: &Value) -> Result<(), ConfigurationError> {
     validate(&BACKEND_INPUT, value)
+}
+
+pub(super) fn validate_kubernetes_backend(value: &Value) -> Result<(), ConfigurationError> {
+    validate(&KUBERNETES_BACKEND, value)
 }
 
 pub(crate) fn validate_resolved_plan(value: &Value) -> Result<(), ConfigurationError> {

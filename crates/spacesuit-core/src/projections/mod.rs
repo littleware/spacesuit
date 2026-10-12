@@ -3,20 +3,22 @@
 mod compile;
 mod contract;
 mod kubeconfig;
+pub mod materialize;
 mod prepare;
 mod source;
 
 pub use compile::{
     compile_projection_manifest, compile_recorded_projection_manifest,
-    configured_authentication_intent, projection_target_claims, validate_prepared_projections,
+    configured_authentication_intent, prepare_live_mounts, projection_target_claims,
+    validate_prepared_projections,
 };
 pub use contract::{
     AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent,
     AuthenticationMaterialization, AuthenticationSnapshot, AuthenticationWarning, BoundGitContext,
     CodexAuthenticationMode, ContextInjectionFile, ForwardedSecret, MaterializationReceipt,
     OpaqueHandle, PreparedGitContext, PreparedManagedCodexRequirements, PreparedProjectionSet,
-    ProjectionDescriptor, ProjectionEnvironment, ProjectionError, ProjectionErrorCode,
-    ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionSourceKind,
+    ProjectionDescriptor, ProjectionEntryType, ProjectionEnvironment, ProjectionError,
+    ProjectionErrorCode, ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionSourceKind,
     ProjectionTargetMechanism, RefreshAction, RefreshDecision, RefreshWarning, SecretBytes,
     SourceState, SourceVersion,
 };

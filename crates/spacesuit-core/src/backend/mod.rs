@@ -6,8 +6,12 @@ pub use runtime::{
     CapturedExecResult, ContainerImage, DevContainerAttachIdentity, RuntimeRadioSshEndpoint,
     RuntimeSshEndpoint, RuntimeSshReady,
 };
-pub use runtime::{RuntimeEffect, RuntimeEffectResponse, RuntimeProvider, effect_identity};
-pub use runtime::{RuntimeResources, RuntimeTarget, normalize_ed25519_public_key};
+pub use runtime::{
+    RuntimeEffect, RuntimeEffectResponse, RuntimeProgressRecorder, RuntimeProvider, effect_identity,
+};
+pub use runtime::{
+    RuntimeResources, RuntimeTarget, normalize_ed25519_public_key, restricted_radio_authorized_key,
+};
 
 pub use envelope::{
     PROVIDER_ENVELOPE_CONFORMANCE_FINGERPRINT, PROVIDER_ENVELOPE_VERSION,
@@ -15,7 +19,9 @@ pub use envelope::{
     ProviderOperation, ProviderRequestEnvelope, ProviderResponseEnvelope, ResourceReceipt,
 };
 pub use facade::invoke;
-pub use provider::{Provider, ProviderFailure, ProviderRequest, ProviderResponse};
+pub use provider::{
+    Provider, ProviderDiagnostic, ProviderFailure, ProviderRequest, ProviderResponse,
+};
 
 use crate::host_control::ProviderDisposition;
 
@@ -26,6 +32,18 @@ pub enum ProviderStatus {
     Failed,
     Partial,
     Unsupported,
+}
+
+/// Physical state of an installation service; readiness is observed by its
+/// backend, while the native commands share the same presentation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeServiceStatus {
+    Absent,
+    Stopped,
+    Stopping,
+    Starting,
+    Healthy,
+    Unhealthy,
 }
 
 impl From<ProviderStatus> for ProviderDisposition {

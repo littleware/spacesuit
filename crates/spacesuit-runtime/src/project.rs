@@ -42,6 +42,9 @@ pub struct PreparedProject {
     pub workspace: PreparedWorkspace,
     pub projections: PreparedProjectionSet,
     pub authentication: Option<AuthenticationSnapshot>,
+    /// Routing metadata from the selected auth mode, never credential bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_egress: Option<spacesuit_core::network_control::CodexEgressRequirement>,
     pub dev_container_attach: DevContainerAttachIdentity,
     pub project_quota: RuntimeControllerQuota,
 }
@@ -58,14 +61,41 @@ impl std::fmt::Debug for PreparedProject {
 }
 
 impl PreparedProject {
-    /// Finish native capture before transport. Live auth remains a mount; only
-    /// explicitly selected copy delivery reads and retains credential bytes.
+    /// Finish native capture before transport. Strong networking captures the
+    /// selected auth mode's public endpoints. Live credentials remain a mount;
+    /// only explicit copy delivery retains credential bytes.
     pub fn capture_authentication(&mut self) -> Result<(), HostControlError> {
+        self.codex_egress = None;
         self.authentication = match self.projections.authentication.take() {
-            Some(intent) if intent.delivery() == AuthenticationDelivery::Copy => {
+            Some(intent)
+                if intent.delivery() == AuthenticationDelivery::Copy
+                    || self.configuration.network_control_enabled() =>
+            {
+                let copy = intent.delivery() == AuthenticationDelivery::Copy;
                 match capture_authentication(intent, None) {
-                    AuthenticationCapture::Available(snapshot) => Some(snapshot),
+                    AuthenticationCapture::Available(snapshot) => {
+                        if self.configuration.network_control_enabled() {
+                            let mode = snapshot.codex_authentication_mode().map_err(|_| HostControlError::invalid("selected authentication mode is unavailable for network compilation"))?;
+                            self.codex_egress = Some(
+                                spacesuit_core::network_control::resolve_active_codex_egress(
+                                    &self.configuration,
+                                    mode,
+                                )
+                                .map_err(|_| {
+                                    HostControlError::invalid(
+                                        "selected Codex endpoint cannot be compiled exactly",
+                                    )
+                                })?,
+                            );
+                        }
+                        copy.then_some(snapshot)
+                    }
                     AuthenticationCapture::Unavailable(_) => {
+                        if self.configuration.network_control_enabled() {
+                            return Err(HostControlError::invalid(
+                                "strong network registration requires the selected Codex authentication mode",
+                            ));
+                        }
                         eprintln!(
                             "Selected copy-auth source is unavailable; no replacement will be published and any retained environment authentication will be preserved."
                         );
@@ -96,6 +126,19 @@ impl PreparedProject {
         Id::new(self.configuration.project_id())?;
         ContainerImage::new(self.image.as_str())?;
         self.project_quota.validate()?;
+        if let Some(egress) = &self.codex_egress {
+            egress
+                .validate()
+                .map_err(|_| HostControlError::invalid("captured Codex endpoint is invalid"))?;
+        }
+        if target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
+            && self.configuration.network_control_enabled()
+            && self.codex_egress.is_none()
+        {
+            return Err(HostControlError::invalid(
+                "strong network registration is missing its captured Codex endpoint",
+            ));
+        }
         self.workspace
             .validate_for(&self.configuration)
             .map_err(|_| {
@@ -144,6 +187,7 @@ impl PreparedProject {
         }
         Ok(RuntimeWorkspaceRequest {
             configuration: self.configuration.clone(),
+            codex_egress: self.codex_egress.clone(),
             environment_instance: instance.clone(),
             image: self.image.clone(),
             workspace: self
@@ -155,6 +199,7 @@ impl PreparedProject {
             projections: self.projections.clone(),
             prior: prior.cloned(),
             rebuild,
+            cleanup: None,
         })
     }
 
@@ -371,8 +416,13 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     };
     let image = input.image.clone();
     let projections = input.projections.clone();
-    let effect = RuntimeEffect::new(&operation.operation_id, "ensure-workspace", operation.plan)?;
-    let response = provider.realize(&effect, input).map_err(effect_failure)?;
+    let mut effect =
+        RuntimeEffect::new(&operation.operation_id, "ensure-workspace", operation.plan)?;
+    effect.staged_runtime = operation.staged_runtime;
+    effect.process_generation = operation.process_generation;
+    let response = provider
+        .realize(&effect, input)
+        .map_err(|failure| at_step("ensure-workspace", effect_failure(failure)))?;
     let target = provider.target();
     crate::runtime_control::validate_effect_metadata(
         &effect,
@@ -401,11 +451,13 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
         return Err(HostControlError::provider_contract_mismatch());
     }
     if !resources.running() {
-        let effect =
+        let mut effect =
             RuntimeEffect::new(&operation.operation_id, "start-workspace", operation.plan)?;
+        effect.staged_runtime = operation.staged_runtime;
+        effect.process_generation = operation.process_generation;
         let response = provider
             .start_compute(&effect, resources.clone())
-            .map_err(effect_failure)?;
+            .map_err(|failure| at_step("start-workspace", effect_failure(failure)))?;
         resources = crate::runtime_control::accept_resource_effect(
             &effect,
             &target,

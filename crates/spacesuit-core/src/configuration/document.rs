@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ConfigurationError, Digest, canonical_json_bytes, project, schema, semantics, strict_yaml,
+    ConfigurationError, Digest, KubernetesBackendConfiguration, canonical_json_bytes, project,
+    schema, semantics, strict_yaml,
 };
 use crate::{configuration::error::ErrorCode, environment::ResourceLimits};
 
@@ -631,6 +632,21 @@ impl ConfigurationDocument {
                 == Some(true)
     }
 
+    /// Whether enabled live input declarations need the selected access mode.
+    pub fn live_inputs_requested(&self, writable: bool) -> bool {
+        let mode = if writable {
+            "liveReadWrite"
+        } else {
+            "liveReadOnly"
+        };
+        let value = &self.resolved_value["capabilities"]["hostInputs"][mode];
+        self.capability_tree_enabled("hostInputs")
+            && value["enabled"].as_bool() == Some(true)
+            && value["items"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+    }
+
     /// Effective GPU grants after hierarchical suppression.
     #[must_use]
     pub fn gpu_grants(&self) -> Vec<GpuGrantConfiguration> {
@@ -714,6 +730,20 @@ impl ConfigurationDocument {
 
     pub(crate) fn value(&self) -> &Value {
         &self.value
+    }
+
+    /// Bind a resolved installation without changing public configuration identity.
+    /// The private prepared document retains this binding.
+    pub fn with_kubernetes_backend(
+        &self,
+        backend: &KubernetesBackendConfiguration,
+    ) -> Result<Self, ConfigurationError> {
+        let mut bound = self.clone();
+        let value = serde_json::to_value(backend).expect("typed backend binding serializes");
+        bound.value["backend"] = value.clone();
+        schema::validate_internal_configuration(&bound.value)?;
+        bound.resolved_value["backend"] = value;
+        Ok(bound)
     }
 
     pub(crate) fn resolved_value(&self) -> &Value {

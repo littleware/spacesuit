@@ -12,6 +12,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
+    backend::RuntimeResources,
     environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id},
     operations::{EnvironmentSetGuard, OperationsStore},
@@ -42,6 +43,8 @@ pub(super) struct ClientRegistration {
     pub declaration: Option<DesktopDeclaration>,
     pub pairing_offered: bool,
     container: Option<ConnectionContainer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kubernetes: Option<spacesuit_provider_kubernetes::KubernetesResourceSet>,
 }
 
 /// Connection cleanup facts only; the Controller owns environment lifecycle.
@@ -112,6 +115,26 @@ impl DesktopSshIdentity {
                 .ok_or_else(HostControlError::provider_contract_mismatch)?,
             name: resources.container_name.clone(),
         });
+        state.kubernetes = None;
+        self.record_client_registration(&state)
+    }
+
+    pub(super) fn record_kubernetes(
+        &self,
+        resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
+    ) -> Result<(), CommandError> {
+        let (key, _) = identity_names(
+            resources.project_id().as_str(),
+            resources.environment_instance_id(),
+            resources.environment_id(),
+        );
+        if key != self.key_id || !resources.running() {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        // A reconnect hint for this admitted boot, never lifecycle authority.
+        let mut state = self.client_registration()?;
+        state.container = None;
+        state.kubernetes = Some(resources.clone());
         self.record_client_registration(&state)
     }
 
@@ -183,6 +206,40 @@ fn read_client_registration(bytes: &[u8]) -> Result<ClientRegistration, CommandE
         return Err(ssh_io("client registration is duplicated").into());
     }
     Ok(state)
+}
+
+pub(crate) fn saved_kubernetes_resources(
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+) -> Result<Option<spacesuit_provider_kubernetes::KubernetesResourceSet>, CommandError> {
+    let environment = Id::new(spacesuit_core::environment::derive_environment_id(
+        project.as_str(),
+        instance,
+    )?)?;
+    let (key, _) = identity_names(project.as_str(), instance, &environment);
+    let home = dirs::home_dir().ok_or_else(|| ssh_io("native user home discovery"))?;
+    let path = home.join(".ssh/spacesuit").join(format!("{key}.conf"));
+    let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+        return Ok(None);
+    };
+    let state = read_client_registration(&bytes)?;
+    let Some(resources) = state.kubernetes else {
+        return Ok(None);
+    };
+    let selector =
+        read_selector(&bytes)?.ok_or_else(|| ssh_io("SSH connection selector is missing"))?;
+    if state.container.is_some()
+        || selector.project_id != *project
+        || selector.environment_id != environment
+        || selector.session != *instance
+        || resources.project_id() != project
+        || resources.environment_id() != &environment
+        || resources.environment_instance_id() != instance
+        || !resources.running()
+    {
+        return Err(ssh_io("SSH connection does not identify the selected admitted boot").into());
+    }
+    Ok(Some(resources))
 }
 
 fn validate_project(project: &str) -> Result<(), CommandError> {
@@ -481,6 +538,42 @@ pub(super) fn register(
     ready: RuntimeSshReady,
     selector: Option<&ConnectionSelector>,
 ) -> Result<DesktopSshRegistration, CommandError> {
+    register_transport(identity, ready, selector, None)
+}
+
+pub(super) fn register_kubernetes(
+    identity: &DesktopSshIdentity,
+    ready: RuntimeSshReady,
+    selector: &ConnectionSelector,
+) -> Result<DesktopSshRegistration, CommandError> {
+    let executable = env::current_exe().map_err(|_| ssh_io("native executable discovery"))?;
+    let executable = executable
+        .to_str()
+        .filter(|value| !value.contains(['\r', '\n', '\0', '"']))
+        .ok_or_else(|| ssh_io("native executable path"))?;
+    let quote = |value: &str| {
+        let value = value.replace('%', "%%");
+        if cfg!(windows) {
+            format!("\"{}\"", value.replace('\\', "/"))
+        } else {
+            format!("'{}'", value.replace('\'', "'\\''"))
+        }
+    };
+    let proxy = format!(
+        "{} ssh-proxy --registered-project {} --session {}",
+        quote(executable),
+        quote(selector.project_id.as_str()),
+        quote(selector.session.as_str())
+    );
+    register_transport(identity, ready, Some(selector), Some(&proxy))
+}
+
+fn register_transport(
+    identity: &DesktopSshIdentity,
+    ready: RuntimeSshReady,
+    selector: Option<&ConnectionSelector>,
+    proxy: Option<&str>,
+) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
     let known_hosts = identity
         .directory
@@ -508,10 +601,11 @@ pub(super) fn register(
     let known_host = format!("{alias} {}\n", ready.host_public_key);
     replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
     let endpoint_configuration = format!(
-        "{connection}  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n  ProxyCommand none\n  ProxyJump none\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
+        "{connection}  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n  ProxyCommand {}\n  ProxyJump none\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
         ready.endpoint.host_address,
         ready.endpoint.host_port,
         ready.endpoint.runtime_user,
+        proxy.unwrap_or("none"),
         identity.key_id,
         identity.key_id,
     );
@@ -520,7 +614,7 @@ pub(super) fn register(
         endpoint_configuration.as_bytes(),
         Some(0o600),
     )?;
-    let (preparation, failed_preparation) = match selector {
+    let (preparation, failed_preparation) = match selector.filter(|_| proxy.is_none()) {
         Some(selector) => {
             let command = preparation_command(
                 &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?,
@@ -543,7 +637,7 @@ pub(super) fn register(
     if previous.as_deref() != Some(configuration.as_bytes()) {
         replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     }
-    verify_connection(&alias, &ready.endpoint, &endpoint_path)?;
+    verify_transport(&alias, &ready.endpoint, &endpoint_path, proxy.is_some())?;
     Ok(DesktopSshRegistration {
         host_alias: alias,
         endpoint: ready.endpoint,
@@ -569,18 +663,30 @@ pub(super) fn verify_connection(
     endpoint: &RuntimeSshEndpoint,
     configuration: &Path,
 ) -> Result<(), CommandError> {
-    super::ssh_prepare::socket_address(endpoint)?;
+    verify_transport(alias, endpoint, configuration, false)
+}
+
+fn verify_transport(
+    alias: &str,
+    endpoint: &RuntimeSshEndpoint,
+    configuration: &Path,
+    proxy: bool,
+) -> Result<(), CommandError> {
+    if !proxy {
+        super::ssh_prepare::socket_address(endpoint)?;
+    }
     let ssh = find_ssh_program("ssh")?;
     let outcome = ssh_command(&ssh)
         .args([OsString::from("-F"), configuration.as_os_str().to_owned()])
+        .args(if proxy {
+            Vec::<&str>::new()
+        } else {
+            vec!["-o", "ProxyCommand=none", "-o", "ProxyJump=none"]
+        })
         .args([
             "-T",
             "-o",
             "BatchMode=yes",
-            "-o",
-            "ProxyCommand=none",
-            "-o",
-            "ProxyJump=none",
             "-o",
             &format!("HostName={}", endpoint.host_address),
             "-p",

@@ -56,7 +56,7 @@ is not a dependency of G9 or v1.
 
 WP-026 is the owner-requested full Kubernetes hosting specification. Its
 [specification](026-kubernetes-hosting/spec.md) links the provider design,
-closed inputs and all 35 automatic acceptance procedures. Qualification uses
+closed inputs and the required automatic acceptance procedures. Qualification uses
 local k3d only, including the shared namespace engine for both network modes. The existing
 Controller, Hub, environment, Codex and client responsibilities remain.
 The contract is ratified and G10 is accepted, so production work is open; G11 is

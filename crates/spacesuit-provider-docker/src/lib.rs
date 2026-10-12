@@ -1,6 +1,5 @@
 pub use spacesuit_core::codex::{AppServerProcess, CodexRuntimeIdentity};
 pub use spacesuit_core::operations::TargetArchitecture;
-mod codex_image;
 pub mod codex_image_job;
 mod contract;
 pub mod envelope;
@@ -39,6 +38,6 @@ pub use provider::{
     local_interface_inventory_digest, normalize_ed25519_public_key,
 };
 pub use radio_system::{
-    DockerRadioHubEnsure, DockerRadioHubEnsureOutcome, DockerRadioHubStatus, DockerRadioSystem,
-    RADIO_HUB_SYSTEM_NETWORK,
+    DockerRadioHubEnsure, DockerRadioHubEnsureOutcome, DockerRadioSystem, RADIO_HUB_SYSTEM_NETWORK,
+    RuntimeServiceStatus,
 };
