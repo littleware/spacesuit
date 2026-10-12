@@ -27,6 +27,10 @@ and found no `spacesuit-network-engine:latest` manifest. Public setup remains
 blocked on image delivery. The existing release publisher supports private,
 unsigned delivery; it supplies neither public visibility nor image signatures.
 
+Full trusted specification validation passed with implementation checkpoint
+`832b848f168bbbb5a7fe48315b7efe01dd5fedd6` as head: validator exit 0,
+397,995 ms, the same pinned base and enforcement root recorded below.
+
 ## Current implementation work
 
 The native command paths now resolve registered Kubernetes projects, including
@@ -393,6 +397,15 @@ The executable/notice smoke check passed. Both supervisor copies have the same
 `f675bd90a6dcf06ce07d846b85d73232c67bd84d738452fcfd8480f1ccfffd79` SHA-256 as
 the supervisor in the passing live update fixture. Public or signed artifact
 delivery remains unqualified.
+
+That base candidate failed Trivy on HIGH-severity `CVE-2026-78669` in
+`gh 2.101.0-r0`; the supplier's fixed version is `2.102.0-r2`. The corrected
+Dockerfile selects that fixed package. Its amd64 and arm64 supplier SBOMs contain
+the same 164 third-party modules. The catalog supplements the official 2.102.0
+notice report with 62 original notice files from the 44 missing module versions
+and verifies the unchanged Go 1.27.2 license. Upstream notice assembly now depends
+only on the attribution tools and reviewed upstream inputs, so changes to
+Spacesuit code do not invalidate that stage. The corrected full build is pending.
 
 The complete Hub build, `docker build --platform linux/amd64 --tag spacesuit-radio-hub:wp026-candidate --file images/radio-hub/Dockerfile .`, passed with index
 `sha256:721ed3c43213f83b1be47078f22ca8a86119e6f1ee67725ba7cabdc08e130a4f`.

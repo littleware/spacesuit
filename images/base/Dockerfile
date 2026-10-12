@@ -20,9 +20,11 @@ RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
         /src/commit-attribution-hook.rs \
         -o /spacesuit-codex-commit-attribution-hook
 
-FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS agent-session-builder
+FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS attribution-tools
 
 RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+
+FROM attribution-tools AS agent-session-builder
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -44,7 +46,7 @@ RUN CARGO_PROFILE_RELEASE_PANIC=abort \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --locked --release --package spacesuit-agent-session
 
-FROM agent-session-builder AS upstream-notice-builder
+FROM attribution-tools AS upstream-notice-builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git jq xz-utils \
@@ -136,7 +138,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         diffutils \
         file \
         findutils \
-        gh=2.101.0-r0 \
+        gh=2.102.0-r2 \
         git \
         glibc-locale-en \
         gnutar \
@@ -330,6 +332,7 @@ RUN install -d -m 0555 /spacesuit/image /spacesuit/ssh /spacesuit/keys \
 COPY --from=helper-builder --chmod=0555 /spacesuit-context-injector /usr/local/bin/spacesuit-context-injector
 COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook /usr/local/bin/spacesuit-codex-commit-attribution-hook
 COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session
+COPY --from=agent-session-builder /notices/spacesuit/ /usr/share/licenses/spacesuit/
 COPY --from=upstream-notice-builder /notices/ /usr/share/licenses/
 
 # Check the actual bundled package, not a second mutable release-API response.
@@ -409,8 +412,8 @@ jq -c '.files[]' /os/selected.json | while IFS= read -r entry; do
     printf '%s  %s\n' "$(printf '%s' "$entry" | jq -er '.sha256')" "$destination" | sha256sum --check --strict
 done
 
-# The distro gh executable omits its notice report. Reuse the official report
-# for its matching dependency versions, without replacing the distro executable.
+# The distro gh executable omits its notice report. Add the official report;
+# patched module versions have their own original notices in the catalog above.
 entry="$(jq -ce --arg arch "$TARGETARCH" '.githubCli[$arch]' /os/selected.json)"
 curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 "$(printf '%s' "$entry" | jq -er '.url')" -o /os/gh.tar.gz
 printf '%s  /os/gh.tar.gz\n' "$(printf '%s' "$entry" | jq -er '.sha256')" | sha256sum --check --strict
@@ -435,3 +438,4 @@ SH
 
 FROM runtime
 COPY --from=os-notice-builder /notices/os/ /usr/share/licenses/os/
+RUN test "$(find /usr/share/licenses -type f -printf '%s\n' | awk '{sum += $1} END {print sum}')" -lt 5242880
