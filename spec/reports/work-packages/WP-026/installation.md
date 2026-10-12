@@ -199,6 +199,41 @@ absence checks. Cached entries previously imported into Desktop may still requir
 its supported Connections removal action; removing setup declarations does not
 claim deletion of app-internal cache entries.
 
+## Managed requirements and startup ordering
+
+The owner requires fast startup, shared Docker/Kubernetes images and complete
+strong-mode containment. Docker's idle entrypoint already publishes requirements
+before explicitly starting Codex. Kubernetes's entrypoint starts the app-server
+after admission while shared input publication follows. Both entrypoints are in
+the same maintained image; a separate image family is unnecessary.
+
+Inspection of the pinned upstream [0.157.0 session construction](https://github.com/openai/codex/blob/rust-v0.157.0/codex-rs/core/src/session/session.rs#L1560)
+and [0.162.1 session construction](https://github.com/openai/codex/blob/rust-v0.162.1/codex-rs/core/src/session/session.rs#L1611)
+shows that new and cold-resumed sessions load fresh requirements and construct
+hooks from that configuration. Warm-resumed sessions retain their prior snapshot;
+ordinary turn start is not a general hook-policy reload.
+
+A bounded upstream probe on the existing shared base image
+`sha256:60555a5a90bb572fab685d76b4cb1abd776da6ee7c35ee5b9eb752edcc878d92`
+confirmed the first-session behavior with Codex 0.157.0. The app-server completed
+initialization with requirements absent and zero threads. The fixture then published
+a root-owned managed hook and created the first thread without an intervening
+configuration/list request. One real model turn produced an actual blocked
+PreToolUse event: the hook marker existed and the requested shell sentinel did not.
+The turn completed. The 10,692-ms probe included container creation, the model turn
+and cleanup; it is not a Kubernetes startup benchmark. Its one read-only-root,
+capability-free disposable container, tmpfs credentials and temporary script were
+removed and absence was checked. No transcript was retained.
+
+The proposed extra startup phase was withdrawn. Code review found that the
+Controller serializes new-boot connection requests behind publication, launch
+progress exposes no connection, and saved native/Radio routes bind the prior boot.
+New SSH keys and Hub readiness are published after input materialization. Existing
+same-boot, same-policy work may continue during a recheck. The narrower default-mode
+wording correction remains pending owner approval; strong mode retains its protected
+mount and verification before opening. No latency or complete containment verdict
+is established by this investigation.
+
 ## Current implementation work
 
 The native command paths now resolve registered Kubernetes projects, including
