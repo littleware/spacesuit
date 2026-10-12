@@ -176,6 +176,19 @@ PersistentVolumes. Independent checks found the owned node profile absent on all
 three nodes. Generated SSH/setup declarations were left behind, exposing
 the separate native cleanup defect under repair. K23/K33 and G12 remain unqualified.
 
+A subsequent run used the imported Controller index
+`sha256:c73f0f3fc4917df2023c00bb700b80c71aea0b40664ab954f0977bac2c23eb33`,
+which distinguishes policy startup and endpoint-admission failures. The run failed
+in 554.08 s before its first model assertion with native operations-store lock
+contention. The former diagnostic did not identify the command or lock scope;
+source review found no nested environment-set acquisition on registered launch
+or exec. Static diagnostics now distinguish runtime settings, environment records,
+contract records and the environment set, and the fixture identifies only the
+public command verb. Locking semantics remain unchanged. This attempt provides no
+new strong-mode qualification. Public uninstall completed; independent checks
+found only the four initial namespaces, no PersistentVolumes, no owned node
+profiles on all three nodes and no generated SSH files for the selected project.
+
 ## Native client cleanup
 
 Full runtime removal now retires this machine's exact-owned Kubernetes SSH and
@@ -193,7 +206,9 @@ ownership, replacement, lock exclusion and incomplete/replaced/forgotten runtime
 checks. The eight Desktop declaration tests passed. Provider units passed 85
 cases, Runtime units passed 99, and CLI/provider/Runtime all-target/all-feature
 Clippy passed in 32.02 s. The expanded public-removal fixture compiles and awaits
-live qualification. Three stale test setup declarations and six SSH include files
+live qualification. The subsequent failed strong fixture completed public removal
+with the cleanup implementation and left no selected-project SSH files. Three
+stale test setup declarations and six SSH include files
 were separately retired with recovery copies after exact ownership and namespace
 absence checks. Cached entries previously imported into Desktop may still require
 its supported Connections removal action; removing setup declarations does not
@@ -233,6 +248,11 @@ same-boot, same-policy work may continue during a recheck. The narrower default-
 wording correction remains pending owner approval; strong mode retains its protected
 mount and verification before opening. No latency or complete containment verdict
 is established by this investigation.
+
+Full trusted validation at `a3ac2433529e5011a2a562898bf42c27fc73feea`
+passed with exit 0 in 399,386 ms, using the same base and enforcement root recorded
+above. The operation-store suite also passed all 39 cases after the scoped lock
+diagnostic change.
 
 ## Current implementation work
 

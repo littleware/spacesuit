@@ -30,6 +30,14 @@ fn command_with_input(
     success: bool,
     input: zeroize::Zeroizing<Vec<u8>>,
 ) -> Vec<u8> {
+    let action = if program == "kubectl" {
+        "kubectl"
+    } else {
+        match arguments.first().copied() {
+            Some(action @ ("launch" | "exec" | "stop" | "codex" | "remove")) => action,
+            _ => "command",
+        }
+    };
     // Full uninstall performs several separately bounded graceful shutdowns,
     // including maintenance, node-file cleanup and namespace reclamation.
     let timeout = Duration::from_secs(if arguments.starts_with(&["remove", "runtime"]) {
@@ -47,12 +55,12 @@ fn command_with_input(
     assert_eq!(
         output.termination,
         SupervisedTermination::Natural,
-        "fixture command timed out"
+        "fixture {action} timed out"
     );
     assert_eq!(
         output.process == (NativeProcessTermination::Exit { exit_code: 0 }),
         success,
-        "fixture command returned an unexpected result: {}",
+        "fixture {action} returned an unexpected result: {}",
         String::from_utf8_lossy(&output.stderr)
             .lines()
             .last()

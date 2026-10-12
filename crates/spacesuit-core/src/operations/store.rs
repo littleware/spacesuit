@@ -56,7 +56,10 @@ impl OperationsStore {
     pub fn lock_environment_set(&self) -> Result<EnvironmentSetGuard, HostControlError> {
         ensure_directory(&self.root)?;
         Ok(EnvironmentSetGuard {
-            lock: locked_file(&self.root.join("environment-set.lock"))?,
+            lock: locked_file(
+                &self.root.join("environment-set.lock"),
+                "environment state is being changed by another operation",
+            )?,
         })
     }
 
@@ -90,7 +93,10 @@ impl OperationsStore {
         if !directory.exists() {
             return Ok(Vec::new());
         }
-        let _lock = locked_file(&directory.join("settings.lock"))?;
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
         let mut runtimes = Vec::<NamedRuntime<T>>::new();
         for entry in fs::read_dir(&directory)
             .map_err(|error| HostControlError::io("runtime listing", &error))?
@@ -159,7 +165,10 @@ impl OperationsStore {
         if !directory.exists() {
             return Ok(());
         }
-        let _lock = locked_file(&directory.join("settings.lock"))?;
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
         let installation_path = self.runtime_setting_path("installation", &expected.name);
         let runtime_path = self.runtime_setting_path("runtime", &expected.name);
         let mut selected = Vec::new();
@@ -267,7 +276,10 @@ impl OperationsStore {
         if !directory.exists() {
             return Ok(None);
         }
-        let _lock = locked_file(&directory.join("settings.lock"))?;
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
         if !path.exists() {
             return Ok(None);
@@ -287,7 +299,10 @@ impl OperationsStore {
         let directory = path.parent().expect("runtime setting has a parent");
         ensure_directory(&self.root)?;
         ensure_directory(directory)?;
-        let _lock = locked_file(&directory.join("settings.lock"))?;
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
         let bytes = serde_json::to_vec(setting)
             .map_err(|_| HostControlError::invalid("runtime setting could not be serialized"))?;
@@ -308,7 +323,10 @@ impl OperationsStore {
             })?;
         let path = directory.join(format!("{}.json", state.environment_id));
         let lock_path = directory.join(format!("{}.lock", state.environment_id));
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "the environment record is being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
 
         let bytes = serde_json::to_vec(state)
@@ -329,7 +347,10 @@ impl OperationsStore {
         };
         let path = directory.join(format!("{environment_id}.json"));
         let lock_path = directory.join(format!("{environment_id}.lock"));
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "the environment record is being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
         let result = match File::open(&path) {
             Ok(mut file) => {
@@ -416,7 +437,10 @@ impl OperationsStore {
         let path = directory.join(format!("{}.json", expected.environment_id));
         let journal_path = directory.join(format!("{}.journal.jsonl", expected.environment_id));
         let lock_path = directory.join(format!("{}.lock", expected.environment_id));
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "the environment record is being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
 
         let metadata = match fs::symlink_metadata(&path) {
@@ -580,7 +604,10 @@ impl OperationsStore {
         let path = contract_record_path(&directory, reference)?;
         let stage = path.with_extension("json.new");
         let lock_path = directory.join("records.lock");
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "contract records are being changed by another operation",
+        )?;
         reject_existing_non_file(&path)?;
         reject_existing_non_file(&stage)?;
         if path.exists() {
@@ -634,7 +661,10 @@ impl OperationsStore {
         }
         let path = contract_record_path(&directory, reference)?;
         let lock_path = directory.join("records.lock");
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "contract records are being changed by another operation",
+        )?;
         match fs::symlink_metadata(&path) {
             Ok(_) => {
                 let bytes = read_bounded_file(&path, "contract record")?;
@@ -787,7 +817,7 @@ fn inspect_optional_directory(path: &Path) -> Result<(), HostControlError> {
     }
 }
 
-fn locked_file(path: &Path) -> Result<File, HostControlError> {
+fn locked_file(path: &Path, contention: &'static str) -> Result<File, HostControlError> {
     reject_existing_non_file(path)?;
     let file = OpenOptions::new()
         .create(true)
@@ -797,9 +827,7 @@ fn locked_file(path: &Path) -> Result<File, HostControlError> {
         .open(path)
         .map_err(|error| HostControlError::io("state lock open", &error))?;
     file.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => {
-            HostControlError::invalid("environment state is being changed by another operation")
-        }
+        std::fs::TryLockError::WouldBlock => HostControlError::invalid(contention),
         std::fs::TryLockError::Error(error) => {
             HostControlError::io("state lock acquisition", &error)
         }
