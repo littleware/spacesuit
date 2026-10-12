@@ -1073,6 +1073,20 @@ fn run_runtime_remove(
         return render_remove_cancelled(format);
     }
     installation::remove(&store, &preview, |stage| {
+        if stage == RemovalStage::Complete {
+            // Keep the completed installation record and its bindings until
+            // exact native client cleanup succeeds, so an error can be retried.
+            crate::commands::foundation::unregister_kubernetes_desktop(
+                &preview.runtime_id,
+                &preview.namespaces,
+            )
+            .map_err(|error| match error {
+                CommandError::HostControl(error) => error,
+                error => HostControlError::backend_rejected(format!(
+                    "native client registration cleanup is incomplete: {error}"
+                )),
+            })?;
+        }
         if matches!(format, project::OperationFormat::Human) {
             let text = match stage {
                 RemovalStage::ClosingAdmission => {
@@ -1085,10 +1099,11 @@ fn run_runtime_remove(
                 RemovalStage::Engine => "Stopping the node engine",
                 RemovalStage::Namespaces => "Removing installation resources and namespaces",
                 RemovalStage::StorageConfiguration => "Retiring installation storage configuration",
-                RemovalStage::Complete | RemovalStage::Retained => return,
+                RemovalStage::Complete | RemovalStage::Retained => return Ok(()),
             };
             eprintln!("{text}…");
         }
+        Ok(())
     })?;
     let human = if retain_state {
         format!("Runtime {name} is stopped. Its state is retained for reinstall.")

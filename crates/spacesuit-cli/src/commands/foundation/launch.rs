@@ -492,7 +492,7 @@ fn finish_runtime_launch<P: RuntimeProvider + 'static>(
                 launched.clients.pairing_offered = true;
                 launched
                     .identity
-                    .record_client_registration(&launched.clients)?;
+                    .record_pairing_offered(&launched.clients)?;
             }
             Ok(())
         })();
@@ -675,6 +675,7 @@ fn register_kubernetes_clients(
     RuntimeLaunchedProject<spacesuit_provider_kubernetes::KubernetesRuntimeProvider>,
     CommandError,
 > {
+    let _environment_set = desktop_ssh::lock_kubernetes_registration(&environment.resources)?;
     let desktop_ssh =
         desktop_ssh::register_kubernetes(&identity, environment.ssh.clone(), selector)?;
     identity.record_kubernetes(&environment.resources)?;

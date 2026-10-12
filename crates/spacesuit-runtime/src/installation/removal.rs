@@ -432,10 +432,12 @@ fn apply_environment(
 
 /// Apply exactly the confirmed preview. Original lifecycle request keys are
 /// persisted before effects, including when a reply is lost or cleanup stops.
+/// A progress error preserves that stage for retry, including native cleanup at
+/// `Complete` before the installation and project bindings are forgotten.
 pub fn remove(
     store: &OperationsStore,
     preview: &RuntimeRemovalPreview,
-    mut progress: impl FnMut(RemovalStage),
+    mut progress: impl FnMut(RemovalStage) -> Result<(), HostControlError>,
 ) -> Result<(), HostControlError> {
     let _guard = store.lock_environment_set()?;
     let mut state = installation(store, &preview.name)?;
@@ -480,7 +482,7 @@ pub fn remove(
     let client = KubernetesClient::connect(&state.connection)?;
     let result = (|| {
         loop {
-            progress(removal.stage);
+            progress(removal.stage)?;
             match removal.stage {
                 RemovalStage::ClosingAdmission => {
                     client.set_installation_removing(&deployment, true)?;

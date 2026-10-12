@@ -627,6 +627,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             if stage == RemovalStage::Claims {
                 std::panic::resume_unwind(Box::new("injected removal interruption"));
             }
+            Ok(())
         })
         .unwrap();
     }));
@@ -653,6 +654,34 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
         false,
     );
     assert_eq!(claims(&deployment), installation_claims);
+    // Native cleanup can fail after cluster cleanup. Keep the exact original
+    // selection and local bindings until it succeeds through the public retry.
+    let cleanup_error =
+        HostControlError::backend_rejected("injected native registration cleanup failure");
+    assert_eq!(
+        remove(&store, &preview, |stage| {
+            if stage == RemovalStage::Complete {
+                return Err(cleanup_error.clone());
+            }
+            Ok(())
+        }),
+        Err(cleanup_error)
+    );
+    let pending = load(&store, &name).unwrap().unwrap();
+    assert_eq!(
+        pending.removal.as_ref().unwrap().stage,
+        RemovalStage::Complete
+    );
+    assert_eq!(pending.removal.as_ref().unwrap().preview, preview);
+    assert_eq!(preview_removal(&store, &name, false).unwrap(), preview);
+    assert_eq!(
+        store.read_runtime::<KubernetesTarget>(&name).unwrap(),
+        Some(runtime)
+    );
+    assert_eq!(
+        store.read_project_runtime(&project.project_id).unwrap(),
+        Some(project.clone())
+    );
     let removed = remove_command(&name, &["--yes"]);
     assert_eq!(removed["complete"], true);
     assert_eq!(removed["retainState"], false);

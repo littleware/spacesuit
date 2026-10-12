@@ -176,6 +176,29 @@ PersistentVolumes. Independent checks found the owned node profile absent on all
 three nodes. Generated SSH/setup declarations were left behind, exposing
 the separate native cleanup defect under repair. K23/K33 and G12 remain unqualified.
 
+## Native client cleanup
+
+Full runtime removal now retires this machine's exact-owned Kubernetes SSH and
+Desktop setup declarations before forgetting the installation/project bindings.
+The saved runtime, all namespace identities, selector and filename must match;
+foreign/manual declarations and reusable keys are preserved. A native cleanup
+failure leaves the saved removal stage and original preview available for retry.
+Retained removal preserves the declarations. Native publication and delayed
+pairing metadata updates now share the existing removal lock and recheck the
+original ready installation, preventing an in-flight launch from republishing
+connections after removal.
+
+Focused SSH tests passed 14 cases with one external test ignored, including
+ownership, replacement, lock exclusion and incomplete/replaced/forgotten runtime
+checks. The eight Desktop declaration tests passed. Provider units passed 85
+cases, Runtime units passed 99, and CLI/provider/Runtime all-target/all-feature
+Clippy passed in 32.02 s. The expanded public-removal fixture compiles and awaits
+live qualification. Three stale test setup declarations and six SSH include files
+were separately retired with recovery copies after exact ownership and namespace
+absence checks. Cached entries previously imported into Desktop may still require
+its supported Connections removal action; removing setup declarations does not
+claim deletion of app-internal cache entries.
+
 ## Current implementation work
 
 The native command paths now resolve registered Kubernetes projects, including

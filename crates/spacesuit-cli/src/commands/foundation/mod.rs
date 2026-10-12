@@ -28,6 +28,7 @@ pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_c
 pub(crate) use desktop_ssh::reconcile as reconcile_desktop_registrations;
 pub(crate) use desktop_ssh::saved_kubernetes_resources;
 pub(crate) use desktop_ssh::unregister as unregister_desktop;
+pub(crate) use desktop_ssh::unregister_kubernetes_runtime as unregister_kubernetes_desktop;
 pub use init::InitCommand;
 pub(crate) use launch::{
     CodexClientConnections, LaunchedProject, PreparedProject, RadioLaunchStatus, activate_clients,
