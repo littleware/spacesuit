@@ -40,8 +40,13 @@ were started at `fb268f5727f700194299e551accb00b3d16deffe` with
 native collaboration payloads and assembly passed. Both native image jobs built
 their artifacts and passed development-image and Hub scans, then failed the
 Controller scan on three HIGH findings in Docker CLI's Go 1.26.8 runtime:
-CVE-2026-78667, CVE-2026-78669 and CVE-2026-97031. The subsequent engine scans and
-aggregate were skipped; unsigned Windows packaging was cancelled.
+CVE-2026-78667, CVE-2026-78669 and CVE-2026-97031. The amd64 namespace-engine scan
+passed; that image is not built in the arm64 job. The aggregate was skipped.
+Unsigned Windows packaging exceeded its 25-minute job deadline while release
+compilation was still progressing. Its job annotation confirms the timeout;
+no package or install verdict was produced. The package job now allows 45 minutes
+for its cold tool/build, archive verification and install/reinstall/uninstall checks.
+Its checks, runner and artifact retention are unchanged.
 
 The Controller Dockerfile now pins official Docker CLI 29.9.0, whose observed
 client metadata reports Go 1.26.9 and commit `f415da8`. The matching source archive,
