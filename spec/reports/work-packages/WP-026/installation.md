@@ -161,10 +161,20 @@ The complete Controller build produced index
 and amd64 manifest
 `sha256:c322ccb6e6610ccf43d239bd8dfee98be83e78c8a0ddc928e3a47d40c3c97b5b`.
 The index was imported and verified on all three nodes, with the same base and
-engine pins as the preceding run. The live journey has passed its first actual
-model edit and independent tests, plus UID 1000, zero capabilities and no
-escalation. Configured requirements, retained updates and final cleanup are still
-running; no complete strong-mode acceptance verdict is claimed.
+engine pins as the preceding run. The live journey failed in 1,471.94 s. It passed
+its first actual model edit and independent tests, plus UID 1000, zero capabilities
+and no escalation. First configured use on retained storage also passed: the
+mounted file was UID 0, GID 1000, mode 0444 and non-writable, with unchanged claims
+and earlier model work. The exact official 0.162.1 archive was staged and reported
+Deferred while the running process and release stayed unchanged. Its next restart
+failed the policy configuration/listener/Pod-binding check. The generic diagnostic
+does not yet distinguish policy-process startup from EndpointSlice publication.
+Update activation, same-thread continuation and subsequent requirements change
+and removal were not reached. Public uninstall completed, removed native runtime
+and project bindings, and left only the four initial namespaces and no
+PersistentVolumes. Independent checks found the owned node profile absent on all
+three nodes. Generated SSH/setup declarations were left behind, exposing
+the separate native cleanup defect under repair. K23/K33 and G12 remain unqualified.
 
 ## Current implementation work
 
