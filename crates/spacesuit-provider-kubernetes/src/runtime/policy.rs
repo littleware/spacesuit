@@ -261,7 +261,10 @@ impl KubernetesRuntimeProvider {
                 .as_ref()
                 .is_some_and(|peer| Some(peer) != application.desired.bindings.policy_peer.as_ref())
         {
-            return Err(invalid());
+            return Err(failure(
+                KubernetesReason::AdmissionFailed,
+                "prepared policy binding or peer differs",
+            ));
         }
         Ok(PolicyPreparation {
             configuration: objects.configuration,
@@ -295,7 +298,10 @@ impl KubernetesRuntimeProvider {
             || observed.binding.as_ref() != Some(binding)
             || observed.peer != baseline.binding.bindings.policy_peer
         {
-            return Err(invalid());
+            return Err(failure(
+                KubernetesReason::AdmissionFailed,
+                "policy activation readiness or binding differs",
+            ));
         }
         let objects = self.policy_objects(resources)?;
         validate_process(&objects.configuration, &observed)?;
@@ -309,13 +315,19 @@ impl KubernetesRuntimeProvider {
             )?;
             if address != binding.service_address || endpoints != binding.endpoint_inventory_digest
             {
-                return Err(invalid());
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy endpoint binding changed during activation",
+                ));
             }
             if ready {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(invalid());
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy endpoint readiness deadline expired",
+                ));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -400,7 +412,10 @@ impl KubernetesRuntimeProvider {
             || spec.cluster_ips.as_ref().is_none_or(|ips| ips.len() != 1)
             || !objects::contains(&json!(spec.ports), &json!(desired.ports))
         {
-            return Err(invalid());
+            return Err(failure(
+                KubernetesReason::AdmissionFailed,
+                "policy Service selector, addresses or ports differ",
+            ));
         }
         let address = IpAddress::parse("ipv4", spec.cluster_ip.as_deref().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
@@ -433,7 +448,14 @@ impl KubernetesRuntimeProvider {
             ))),
         )?;
         if inventory.items.is_empty() || inventory.items.len() > 4 {
-            return Err(invalid());
+            return Err(failure(
+                KubernetesReason::AdmissionFailed,
+                if inventory.items.is_empty() {
+                    "policy EndpointSlice publication is absent"
+                } else {
+                    "policy EndpointSlice inventory exceeds its bound"
+                },
+            ));
         }
         let expected_addresses: BTreeSet<_> = addresses.iter().cloned().collect();
         let mut entries = Vec::new();
@@ -452,12 +474,21 @@ impl KubernetesRuntimeProvider {
                                 && owner.controller == Some(true)
                         })
                     })
-                || slice
-                    .endpoints
-                    .as_ref()
-                    .is_none_or(|endpoints| endpoints.len() != 1)
             {
-                return Err(invalid());
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy EndpointSlice owner, address type or deletion state differs",
+                ));
+            }
+            if slice
+                .endpoints
+                .as_ref()
+                .is_none_or(|endpoints| endpoints.len() != 1)
+            {
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy EndpointSlice has no unique published endpoint",
+                ));
             }
             let uid = ObjectUid::new(slice.metadata.uid.ok_or_else(invalid)?)?;
             let ports: BTreeSet<_> = slice
@@ -473,7 +504,10 @@ impl KubernetesRuntimeProvider {
                 })
                 .collect::<Result<_, KubernetesError>>()?;
             if ports != expected_ports {
-                return Err(invalid());
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy endpoint ports differ",
+                ));
             }
             let endpoint = &slice.endpoints.as_ref().ok_or_else(invalid)?[0];
             let target = endpoint.target_ref.as_ref().ok_or_else(invalid)?;
@@ -492,7 +526,10 @@ impl KubernetesRuntimeProvider {
                     .as_ref()
                     .is_some_and(|conditions| conditions.terminating == Some(true))
             {
-                return Err(invalid());
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy endpoint selected Pod, addresses or termination state differs",
+                ));
             }
             all_ready &= endpoint
                 .conditions
@@ -583,7 +620,10 @@ impl KubernetesRuntimeProvider {
                     .authority_report_digest
                     .clone();
                 if configuration != previous {
-                    return Err(invalid());
+                    return Err(failure(
+                        KubernetesReason::AdmissionFailed,
+                        "retained policy configuration differs from effective input",
+                    ));
                 }
             } else {
                 let prior = request.prior.as_ref().ok_or_else(invalid)?;
@@ -659,10 +699,21 @@ impl KubernetesRuntimeProvider {
             Duration::from_secs(8),
         )?;
         if output.exit_code != Some(0) || !output.stderr.is_empty() {
-            return Err(invalid());
+            return Err(failure(
+                KubernetesReason::AdmissionFailed,
+                match request {
+                    PolicyRequest::Inspect => "policy control Inspect command failed",
+                    PolicyRequest::Activate(_) => "policy control Activate command failed",
+                },
+            ));
         }
         let observed =
-            crate::network::read_engine_frame(output.stdout.as_slice()).map_err(|_| invalid())?;
+            crate::network::read_engine_frame(output.stdout.as_slice()).map_err(|_| {
+                failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy control response is malformed",
+                )
+            })?;
         self.client.check_pod(&self.deployment, selected)?;
         Ok(observed)
     }
@@ -697,7 +748,10 @@ impl KubernetesRuntimeProvider {
                 &serde_json::to_value(&pod).map_err(|_| invalid())?,
                 &serde_json::to_value(&objects.pod).map_err(|_| invalid())?,
             ) {
-                return Err(invalid());
+                return Err(failure(
+                    KubernetesReason::AdmissionFailed,
+                    "policy Pod specification differs",
+                ));
             }
             if let Ok(selected) = crate::transport::select(
                 &self.deployment,
@@ -759,7 +813,10 @@ fn validate_process(
         || facts.permitted_capabilities != 0
         || facts.bounding_capabilities != 0
     {
-        return Err(invalid());
+        return Err(failure(
+            KubernetesReason::AdmissionFailed,
+            "policy process configuration or security facts differ",
+        ));
     }
     Ok(())
 }
