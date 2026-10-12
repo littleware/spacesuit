@@ -50,7 +50,7 @@ complete, so production work is open from T002.
   1. Implement `spacesuit runtime add` and `spacesuit remove runtime`, generated connection/deployment records, namespaces, address/storage discovery, the shared source claim, certificates and automatic renewal, exact RBAC and node preparation. Install the unconditional node filter from the shared Docker definition, including new nodes. Implement typed provider transport and single-environment engine apply/inspect/remove. Keep startup closed until exact namespace read-back and node readiness. Prove no network plugin dependency.
 - Definition of done:
   - K01-K03 and installation, transport, certificate and authority assertions in K14/K17/K22/K32 pass without manual Kubernetes operations. K27 installation cleanup and explicit retained removal pass through the public command; complete environment qualification follows T004.
-- Status: in progress. The [installation report](../../reports/work-packages/WP-026/installation.md) records installed-provider evidence and passing public removal with a prepared environment fixture. Complete public setup, retained reinstall and artifact qualification remain open.
+- Status: in progress. The [installation report](../../reports/work-packages/WP-026/installation.md) records installed-provider evidence and passing public removal with a prepared environment fixture. Public setup and signed-artifact qualification are blocked while publication remains private. Retained reinstall remains unqualified; its public-command test is implemented and awaits public candidate images.
 
 ### T004 - Deliver default environments and live inputs
 - Depends on: [T003]

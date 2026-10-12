@@ -26,10 +26,17 @@ manifest inspection refused the three existing default GHCR image references
 and found no `spacesuit-network-engine:latest` manifest. Public setup remains
 blocked on image delivery. The existing release publisher supports private,
 unsigned delivery; it supplies neither public visibility nor image signatures.
+Publication remains private under the owner's current direction. Public setup and
+signed-artifact acceptance remain blocked; no registry or authentication workaround
+is used to turn those missing assertions into passes.
 
 Full trusted specification validation passed with implementation checkpoint
 `832b848f168bbbb5a7fe48315b7efe01dd5fedd6` as head: validator exit 0,
 397,995 ms, the same pinned base and enforcement root recorded below.
+The existing [private candidate prechecks]([historical workflow run])
+were started at `fb268f5727f700194299e551accb00b3d16deffe` with
+`publish_image=false`, both platform/Windows checks enabled and
+`codex_release=tags/rust-v0.157.0`. Their result remains pending.
 
 ## Current implementation work
 
@@ -405,7 +412,15 @@ the same 164 third-party modules. The catalog supplements the official 2.102.0
 notice report with 62 original notice files from the 44 missing module versions
 and verifies the unchanged Go 1.27.2 license. Upstream notice assembly now depends
 only on the attribution tools and reviewed upstream inputs, so changes to
-Spacesuit code do not invalidate that stage. The corrected full build is pending.
+Spacesuit code do not invalidate that stage. The corrected full build passed:
+`docker build --platform linux/amd64 --build-arg CODEX_RELEASE=tags/rust-v0.157.0 --tag spacesuit-base:wp026-candidate-fixed --file images/base/Dockerfile .`.
+Its index is
+`sha256:60555a5a90bb572fab685d76b4cb1abd776da6ee7c35ee5b9eb752edcc878d92`.
+The notice/executable smoke check passed, including the unchanged qualified
+supervisor hash. The pinned Trivy image scan returned 0 with no HIGH/CRITICAL
+vulnerabilities or secret findings. The rejected image tag and both temporary
+base-image scan archives were removed. This is local artifact evidence, not
+signature or public-delivery qualification.
 
 The complete Hub build, `docker build --platform linux/amd64 --tag spacesuit-radio-hub:wp026-candidate --file images/radio-hub/Dockerfile .`, passed with index
 `sha256:721ed3c43213f83b1be47078f22ca8a86119e6f1ee67725ba7cabdc08e130a4f`.
