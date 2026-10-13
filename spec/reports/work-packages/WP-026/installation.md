@@ -304,8 +304,8 @@ test module and registration, without production changes. Source review, schema,
 trace, formatting and whitespace checks passed. The Runtime library suite passed
 109 tests with 18 live cases explicitly ignored in 29.37 s after 43.35 s compilation;
 Runtime all-target/all-feature Clippy passed in 45.90 s. This compiled snapshot
-also contains the quota and retained-policy-route corrections. The worker case has
-not passed live; safe release, automatic migration and complete K21 remain unqualified.
+also contains the quota and retained-policy-route corrections. At that snapshot,
+the worker case had not passed live; safe release and automatic migration were unqualified.
 
 The first worker invocation failed during setup after 377.84 s, before applying
 the partition or stopping a worker:
@@ -331,6 +331,22 @@ UID, so absence cannot satisfy an unchanged-identity comparison. Source review
 found no further Pod-shape mismatch. The combined Runtime/provider library
 compilation passed in 41.45 s and both packages' all-target/all-feature Clippy
 passed in 28.95 s. This run still supplies no worker-partition or recovery verdict.
+
+The corrected worker case then passed in 846.09 s: one test, zero failures or
+ignored cases, using the exact invocation above. The Runtime test executable
+SHA-256 was `cf30ba003d65c7e50d1603119c56369d6e0aa28b2b4e3e5082370db501500f5d`;
+the private CLI, Controller, engine and base pins were unchanged. An independent
+writer continued through the worker's control partition, with the same admitted
+boot visibly degraded and no successor. Exact Docker worker death and UID-fenced
+Node removal preceded ordinary Kubernetes release and automatic Controller
+recovery on the other worker. Fresh closed-boot admission, unchanged claims,
+package and filesystem markers, unreplayed upstream history and a new independently
+verified model edit passed. Cold worker rejoin preserved the single-writer fence.
+Public uninstall and fixture identity checks passed; independent final checks
+confirmed three schedulable nodes, four baseline namespaces, zero volumes, no
+owned profiles or API-partition residue, and no native fixture process. This
+qualifies the bounded K21 worker-partition/death/recovery journey on the private
+candidate; it establishes no OOM, full-storage or complete G12 verdict.
 
 Full trusted specification validation passed at
 `d5041098c9cec610e1139b31a2bffd69ef9aa278`: validator exit 0, 402,858 ms,
