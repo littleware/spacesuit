@@ -107,7 +107,7 @@ complete, so production work is open from T002.
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Freeze the candidate and reference-cell versions. Run all acceptance cases automatically on local k3d, the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, timing against both limits and the goal, identity checks and ownership-proven cleanup. Confirm the user documentation matches the delivered behavior and carries the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
+  1. Freeze the candidate and reference-cell versions. Run all acceptance cases automatically on local k3d, the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, measured latency against its advisory targets, identity checks and ownership-proven cleanup. Confirm the user documentation matches the delivered behavior and carries the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
 - Status: pending. No complete frozen-candidate acceptance run or G12 verdict has been recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.
