@@ -135,7 +135,6 @@ impl ExternalTarget {
                 "--subnet=10.238.28.0/24",
                 "--api-port=127.0.0.1:random",
                 "--no-lb",
-                "--no-image-volume",
                 "--timeout=120s",
                 "--kubeconfig-update-default=false",
                 "--kubeconfig-switch-context=false",

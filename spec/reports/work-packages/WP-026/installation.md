@@ -437,7 +437,30 @@ hosting baseline. The target now requests `10.238.28.0/24`, verified against cur
 Docker networks and host routes; Docker also rejects overlap at creation. This
 test-only correction is included in the compilation below and still needs a live rerun. The credential-free
 332-byte temporary ownership record remains retained because command policy blocked
-its removal. No external-access or successful target-cleanup verdict is claimed.
+its removal. No external-access or successful target-cleanup verdict was claimed
+for that attempt.
+
+K28 subsequently passed in 810.90 s at `8210bbf` with the test-only removal of
+`--no-image-volume`. That k3d 5.8.3 option had caused the second attempt to fail
+in 8.02 s during bootstrap, before product setup. Keeping k3d's image volume
+requires no extra fixture code: the existing server-mount inventory captures its
+identity and checks its removal. The successful command was:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::external_kubernetes::selected_external_kubernetes_access_preserves_scope_and_read_only_authority -- --ignored --exact --nocapture --test-threads=1
+```
+
+Compilation took 37.91 s. With the existing private candidates and kubectl
+v1.37.1, real Codex work changed the allowed target ConfigMap and verified it;
+the read-only selection read it and refused writes. Independent authenticated
+checks passed for exact object identity/data, unrelated and cross-namespace
+denial, cluster-scope denial, hosting API isolation and unchanged canaries.
+Public uninstall removed both environments and their installation. Independent
+inspection confirmed three original schedulable hosting nodes, four baseline
+namespaces, no PVs, node profiles, API residue or native fixture processes, and
+absence of the exact external target's container, network, image volume and
+private directory. The two earlier credential-free ownership records remain
+retained; this pass does not claim their removal or complete T004/G12.
 
 Full trusted specification validation passed at
 `53b5b181e82cf5acb423579876555348dad0dcd2`: validator exit 0, 390,567 ms,
@@ -1966,7 +1989,9 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   and storage/image transitions, cross-node live-input/copy/refresh behavior and
   default same-thread Codex update have bounded passes. Those journeys used
   prepared registration and imported images; they do not establish the complete
-  public registration or input journeys. The new running export and stopped-export
+  public registration or input journeys. K28 now passes actual Codex writer/read-only
+  access to the selected external cluster, independent boundary checks and exact
+  cleanup. The new running export and stopped-export
   refusal assertions are compiled but not live-qualified. The installed default-mode
   image-replacement test passed in 1,110.94 s, including interrupted seeding,
   discarded completion, exact-key replay after Controller restart and independently
