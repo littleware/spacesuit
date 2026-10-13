@@ -492,8 +492,47 @@ produce changed private tokens and an advancing refresh timestamp; RPC success
 alone cannot pass. Homes, workspace, histories, shared inodes, continued useful
 work, original cluster inventory and private-file cleanup are checked. It adds
 one test module and a narrow common registration helper, without production
-changes. Full public registration, directory and invalid-input boundaries,
-interrupted helpers and all installed K16 results remain unqualified.
+changes. That initial compiled snapshot did not qualify installed K16 behavior.
+
+The installed K16 case passed at `d29e173` in 2,344.34 s after compilation in
+32.47 s:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::live_inputs::registered_live_auth_shares_only_selected_file_and_preserves_private_work -- --ignored --exact --nocapture --test-threads=1
+```
+
+Both registered environments completed three independently tested edits on their
+own upstream threads. The selected live authentication and RO/RW file aliases
+shared their exact inodes; homes, workspaces, histories and copied files stayed
+private. Removing host-source availability and restoring stale host bytes did not
+overwrite cluster changes. Explicit full-source publication preserved the live
+mounts' inodes and current authentication. Overlapping official account-refresh
+requests changed private tokens and advanced the refresh timestamp; both tasks
+then continued useful work. Public uninstall and exact private-file cleanup passed.
+Independent inspection confirmed three original schedulable nodes, four baseline
+namespaces and no PVs, profiles, API residue or native fixture processes.
+
+That run used the prepared-registration helper. The helper now calls the native
+project-preparation path, supplying only registry lookup from the private candidate.
+This removes its duplicate plan/projection/authentication assembly and uses the
+product's discovery validity window. Two owned temporary Compose files provide
+the ordinary image-selection inputs and have exact cleanup. The public entrypoint
+retains anonymous image resolution. The Runtime suite passed 109 tests in 31.25 s;
+20 installed cases were explicitly ignored. Runtime all-target/all-feature Clippy
+passed with warnings denied in 36.73 s. Formatting, schema and trace checks passed.
+
+The K28 command above qualified this shared preparation path in 949.64 s after
+compilation in 33.24 s, at `d29e173` with these preparation amendments. Both
+registrations preserved the exact workload StatefulSet and claim inventory;
+environments and their disks appeared only on subsequent execution. Actual writer
+and read-only Codex work, independent boundary checks, public uninstall and the
+independent clean hosting baseline passed again. An initial refactor attempt failed
+in 476.98 s because Cargo's crate working directory had no Compose input; normal
+cleanup passed. The fixture now uses its manifest-derived repository root rather
+than the process working directory. The six-turn K16 result above retains its
+original prepared-registration scope. Complete directory/invalid-input,
+private-Git and interrupted-helper K16 qualification remains open.
+Anonymous-registry CLI registration follows the public-image delivery deferral.
 
 The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
 were removed: they did not test Spacesuit durable writes. Full environment,
@@ -1983,13 +2022,19 @@ T004-T007 remain in progress and T008 remains pending. The bounded passes above
 do not close their complete acceptance cases. Current gaps follow the canonical
 [tasks](../../../work-packages/026-kubernetes-hosting/tasks.md):
 
-- **T004 — Default environments and live inputs.** Complete public project
-  registration and the remaining default, native-client, input, isolation and
+- **T004 — Default environments and live inputs.** Complete the remaining
+  default, native-client, input, isolation and
   Pod-replacement assertions. Public registered SSH Git launch/exec, retained data
   and storage/image transitions, cross-node live-input/copy/refresh behavior and
   default same-thread Codex update have bounded passes. Those journeys used
-  prepared registration and imported images; they do not establish the complete
-  public registration or input journeys. K28 now passes actual Codex writer/read-only
+  prepared registration and imported images; they do not establish complete input
+  journeys. Anonymous-registry CLI registration follows the public-image deferral.
+  The installed K16 case now passes shared
+  live authentication, private histories/workspaces, host-offline continuation,
+  explicit in-place refresh and overlapping official token renewal with six
+  independently tested edits. The shared native preparation path passed the K28
+  registration check without creating an environment or disk. K28 passes actual
+  Codex writer/read-only
   access to the selected external cluster, independent boundary checks and exact
   cleanup. The new running export and stopped-export
   refusal assertions are compiled but not live-qualified. The installed default-mode

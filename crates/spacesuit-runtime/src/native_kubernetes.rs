@@ -13,7 +13,7 @@ use spacesuit_core::{
     projections::{ProjectionError, prepare_live_mounts},
     workspace::WorkspaceError,
 };
-use spacesuit_provider_kubernetes::{KubernetesRuntimeProvider, KubernetesTarget};
+use spacesuit_provider_kubernetes::{ImagePin, KubernetesRuntimeProvider, KubernetesTarget};
 use std::path::Path;
 
 pub fn prepare_project<E>(
@@ -21,6 +21,28 @@ pub fn prepare_project<E>(
     configuration: ConfigurationDocument,
     runtime: &NamedRuntime<KubernetesTarget>,
     rebuild: bool,
+) -> Result<(PreparedProject, KubernetesControllerAdministration), E>
+where
+    E: From<ConfigurationError>
+        + From<ProjectionError>
+        + From<WorkspaceError>
+        + From<HostControlError>,
+{
+    prepare_project_with_image_resolver(
+        root,
+        configuration,
+        runtime,
+        rebuild,
+        crate::installation::resolve_image,
+    )
+}
+
+pub(crate) fn prepare_project_with_image_resolver<E>(
+    root: &Path,
+    configuration: ConfigurationDocument,
+    runtime: &NamedRuntime<KubernetesTarget>,
+    rebuild: bool,
+    resolve_image: impl FnOnce(&str) -> Result<ImagePin, HostControlError>,
 ) -> Result<(PreparedProject, KubernetesControllerAdministration), E>
 where
     E: From<ConfigurationError>
@@ -50,9 +72,9 @@ where
     } else {
         compose_default_image_reference(root)?
     };
-    // Resolve anonymously before any registration or source mutation. The
+    // Resolve before any registration or source mutation. The
     // Controller receives the immutable platform manifest rather than a tag.
-    let image = ContainerImage::new(crate::installation::resolve_image(&reference)?.as_str())?;
+    let image = ContainerImage::new(resolve_image(&reference)?.as_str())?;
     let configuration = configuration.with_kubernetes_backend(
         &deployment
             .backend_configuration()

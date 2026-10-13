@@ -146,7 +146,11 @@ fn register_model_project_with_kubeconfig(
     let configuration =
         ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())
             .unwrap();
-    register_model_configuration(fixture, configuration, &std::env::current_dir().unwrap())
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    register_model_configuration(fixture, configuration, root)
 }
 
 fn register_model_configuration(
@@ -154,71 +158,17 @@ fn register_model_configuration(
     configuration: ConfigurationDocument,
     root: &Path,
 ) -> crate::PreparedProject {
-    let configuration = configuration
-        .with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap())
-        .unwrap();
-    let mounts = spacesuit_core::projections::prepare_live_mounts(&configuration, root).unwrap();
-    let discovery = fixture
-        .client
-        .discover_runtime(&fixture.deployment)
-        .unwrap();
-    let sources = fixture
-        .client
-        .prepare_source_bindings(&fixture.deployment, &mounts)
-        .unwrap();
-    let binding = discovery
-        .plan_binding(&fixture.deployment, &sources)
-        .unwrap();
-    let now = jiff::Timestamp::now();
-    let observed_at = now.to_string();
-    let backend = discovery
-        .capabilities(
-            &configuration,
-            &observed_at,
-            &(now + Duration::from_secs(3600)).to_string(),
-        )
-        .unwrap();
-    let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-    let target_claims = projection_target_claims(&configuration).unwrap();
-    let plan = compile_resolved_plan(
-        &configuration,
-        &CompilationInputs {
-            selector: &selector,
-            backend: &backend,
-            provider_binding: Some(&binding),
-            target_claims: &target_claims,
-            reserved_target_claims: &[],
-            observed_now: &observed_at,
-            git_context_resolutions: &[],
-            owner_command_bindings: &[],
-            owner_command_consents: &[],
-        },
-    )
-    .unwrap();
-    let mut prepared = crate::PreparedProject {
-        runtime_id: fixture.runtime.runtime_id.clone(),
-        target_fingerprint: fixture.runtime.target.fingerprint().clone(),
-        workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
-        projections: prepare_projection_set(
-            compile_projection_manifest(&configuration, &plan).unwrap(),
+    // Only registry lookup is supplied by the imported private candidate.
+    // Configuration, projections, authentication and validation use native preparation.
+    let (prepared, administration) =
+        crate::native_kubernetes::prepare_project_with_image_resolver::<Box<dyn std::error::Error>>(
             root,
+            configuration,
+            &fixture.runtime,
+            false,
+            |_| ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into),
         )
-        .unwrap(),
-        configuration,
-        plan_fingerprint: plan.fingerprint().clone(),
-        plan,
-        image: ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap(),
-        codex_image_refresh_allowed: false,
-        authentication: None,
-        codex_egress: None,
-        dev_container_attach: DevContainerAttachIdentity::for_project_root(root).unwrap(),
-        project_quota: fixture.deployment.quotas,
-    };
-    assert!(
-        prepared.projections.mounts == mounts,
-        "prepared live mount selection changed"
-    );
-    prepared.capture_authentication().unwrap();
+        .unwrap();
     if spacesuit_core::projections::configured_authentication_delivery(&prepared.configuration)
         .unwrap()
         == Some(spacesuit_core::projections::AuthenticationDelivery::Copy)
@@ -228,11 +178,6 @@ fn register_model_configuration(
             "selected Codex sign-in is unavailable"
         );
     }
-    prepared
-        .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
-        .unwrap();
-    let administration =
-        crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
     crate::native_kubernetes::publish_sources(&administration, &prepared, false).unwrap();
     let request = ControllerAdminRequest::RegisterProject {
         project: Box::new(prepared),

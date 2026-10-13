@@ -451,12 +451,26 @@ fn selected_external_kubernetes_access_preserves_scope_and_read_only_authority()
                 .bind_project(Id::new(format!("wp026-k28-{user}")).unwrap());
             fixture.store.write_project_runtime(&binding).unwrap();
             let project = &binding.project_id;
+            let registration_objects = || {
+                object_identities(&[
+                    "get",
+                    "statefulsets,pvc",
+                    "--namespace",
+                    fixture.deployment.workload_namespace.name.as_str(),
+                ])
+            };
+            let before_registration = registration_objects();
             register_model_project_with_kubeconfig(
                 fixture,
                 project,
                 "default-allow",
                 None,
                 Some(&target.root.join(format!("{user}.json"))),
+            );
+            assert_eq!(
+                registration_objects(),
+                before_registration,
+                "registration created an environment or environment disk"
             );
             exec(
                 project,

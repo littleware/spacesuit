@@ -44,6 +44,15 @@ impl Inputs {
         for directory in ["sources", "first", "second"] {
             fs::create_dir(self.0.join(directory)).unwrap();
         }
+        for directory in ["first", "second"] {
+            let compose = self.0.join(directory).join(".devcontainer");
+            fs::create_dir(&compose).unwrap();
+            crate::project::write(
+                &compose.join("spacesuit.compose.yaml"),
+                &json!({"services":{"spacesuit":{"image":setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")}}}),
+            )
+            .unwrap();
+        }
         // Read the selected host credential once, privately and within the
         // existing authentication size bound. Only this fixture copy is written.
         let source = PathBuf::from(setting("SPACESUIT_K8S_CODEX_AUTH_FILE"));
@@ -85,6 +94,9 @@ impl Inputs {
             absent_or_removed(fs::remove_dir(self.0.join(directory)))?;
         }
         for directory in ["first", "second"] {
+            let compose = self.0.join(directory).join(".devcontainer");
+            absent_or_removed(fs::remove_file(compose.join("spacesuit.compose.yaml")))?;
+            absent_or_removed(fs::remove_dir(compose))?;
             absent_or_removed(fs::remove_dir(self.0.join(directory)))?;
         }
         absent_or_removed(fs::remove_dir(&self.0))?;
