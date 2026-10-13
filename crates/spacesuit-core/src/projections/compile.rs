@@ -337,6 +337,15 @@ pub fn compile_projection_manifest(
     })
 }
 
+/// Read transported delivery metadata without resolving the original host source.
+pub fn configured_authentication_delivery(
+    configuration: &ConfigurationDocument,
+) -> Result<Option<AuthenticationDelivery>, ProjectionError> {
+    Ok(derive(configuration)?
+        .authentication
+        .map(|intent| intent.delivery))
+}
+
 /// Resolve only the configured authentication source against an already
 /// accepted environment plan identity. This performs no source-byte read and
 /// grants nothing; callers must separately prove the configuration digest is

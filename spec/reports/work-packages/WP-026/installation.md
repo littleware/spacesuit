@@ -100,7 +100,34 @@ the expected refusal is unchanged. The analogous policy-outage assertion uses
 the same bounded diagnostics. Public uninstall completed, and independent checks
 confirmed the four baseline namespaces, zero PersistentVolumes, three original
 nodes without owned profiles or API-partition residue, and zero native processes.
-API-loss continuation remains unqualified pending the diagnostic rerun.
+API-loss continuation remained unqualified after this attempt.
+
+The diagnostic rerun at `fa99295` failed in 1,011.57 s with the exact receipt
+`Failed / RTC_RUNTIME / retryable=false`; the assertion expected `retryable=true`.
+Shared maintenance was resolving the originating Windows authentication-file
+path on the Linux Controller just to read the delivery mode. That host-path
+validation refuses the already transported input before provider inspection.
+Maintenance now reads only declared delivery metadata while native capture keeps
+its original source-path validation. The expected API-loss refusal remains
+unchanged. Public uninstall and independent cleanup again
+confirmed four baseline namespaces, zero PersistentVolumes, three original nodes
+without owned profiles or API-partition residue, and zero native processes.
+
+The focused regression,
+`cargo test --locked -p spacesuit-runtime --lib runtime_control::tests::authentication_refresh_uses_transported_delivery_and_preserves_input_validation -- --exact --nocapture`,
+failed with the original maintenance implementation (`retryable=false` instead
+of `true`) and passed with the correction (one test, 1.55 s). It exercises actual
+maintenance with a foreign-platform absolute source: a valid transported snapshot
+reaches only provider inspection, while missing and unbound snapshots fail before
+any provider call. Independent source review, formatting and whitespace checks
+passed. Installed API-loss continuation still requires the rebuilt candidate.
+
+Follow-up checks passed: `cargo test --locked -p spacesuit-core --lib projections:: --quiet`
+ran all 30 selected projection tests (2.96 s), and
+`cargo test --locked -p spacesuit-runtime --lib --bins --quiet` passed 109 Runtime
+tests (30.37 s) and five Controller tests; 16 live cases remained explicitly ignored.
+Four-package all-target/all-feature Clippy passed in 35.15 s; repository formatting
+and whitespace checks passed.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and

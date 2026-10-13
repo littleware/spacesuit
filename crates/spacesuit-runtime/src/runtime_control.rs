@@ -30,7 +30,7 @@ use spacesuit_core::{
     network_control::{GovernedOrigin, PrivateControlIngress},
     projections::{
         AuthenticationDelivery, AuthenticationSnapshot, SourceVersion,
-        configured_authentication_intent, validate_prepared_projections,
+        configured_authentication_delivery, validate_prepared_projections,
     },
     runtime_control::{
         DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
@@ -3182,13 +3182,10 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         let MaintenanceInput::Authentication(snapshot) = input else {
             return Err(definitive_failure());
         };
-        let intent = configured_authentication_intent(
-            &applied.project.configuration,
-            applied.project.plan_fingerprint.clone(),
-        )
-        .map_err(|_| definitive_failure())?
-        .ok_or_else(definitive_failure)?;
-        if (intent.delivery() == AuthenticationDelivery::Copy) != snapshot.is_some() {
+        let delivery = configured_authentication_delivery(&applied.project.configuration)
+            .map_err(|_| definitive_failure())?
+            .ok_or_else(definitive_failure)?;
+        if (delivery == AuthenticationDelivery::Copy) != snapshot.is_some() {
             return Err(definitive_failure());
         }
         validate_prepared_projections(
@@ -10238,6 +10235,138 @@ mod tests {
             fixture.service.backend.state.environments[&environment_id].resources,
             prior
         );
+    }
+
+    // TC-CON-HOST-CONTROL-002 / TC-INT-BACKEND-KUBERNETES-001: transported
+    // snapshots retain their binding checks without resolving the capture host path.
+    #[test]
+    fn authentication_refresh_uses_transported_delivery_and_preserves_input_validation() {
+        let mut fixture = FreshFixture::new();
+        let source = if cfg!(windows) {
+            "/fixture/auth.json"
+        } else {
+            r"Z:\fixture\auth.json"
+        };
+        assert!(!Path::new(source).is_absolute());
+        let mut applied = fixture
+            .service
+            .prepared_project(&fixture.claim.project_id)
+            .unwrap();
+        applied.configuration =
+            spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                &serde_json::to_vec(&serde_json::json!({
+                    "schema_version":"1", "project":{"name":"project-1"},
+                    "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}},
+                    "network":{"mode":"default-allow"},
+                    "authentication":{"codex":{"file":source,"mode":"copy"}}
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let claims =
+            spacesuit_core::projections::projection_target_claims(&applied.configuration).unwrap();
+        applied.plan = plan_fixture::compile_with_binding_and_claims(
+            &applied.configuration,
+            "transported-authentication",
+            None,
+            &claims,
+        );
+        applied.plan_fingerprint = applied.plan.fingerprint().clone();
+        let snapshot = AuthenticationSnapshot::new(
+            "codex-owner",
+            applied.plan_fingerprint.clone(),
+            Digest::of_text(&claims[0].claim_id),
+            claims[0].normalized_target.clone(),
+            None,
+            spacesuit_core::projections::SecretBytes::new(b"fixture-authentication".to_vec())
+                .unwrap(),
+        )
+        .unwrap();
+        applied.authentication = Some(snapshot.clone());
+
+        let mut import = fixture.imported_resources();
+        import.resources.network_access = DockerNetworkAccess::Unrestricted;
+        import.realization = realization(&target(), &import.resources);
+        import.realization.plan = applied.plan.clone();
+        import.realization.plan_fingerprint = applied.plan_fingerprint.clone();
+        import.profile.realization_digest = import.realization.digest().unwrap();
+        import.connection.plan_fingerprint = applied.plan_fingerprint.clone();
+        fixture.fake.lock().unwrap().environments.insert(
+            import.resources.environment_id.clone(),
+            *import.resources.clone(),
+        );
+        fixture.finish(import.clone()).unwrap();
+        let launch = crate::PreparedLaunch {
+            project: applied,
+            environment_instance: import.resources.environment_instance_id.clone(),
+            idempotency_key: Id::new("transported-authentication-launch").unwrap(),
+            rebuild: false,
+            cleanup: None,
+            desktop_public_key: Some(public_key(20)),
+            source_ref: None,
+        };
+        launch
+            .validate(&import.profile.runtime_id, &target())
+            .unwrap();
+        let inputs = fixture
+            .service
+            .backend
+            .store
+            .root
+            .join("environment-inputs");
+        ensure_private_directory(&inputs).unwrap();
+        crate::project::write(
+            &inputs.join(format!("{}.json", import.resources.environment_id)),
+            &launch,
+        )
+        .unwrap();
+        let (projection, _, claim, path, _, _, _, secret) = snapshot.clone().into_parts();
+        let unbound = AuthenticationSnapshot::new(
+            projection.to_string(),
+            Digest::of_text("unbound-plan"),
+            claim,
+            path,
+            None,
+            secret,
+        )
+        .unwrap();
+        for (key, authentication, inspected) in [
+            ("missing-authentication", None, false),
+            ("unbound-authentication", Some(unbound), false),
+            ("transported-authentication", Some(snapshot), true),
+        ] {
+            {
+                let mut fake = fixture.fake.lock().unwrap();
+                fake.calls.clear();
+                fake.hub_attachment_missing = true;
+            }
+            let mut request = request(
+                RuntimeControllerOperation::RefreshAuthentication,
+                key,
+                Some(import.environment_generation),
+            );
+            request.environment_id = import.resources.environment_id.clone();
+            request.profile_generation = Some(import.profile.generation);
+            let ControllerAdminResponse::AuthenticationRefresh { receipt } = fixture
+                .service
+                .refresh_authentication(request.clone(), authentication)
+                .unwrap()
+            else {
+                panic!("authentication refresh receipt required")
+            };
+            receipt.validate_for_request(&request).unwrap();
+            assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+            assert_eq!(
+                receipt.error_code,
+                Some(RuntimeControllerErrorCode::Runtime)
+            );
+            assert_eq!(receipt.retryable, Some(inspected));
+            let calls = &fixture.fake.lock().unwrap().calls;
+            assert_eq!(
+                calls.as_slice(),
+                if inspected { &["inspect"][..] } else { &[] }
+            );
+        }
     }
 
     // TC-CON-HOST-CONTROL-002: native callers supply facts, not profile counters.
