@@ -88,3 +88,80 @@ pub fn network_request() -> Value {
         }
     })
 }
+
+pub fn physical_response() -> Value {
+    let installation = deployment();
+    let request = network_request();
+    let target = &request["desired"]["target"];
+    let digest = &installation["defaultRuntime"]["qualificationDigest"];
+    let observed_at = "2026-10-10T12:00:00Z";
+    let claim_uid = "00000000-0000-0000-0000-000000000006";
+    json!({
+        "kind": "kubernetes-response", "runtimeId": installation["runtimeId"],
+        "namespace": installation["workloadNamespace"], "observation": "present",
+        "resources": [{
+            "runtimeId": installation["runtimeId"], "namespaceUid": target["workloadNamespaceUid"],
+            "kind": "PersistentVolumeClaim", "apiGroup": "", "name": "environment-disk",
+            "uid": claim_uid, "resourceVersion": "5", "scope": "environment",
+            "intentDigest": digest,
+            "owner": {"projectId": "project", "environmentId": target["environmentId"], "generation": 1}
+        }],
+        "applicationReady": true, "deletions": [],
+        "physical": {
+            "podUid": target["podUid"], "containerId": target["containerId"],
+            "nodeName": target["nodeName"], "restartCount": target["restartCount"],
+            "imageDigest": installation["images"]["controller"], "runtimeArtifactDigest": digest,
+            "session": "session-1", "environmentGeneration": 1, "appServerProcessGeneration": 1,
+            "primary": {
+                "schemaVersion": "spacesuit.kubernetes-primary-observation/v1",
+                "kind": "primary-process-observation", "podUid": target["podUid"],
+                "containerId": target["containerId"], "admissionNonceDigest": target["admissionNonceDigest"],
+                "supervisorIdentityDigest": target["supervisorIdentityDigest"], "complete": true,
+                "observedAt": observed_at,
+                "appServerProcesses": [{"pid": 4242, "startTimeTicks": 1001, "runtimeArtifactDigest": digest}]
+            },
+            "storage": [{
+                "scope": "environment", "claimUid": claim_uid,
+                "volumeName": "pvc-00000000-0000-0000-0000-000000000007",
+                "state": "bound", "filesystem": "ext4", "qualificationDigest": digest,
+                "idmappedMount": true, "writerState": "exclusive"
+            }],
+            "network": {
+                "binding": {"target": target, "engine": request["engine"],
+                    "bindings": request["desired"]["bindings"]},
+                "programDigest": digest, "programState": "matched", "programDisposition": "installed",
+                "policyServices": "not-required", "listenerBindingDigest": null,
+                "observedAt": observed_at, "freshForMilliseconds": 2000
+            },
+            "termination": "running", "observedAt": observed_at,
+            "security": {
+                "mode": "default", "uid": 1000, "gid": 1000, "hostUsers": false,
+                "agentElevation": true, "noNewPrivileges": false,
+                "effectiveCapabilities": [], "permittedCapabilities": [], "boundingCapabilities": ["CHOWN"],
+                "qualificationDigest": digest, "sandboxProfileDigest": digest
+            }
+        }
+    })
+}
+
+pub fn strong_physical_response() -> Value {
+    let mut value = physical_response();
+    let digest = value["physical"]["runtimeArtifactDigest"].clone();
+    let physical = &mut value["physical"];
+    physical["security"]["mode"] = json!("strong");
+    physical["security"]["agentElevation"] = json!(false);
+    physical["security"]["noNewPrivileges"] = json!(true);
+    physical["security"]["boundingCapabilities"] = json!([]);
+    physical["network"]["policyServices"] = json!("healthy");
+    physical["network"]["listenerBindingDigest"] = digest.clone();
+    physical["network"]["binding"]["bindings"]["policy"] = json!({
+        "kind": "kubernetes-policy-pod", "policyId": "policy",
+        "serviceUid": "00000000-0000-0000-0000-000000000008",
+        "serviceAddress": {"family": "ipv4", "address": "10.43.0.8"},
+        "policyPodUid": "00000000-0000-0000-0000-000000000009",
+        "policyContainerId": "containerd://policy", "policyBootNonceDigest": digest,
+        "endpointInventoryDigest": digest, "resolverServicePort": 53, "resolverTargetPort": 1053,
+        "routes": [], "translationDigest": digest, "baselineProgramDigest": digest
+    });
+    value
+}

@@ -77,6 +77,20 @@ fn resources(response: Value) -> KubernetesResourceSet {
     .unwrap()
 }
 
+#[test]
+fn physical_drift_requires_stop_without_manufactured_admission_history() {
+    let retained = resources(response(false));
+    assert!(retained.admission_snapshot().is_none());
+    assert!(!retained.protection_requires_stop());
+    let mut observed = serde_json::to_value(retained).unwrap();
+    observed["applicationReady"] = json!(false);
+    observed["physical"]["network"]["programState"] = json!("mismatched");
+    observed["physical"]["network"]["programDisposition"] = json!("drop-all");
+    let drifted: KubernetesResourceSet = serde_json::from_value(observed).unwrap();
+    assert!(drifted.admission_snapshot().is_none());
+    assert!(drifted.protection_requires_stop());
+}
+
 fn preview(resources: &KubernetesResourceSet, scopes: Vec<DurabilityScope>) -> DestructivePreview {
     DestructivePreview::new(
         DestructiveOperation::Remove,

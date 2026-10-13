@@ -274,11 +274,11 @@ impl RuntimeProvider for KubernetesRuntimeProvider {
     ) -> Result<KubernetesResourceSet, ProviderFailure> {
         KubernetesRuntimeProvider::observe_cleanup_resources(self, resources).map_err(Into::into)
     }
-    fn protection_requires_stop(
+    fn observe_protection(
         &mut self,
         resources: &KubernetesResourceSet,
-    ) -> Result<bool, ProviderFailure> {
-        KubernetesRuntimeProvider::protection_requires_stop(self, resources).map_err(Into::into)
+    ) -> Result<KubernetesResourceSet, ProviderFailure> {
+        KubernetesRuntimeProvider::observe_protection(self, resources).map_err(Into::into)
     }
     fn remaining_resources(
         &mut self,

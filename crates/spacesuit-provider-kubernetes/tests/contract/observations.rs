@@ -1,65 +1,13 @@
 //! TC-CON-BACKEND-KUBERNETES-001: readiness requires coherent physical evidence.
-use super::{deployment, support, validator};
+pub(super) use super::support::{
+    physical_response as fixture, strong_physical_response as strong_fixture,
+};
+use super::{deployment, validator};
 use serde_json::{Value, json};
 use spacesuit_provider_kubernetes::{
     Deployment, KubernetesProviderResponseExtension, PrimaryProcessObservation,
     PrimarySecurityObservation, StorageObservation,
 };
-
-pub(super) fn fixture() -> Value {
-    let installation = deployment();
-    let request = support::network_request();
-    let target = &request["desired"]["target"];
-    let digest = &installation["defaultRuntime"]["qualificationDigest"];
-    let observed_at = "2026-10-10T12:00:00Z";
-    let claim_uid = "00000000-0000-0000-0000-000000000006";
-    json!({
-        "kind": "kubernetes-response", "runtimeId": installation["runtimeId"],
-        "namespace": installation["workloadNamespace"], "observation": "present",
-        "resources": [{
-            "runtimeId": installation["runtimeId"], "namespaceUid": target["workloadNamespaceUid"],
-            "kind": "PersistentVolumeClaim", "apiGroup": "", "name": "environment-disk",
-            "uid": claim_uid, "resourceVersion": "5", "scope": "environment",
-            "intentDigest": digest,
-            "owner": {"projectId": "project", "environmentId": target["environmentId"], "generation": 1}
-        }],
-        "applicationReady": true, "deletions": [],
-        "physical": {
-            "podUid": target["podUid"], "containerId": target["containerId"],
-            "nodeName": target["nodeName"], "restartCount": target["restartCount"],
-            "imageDigest": installation["images"]["controller"], "runtimeArtifactDigest": digest,
-            "session": "session-1", "environmentGeneration": 1, "appServerProcessGeneration": 1,
-            "primary": {
-                "schemaVersion": "spacesuit.kubernetes-primary-observation/v1",
-                "kind": "primary-process-observation", "podUid": target["podUid"],
-                "containerId": target["containerId"], "admissionNonceDigest": target["admissionNonceDigest"],
-                "supervisorIdentityDigest": target["supervisorIdentityDigest"], "complete": true,
-                "observedAt": observed_at,
-                "appServerProcesses": [{"pid": 4242, "startTimeTicks": 1001, "runtimeArtifactDigest": digest}]
-            },
-            "storage": [{
-                "scope": "environment", "claimUid": claim_uid,
-                "volumeName": "pvc-00000000-0000-0000-0000-000000000007",
-                "state": "bound", "filesystem": "ext4", "qualificationDigest": digest,
-                "idmappedMount": true, "writerState": "exclusive"
-            }],
-            "network": {
-                "binding": {"target": target, "engine": request["engine"],
-                    "bindings": request["desired"]["bindings"]},
-                "programDigest": digest, "programState": "matched", "programDisposition": "installed",
-                "policyServices": "not-required", "listenerBindingDigest": null,
-                "observedAt": observed_at, "freshForMilliseconds": 2000
-            },
-            "termination": "running", "observedAt": observed_at,
-            "security": {
-                "mode": "default", "uid": 1000, "gid": 1000, "hostUsers": false,
-                "agentElevation": true, "noNewPrivileges": false,
-                "effectiveCapabilities": [], "permittedCapabilities": [], "boundingCapabilities": ["CHOWN"],
-                "qualificationDigest": digest, "sandboxProfileDigest": digest
-            }
-        }
-    })
-}
 
 fn accepts(value: &Value) -> bool {
     serde_json::from_value::<KubernetesProviderResponseExtension>(value.clone())
@@ -98,28 +46,6 @@ fn storage_observation_accepts_api_volume_names_and_preserves_claim_identity() {
         assert!(!check.is_valid(&missing));
         assert!(serde_json::from_value::<StorageObservation>(missing).is_err());
     }
-}
-
-pub(super) fn strong_fixture() -> Value {
-    let mut value = fixture();
-    let digest = value["physical"]["runtimeArtifactDigest"].clone();
-    let physical = &mut value["physical"];
-    physical["security"]["mode"] = json!("strong");
-    physical["security"]["agentElevation"] = json!(false);
-    physical["security"]["noNewPrivileges"] = json!(true);
-    physical["security"]["boundingCapabilities"] = json!([]);
-    physical["network"]["policyServices"] = json!("healthy");
-    physical["network"]["listenerBindingDigest"] = digest.clone();
-    physical["network"]["binding"]["bindings"]["policy"] = json!({
-        "kind": "kubernetes-policy-pod", "policyId": "policy",
-        "serviceUid": "00000000-0000-0000-0000-000000000008",
-        "serviceAddress": {"family": "ipv4", "address": "10.43.0.8"},
-        "policyPodUid": "00000000-0000-0000-0000-000000000009",
-        "policyContainerId": "containerd://policy", "policyBootNonceDigest": digest,
-        "endpointInventoryDigest": digest, "resolverServicePort": 53, "resolverTargetPort": 1053,
-        "routes": [], "translationDigest": digest, "baselineProgramDigest": digest
-    });
-    value
 }
 
 #[test]

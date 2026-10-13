@@ -23,8 +23,11 @@ use spacesuit_core::{
     },
     configuration::{Digest, ResolvedPlan},
     environment::EnvironmentInstanceId,
-    host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
-    network_control::PrivateControlIngress,
+    host_control::{
+        AdmissionObservation, AdmissionSnapshot, HostControlError, Id, require_exact_ownership,
+        require_same_ownership_lineage,
+    },
+    network_control::{GovernedOrigin, PrivateControlIngress},
     projections::{
         AuthenticationDelivery, AuthenticationSnapshot, SourceVersion,
         configured_authentication_intent, validate_prepared_projections,
@@ -5391,17 +5394,47 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             )
     }
 
-    /// Read-only projection of Controller ownership for native status/diagnostics.
-    /// Never reconstruct lifecycle authority in the host catalog.
+    fn retain_protection_observation(
+        &mut self,
+        environment_id: &Id,
+        resources: &R,
+    ) -> Result<(), HostControlError> {
+        let mut next = self.backend.state.clone();
+        let environment = next
+            .environments
+            .get_mut(environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        if environment.resources == *resources {
+            return Ok(());
+        }
+        environment.resources = resources.clone();
+        self.backend.store.save(&next)?;
+        self.backend.state = next;
+        Ok(())
+    }
+
+    /// Observe Controller-owned resources for native status/diagnostics.
+    /// Retain admission observations with the lifecycle owner.
     pub fn inspect_environment(
         &mut self,
         project_id: &Id,
         environment_id: &Id,
-    ) -> Result<spacesuit_core::operations::EnvironmentStateRecord, HostControlError> {
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
         use spacesuit_core::operations::{
             ContractRecordReference, EnvironmentStateRecord, LifecycleState,
             ResolvedSchemaVersions, current_timestamp,
         };
+        let response =
+            |state, resources: Option<&R>| ControllerAdminResponse::EnvironmentInspection {
+                state: Box::new(state),
+                admission: resources
+                    .and_then(RuntimeResources::admission_snapshot)
+                    .cloned()
+                    .map(Box::new),
+                governed_origins: resources
+                    .map(RuntimeResources::admission_origins)
+                    .unwrap_or_default(),
+            };
         let unfinished = self.unfinished_environment().filter(|entry| {
             &entry.launch.project_id == project_id
                 && entry.launch.environment_id.as_ref() == Some(environment_id)
@@ -5428,7 +5461,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             } else {
                 LifecycleState::Unknown
             };
-            return Ok(state);
+            return Ok(response(state, None));
         }
         let capability = self
             .capability_snapshot()?
@@ -5438,7 +5471,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 &entry.project_id == project_id && &entry.environment_id == environment_id
             });
         let Some(capability) = capability else {
-            return Ok(state);
+            return Ok(response(state, None));
         };
         let profile = self
             .controller
@@ -5455,12 +5488,43 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if registered.resources.project_id() != project_id {
             return Err(HostControlError::provider_contract_mismatch());
         }
-        let request = observation_request(&profile, environment_id)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        let resources = self
-            .backend
-            .inspect(&request, registered.resources.clone())
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let resources = if registered.resources.admission_snapshot().is_some()
+            || self.backend.state.target.provider()
+                == spacesuit_core::backend::ProviderKind::Kubernetes
+        {
+            let resources = self
+                .backend
+                .provider
+                .observe_protection(&registered.resources)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+            self.retain_protection_observation(environment_id, &resources)?;
+            let admission = resources.admission_snapshot();
+            if admission.is_none_or(|admission| {
+                matches!(
+                    admission.observation,
+                    AdmissionObservation::Degraded(_) | AdmissionObservation::Revoked
+                )
+            }) {
+                state.lifecycle = if admission.is_none() && resources.compute_stopped() {
+                    LifecycleState::Stopped
+                } else {
+                    LifecycleState::Unknown
+                };
+                state.plan_fingerprint = Some(self.environment_plan(&capability.profile_id)?);
+                state.updated_at = admission
+                    .map(|admission| admission.observed_at.clone())
+                    .unwrap_or_else(current_timestamp);
+                state.validate()?;
+                return Ok(response(state, Some(&resources)));
+            }
+            resources
+        } else {
+            let request = observation_request(&profile, environment_id)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+            self.backend
+                .inspect(&request, registered.resources.clone())
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+        };
         let engine = self
             .backend
             .provider
@@ -5489,7 +5553,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             LifecycleState::Stopped
         };
         state.validate()?;
-        Ok(state)
+        Ok(response(state, Some(&resources)))
     }
 
     /// Resolve the read-only source for a host-local archive. The destination
@@ -6455,7 +6519,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .ok_or_else(|| HostControlError::backend_failure(false))?;
         self.backend
             .complete_storage_transfer(&capability.environment_id)?;
-        let environment = self
+        let mut environment = self
             .backend
             .state
             .environments
@@ -6467,46 +6531,57 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
             && environment.resources.running()
         {
-            if self
-                .backend
-                .provider
-                .protection_requires_stop(&environment.resources)
-                == Ok(true)
-            {
-                let digest = Digest::of_json(&serde_json::json!({
-                    "environment": capability.environment_id,
-                    "generation": capability.environment_generation,
-                    "boot": environment.resources.compute_instance_id(),
-                }))
-                .map_err(|_| HostControlError::backend_failure(false))?;
-                let request = RuntimeControllerRequest {
-                    operation: RuntimeControllerOperation::StopEnvironment,
-                    project_id: Some(profile.project_id.clone()),
-                    profile_generation: Some(profile.generation),
-                    expected_environment_generation: Some(capability.environment_generation),
-                    creation_idempotency_key: None,
-                    retain_state: Some(true),
-                    idempotency_key: Id::new(format!(
-                        "{PROTECTION_STOP_PREFIX}{}",
-                        &digest.as_str()[7..39]
-                    ))?,
-                    ..observed_request
-                };
-                return self.controller.handle(request, &mut self.backend).map(Some);
-            }
             match self
                 .backend
                 .provider
-                .observe_cleanup_resources(&environment.resources)
+                .observe_protection(&environment.resources)
             {
-                Ok(resources) if resources.running() => (),
-                Ok(_) => {
-                    return self
-                        .controller
-                        .handle(observed_request, &mut self.backend)
-                        .map(Some);
+                Ok(resources) => {
+                    let observation = resources
+                        .admission_snapshot()
+                        .map(|admission| admission.observation);
+                    self.retain_protection_observation(&capability.environment_id, &resources)?;
+                    if resources.protection_requires_stop() {
+                        let digest = Digest::of_json(&serde_json::json!({
+                            "environment": capability.environment_id,
+                            "generation": capability.environment_generation,
+                            "boot": resources.compute_instance_id(),
+                        }))
+                        .map_err(|_| HostControlError::backend_failure(false))?;
+                        let request = RuntimeControllerRequest {
+                            operation: RuntimeControllerOperation::StopEnvironment,
+                            project_id: Some(profile.project_id.clone()),
+                            profile_generation: Some(profile.generation),
+                            expected_environment_generation: Some(
+                                capability.environment_generation,
+                            ),
+                            creation_idempotency_key: None,
+                            retain_state: Some(true),
+                            idempotency_key: Id::new(format!(
+                                "{PROTECTION_STOP_PREFIX}{}",
+                                &digest.as_str()[7..39]
+                            ))?,
+                            ..observed_request
+                        };
+                        return self.controller.handle(request, &mut self.backend).map(Some);
+                    }
+                    if matches!(observation, Some(AdmissionObservation::Degraded(_))) {
+                        return Ok(None);
+                    }
+                    if observation == Some(AdmissionObservation::Stopped)
+                        || !resources.running()
+                        || resources.running() != capability.running
+                    {
+                        return self
+                            .controller
+                            .handle(observed_request, &mut self.backend)
+                            .map(Some);
+                    }
+                    environment.resources = resources;
                 }
-                Err(failure) if failure.retryable => return Ok(None),
+                Err(failure) if failure.retryable => {
+                    return Err(HostControlError::backend_failure(true));
+                }
                 Err(_) => {
                     let mut nonce = [0u8; 16];
                     getrandom::getrandom(&mut nonce)
@@ -6541,6 +6616,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         }
         // Complete a backend commit whose Controller receipt did not survive.
         if environment.environment_generation != capability.environment_generation
+            || environment.resources.running() != capability.running
             || environment.readiness.app_server_process_generation
                 != capability.app_server_process_generation
         {
@@ -6548,6 +6624,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .controller
                 .handle(observed_request, &mut self.backend)
                 .map(Some);
+        }
+        if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
+            && environment.resources.admission_snapshot().is_none()
+        {
+            return Ok(None);
         }
         self.backend
             .realization(&profile)
@@ -7117,6 +7198,10 @@ pub enum ControllerAdminResponse<R: RuntimeResources = DockerResourceSet> {
     },
     EnvironmentInspection {
         state: Box<spacesuit_core::operations::EnvironmentStateRecord>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admission: Option<Box<AdmissionSnapshot>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        governed_origins: Vec<GovernedOrigin>,
     },
     AuthenticationRefresh {
         receipt: RuntimeControllerReceipt,
@@ -11927,7 +12012,16 @@ mod tests {
                 .get_mut(&environment)
                 .unwrap()
                 .running = running;
-            let state = service.inspect_environment(&project, &environment).unwrap();
+            let ControllerAdminResponse::EnvironmentInspection {
+                state,
+                admission,
+                governed_origins,
+            } = service.inspect_environment(&project, &environment).unwrap()
+            else {
+                panic!("expected environment inspection");
+            };
+            assert!(admission.is_none());
+            assert!(governed_origins.is_empty());
             state.validate().unwrap();
             assert_eq!(
                 state.lifecycle,
@@ -11953,13 +12047,13 @@ mod tests {
                 .iter()
                 .all(|call| matches!(*call, "inspect" | "observe-engine"))
         );
-        assert_eq!(
-            service
-                .inspect_environment(&project, &Id::new("absent").unwrap())
-                .unwrap()
-                .lifecycle,
-            LifecycleState::Absent
-        );
+        let ControllerAdminResponse::EnvironmentInspection { state, .. } = service
+            .inspect_environment(&project, &Id::new("absent").unwrap())
+            .unwrap()
+        else {
+            panic!("expected environment inspection");
+        };
+        assert_eq!(state.lifecycle, LifecycleState::Absent);
         register_native_project(&mut service, &root);
         let mut applied = service.prepared_project(&project).unwrap();
         applied.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
@@ -12073,6 +12167,58 @@ mod tests {
                 .any(|call| ["start", "stop"].contains(call))
         );
         drop(fake);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_reconciles_a_retained_stop_after_controller_reopen() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let started = service
+            .handle(request(
+                RuntimeControllerOperation::StartEnvironment,
+                "start-before-retained-stop",
+                Some(1),
+            ))
+            .unwrap();
+        assert_eq!(started.running, Some(true));
+        let environment_id = Id::new("env-project-1").unwrap();
+        let stopped = {
+            let mut state = fake.lock().unwrap();
+            state.app_servers.clear();
+            let resources = state.environments.get_mut(&environment_id).unwrap();
+            resources.running = false;
+            resources.clone()
+        };
+        service
+            .retain_protection_observation(&environment_id, &stopped)
+            .unwrap();
+        drop(service);
+
+        let mut service = open_recovery_service(&root, &fake);
+        assert!(
+            !service.backend.state.environments[&environment_id]
+                .resources
+                .running()
+        );
+        assert!(service.capability_snapshot().unwrap().environments[0].running);
+        fake.lock().unwrap().calls.clear();
+        let observed = service
+            .recover_next_environment(&mut None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(observed.running, Some(false));
+        assert!(
+            fake.lock()
+                .unwrap()
+                .calls
+                .iter()
+                .all(|call| !matches!(*call, "start" | "stop" | "start-app" | "stop-app"))
+        );
+        drop(service);
+        let service = open_recovery_service(&root, &fake);
+        assert!(!service.capability_snapshot().unwrap().environments[0].running);
         drop(service);
         fs::remove_dir_all(root).unwrap();
     }

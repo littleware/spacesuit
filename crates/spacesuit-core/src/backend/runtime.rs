@@ -99,6 +99,18 @@ pub trait RuntimeResources:
 
     fn inventory_observation(&self) -> Option<Self::InventoryObservation>;
 
+    fn admission_snapshot(&self) -> Option<&crate::host_control::AdmissionSnapshot> {
+        None
+    }
+    fn admission_origins(&self) -> Vec<crate::network_control::GovernedOrigin> {
+        Vec::new()
+    }
+    fn protection_requires_stop(&self) -> bool {
+        self.admission_snapshot().is_some_and(|snapshot| {
+            snapshot.observation == crate::host_control::AdmissionObservation::Revoked
+        })
+    }
+
     fn lineage_matches(
         &self,
         next: &Self,
@@ -337,13 +349,13 @@ pub trait RuntimeProvider: Send {
         &mut self,
         resources: &Self::ResourceSet,
     ) -> Result<Self::ResourceSet, super::ProviderFailure>;
-    /// Positive protection drift already contained by the physical network
-    /// owner requires ordinary compute stop. An observation error is not drift.
-    fn protection_requires_stop(
+    /// Retain full admission observations in the existing owned resource set.
+    /// Observation loss preserves historical proof; positive drift revokes it.
+    fn observe_protection(
         &mut self,
-        _resources: &Self::ResourceSet,
-    ) -> Result<bool, super::ProviderFailure> {
-        Ok(false)
+        resources: &Self::ResourceSet,
+    ) -> Result<Self::ResourceSet, super::ProviderFailure> {
+        Ok(resources.clone())
     }
     fn remaining_resources(
         &mut self,

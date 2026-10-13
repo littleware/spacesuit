@@ -16,11 +16,16 @@ use spacesuit_core::{
         CodexRuntimeIdentity,
         image::{CodexPackageManifest, CodexRuntimeContract, ImageContract},
     },
+    host_control::{
+        AdmissionGateState, AdmissionObservation, AdmissionSnapshot, CurrentAdmissionContext,
+        InstallerDisposition, NetworkNamespaceAdmissionBinding, ObservationLoss,
+        WorkloadNetworkAuthority,
+    },
     network_control::{
         BaselineContainment, BaselineEgress, BaselineIsolationPlan, BaselineObservationFailure,
         GovernedOrigin, IpAddress, KubernetesNetworkObservation, KubernetesNetworkRealization,
-        KubernetesNetworkRole, KubernetesNetworkTarget, NetworkId, NetworkPlan, NetworkProvider,
-        OriginClass,
+        KubernetesNetworkRole, KubernetesNetworkTarget, KubernetesPolicyServices,
+        KubernetesProgramState, NetworkId, NetworkPlan, NetworkProvider, OriginClass,
     },
     operations::TargetArchitecture,
 };
@@ -35,6 +40,158 @@ fn admission() -> KubernetesError {
 
 fn digest(value: &str) -> Result<Digest, KubernetesError> {
     Digest::try_from(value.to_owned()).map_err(|_| admission())
+}
+
+fn evidence_id(kind: &str, value: serde_json::Value) -> Result<Id, KubernetesError> {
+    let digest = Digest::of_json(&value).map_err(|_| admission())?;
+    Id::new(format!("{kind}-{}", &digest.as_str()[7..39])).map_err(|_| admission())
+}
+
+fn primary_identity(physical: &PhysicalObservation) -> Result<Digest, KubernetesError> {
+    Digest::of_json(&serde_json::json!({
+        "podUid": physical.pod_uid, "containerId": physical.container_id,
+        "restartCount": physical.restart_count,
+        "admissionNonceDigest": physical.primary.admission_nonce_digest,
+    }))
+    .map_err(|_| admission())
+}
+
+fn service_identity(
+    network: &KubernetesNetworkObservation,
+    role: &str,
+) -> Result<Digest, KubernetesError> {
+    let policy = &network.binding.bindings.policy;
+    match (network.policy_services, policy) {
+        (KubernetesPolicyServices::NotRequired, None) => {}
+        (KubernetesPolicyServices::Healthy, Some(binding))
+            if network.listener_binding_digest.as_ref()
+                == Some(&binding.canonical_digest().map_err(|_| admission())?) => {}
+        _ => return Err(admission()),
+    }
+    // Absence is an observed baseline fact, never an unavailable required service.
+    Digest::of_json(
+        &serde_json::json!({"role":role,"policyServices":network.policy_services,"binding":policy}),
+    )
+    .map_err(|_| admission())
+}
+
+fn admitted_snapshot(
+    plan: &Digest,
+    installer_receipt_id: Id,
+    topology_digest: Digest,
+    physical: &PhysicalObservation,
+    verified_at: String,
+) -> Result<AdmissionSnapshot, KubernetesError> {
+    physical.validate()?;
+    if !physical.supports_readiness() {
+        return Err(admission());
+    }
+    let network = &physical.network;
+    let mut binding = NetworkNamespaceAdmissionBinding {
+        binding_id: installer_receipt_id.clone(),
+        network_namespace_identity_digest: network
+            .binding
+            .target
+            .network_namespace_identity_digest
+            .clone(),
+        admission_nonce_digest: physical.primary.admission_nonce_digest.clone(),
+        supervisor_identity_digest: physical.primary.supervisor_identity_digest.clone(),
+        topology_digest,
+        kernel_program_digest: network.program_digest.clone().ok_or_else(admission)?,
+        gateway_identity_digest: service_identity(network, "gateway")?,
+        resolver_identity_digest: service_identity(network, "resolver")?,
+        installer_receipt_id,
+        installer_disposition: InstallerDisposition::NamespaceProgramInstalled,
+        workload_authority: WorkloadNetworkAuthority {
+            net_admin: false,
+            net_raw: false,
+            bpf: false,
+            sys_admin: false,
+            host_namespace: false,
+            unmediated_devices: false,
+            raw_host_engine_endpoint: false,
+        },
+        gate_state: AdmissionGateState::Open,
+        bound_at: verified_at.clone(),
+    };
+    binding.binding_id = evidence_id("network-binding", serde_json::json!(binding))?;
+    let context = CurrentAdmissionContext {
+        plan_fingerprint: plan.clone(),
+        primary_container_identity_digest: primary_identity(physical)?,
+        network_receipt_id: evidence_id(
+            "network-receipt",
+            serde_json::json!({"binding":binding,"network":network}),
+        )?,
+        installer_receipt_id: binding.installer_receipt_id.clone(),
+        verification_id: evidence_id("network-verification", serde_json::json!(physical))?,
+        network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
+        admission_nonce_digest: binding.admission_nonce_digest.clone(),
+        supervisor_identity_digest: binding.supervisor_identity_digest.clone(),
+        topology_digest: binding.topology_digest.clone(),
+        kernel_program_digest: binding.kernel_program_digest.clone(),
+        gateway_identity_digest: binding.gateway_identity_digest.clone(),
+        resolver_identity_digest: binding.resolver_identity_digest.clone(),
+    };
+    Ok(AdmissionSnapshot {
+        context,
+        binding,
+        observation: AdmissionObservation::Healthy,
+        verified_at: verified_at.clone(),
+        observed_at: verified_at,
+        quiescence: None,
+    })
+}
+
+fn restore_snapshot(
+    snapshot: &AdmissionSnapshot,
+    previous: &PhysicalObservation,
+    current: &PhysicalObservation,
+    verified_at: String,
+) -> Result<AdmissionSnapshot, KubernetesError> {
+    snapshot.validate().map_err(|_| admission())?;
+    current.validate()?;
+    if !current.supports_readiness()
+        || !matches!(
+            snapshot.observation,
+            AdmissionObservation::Healthy | AdmissionObservation::Degraded(_)
+        )
+        || current.network.binding.target != previous.network.binding.target
+        || current.network.binding.bindings != previous.network.binding.bindings
+        || current.security != previous.security
+        || primary_identity(current)? != snapshot.context.primary_container_identity_digest
+        || current.primary.supervisor_identity_digest != snapshot.binding.supervisor_identity_digest
+        || current.network.program_state != KubernetesProgramState::Matched
+        || current.network.program_digest.as_ref() != Some(&snapshot.binding.kernel_program_digest)
+        || service_identity(&current.network, "gateway")?
+            != snapshot.binding.gateway_identity_digest
+        || service_identity(&current.network, "resolver")?
+            != snapshot.binding.resolver_identity_digest
+    {
+        return Err(admission());
+    }
+    let mut restored = snapshot.clone();
+    restored.observation = AdmissionObservation::Healthy;
+    restored.verified_at = verified_at.clone();
+    restored.observed_at = verified_at;
+    Ok(restored)
+}
+
+fn admission_observed(
+    resources: &KubernetesResourceSet,
+    observation: AdmissionObservation,
+) -> Result<KubernetesResourceSet, KubernetesError> {
+    let Some(mut snapshot) = resources.admission_snapshot().cloned() else {
+        return Ok(resources.clone());
+    };
+    if matches!(
+        snapshot.observation,
+        AdmissionObservation::Healthy | AdmissionObservation::Degraded(_)
+    ) && snapshot.observation != observation
+    {
+        snapshot.observation = observation;
+        snapshot.observed_at = timestamp()?.as_str().to_owned();
+    }
+    resources.clone().with_admission(Some(snapshot))
 }
 
 fn capabilities(bits: u64) -> Result<Vec<String>, KubernetesError> {
@@ -134,11 +291,24 @@ impl KubernetesRuntimeProvider {
         Ok(observed)
     }
 
-    pub(super) fn protection_requires_stop(
+    pub(super) fn observe_protection(
         &self,
         resources: &KubernetesResourceSet,
-    ) -> Result<bool, KubernetesError> {
-        self.check(resources)?;
+    ) -> Result<KubernetesResourceSet, KubernetesError> {
+        let snapshot = resources.admission_snapshot();
+        if resources.protection_requires_stop() {
+            return Ok(resources.clone());
+        }
+        if let Err(error) = self.check(resources) {
+            return if error.reason == KubernetesReason::ApiUnavailable {
+                admission_observed(
+                    resources,
+                    AdmissionObservation::Degraded(ObservationLoss::ApiUnavailable),
+                )
+            } else {
+                Err(error)
+            };
+        }
         let mut unknown = None;
         for previous in resources
             .physical()
@@ -147,20 +317,86 @@ impl KubernetesRuntimeProvider {
             .chain(resources.policy_network())
         {
             match self.observe_network(previous) {
-                Ok(observed)
-                    if observed.program_state
-                        == spacesuit_core::network_control::KubernetesProgramState::Mismatched =>
-                {
-                    return Ok(true);
+                Ok(observed) if observed.program_state == KubernetesProgramState::Mismatched => {
+                    return admission_observed(resources, AdmissionObservation::Revoked)?
+                        .with_network_observation(observed);
                 }
-                Ok(observed)
-                    if observed.program_state
-                        == spacesuit_core::network_control::KubernetesProgramState::Matched => {}
-                Ok(_) => unknown = Some(admission()),
-                Err(error) => unknown = Some(error),
+                Ok(observed) if observed.program_state == KubernetesProgramState::Matched => {}
+                Ok(_) => unknown = Some(Ok(ObservationLoss::EngineUnavailable)),
+                Err(error) if error.reason == KubernetesReason::ApiUnavailable => {
+                    unknown = Some(Ok(ObservationLoss::EngineUnavailable));
+                }
+                Err(error) => unknown = Some(Err(error)),
             }
         }
-        unknown.map_or(Ok(false), Err)
+        match self.observe_cleanup_resources(resources) {
+            Ok(observed) if observed.compute_stopped() => Ok(observed),
+            Ok(observed) => {
+                let Some(snapshot) = snapshot else {
+                    return Ok(observed);
+                };
+                let restored = restore_snapshot(
+                    snapshot,
+                    resources.physical().ok_or_else(admission)?,
+                    observed.physical().ok_or_else(admission)?,
+                    timestamp()?.as_str().to_owned(),
+                )?;
+                observed.with_admission(Some(restored))
+            }
+            Err(error) if error.reason == KubernetesReason::ApiUnavailable => {
+                let cause = if let Some(Ok(cause)) = unknown {
+                    match self.current_primary(
+                        resources,
+                        spacesuit_core::backend::RuntimeTransportAccess::Retained,
+                    ) {
+                        Ok(_) => cause,
+                        Err(failure) if failure.reason == KubernetesReason::ApiUnavailable => {
+                            ObservationLoss::ApiUnavailable
+                        }
+                        Err(failure) => return Err(failure),
+                    }
+                } else {
+                    ObservationLoss::ApiUnavailable
+                };
+                admission_observed(resources, AdmissionObservation::Degraded(cause))
+            }
+            Err(error) => {
+                if let Some(cause) = unknown {
+                    // Prove the retained boot still exists before interpreting
+                    // an old target's missing observation as loss of its observer.
+                    self.current_primary(
+                        resources,
+                        spacesuit_core::backend::RuntimeTransportAccess::Retained,
+                    )?;
+                    return admission_observed(resources, AdmissionObservation::Degraded(cause?));
+                }
+                // An unavailable required listener is observation loss, not
+                // permission to restart an unchanged admitted environment.
+                if resources.mode() == PrivilegeMode::Strong {
+                    let mut network = resources.physical().ok_or_else(admission)?.network.clone();
+                    match self.observe_policy(resources, &mut network) {
+                        Ok(()) if network.policy_services != KubernetesPolicyServices::Healthy => {
+                            return admission_observed(
+                                resources,
+                                AdmissionObservation::Degraded(
+                                    ObservationLoss::PolicyServicesUnavailable,
+                                ),
+                            );
+                        }
+                        Err(loss) if loss.reason == KubernetesReason::ApiUnavailable => {
+                            return admission_observed(
+                                resources,
+                                AdmissionObservation::Degraded(
+                                    ObservationLoss::PolicyServicesUnavailable,
+                                ),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                Err(error)
+            }
+        }
     }
 
     pub(super) fn prepare_network(
@@ -198,7 +434,16 @@ impl KubernetesRuntimeProvider {
     pub(super) fn apply_network(
         &self,
         application: NetworkApplication,
-    ) -> Result<KubernetesNetworkObservation, KubernetesError> {
+    ) -> Result<(KubernetesNetworkObservation, Id, Digest), KubernetesError> {
+        let topology = match &application.desired.plan {
+            NetworkPlan::Restricted(plans) => {
+                plans.policy.topology_digest().map_err(|_| admission())?
+            }
+            NetworkPlan::BaselineIsolation(_) => Digest::of_json(&serde_json::json!({
+                "plan": application.desired.plan, "bindings": application.desired.bindings,
+            }))
+            .map_err(|_| admission())?,
+        };
         let result = self.client.network_engine_request(
             &self.deployment,
             &application.engine,
@@ -224,7 +469,12 @@ impl KubernetesRuntimeProvider {
         if result.result.state != NetworkEngineState::Installed {
             return Err(admission());
         }
-        result.result.observation.ok_or_else(admission)
+        let receipt = evidence_id("namespace-install", serde_json::json!(result))?;
+        Ok((
+            result.result.observation.ok_or_else(admission)?,
+            receipt,
+            topology,
+        ))
     }
 
     pub(super) fn retire_network(
@@ -770,6 +1020,7 @@ impl KubernetesRuntimeProvider {
             RuntimePhaseTiming::new(&effect.operation_id, "kubernetes.boot-observation");
         let selected = self.selected(&resources)?;
         let primary = self.supervisor(&selected)?;
+        let opens_boot = primary.state == AdmissionState::Closed;
         let mut runtime = self.image_runtime(&resources, &selected)?;
         if let Some(digest) = resources.runtime_artifact_digest() {
             runtime.runtime_digest = digest.clone();
@@ -815,7 +1066,9 @@ impl KubernetesRuntimeProvider {
                 resources = self.reconcile_policy_boot(previous, resources, &target)?;
             }
         }
-        let (resources, network) = if resources.mode() == PrivilegeMode::Strong {
+        let (resources, network, installer_receipt, topology) = if resources.mode()
+            == PrivilegeMode::Strong
+        {
             timing.next("kubernetes.strong-policy-prepare");
             let policy = self.prepare_policy(effect, &resources, target.clone())?;
             timing.next("kubernetes.network-compile");
@@ -873,10 +1126,11 @@ impl KubernetesRuntimeProvider {
                         &effect.operation_id,
                         "kubernetes.policy-network-readiness",
                     );
-                    self.apply_network(policy.application).and_then(|baseline| {
-                        self.activate_policy(&resources, &policy.selected, &plans, &baseline)?;
-                        Ok(baseline)
-                    })
+                    self.apply_network(policy.application)
+                        .and_then(|(baseline, _, _)| {
+                            self.activate_policy(&resources, &policy.selected, &plans, &baseline)?;
+                            Ok(baseline)
+                        })
                 };
                 let primary_result = primary_job
                     .join()
@@ -886,14 +1140,15 @@ impl KubernetesRuntimeProvider {
             });
             timing.next("kubernetes.protection-readback");
             let resources = resources.with_policy_network(policy_result?)?;
-            let mut network = self.inspect_network(&primary_result?)?;
+            let (installed, installer_receipt, topology) = primary_result?;
+            let mut network = self.inspect_network(&installed)?;
             self.observe_policy(&resources, &mut network)?;
             if network.policy_services
                 != spacesuit_core::network_control::KubernetesPolicyServices::Healthy
             {
                 return Err(admission());
             }
-            (resources, network)
+            (resources, network, installer_receipt, topology)
         } else {
             timing.next("kubernetes.network-compile");
             let desired = self.baseline_desired(effect, &resources, target)?;
@@ -901,8 +1156,8 @@ impl KubernetesRuntimeProvider {
             let resources = resources.with_network_targets(vec![application.retained()])?;
             self.record_progress(effect, &resources)?;
             timing.next("kubernetes.primary-network");
-            let network = self.apply_network(application)?;
-            (resources, network)
+            let (network, installer_receipt, topology) = self.apply_network(application)?;
+            (resources, network, installer_receipt, topology)
         };
         timing.next("kubernetes.preopen-checks");
         if resources.private_control_ingress().is_some()
@@ -994,16 +1249,156 @@ impl KubernetesRuntimeProvider {
         }
         timing.next("kubernetes.ready-observation");
         let physical = self.physical(&resources, &selected, primary, &runtime, network)?;
-        resources.observed(KubernetesProviderResponseExtension {
-            kind: ProviderResponseKind::KubernetesResponse,
-            runtime_id: self.deployment.runtime_id.clone(),
-            namespace: self.deployment.workload_namespace.clone(),
-            observation: ObservationState::Present,
-            resources: resources.handles().to_vec(),
-            application_ready: physical.supports_readiness(),
-            reason: None,
-            physical: Some(physical),
-            deletions: Vec::new(),
-        })
+        let verified_at = timestamp()?.as_str().to_owned();
+        let admission = if opens_boot {
+            Some(admitted_snapshot(
+                effect.plan.fingerprint(),
+                installer_receipt,
+                topology,
+                &physical,
+                verified_at,
+            )?)
+        } else {
+            // Re-observation cannot manufacture an original admission time.
+            // A changed binding needs its owning rebind proof, not an old timestamp.
+            previous.and_then(|previous| {
+                let snapshot = previous.admission_snapshot()?;
+                if &snapshot.context.plan_fingerprint != effect.plan.fingerprint() {
+                    return None;
+                }
+                restore_snapshot(snapshot, previous.physical()?, &physical, verified_at).ok()
+            })
+        };
+        resources
+            .observed(KubernetesProviderResponseExtension {
+                kind: ProviderResponseKind::KubernetesResponse,
+                runtime_id: self.deployment.runtime_id.clone(),
+                namespace: self.deployment.workload_namespace.clone(),
+                observation: ObservationState::Present,
+                resources: resources.handles().to_vec(),
+                application_ready: physical.supports_readiness(),
+                reason: None,
+                physical: Some(physical),
+                deletions: Vec::new(),
+            })?
+            .with_admission(admission)
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    const ADMITTED: &str = "2026-10-10T12:00:01Z";
+    const RESTORED: &str = "2026-10-10T12:00:10Z";
+
+    fn physical(strong: bool) -> PhysicalObservation {
+        let value = if strong {
+            crate::test_support::strong_physical_response()
+        } else {
+            crate::test_support::physical_response()
+        };
+        let mut physical: PhysicalObservation =
+            serde_json::from_value(value["physical"].clone()).unwrap();
+        if let Some(binding) = &physical.network.binding.bindings.policy {
+            physical.network.listener_binding_digest = Some(binding.canonical_digest().unwrap());
+        }
+        physical
+    }
+
+    fn snapshot(physical: &PhysicalObservation) -> AdmissionSnapshot {
+        admitted_snapshot(
+            &Digest::of_text("admitted-plan"),
+            Id::new("actual-namespace-install").unwrap(),
+            Digest::of_text("compiled-topology"),
+            physical,
+            ADMITTED.into(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn admission_binds_default_absence_and_actual_restricted_listeners() {
+        let baseline = physical(false);
+        let default = snapshot(&baseline);
+        default.validate().unwrap();
+        assert_eq!(default.binding.bound_at, ADMITTED);
+        assert_eq!(
+            default.binding.installer_receipt_id.as_str(),
+            "actual-namespace-install"
+        );
+        assert_eq!(
+            serde_json::to_value(&default.binding).unwrap()["installerDisposition"],
+            "namespace-program-installed"
+        );
+        assert_eq!(
+            default.binding.admission_nonce_digest,
+            baseline.primary.admission_nonce_digest
+        );
+        assert_eq!(
+            default.binding.kernel_program_digest,
+            baseline.network.program_digest.unwrap()
+        );
+        let mut restricted = physical(true);
+        let strong = snapshot(&restricted);
+        assert_ne!(
+            default.binding.gateway_identity_digest,
+            strong.binding.gateway_identity_digest
+        );
+        assert_ne!(
+            default.binding.resolver_identity_digest,
+            strong.binding.resolver_identity_digest
+        );
+        restricted.network.policy_services = KubernetesPolicyServices::Unavailable;
+        assert!(
+            admitted_snapshot(
+                &strong.context.plan_fingerprint,
+                strong.binding.installer_receipt_id,
+                strong.binding.topology_digest,
+                &restricted,
+                ADMITTED.into()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn observation_recovery_preserves_admission_and_rejects_changed_boot_or_binding() {
+        for strong in [false, true] {
+            let previous = physical(strong);
+            let original = snapshot(&previous);
+            let mut lost = original.clone();
+            lost.observation = AdmissionObservation::Degraded(ObservationLoss::EngineUnavailable);
+            lost.observed_at = "2026-10-10T12:00:05Z".into();
+            let persisted: AdmissionSnapshot =
+                serde_json::from_value(serde_json::to_value(&lost).unwrap()).unwrap();
+            let mut current = previous.clone();
+            current.network.binding.engine.incarnation_digest =
+                Digest::of_text("replacement-observer");
+            current.network.binding.engine.pod_uid = "00000000-0000-0000-0000-000000000099".into();
+            let restored =
+                restore_snapshot(&persisted, &previous, &current, RESTORED.into()).unwrap();
+            assert_eq!(restored.binding, original.binding);
+            assert_eq!(restored.context, original.context);
+            assert_eq!(restored.verified_at, RESTORED);
+            assert_eq!(persisted.verified_at, ADMITTED);
+            assert_eq!(restored.observation, AdmissionObservation::Healthy);
+            current.primary.admission_nonce_digest = Digest::of_text("different-boot");
+            current.network.binding.target.admission_nonce_digest =
+                Some(current.primary.admission_nonce_digest.clone());
+            assert!(restore_snapshot(&persisted, &previous, &current, RESTORED.into()).is_err());
+            let mut revoked = original.clone();
+            revoked.observation = AdmissionObservation::Revoked;
+            assert!(restore_snapshot(&revoked, &previous, &previous, RESTORED.into()).is_err());
+            if strong {
+                let mut changed = previous.clone();
+                let binding = changed.network.binding.bindings.policy.as_mut().unwrap();
+                binding.policy_boot_nonce_digest = Digest::of_text("replacement-policy-boot");
+                changed.network.listener_binding_digest = Some(binding.canonical_digest().unwrap());
+                assert!(
+                    restore_snapshot(&persisted, &previous, &changed, RESTORED.into()).is_err()
+                );
+            }
+        }
     }
 }

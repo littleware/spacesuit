@@ -8,9 +8,9 @@ use std::{
 use clap::{Args, Subcommand, ValueEnum};
 use spacesuit_core::{
     backend::RuntimeResources,
-    configuration::{ConfigurationDocument, Digest},
+    configuration::{ConfigurationDocument, Digest, ProviderKind},
     environment::{EnvironmentInstanceId, derive_environment_id},
-    host_control::{HostControlError, Id, MachineEnvelope},
+    host_control::{EnforcementState, HostControlError, Id, MachineEnvelope},
     operations::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
         DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
@@ -108,7 +108,7 @@ pub struct StatusCommand {
 
 impl StatusCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let state = selected_observation(
+        let (state, enforcement) = selected_observation(
             &self.config,
             &self.project,
             &self.environment,
@@ -119,7 +119,6 @@ impl StatusCommand {
             &state,
             current_timestamp(),
         )?;
-        let enforcement = crate::commands::foundation::enforcement_observation(&state)?;
         match self.format {
             StatusFormat::Human => println!(
                 "environment {} project={} lifecycle={:?} compatibility={:?}",
@@ -2755,16 +2754,17 @@ impl GarbageCollectionCommand {
 
 fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, CommandError> {
     let version = VersionReport::current()?;
-    let selected = selected_doctor_state(selection)?;
+    let selected = selected_doctor_observation(selection)?;
+    let selected_state = selected.as_ref().map(|(state, _)| state);
     let environment = selected
         .as_ref()
-        .map(|state| {
+        .map(|(state, _)| {
             EnvironmentCompatibilityReport::from_state(&version, state, current_timestamp())
         })
         .transpose()?;
-    let selected_backend = selected.as_ref().and_then(|state| state.backend.as_ref());
-    let selected_image = selected.as_ref().and_then(|state| state.image.as_ref());
-    let selected_codex = selected.as_ref().and_then(|state| state.codex.as_ref());
+    let selected_backend = selected_state.and_then(|state| state.backend.as_ref());
+    let selected_image = selected_state.and_then(|state| state.image.as_ref());
+    let selected_codex = selected_state.and_then(|state| state.codex.as_ref());
     DoctorInspection::new(
         version.product,
         vec![
@@ -2827,9 +2827,9 @@ fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, 
     .map_err(Into::into)
 }
 
-fn selected_doctor_state(
+fn selected_doctor_observation(
     selection: &OptionalSelection,
-) -> Result<Option<EnvironmentStateRecord>, CommandError> {
+) -> Result<Option<(EnvironmentStateRecord, Option<EnforcementState>)>, CommandError> {
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     fn environment_ids<C: ControllerAdministration>(
         system: &C,
@@ -2929,11 +2929,11 @@ fn diagnostic_snapshot(selection: &OptionalSelection) -> Result<DiagnosticSnapsh
     let mut snapshot = DiagnosticSnapshot::new();
     snapshot.add_version(&version)?;
     snapshot.add_doctor(&doctor_inspection(selection)?)?;
-    if let Some(state) = selected_doctor_state(selection)? {
+    if let Some((state, enforcement)) = selected_doctor_observation(selection)? {
         let report =
             EnvironmentCompatibilityReport::from_state(&version, &state, current_timestamp())?;
         snapshot.add_environment(&report)?;
-        if let Some(enforcement) = crate::commands::foundation::enforcement_observation(&state)? {
+        if let Some(enforcement) = enforcement {
             snapshot.add_enforcement(&state.environment_id, &enforcement)?;
         }
         for resource in &state.resources {
@@ -2991,27 +2991,21 @@ fn selected_observation(
     project: &Option<String>,
     environment: &Option<String>,
     session: &Option<EnvironmentInstanceId>,
-) -> Result<EnvironmentStateRecord, CommandError> {
-    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+) -> Result<(EnvironmentStateRecord, Option<EnforcementState>), CommandError> {
+    use spacesuit_runtime::ControllerAdminRequest;
     let (project_id, environment_id) = selected_identity(config, project, environment, session)?;
     if let Some(runtime) = runtime::kubernetes::for_project(&project_id)? {
         let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
-        let ControllerAdminResponse::EnvironmentInspection { state } =
-            system.controller_admin(&ControllerAdminRequest::InspectEnvironment {
-                project_id: project_id.clone(),
-                environment_id: environment_id.clone(),
-            })?
-        else {
-            return Err(HostControlError::backend_rejected(
-                "Controller environment inspection is unavailable",
-            )
-            .into());
-        };
-        state.validate()?;
-        if state.project_id != project_id || state.environment_id != environment_id {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-        return Ok(*state);
+        let response = system.controller_admin(&ControllerAdminRequest::InspectEnvironment {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+        })?;
+        return controller_observation(
+            response,
+            ProviderKind::Kubernetes,
+            &project_id,
+            &environment_id,
+        );
     }
     let store = OperationsStore::for_current_user()?;
     if let Some(state) = store.read_environment(&project_id, &environment_id)?
@@ -3021,18 +3015,33 @@ fn selected_observation(
             .network_access
             == spacesuit_provider_docker::DockerNetworkAccess::Isolated
     {
-        return Ok(state);
+        let enforcement = crate::commands::foundation::enforcement_observation(&state)?;
+        return Ok((state, enforcement));
     }
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
-    let ControllerAdminResponse::EnvironmentInspection { state } = radio::controller_admin_via(
+    let response = radio::controller_admin_via(
         &system,
         transport,
         &ControllerAdminRequest::InspectEnvironment {
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
         },
-    )?
+    )?;
+    controller_observation(response, ProviderKind::Docker, &project_id, &environment_id)
+}
+
+fn controller_observation<R: RuntimeResources>(
+    response: spacesuit_runtime::ControllerAdminResponse<R>,
+    provider: ProviderKind,
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<(EnvironmentStateRecord, Option<EnforcementState>), CommandError> {
+    let spacesuit_runtime::ControllerAdminResponse::EnvironmentInspection {
+        state,
+        admission,
+        governed_origins,
+    } = response
     else {
         return Err(HostControlError::backend_rejected(
             "Controller environment inspection is unavailable",
@@ -3040,10 +3049,21 @@ fn selected_observation(
         .into());
     };
     state.validate()?;
-    if state.project_id != project_id || state.environment_id != environment_id {
+    if &state.project_id != project_id || &state.environment_id != environment_id {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
-    Ok(*state)
+    let enforcement = if let Some(admission) = admission {
+        admission.validate()?;
+        if state.plan_fingerprint.as_ref() != Some(&admission.context.plan_fingerprint) {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        EnforcementState::from_admission(&admission, provider, environment_id, &governed_origins)?
+    } else if provider == ProviderKind::Docker {
+        crate::commands::foundation::enforcement_observation(&state)?
+    } else {
+        None
+    };
+    Ok((*state, enforcement))
 }
 
 pub(super) fn selected_state(
@@ -3116,6 +3136,183 @@ mod tests {
         require_unchanged_remove_state, runtime_removal_choices,
     };
     use crate::commands::CommandError;
+
+    #[test]
+    fn controller_inspection_preserves_degraded_admission_without_current_proof() {
+        use spacesuit_core::{
+            configuration::ProviderKind,
+            host_control::{
+                AdmissionGateState, AdmissionObservation, AdmissionSnapshot,
+                CurrentAdmissionContext, InstallerDisposition, NetworkNamespaceAdmissionBinding,
+                ObservationLoss, WorkloadNetworkAuthority,
+            },
+            network_control::{GovernedOrigin, NetworkId, NetworkProvider, OriginClass},
+            operations::{CompatibilityVerdict, EnvironmentCompatibilityReport, VersionReport},
+        };
+        use spacesuit_runtime::ControllerAdminResponse;
+
+        let project = Id::new("project-status").unwrap();
+        let environment = Id::new("env-project-status").unwrap();
+        let context = CurrentAdmissionContext {
+            plan_fingerprint: Digest::of_text("plan"),
+            primary_container_identity_digest: Digest::of_text("primary"),
+            network_receipt_id: Id::new("network-receipt").unwrap(),
+            installer_receipt_id: Id::new("installer-receipt").unwrap(),
+            verification_id: Id::new("verification").unwrap(),
+            network_namespace_identity_digest: Digest::of_text("namespace"),
+            admission_nonce_digest: Digest::of_text("nonce"),
+            supervisor_identity_digest: Digest::of_text("supervisor"),
+            topology_digest: Digest::of_text("topology"),
+            kernel_program_digest: Digest::of_text("kernel"),
+            gateway_identity_digest: Digest::of_text("gateway"),
+            resolver_identity_digest: Digest::of_text("resolver"),
+        };
+        let binding = NetworkNamespaceAdmissionBinding {
+            binding_id: Id::new("binding-status").unwrap(),
+            network_namespace_identity_digest: context.network_namespace_identity_digest.clone(),
+            admission_nonce_digest: context.admission_nonce_digest.clone(),
+            supervisor_identity_digest: context.supervisor_identity_digest.clone(),
+            topology_digest: context.topology_digest.clone(),
+            kernel_program_digest: context.kernel_program_digest.clone(),
+            gateway_identity_digest: context.gateway_identity_digest.clone(),
+            resolver_identity_digest: context.resolver_identity_digest.clone(),
+            installer_receipt_id: context.installer_receipt_id.clone(),
+            installer_disposition: InstallerDisposition::NamespaceProgramInstalled,
+            workload_authority: WorkloadNetworkAuthority {
+                net_admin: false,
+                net_raw: false,
+                bpf: false,
+                sys_admin: false,
+                host_namespace: false,
+                unmediated_devices: false,
+                raw_host_engine_endpoint: false,
+            },
+            gate_state: AdmissionGateState::Open,
+            bound_at: "2026-10-13T06:00:00Z".to_owned(),
+        };
+        let state = EnvironmentStateRecord::new(
+            project.clone(),
+            environment.clone(),
+            LifecycleState::Unknown,
+            Some(context.plan_fingerprint.clone()),
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-10-13T06:02:00Z",
+        )
+        .unwrap();
+        let response = ControllerAdminResponse::<
+            spacesuit_provider_kubernetes::KubernetesResourceSet,
+        >::EnvironmentInspection {
+            state: Box::new(state),
+            admission: Some(Box::new(AdmissionSnapshot {
+                context,
+                binding: binding.clone(),
+                observation: AdmissionObservation::Degraded(ObservationLoss::ApiUnavailable),
+                verified_at: "2026-10-13T06:01:00Z".to_owned(),
+                observed_at: "2026-10-13T06:02:00Z".to_owned(),
+                quiescence: None,
+            })),
+            governed_origins: vec![GovernedOrigin {
+                origin_id: NetworkId::new("primary").unwrap(),
+                class: OriginClass::PrimaryRuntime,
+                provider: NetworkProvider::KubernetesHosting,
+                ownership_id: NetworkId::new("owner").unwrap(),
+                control_handle: NetworkId::new("primary-control").unwrap(),
+            }],
+        };
+        let wire = serde_json::to_vec(&response).unwrap();
+        let response = serde_json::from_slice(&wire).unwrap();
+        let (state, enforcement) = super::controller_observation::<
+            spacesuit_provider_kubernetes::KubernetesResourceSet,
+        >(
+            response, ProviderKind::Kubernetes, &project, &environment
+        )
+        .unwrap();
+        let report = EnvironmentCompatibilityReport::from_state(
+            &VersionReport::current().unwrap(),
+            &state,
+            "2026-10-13T06:02:00Z".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(report.verdict, CompatibilityVerdict::Unverified);
+        assert!(report.backend.is_none());
+        assert!(report.image.is_none());
+        let enforcement = serde_json::to_value(enforcement.unwrap()).unwrap();
+        assert_eq!(enforcement["state"], "degraded");
+        assert_eq!(enforcement["provider"], "kubernetes");
+        assert_eq!(enforcement["cause"], "api-unavailable");
+        assert_eq!(enforcement["environmentId"], environment.as_str());
+        assert_eq!(
+            enforcement["lastVerifiedAdmission"],
+            serde_json::to_value(binding).unwrap()
+        );
+        assert_eq!(enforcement["gates"]["starts"], "closed");
+        assert_eq!(enforcement["gates"]["attachments"], "same-admitted-boot");
+        assert_eq!(enforcement["gates"]["credentials"], "closed");
+        assert_eq!(enforcement["origins"][0]["state"], "unverified");
+        assert!(enforcement.get("currentDenialProof").is_none());
+        assert!(enforcement.get("recoveryVerification").is_none());
+
+        for lifecycle in [LifecycleState::Unknown, LifecycleState::Stopped] {
+            let mut without_history: ControllerAdminResponse<
+                spacesuit_provider_kubernetes::KubernetesResourceSet,
+            > = serde_json::from_slice(&wire).unwrap();
+            let ControllerAdminResponse::EnvironmentInspection {
+                state, admission, ..
+            } = &mut without_history
+            else {
+                panic!("expected environment inspection");
+            };
+            *admission = None;
+            state.lifecycle = lifecycle;
+            let (state, enforcement) = super::controller_observation(
+                without_history,
+                ProviderKind::Kubernetes,
+                &project,
+                &environment,
+            )
+            .unwrap();
+            assert_eq!(state.lifecycle, lifecycle);
+            assert!(enforcement.is_none());
+            assert_eq!(
+                EnvironmentCompatibilityReport::from_state(
+                    &VersionReport::current().unwrap(),
+                    &state,
+                    "2026-10-13T06:02:00Z",
+                )
+                .unwrap()
+                .verdict,
+                CompatibilityVerdict::Unverified,
+            );
+        }
+
+        for mismatch in ["environment", "plan"] {
+            let mut response: ControllerAdminResponse<
+                spacesuit_provider_kubernetes::KubernetesResourceSet,
+            > = serde_json::from_slice(&wire).unwrap();
+            let ControllerAdminResponse::EnvironmentInspection { state, .. } = &mut response else {
+                panic!("expected environment inspection");
+            };
+            if mismatch == "environment" {
+                state.environment_id = Id::new("different-environment").unwrap();
+            } else {
+                state.plan_fingerprint = Some(Digest::of_text("different-plan"));
+            }
+            assert!(
+                super::controller_observation(
+                    response,
+                    ProviderKind::Kubernetes,
+                    &project,
+                    &environment
+                )
+                .is_err()
+            );
+        }
+    }
 
     // TC-CON-HOST-CONTROL-001: exercise real keyboard selection across terminal pages.
     #[test]

@@ -21,6 +21,7 @@ use super::{
 pub enum InstallerDisposition {
     HelperExitedAndRemoved,
     ProviderTransactionClosed,
+    NamespaceProgramInstalled,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -199,6 +200,26 @@ pub struct AdmissionSnapshot {
     pub observed_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiescence: Option<AdmissionQuiescence>,
+}
+
+impl AdmissionSnapshot {
+    /// Validate retained evidence without granting or restoring admission.
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        let bound_at = Timestamp::from_str(&self.binding.bound_at)
+            .map_err(|_| unverified("admission binding timestamp is invalid"))?;
+        let verified_at = Timestamp::from_str(&self.verified_at)
+            .map_err(|_| unverified("admission verification timestamp is invalid"))?;
+        let observed_at = Timestamp::from_str(&self.observed_at)
+            .map_err(|_| unverified("admission observation timestamp is invalid"))?;
+        if self.binding.gate_state != AdmissionGateState::Open
+            || !binding_matches_context(&self.binding, &self.context)
+            || verified_at < bound_at
+            || observed_at < verified_at
+        {
+            return Err(unverified("retained admission evidence is inconsistent"));
+        }
+        Ok(())
+    }
 }
 
 struct AdmissionStatus {

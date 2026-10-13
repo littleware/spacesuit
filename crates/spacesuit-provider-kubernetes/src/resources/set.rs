@@ -10,7 +10,7 @@ use spacesuit_core::{
         RuntimeTarget,
     },
     environment::{EnvironmentInstanceId, derive_environment_id},
-    host_control::{HostControlError, OwnershipProof},
+    host_control::{AdmissionObservation, AdmissionSnapshot, HostControlError, OwnershipProof},
     network_control::PrivateControlIngress,
     operations::{
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
@@ -48,6 +48,8 @@ struct Record {
     application_ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     physical: Option<PhysicalObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admission: Option<AdmissionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     runtime_artifact_digest: Option<Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +134,7 @@ impl KubernetesResourceSet {
                 .as_ref()
                 .map(|physical| physical.runtime_artifact_digest.clone()),
             physical: response.physical,
+            admission: None,
             policy_network: None,
             network_targets: Vec::new(),
             application_ready: response.application_ready,
@@ -276,6 +279,27 @@ impl KubernetesResourceSet {
         } else if record.termination == TerminationState::Running {
             return Err(invalid());
         }
+        if let Some(admission) = &record.admission {
+            admission.validate().map_err(|_| invalid())?;
+            if admission.observation != AdmissionObservation::Revoked
+                && record.physical.as_ref().is_some_and(|physical| {
+                    admission.binding.admission_nonce_digest
+                        != physical.primary.admission_nonce_digest
+                        || admission.binding.supervisor_identity_digest
+                            != physical.primary.supervisor_identity_digest
+                        || admission.binding.network_namespace_identity_digest
+                            != physical
+                                .network
+                                .binding
+                                .target
+                                .network_namespace_identity_digest
+                })
+                || record.physical.is_none()
+                    && admission.observation != AdmissionObservation::Stopped
+            {
+                return Err(invalid());
+            }
+        }
         if record.network_targets.len() > 2 {
             return Err(invalid());
         }
@@ -413,6 +437,30 @@ impl KubernetesResourceSet {
         self.record.physical.as_ref()
     }
 
+    pub(crate) fn with_admission(
+        mut self,
+        admission: Option<AdmissionSnapshot>,
+    ) -> Result<Self, KubernetesError> {
+        self.record.admission = admission;
+        Self::from_record(self.record)
+    }
+
+    pub(crate) fn with_network_observation(
+        mut self,
+        network: spacesuit_core::network_control::KubernetesNetworkObservation,
+    ) -> Result<Self, KubernetesError> {
+        match network.binding.target.role {
+            spacesuit_core::network_control::KubernetesNetworkRole::Environment => {
+                self.record.physical.as_mut().ok_or_else(invalid)?.network = network;
+            }
+            spacesuit_core::network_control::KubernetesNetworkRole::Policy => {
+                self.record.policy_network = Some(network);
+            }
+        }
+        self.record.application_ready = false;
+        Self::from_record(self.record)
+    }
+
     pub fn mode(&self) -> PrivilegeMode {
         self.record.mode
     }
@@ -494,6 +542,11 @@ impl KubernetesResourceSet {
             .collect();
         next.record.retired_claims = self.record.retired_claims.clone();
         next.record.workspace = self.record.workspace.clone();
+        if next.compute_instance_id.is_some()
+            && next.compute_instance_id == self.compute_instance_id
+        {
+            next.record.admission = self.record.admission.clone();
+        }
         Self::from_record(next.record)
     }
 
@@ -520,6 +573,36 @@ impl RuntimeResources for KubernetesResourceSet {
 
     fn inventory_observation(&self) -> Option<PhysicalObservation> {
         self.physical().cloned()
+    }
+    fn admission_snapshot(&self) -> Option<&AdmissionSnapshot> {
+        self.record.admission.as_ref()
+    }
+    fn protection_requires_stop(&self) -> bool {
+        self.admission_snapshot()
+            .is_some_and(|snapshot| snapshot.observation == AdmissionObservation::Revoked)
+            || self
+                .physical()
+                .map(|physical| &physical.network)
+                .into_iter()
+                .chain(self.policy_network())
+                .any(|network| {
+                    network.program_state
+                        == spacesuit_core::network_control::KubernetesProgramState::Mismatched
+                })
+    }
+    fn admission_origins(&self) -> Vec<spacesuit_core::network_control::GovernedOrigin> {
+        use spacesuit_core::network_control::{
+            GovernedOrigin, NetworkId, NetworkProvider, OriginClass,
+        };
+        let origin = NetworkId::new(self.environment_id().as_str())
+            .expect("validated environment identity is a network identity");
+        vec![GovernedOrigin {
+            origin_id: origin.clone(),
+            class: OriginClass::PrimaryRuntime,
+            provider: NetworkProvider::KubernetesHosting,
+            ownership_id: origin.clone(),
+            control_handle: origin,
+        }]
     }
     fn target_fingerprint(&self) -> &Digest {
         self.target().fingerprint()
@@ -611,6 +694,10 @@ impl RuntimeResources for KubernetesResourceSet {
 
     /// Called only after the provider proves ordinary termination or fencing.
     fn record_stopped(&mut self) {
+        if let Some(admission) = &mut self.record.admission {
+            admission.observation = AdmissionObservation::Stopped;
+            admission.observed_at = spacesuit_core::operations::current_timestamp();
+        }
         self.record.termination = TerminationState::Confirmed;
         self.record.physical = None;
         self.record.policy_network = None;

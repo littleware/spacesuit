@@ -513,9 +513,7 @@ fn admin_response<R: RuntimeResources>(
             project_id,
             environment_id,
         } => match service.inspect_environment(&project_id, &environment_id) {
-            Ok(state) => ControllerAdminResponse::EnvironmentInspection {
-                state: Box::new(state),
-            },
+            Ok(response) => response,
             Err(error) => ControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             },

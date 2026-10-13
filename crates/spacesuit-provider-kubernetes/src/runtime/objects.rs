@@ -977,10 +977,22 @@ impl KubernetesRuntimeProvider {
             RuntimePhaseTiming::new(&effect.operation_id, "kubernetes.start-observation");
         self.effect_request(effect, resources, ProviderOperation::Start, None)?;
         self.check(resources)?;
-        if effect.preserve_compute_intent && self.protection_requires_stop(resources) == Ok(true) {
-            // An interrupted recovery still owns a journaled lifecycle effect.
-            // Confirmed drift must not remain stuck trying to reopen that boot.
-            return self.stop_environment(effect, resources);
+        if effect.preserve_compute_intent
+            && let Ok(observed) = self.observe_protection(resources)
+        {
+            self.record_progress(effect, &observed)?;
+            if observed.protection_requires_stop() {
+                return self.stop_environment(effect, &observed);
+            }
+            if let Some(spacesuit_core::host_control::AdmissionObservation::Degraded(_)) = observed
+                .admission_snapshot()
+                .map(|snapshot| snapshot.observation)
+            {
+                return Err(failure(
+                    KubernetesReason::ApiUnavailable,
+                    "current admission observation is unavailable",
+                ));
+            }
         }
         let workload = handle(resources, ResourceKind::StatefulSet, ResourceScope::Compute)?;
         let retained_intent = if effect.preserve_compute_intent {
