@@ -31,6 +31,22 @@ with the same base and enforcement root recorded below. Actual Codex-client and
 SSH-shell attachment are separate measured series. Latency targets are advisory;
 required measurement, useful work, CPU/RSS bounds and security remain unchanged.
 
+The K25 cell allocation was aligned before measurement on the same task-owned
+k3d server and two agents. All three node cgroups share effective CPU set `0-7`
+and retain a four-core quota each; their combined execution is bounded by eight
+logical CPUs, without exclusive CPU reservation. RAM limits are 4 GiB for the
+server and 6 GiB for each agent. The existing task-owned `meminfo` bindings were
+corrected with those limits; after node restart, Kubernetes memory capacity and
+allocatable values and each `/kubepods` memory limit match 4/6/6 GiB. Existing
+worker Pods were verified as descendants with effective CPU set `0-7`.
+Docker's combined RAM/swap limit remains 8 GiB per node, giving root swap
+allowances of 4/2/2 GiB; sampled workload cgroups allow no swap. Kubernetes still
+reports the shared host's 40 CPUs per node, which is not the enforced allocation
+and must not be summed. API readiness, all node Ready conditions and identical
+cached image/content inventories passed after restart. Container identities,
+images and cluster ownership were preserved; no global Docker setting changed.
+This preflight establishes the allocation, not a latency or resource-use result.
+
 On 2026-10-12, `cargo fmt --all -- --check` and
 `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
 passed. `cargo test --locked --workspace --all-features --quiet` passed 1,310 tests;
@@ -1338,41 +1354,58 @@ available for subsequent qualification.
 
 ## Remaining work
 
-The owner approved the configuration-schema correction on 2026-10-10. Each
-resolved-plan variant now requires its matching provider component ID. Focused
-schema checks accept both matching pairs and reject both mixed pairs; full trusted
-validation passed before updating the embedded schema and compiler. The tests
-above establish the plan boundary. Kubernetes registration and provider execution
-are now connected; their complete public-command qualification remains open.
+T003-T007 remain in progress and T008 remains pending. The bounded passes above
+do not close their complete acceptance cases. Current gaps follow the canonical
+[tasks](../../../work-packages/026-kubernetes-hosting/tasks.md):
 
-Qualify public setup, retained reinstall and the remaining installation assertions
-through product commands. The prepared-fixture public removal sequence, automatic
-certificate renewal and independent Hub lifecycle have the bounded installed
-evidence above. Anonymous `docker manifest inspect --verbose` with an empty native
-Docker configuration returned exit 1 for all four default image references; the
-Controller reference returned `denied`. Public image availability remains unproven.
-Remote Git acquisition has the implementation and connected provider verification
-above; registered public-command qualification remains open.
+- **T003 — Installation and physical provider.** Qualify public setup, retained
+  reinstall and the remaining prerequisite, installation and authority assertions.
+  Prepared-fixture public removal, automatic certificate renewal/revocation and
+  interrupted-publication recovery, and independent Hub lifecycle have passing
+  installed evidence. Publication remains private and unsigned under the owner's
+  direction; imported candidates do not establish public setup or signed delivery.
+- **T004 — Default environments and live inputs.** Complete public project
+  registration and the remaining default, native-client, input, isolation and
+  Pod-replacement assertions. Public registered SSH Git launch/exec, retained data
+  and storage/image transitions, cross-node live-input/copy/refresh behavior and
+  default same-thread Codex update have bounded passes. Those journeys used
+  prepared registration and imported images; they do not establish the complete
+  public registration or input journeys. The new running export and stopped-export
+  refusal assertions are compiled but not live-qualified.
+- **T005 — Real clients.** Qualify the actual CLI, Desktop, VS Code, Slack and
+  phone paths through saved registrations, including useful same-environment and
+  same-thread continuation with the originating machine off. Native attachment
+  automation is undergoing smoke verification. Headless model work, transport
+  tests and native declaration cleanup do not close these client journeys.
+- **T006 — Strong admission and policy services.** Complete the remaining strong
+  isolation, hostname/server, port and protocol assertions. Private-pin useful
+  model work, protected requirements at first use/change/removal, running update
+  deferral, closed next-start activation and modified-package refusal passed, with
+  same-thread continuation and exact cleanup. These results retain their recorded
+  image and assertion bounds; complete K23/K33/K34 acceptance remains open.
+- **T007 — Recovery, security and operations.** Complete the control/API/engine/
+  policy-loss and ownership fault matrix, automatic node recovery and partition
+  fencing, quotas/full-storage limits, protected-work credential renewal and Hub
+  recovery, Hub upgrade, exact cleanup and shared Docker conformance assertions.
+  Private compatible Controller upgrade/rollback, prepared-fixture retained and
+  interrupted public uninstall, and established-stream drift cutoff have bounded
+  passes. Complete K24/K27/K35 remain open, including Controller-owned normal stop
+  and useful same-boot continuation under the required faults. The new assertions
+  for unsupported-state refusal/restoration are compiled; the affected Clippy run
+  passed in 27.52 s. They are not live-qualified, and older receipts do not cover
+  the expanded cleanup assertions.
+  K25 full measurement series have not run. Six CPU/resource fixture unit checks
+  passed; allocation preflight and harness checks do not establish live CPU/RSS
+  bounds. Measurement is required, while latency targets remain advisory.
+- **T008 — Release acceptance.** Freeze the final candidate and reference-cell
+  versions, run every required automated k3d case and Docker regression, complete
+  signed/public artifact and native-platform qualification, rerun trusted full
+  validation and reconcile user documentation. Earlier hosted prechecks, scans
+  and validation receipts remain bounded checkpoint evidence. No complete
+  frozen-candidate acceptance or G12 verdict has been recorded.
 
-On 2026-10-11 the owner approved exact-name Controller GET of system `pods/hub-0`
-and `apps/statefulsets/hub` for API-observed Hub ingress. The owner also selected
-complete runtime uninstall, covering all Spacesuit-owned cluster resources and
-data. The direct contract now makes retention explicit with `--retain-state` and
-requires complete node/storage cleanup before uninstall success. This amendment
-passed full trusted validation before Hub discovery implementation. The bounded
-live discovery result is recorded above; complete runtime uninstall remains in progress.
-
-The owner approved the narrow private Hub endpoint on 2026-10-10. It reuses the
-Hub process, handlers and Service for the Controller's existing lifecycle calls,
-with separate service keys and mutual TLS in both directions. The directly
-affected contract and K22 intent passed full trusted validation before transport
-implementation. Initial Kubernetes Secret projection and both installed endpoints
-passed, as did automatic renewal, old-connection retirement, refusal of retired
-credentials and recovery from interrupted publication. Public installation and
-the complete K22 workload journey remain pending.
-The private request/reply transport introduces no additional process, Service
-object, store or Kubernetes permission; Hub ingress discovery has the separate
-two exact-name reads described above.
+The historical validation receipts below retain their original commands,
+revisions and outcomes; they are not a complete current-candidate verdict.
 
 The preimplementation validation used `GITHUB_BASE_REF=main` and:
 
@@ -1428,6 +1461,7 @@ comment was corrected to the existing workspace requirement IDs. The focused
 drift check reported a Windows decoding warning for unchanged
 NFR-PLATFORM-OPS-004; an independent byte comparison confirmed it matches the base.
 
-The packet fixture is not a supervised project launch or useful Codex work. It
-does not prove autonomous monitor timing, cuts to existing connections, persisted
-environments, recovery, real-client continuation or complete package acceptance.
+The packet fixture now proves drift cuts an established stream as well as fresh
+connections. It does not establish Controller-owned normal stop, autonomous
+monitor timing, useful Codex continuation under the fault, the complete mode and
+policy-target matrix, sibling preservation or complete package acceptance.
