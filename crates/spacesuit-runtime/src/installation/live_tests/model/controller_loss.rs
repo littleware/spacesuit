@@ -1,9 +1,14 @@
 //! K31/K35 subset: real managed Codex control over a retained authenticated route
-//! during Controller loss. Native-client journeys and other loss domains remain open.
+//! during Controller/API/engine observation loss. Other clients remain open.
 use super::*;
+mod api;
+mod drift;
+mod engine;
+mod policy;
 use spacesuit_core::{
     backend::{RuntimeProvider, RuntimeResources},
     configuration::Digest,
+    host_control::{AdmissionObservation, ObservationLoss},
 };
 use spacesuit_provider_kubernetes::{
     KubernetesResourceSet, KubernetesRuntimeProvider, ObjectName, ResourceKind, ResourceScope,
@@ -192,6 +197,27 @@ fn inventory(namespace: Option<&str>) -> Vec<[String; 3]> {
     object_identities(&args)
 }
 
+fn assert_profiles_removed(original_inventory: &[[String; 3]]) {
+    for node in original_inventory.iter().filter(|item| item[0] == "Node") {
+        let node = node[1].as_str();
+        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        command(
+            "docker",
+            &[
+                "--context",
+                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                "exec",
+                node,
+                "test",
+                "!",
+                "-e",
+                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
+            ],
+            true,
+        );
+    }
+}
+
 fn identity(provider: &mut KubernetesRuntimeProvider, current: &Connection) -> Value {
     let resources = provider
         .observe_cleanup_resources(&current.resources)
@@ -268,9 +294,37 @@ fn controller_absent(fixture: &InstalledFixture, uid: &Value) {
 #[test]
 #[ignore = "requires idle local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
 fn registered_model_control_continues_during_controller_loss() {
+    run_loss(Loss::Controller);
+}
+
+#[test]
+#[ignore = "requires idle local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
+fn registered_model_control_continues_during_api_observation_loss() {
+    run_loss(Loss::Api);
+}
+
+#[test]
+#[ignore = "requires idle local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
+fn registered_model_control_continues_during_engine_observation_loss() {
+    run_loss(Loss::Engine);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Loss {
+    Controller,
+    Api,
+    Engine,
+}
+
+fn run_loss(loss: Loss) {
     let store = OperationsStore::for_current_user().unwrap();
-    let name = Id::new("wp026-controller-loss").unwrap();
-    let project = Id::new("wp026-controller-loss-selection").unwrap();
+    let name = Id::new(match loss {
+        Loss::Controller => "wp026-controller-loss",
+        Loss::Api => "wp026-api-loss",
+        Loss::Engine => "wp026-engine-loss",
+    })
+    .unwrap();
+    let project = Id::new(format!("{name}-selection")).unwrap();
     assert!(load(&store, &name).unwrap().is_none());
     assert!(
         store
@@ -282,12 +336,19 @@ fn registered_model_control_continues_during_controller_loss() {
     let original_inventory = inventory(None);
     let mut installed = None;
     let mut connection = None;
+    let mut partition = None;
+    let mut engine_fault = None;
+    let cause = match loss {
+        Loss::Controller => None,
+        Loss::Api => Some(ObservationLoss::ApiUnavailable),
+        Loss::Engine => Some(ObservationLoss::EngineUnavailable),
+    };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         installed = Some(installed_fixture(name.as_str(), false));
         let fixture = installed.as_ref().unwrap();
         let binding = fixture.runtime.bind_project(project.clone());
         store.write_project_runtime(&binding).unwrap();
-        register_model_project(fixture, &project, "default-deny", None);
+        let prepared = register_model_project(fixture, &project, "default-deny", None);
         let cli = setting("SPACESUIT_K8S_TEST_CLI");
         command(
             &cli,
@@ -359,6 +420,26 @@ fn registered_model_control_continues_during_controller_loss() {
             KubernetesRuntimeProvider::new(fixture.client.clone(), fixture.deployment.clone())
                 .unwrap();
         let before = identity(&mut provider, current);
+        let admission_before = cause.as_ref().map(|_| {
+            let before = api::inspect(&administration, &project, &environment);
+            assert!(
+                before.observation == AdmissionObservation::Healthy,
+                "observation loss requires healthy initial admission"
+            );
+            before
+        });
+        let authority = cause
+            .as_ref()
+            .map(|_| api::requests(fixture, &administration, &prepared, &project, &environment));
+        let authentication = || {
+            let path = prepared.authentication.as_ref().unwrap().target_path();
+            witness(
+                fixture,
+                current,
+                &format!("sha256sum -- '{}'", path.replace('\'', "'\\''")),
+            )
+        };
+        let authentication_before = cause.as_ref().map(|_| authentication());
         let claims_before = claims(&fixture.deployment);
         let objects_before = inventory(Some(fixture.deployment.workload_namespace.name.as_str()));
         let verify = |extra: &str| {
@@ -394,8 +475,69 @@ fn registered_model_control_continues_during_controller_loss() {
         let mut client = Client::connect(&tunnel, &thread);
         client.resume(&thread);
         let mut expected_turns = client.turns(&thread);
-        fixture.client.stop_controller(&fixture.deployment).unwrap();
-        controller_absent(fixture, &controller_uid);
+        match loss {
+            Loss::Controller => fixture.client.stop_controller(&fixture.deployment).unwrap(),
+            Loss::Api => {
+                partition = Some(api::Partition::prepare(fixture));
+                partition.as_ref().unwrap().block(fixture);
+            }
+            Loss::Engine => {
+                engine_fault = Some(engine::RoleFault::prepare(fixture, current));
+                engine_fault.as_ref().unwrap().block(fixture);
+            }
+        }
+        let loss_anchor = admission_before.as_ref().map(|before| {
+            api::degraded(
+                &administration,
+                &project,
+                &environment,
+                before,
+                cause.unwrap(),
+            )
+        });
+        let check_loss = || match loss {
+            Loss::Controller => controller_absent(fixture, &controller_uid),
+            Loss::Api | Loss::Engine => {
+                api::degraded(
+                    &administration,
+                    &project,
+                    &environment,
+                    loss_anchor.as_ref().unwrap(),
+                    cause.unwrap(),
+                );
+                if let Some(partition) = &partition {
+                    partition.check(fixture);
+                }
+                if let Some(fault) = &engine_fault {
+                    fault.check(fixture);
+                }
+                assert!(
+                    admitted() == admitted_before
+                        && authentication() == *authentication_before.as_ref().unwrap(),
+                    "observation loss changed admitted authority"
+                );
+            }
+        };
+        check_loss();
+        let authority_attempt = authority
+            .as_ref()
+            .map(|requests| api::deny_authority(&administration, requests, cause.unwrap()));
+        if cause.is_some() {
+            check_loss();
+            api::public_status(
+                &project,
+                &environment,
+                admission_before.as_ref().unwrap(),
+                cause,
+            );
+            assert!(
+                inventory(Some(fixture.deployment.workload_namespace.name.as_str()))
+                    == objects_before
+                    && claims(&fixture.deployment) == claims_before
+                    && identity(&mut provider, current) == before,
+                "observation loss or authority request changed admitted resources"
+            );
+        }
         let turn = client.turn(&thread, "First run a shell command that creates /workspace/control-busy and waits up to 180 seconds for /workspace/control-release. Keep that shell command in the foreground until the marker exists. Then add optional environment variable TOTAL_START to total.sh, defaulting to zero, added to its sum. Keep test_total.sh unchanged and run it. Wait for my steering before choosing any additional behavior.");
         witness(
             fixture,
@@ -417,7 +559,7 @@ fn registered_model_control_continues_during_controller_loss() {
         let positive = "test \"$(TOTAL_START=7 TOTAL_FACTOR=2 sh total.sh 2 3)\" = 17; test \"$(TOTAL_START=4 TOTAL_FACTOR=3 sh total.sh)\" = 4";
         let second = verify(positive);
         assert!(second != first, "no second useful edit");
-        controller_absent(fixture, &controller_uid);
+        check_loss();
         assert!(
             identity(&mut provider, current) == before,
             "admitted identity changed during useful work"
@@ -464,13 +606,12 @@ fn registered_model_control_continues_during_controller_loss() {
             resumed.turns(&thread) == expected_turns,
             "post-reconnect work replayed or changed a turn"
         );
-        controller_absent(fixture, &controller_uid);
+        check_loss();
         assert!(
             inventory(Some(fixture.deployment.workload_namespace.name.as_str())) == objects_before
                 && claims(&fixture.deployment) == claims_before,
-            "Controller-loss continuation changed owned resources"
+            "observation-loss continuation changed owned resources"
         );
-        controller_absent(fixture, &controller_uid);
         assert!(
             identity(&mut provider, current) == before,
             "reconnect changed admitted identity"
@@ -478,12 +619,66 @@ fn registered_model_control_continues_during_controller_loss() {
         resumed.socket.close(None).unwrap();
         drop(resumed);
         drop(tunnel);
+        if let Some(partition) = &partition {
+            partition.restore(fixture);
+        }
+        if let Some(fault) = &engine_fault {
+            fault.restore(fixture);
+        }
         fixture
             .client
             .start_controller(&fixture.deployment)
             .unwrap();
         wait_ready(&fixture.client, &fixture.deployment).unwrap();
+        if let Some(anchor) = &loss_anchor {
+            api::wait_for_observation(
+                &administration,
+                &project,
+                &environment,
+                anchor,
+                AdmissionObservation::Healthy,
+            );
+        }
         let restored = update::connection(&administration, &project, &environment);
+        if let Some(before_admission) = &admission_before {
+            if let Some(partition) = &partition {
+                partition.controller_unchanged(fixture);
+            }
+            if let Some(fault) = &engine_fault {
+                fault.unchanged(fixture);
+            }
+            let admission = api::inspect(&administration, &project, &environment);
+            assert!(
+                admission.observation == AdmissionObservation::Healthy
+                    && admission.binding == before_admission.binding
+                    && admission.context == before_admission.context,
+                "restoration did not verify the original admission"
+            );
+            api::public_status(&project, &environment, &admission, None);
+            api::unchanged_attempt(
+                &administration,
+                &authority.as_ref().unwrap().0,
+                authority_attempt.as_ref().unwrap(),
+            );
+            assert!(
+                authentication() == *authentication_before.as_ref().unwrap(),
+                "restoration or cached request changed delivered credentials"
+            );
+            let tunnel = crate::RemoteTunnel::start(
+                provider.clone(),
+                restored.resources.clone(),
+                restored.process.clone(),
+                std::env::current_dir().unwrap(),
+            )
+            .unwrap();
+            let mut recovered = Client::connect(&tunnel, &thread);
+            recovered.resume(&thread);
+            assert!(
+                recovered.turns(&thread) == expected_turns,
+                "restoration replayed a turn"
+            );
+            recovered.socket.close(None).unwrap();
+        }
         assert!(
             identity(&mut provider, &restored) == before
                 && admitted() == admitted_before
@@ -494,8 +689,8 @@ fn registered_model_control_continues_during_controller_loss() {
         assert!(verify(positive) == third);
         exec(&project, &["sh", "/workspace/test_total.sh"], true);
     }));
-    // All sockets/tunnel workers unwind before fault restoration. Each cleanup
-    // stage runs independently; every saved partial installation reaches removal.
+    // All sockets/tunnel workers unwind before fault restoration. A failed
+    // restoration retains its installation and tools for recovery.
     let release = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if let (Some(fixture), Some(current)) = (&installed, &connection) {
             witness(
@@ -505,6 +700,25 @@ fn registered_model_control_continues_during_controller_loss() {
             );
         }
     }));
+    let partition_restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let (Some(partition), Some(fixture)) = (&partition, &installed) {
+            partition.restore(fixture);
+        }
+    }));
+    if partition_restored.is_err() {
+        partition.as_ref().unwrap().report_cleanup_failure();
+    }
+    let engine_restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let (Some(fault), Some(fixture)) = (&engine_fault, &installed) {
+            fault.restore(fixture);
+        }
+    }));
+    if engine_restored.is_err() {
+        engine_fault
+            .as_ref()
+            .unwrap()
+            .report_cleanup_failure(installed.as_ref().unwrap());
+    }
     let restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if let Some(fixture) = &installed {
             fixture
@@ -531,32 +745,15 @@ fn registered_model_control_continues_during_controller_loss() {
             .is_none()
     );
     assert!(store.read_project_runtime(&project).unwrap().is_none());
-    for node in original_inventory.iter().filter(|item| item[0] == "Node") {
-        let node = node[1].as_str();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
-        command(
-            "docker",
-            &[
-                "--context",
-                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
-                "exec",
-                node,
-                "test",
-                "!",
-                "-e",
-                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
-            ],
-            true,
-        );
-    }
+    assert_profiles_removed(&original_inventory);
     assert!(
         removed.is_ok() && release.is_ok() && restored.is_ok(),
-        "Controller-loss cleanup failed"
+        "observation-loss cleanup failed"
     );
     if let Err(failure) = result {
         std::panic::resume_unwind(failure);
     }
     eprintln!(
-        "Controller loss: real edits, steering, interrupt and retained authenticated reconnect preserved the admitted boot; immutable independent tests passed during loss; public uninstall and exact cleanup passed"
+        "{name}: real edits, steering, interrupt and retained authenticated reconnect preserved the admitted boot; immutable independent tests passed during loss; public uninstall and exact cleanup passed"
     );
 }

@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-13'
 level: integration
 verifies: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-004-DURABILITY, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss]
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control]
 ---
 
 # Retain exact workspace and task state through faults
@@ -48,5 +48,29 @@ Implementation adds the actual automation links when those tests exist.
 
 The linked Controller-loss case covers installed strong-mode model edits, steering,
 interruption and authenticated reconnect through the retained control route, exact
-identity preservation and public cleanup. It does not cover the other loss domains,
-new-authority refusal during unavailable observation, or the required native clients.
+identity preservation and public cleanup. The API-observation-loss variant adds an
+exact Controller-only API partition, degraded historical admission, and valid launch
+and credential-refresh requests that must create no compute or credential publication.
+The engine-observation-loss variant removes only the Controller's engine exec
+permission while preserving observers, target rules and workload authority. Its
+fresh launch fails definitively because API inventory can still prove absence;
+API loss leaves that launch uncertain. Restoration must preserve the original
+admitted boot and task history without replaying either authority request. These
+bounded cases do not cover the other loss domains or the required native clients;
+their execution results belong in the package report.
+
+The installed drift case exercises both network modes: the Controller normally
+halts the exact workload, public cutoff/halt proof survives Controller restart,
+and unchanged-plan recovery preserves durable work and task history without
+replaying the interrupted command. The separate namespace-engine packet case
+proves cutoff on an established stream while its peer remains alive; workload
+termination in this installed case is not evidence of that packet behavior.
+
+The policy-outage case stops only the exact owned policy process and restores
+that same task before cleanup. Its DNS and cached gateway route become unavailable;
+direct-address and alternate-resolver probes remain denied with positive controls.
+An already-running local command continues useful work while authenticated retained
+control accepts steering, reconnect and interruption. New credential delivery into
+that affected environment is refused. Exact healthy observation restores model
+work on the same boot and upstream thread without replay. This case does not claim
+model inference through an unavailable gateway or a global gate on other environments.
