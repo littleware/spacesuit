@@ -1457,6 +1457,15 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   retained StatefulSet identity, original Node UIDs, and independent absence of
   the preview-bound StorageClass, ClusterRole and ClusterRoleBinding. These
   additions compiled in the 33.98 s Runtime Clippy run; live qualification is pending.
+  A bounded installed Controller-loss case now exercises actual managed model edits,
+  steering, interruption and authenticated reconnect through the retained route,
+  with immutable independent tests, exact boot/process/runtime/policy identities,
+  three intended additional turns and public cleanup. Its initial compiled draft
+  passed Runtime Clippy in 26.25 s. The case awaits live qualification;
+  it does not establish new-authority refusal under unavailable observation, other
+  fault domains or native-client acceptance. Fixture setup before its first saved
+  installation record retains an inherited cleanup limitation: inventory detects
+  any leftover resource, but unrecorded ownership is not inferred for deletion.
   K25 full measurement series have not run. Six CPU/resource fixture unit checks
   passed; allocation preflight and harness checks do not establish live CPU/RSS
   bounds. Measurement is required, while latency targets remain advisory.

@@ -3,6 +3,7 @@
 //! upstream thread reuse after restart.
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
+mod controller_loss;
 mod image_replacement;
 mod strong;
 mod strong_tamper;

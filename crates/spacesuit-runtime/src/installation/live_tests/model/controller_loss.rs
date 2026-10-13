@@ -1,0 +1,575 @@
+//! K31/K35 subset: real managed Codex control over a retained authenticated route
+//! during Controller loss. Native-client journeys and other loss domains remain open.
+use super::*;
+use spacesuit_core::{
+    backend::{RuntimeProvider, RuntimeResources},
+    configuration::Digest,
+};
+use spacesuit_provider_kubernetes::{
+    KubernetesResourceSet, KubernetesRuntimeProvider, ObjectName, ResourceKind, ResourceScope,
+};
+use std::{collections::BTreeMap, net::TcpStream, time::Instant};
+use tungstenite::{Message, WebSocket, client::IntoClientRequest};
+
+type Connection = crate::LaunchedEnvironment<KubernetesResourceSet>;
+const TESTS: &str = "set -eu\ntest \"$(sh /workspace/total.sh 2 3)\" = 5\ntest \"$(sh /workspace/total.sh)\" = 0\ntest \"$(sh /workspace/total.sh -4 7 1)\" = 4\n";
+
+struct Client {
+    socket: WebSocket<TcpStream>,
+    thread: String,
+    next: u64,
+    bytes: usize,
+    completed: BTreeMap<String, String>,
+}
+
+impl Client {
+    fn connect(tunnel: &crate::RemoteTunnel<KubernetesResourceSet>, thread: &str) -> Self {
+        let address = tunnel
+            .endpoint()
+            .strip_prefix("ws://")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(10)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut request = tunnel.endpoint().into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", tunnel.auth_token()).parse().unwrap(),
+        );
+        let config = tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(MODEL_OUTPUT_BYTES as usize))
+            .max_frame_size(Some(MODEL_OUTPUT_BYTES as usize));
+        let (socket, _) = tungstenite::client::client_with_config(request, stream, Some(config))
+            .unwrap_or_else(|_| panic!("retained authentication failed"));
+        let mut client = Self {
+            socket,
+            thread: thread.to_owned(),
+            next: 0,
+            bytes: 0,
+            completed: BTreeMap::new(),
+        };
+        client.request("initialize", json!({"clientInfo":{"name":"spacesuit-controller-loss","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}));
+        client.send(json!({"method":"initialized"}));
+        client
+    }
+
+    fn send(&mut self, value: Value) {
+        self.socket
+            .send(Message::Text(value.to_string().into()))
+            .unwrap_or_else(|_| panic!("retained request write failed"));
+    }
+
+    fn read(&mut self, deadline: Instant) -> Value {
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "retained response deadline expired"
+            );
+            let message = match self.socket.read() {
+                Ok(message) => message,
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => panic!("retained connection failed; private output omitted"),
+            };
+            self.bytes += message.len();
+            assert!(
+                self.bytes <= MODEL_OUTPUT_BYTES as usize,
+                "retained output exceeded its bound"
+            );
+            if let Message::Text(text) = message {
+                let value: Value = serde_json::from_str(&text).expect("official JSON frame");
+                assert!(
+                    !(value.get("method").is_some() && value.get("id").is_some()),
+                    "unexpected upstream request with forced bypass"
+                );
+                if value["method"] == "turn/completed" {
+                    assert!(
+                        value["params"]["threadId"] == self.thread,
+                        "completion belongs to another thread"
+                    );
+                    self.completed.insert(
+                        value["params"]["turn"]["id"].as_str().unwrap().to_owned(),
+                        value["params"]["turn"]["status"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned(),
+                    );
+                }
+                return value;
+            }
+            assert!(
+                !matches!(message, Message::Close(_)),
+                "retained route closed"
+            );
+        }
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        self.send(json!({"id":self.next,"method":method,"params":params}));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let value = self.read(deadline);
+            if value["id"] == self.next {
+                assert!(
+                    value.get("error").is_none(),
+                    "official request failed; private response omitted"
+                );
+                return value["result"].clone();
+            }
+        }
+    }
+
+    fn turn(&mut self, thread: &str, prompt: &str) -> String {
+        self.request(
+            "turn/start",
+            json!({"threadId":thread,"input":[{"type":"text","text":prompt}]}),
+        )["turn"]["id"]
+            .as_str()
+            .expect("actual turn identity")
+            .to_owned()
+    }
+
+    fn finish(&mut self, turn: &str, expected: &str) {
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while !self.completed.contains_key(turn) {
+            self.read(deadline);
+        }
+        assert!(
+            self.completed[turn] == expected,
+            "unexpected actual turn outcome"
+        );
+    }
+
+    fn resume(&mut self, thread: &str) {
+        let response = self.request("thread/resume", json!({"threadId":thread,"cwd":"/workspace","approvalPolicy":"never","sandbox":"danger-full-access"}));
+        assert!(
+            response["thread"]["id"] == thread,
+            "upstream thread changed"
+        );
+    }
+
+    fn turns(&mut self, thread: &str) -> Vec<Value> {
+        let response = self.request(
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":true}),
+        );
+        assert!(
+            response["thread"]["id"] == thread,
+            "upstream thread changed"
+        );
+        response["thread"]["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|turn| json!([turn["id"], turn["status"]]))
+            .collect()
+    }
+}
+
+fn inventory(namespace: Option<&str>) -> Vec<Value> {
+    let args = match namespace {
+        Some(namespace) => vec![
+            "get",
+            "pods,statefulsets,pvc,secrets,services,configmaps",
+            "-n",
+            namespace,
+        ],
+        None => vec!["get", "nodes,namespaces,pv"],
+    };
+    let mut rows: Vec<_> = kubectl(&args)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            json!([
+                item["kind"],
+                item["metadata"]["name"],
+                item["metadata"]["uid"]
+            ])
+        })
+        .collect();
+    rows.sort_by_key(Value::to_string);
+    rows
+}
+
+fn identity(provider: &mut KubernetesRuntimeProvider, current: &Connection) -> Value {
+    let resources = provider
+        .observe_cleanup_resources(&current.resources)
+        .unwrap();
+    let physical = resources.physical().unwrap();
+    let recorded = serde_json::to_value(&resources).unwrap();
+    let policy = &recorded["policyNetwork"];
+    assert!(resources.running() && physical.primary.complete);
+    json!({"resources":resources.identity_fingerprint().unwrap(),"boot":resources.compute_instance_id(),
+        "pod":physical.pod_uid,"container":physical.container_id,"restarts":physical.restart_count,"image":physical.image_digest,"artifact":physical.runtime_artifact_digest,
+        "nonce":physical.primary.admission_nonce_digest,"supervisor":physical.primary.supervisor_identity_digest,
+        "network":physical.network.binding,"program":physical.network.program_digest,"protection":[physical.network.program_state,physical.network.program_disposition,physical.network.policy_services],
+        "listener":physical.network.listener_binding_digest,"process":current.process,
+        "policy":[policy["binding"],policy["programDigest"],policy["listenerBindingDigest"]],
+        "lifetime":provider.process_lifetime(&resources,&current.process).unwrap(),
+        "runtime":current.runtime,"generation":current.environment_generation})
+}
+
+fn witness(fixture: &InstalledFixture, current: &Connection, script: &str) -> Vec<u8> {
+    let pod = current
+        .resources
+        .handles()
+        .iter()
+        .find(|handle| handle.kind == ResourceKind::Pod && handle.scope == ResourceScope::Compute)
+        .unwrap();
+    let selected = fixture
+        .client
+        .select_pod(
+            &fixture.deployment,
+            &fixture.deployment.workload_namespace,
+            &pod.name,
+            &ObjectName::new("environment").unwrap(),
+        )
+        .unwrap();
+    let physical = current.resources.physical().unwrap();
+    assert!(
+        selected.uid == physical.pod_uid
+            && selected.container_id == physical.container_id
+            && u32::try_from(selected.restart_count).unwrap() == physical.restart_count,
+        "witness boot changed"
+    );
+    let output = fixture
+        .client
+        .exec_captured(
+            &fixture.deployment,
+            &selected,
+            &["sh".into(), "-c".into(), script.into()],
+            zeroize::Zeroizing::default(),
+            MODEL_OUTPUT_BYTES as usize,
+            Duration::from_secs(120),
+            CancellationToken::default(),
+        )
+        .unwrap();
+    assert!(
+        output.exit_code == Some(0),
+        "independent witness failed; private output omitted"
+    );
+    output.stdout
+}
+
+fn controller_absent(fixture: &InstalledFixture, uid: &Value) {
+    let namespace = fixture.deployment.system_namespace.name.as_str();
+    let controller = kubectl(&["get", "statefulset", "controller", "-n", namespace]);
+    assert!(controller["metadata"]["uid"] == *uid && controller["spec"]["replicas"] == 0);
+    assert!(
+        kubectl(&["get", "pods", "-n", namespace])["items"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "Controller writer is still present"
+    );
+}
+
+#[test]
+#[ignore = "requires idle local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
+fn registered_model_control_continues_during_controller_loss() {
+    let store = OperationsStore::for_current_user().unwrap();
+    let name = Id::new("wp026-controller-loss").unwrap();
+    let project = Id::new("wp026-controller-loss-selection").unwrap();
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    let original_inventory = inventory(None);
+    let mut installed = None;
+    let mut connection = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        installed = Some(installed_fixture(name.as_str(), false));
+        let fixture = installed.as_ref().unwrap();
+        let binding = fixture.runtime.bind_project(project.clone());
+        store.write_project_runtime(&binding).unwrap();
+        register_model_project(fixture, &project, "default-deny", None);
+        let cli = setting("SPACESUIT_K8S_TEST_CLI");
+        command(
+            &cli,
+            &[
+                "launch",
+                "--registered-project",
+                project.as_str(),
+                "--format",
+                "json",
+            ],
+            true,
+        );
+        exec(
+            &project,
+            &[
+                "sh",
+                "-c",
+                "set -eu; printf '%s\\n' 'printf \"%s\\n\" \"${1:-0}\"' > /workspace/total.sh; printf '%s' \"$1\" > /workspace/test_total.sh; git -C /workspace add total.sh test_total.sh; git -C /workspace -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture",
+                "fixture",
+                TESTS,
+            ],
+            true,
+        );
+        let expected_tests = format!(
+            "{}  /workspace/test_total.sh\n",
+            &Digest::of_text(TESTS).as_str()[7..]
+        )
+        .into_bytes();
+        assert!(exec(&project, &["sha256sum", "/workspace/test_total.sh"], true) == expected_tests);
+        exec(&project, &["sh", "/workspace/test_total.sh"], false);
+        let thread = model_command(
+            &project,
+            None,
+            "Fix total.sh to print the sum of all integer arguments, or zero with no arguments. Keep it a minimal portable shell script. Do not edit test_total.sh. Run sh test_total.sh.",
+        );
+        exec(&project, &["sh", "/workspace/test_total.sh"], true);
+        assert!(
+            exec(&project, &["sha256sum", "/workspace/test_total.sh"], true) == expected_tests,
+            "initial model changed immutable tests"
+        );
+        let environment = Id::new(
+            spacesuit_core::environment::derive_environment_id(
+                project.as_str(),
+                &Default::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let administration =
+            crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+        let admitted = || {
+            let ControllerAdminResponse::Inventory { environments, .. } = administration
+                .controller_admin(&ControllerAdminRequest::Inventory)
+                .unwrap()
+            else {
+                panic!("Controller inventory unavailable")
+            };
+            let environment = environments
+                .iter()
+                .find(|item| item.environment.environment_id == environment)
+                .unwrap();
+            json!({"plan":environment.plan_fingerprint,"authentication":environment.authentication_source_version,
+                "environment":environment.environment.environment_id,"generation":environment.environment.environment_generation})
+        };
+        let admitted_before = admitted();
+        connection = Some(update::connection(&administration, &project, &environment));
+        let current = connection.as_ref().unwrap();
+        let mut provider =
+            KubernetesRuntimeProvider::new(fixture.client.clone(), fixture.deployment.clone())
+                .unwrap();
+        let before = identity(&mut provider, current);
+        let claims_before = claims(&fixture.deployment);
+        let objects_before = inventory(Some(fixture.deployment.workload_namespace.name.as_str()));
+        let verify = |extra: &str| {
+            let output = witness(
+                fixture,
+                current,
+                &format!(
+                    "set -eu; cd /workspace; sh test_total.sh; {extra}; sha256sum /workspace/total.sh"
+                ),
+            );
+            assert!(
+                witness(fixture, current, "sha256sum /workspace/test_total.sh") == expected_tests,
+                "immutable tests changed"
+            );
+            output
+        };
+        let first = verify(":");
+        let controller_uid = kubectl(&[
+            "get",
+            "statefulset",
+            "controller",
+            "-n",
+            fixture.deployment.system_namespace.name.as_str(),
+        ])["metadata"]["uid"]
+            .clone();
+        let tunnel = crate::RemoteTunnel::start(
+            provider.clone(),
+            current.resources.clone(),
+            current.process.clone(),
+            std::env::current_dir().unwrap(),
+        )
+        .unwrap();
+        let mut client = Client::connect(&tunnel, &thread);
+        client.resume(&thread);
+        let mut expected_turns = client.turns(&thread);
+        fixture.client.stop_controller(&fixture.deployment).unwrap();
+        controller_absent(fixture, &controller_uid);
+        let turn = client.turn(&thread, "First run a shell command that creates /workspace/control-busy and waits up to 180 seconds for /workspace/control-release. Keep that shell command in the foreground until the marker exists. Then add optional environment variable TOTAL_START to total.sh, defaulting to zero, added to its sum. Keep test_total.sh unchanged and run it. Wait for my steering before choosing any additional behavior.");
+        witness(
+            fixture,
+            current,
+            "set -eu; for i in $(seq 1 90); do test ! -f /workspace/control-busy || exit 0; sleep 1; done; exit 1",
+        );
+        let active = client.request(
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":false}),
+        );
+        assert!(
+            active["thread"]["status"]["type"] == "active",
+            "turn was not busy before steering"
+        );
+        let steered = client.request("turn/steer", json!({"threadId":thread,"expectedTurnId":turn,"input":[{"type":"text","text":"Also add TOTAL_FACTOR, defaulting to one: print TOTAL_START plus TOTAL_FACTOR times the sum of arguments. Keep test_total.sh unchanged. Verify TOTAL_START=7 TOTAL_FACTOR=2 sh total.sh 2 3 prints 17."}]}));
+        assert!(steered["turnId"] == turn, "steer targeted another turn");
+        witness(fixture, current, "touch /workspace/control-release");
+        client.finish(&turn, "completed");
+        let positive = "test \"$(TOTAL_START=7 TOTAL_FACTOR=2 sh total.sh 2 3)\" = 17; test \"$(TOTAL_START=4 TOTAL_FACTOR=3 sh total.sh)\" = 4";
+        let second = verify(positive);
+        assert!(second != first, "no second useful edit");
+        controller_absent(fixture, &controller_uid);
+        assert!(
+            identity(&mut provider, current) == before,
+            "admitted identity changed during useful work"
+        );
+        let interrupted = client.turn(&thread, "Run a shell command creating /workspace/interrupt-busy and waiting up to 180 seconds for /workspace/interrupt-release. Keep it in the foreground, do not change any other files, and wait for my next instruction.");
+        witness(
+            fixture,
+            current,
+            "set -eu; for i in $(seq 1 90); do test ! -f /workspace/interrupt-busy || exit 0; sleep 1; done; exit 1",
+        );
+        client.request(
+            "turn/interrupt",
+            json!({"threadId":thread,"turnId":interrupted}),
+        );
+        client.finish(&interrupted, "interrupted");
+        // Upstream turn interruption need not cancel a detached shell.
+        witness(fixture, current, "touch /workspace/interrupt-release");
+        expected_turns.extend([
+            json!([turn, "completed"]),
+            json!([interrupted, "interrupted"]),
+        ]);
+        assert!(
+            client.turns(&thread) == expected_turns,
+            "unexpected or replayed turn"
+        );
+        client.socket.close(None).unwrap();
+        let read_bytes = client.bytes;
+        drop(client);
+        let mut resumed = Client::connect(&tunnel, &thread);
+        resumed.bytes += read_bytes;
+        resumed.resume(&thread);
+        assert!(
+            resumed.turns(&thread) == expected_turns,
+            "reconnect replayed or changed a turn"
+        );
+        let final_turn = resumed.turn(&thread, "Extend total.sh with optional TOTAL_NEGATE: when exactly 1, negate the final result including TOTAL_START. Otherwise preserve current behavior. Keep test_total.sh unchanged. Run its tests and verify TOTAL_START=7 TOTAL_FACTOR=2 TOTAL_NEGATE=1 sh total.sh 2 3 prints -17.");
+        resumed.finish(&final_turn, "completed");
+        let third = verify(&format!(
+            "{positive}; test \"$(TOTAL_START=7 TOTAL_FACTOR=2 TOTAL_NEGATE=1 sh total.sh 2 3)\" = -17; test \"$(TOTAL_START=4 TOTAL_FACTOR=3 TOTAL_NEGATE=1 sh total.sh)\" = -4"
+        ));
+        assert!(third != second, "reconnected model made no useful edit");
+        expected_turns.push(json!([final_turn, "completed"]));
+        assert!(
+            resumed.turns(&thread) == expected_turns,
+            "post-reconnect work replayed or changed a turn"
+        );
+        controller_absent(fixture, &controller_uid);
+        assert!(
+            inventory(Some(fixture.deployment.workload_namespace.name.as_str())) == objects_before
+                && claims(&fixture.deployment) == claims_before,
+            "Controller-loss continuation changed owned resources"
+        );
+        controller_absent(fixture, &controller_uid);
+        assert!(
+            identity(&mut provider, current) == before,
+            "reconnect changed admitted identity"
+        );
+        resumed.socket.close(None).unwrap();
+        drop(resumed);
+        drop(tunnel);
+        fixture
+            .client
+            .start_controller(&fixture.deployment)
+            .unwrap();
+        wait_ready(&fixture.client, &fixture.deployment).unwrap();
+        let restored = update::connection(&administration, &project, &environment);
+        assert!(
+            identity(&mut provider, &restored) == before
+                && admitted() == admitted_before
+                && claims(&fixture.deployment) == claims_before,
+            "restoration changed admitted identity, authority or claims"
+        );
+        assert!(store.read_project_runtime(&project).unwrap() == Some(binding));
+        assert!(verify(positive) == third);
+        exec(&project, &["sh", "/workspace/test_total.sh"], true);
+    }));
+    // All sockets/tunnel workers unwind before fault restoration. Each cleanup
+    // stage runs independently; every saved partial installation reaches removal.
+    let release = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let (Some(fixture), Some(current)) = (&installed, &connection) {
+            witness(
+                fixture,
+                current,
+                "touch /workspace/control-release /workspace/interrupt-release",
+            );
+        }
+    }));
+    let restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(fixture) = &installed {
+            fixture
+                .client
+                .start_controller(&fixture.deployment)
+                .unwrap();
+            wait_ready(&fixture.client, &fixture.deployment).unwrap();
+        }
+    }));
+    let removed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if load(&store, &name).unwrap().is_some() {
+            assert!(remove_command(&name, &["--yes"])["complete"] == true);
+        }
+    }));
+    assert!(
+        inventory(None) == original_inventory,
+        "original Node, namespace or PV inventory changed"
+    );
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    for node in original_inventory.iter().filter(|item| item[0] == "Node") {
+        let node = node[1].as_str().unwrap();
+        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        command(
+            "docker",
+            &[
+                "--context",
+                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                "exec",
+                node,
+                "test",
+                "!",
+                "-e",
+                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
+            ],
+            true,
+        );
+    }
+    assert!(
+        removed.is_ok() && release.is_ok() && restored.is_ok(),
+        "Controller-loss cleanup failed"
+    );
+    if let Err(failure) = result {
+        std::panic::resume_unwind(failure);
+    }
+    eprintln!(
+        "Controller loss: real edits, steering, interrupt and retained authenticated reconnect preserved the admitted boot; immutable independent tests passed during loss; public uninstall and exact cleanup passed"
+    );
+}

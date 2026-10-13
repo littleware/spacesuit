@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-12'
 level: integration
 verifies: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-004-DURABILITY, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: []
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss]
 ---
 
 # Retain exact workspace and task state through faults
@@ -45,3 +45,8 @@ timings. Keep secrets, private paths, raw transcripts and bulk output private.
 PASS requires every required assertion; missing behavior or automation is
 BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim.
 Implementation adds the actual automation links when those tests exist.
+
+The linked Controller-loss case covers installed strong-mode model edits, steering,
+interruption and authenticated reconnect through the retained control route, exact
+identity preservation and public cleanup. It does not cover the other loss domains,
+new-authority refusal during unavailable observation, or the required native clients.

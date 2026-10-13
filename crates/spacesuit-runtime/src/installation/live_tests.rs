@@ -685,13 +685,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             .expect("installation preview binds each generated cluster resource");
         let resource = format!("{}.{}", object.resource.plural, object.resource.group);
         assert!(
-            kubectl(&[
-                "get",
-                &resource,
-                object.name.as_str(),
-                "--ignore-not-found",
-            ])
-            .is_null()
+            kubectl(&["get", &resource, object.name.as_str(), "--ignore-not-found",]).is_null()
         );
     }
     let volumes = kubectl(&["get", "pv"]);
