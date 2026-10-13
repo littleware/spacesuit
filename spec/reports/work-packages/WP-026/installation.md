@@ -362,7 +362,23 @@ Independent source review, schema, trace, formatting and whitespace checks passe
 `cargo test --locked -p spacesuit-runtime --lib --no-run` passed in 34.38 s and
 Runtime all-target/all-feature Clippy passed in 29.85 s after a style correction.
 Compilation included the pending test-only external-kubeconfig registration helper.
-No OOM live verdict or full-storage qualification is claimed.
+At that snapshot, no OOM live verdict or full-storage qualification was claimed.
+
+The group-OOM case subsequently passed in 688.78 s: one test, zero failures or
+ignored cases. Its exact invocation was
+`./target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::model::controller_loss::oom::registered_group_oom_recovers_automatically_with_retained_work --ignored --exact --nocapture --test-threads=1`.
+It used the same `cf30ba00` Runtime test executable and unchanged private product
+pins as the passing worker case above. At the canonical 4,294,967,296-byte limit,
+the Pod's local counters advanced by 660 max events and two OOM events; the
+container recorded five OOM process kills and one group kill. Enclosing-worker
+OOM counters remained unchanged. Automatic recovery established a fresh healthy
+admission before any useful command, refused the stale route, retained claims and
+fsynced files, and continued the exact upstream history through an independently
+tested new edit without replaying the allocation. Public uninstall and exact
+fixture cleanup passed. Independent checks confirmed three schedulable nodes,
+four baseline namespaces, zero volumes, profiles, API-partition residue or native
+fixture processes. This qualifies the bounded group-OOM journey, not full storage
+or the remaining K20 resource and uncertain-creation assertions.
 
 The K28 selected external-access fixture is implemented with one separate
 temporary k3d server, capped at 2 GiB during startup and two CPUs immediately
@@ -381,6 +397,17 @@ assumption that Kubernetes omits its service-address environment variables.
 Compilation passed in 39.27 s and Runtime all-target/all-feature Clippy passed
 in 28.54 s. Live K28 behavior remains unqualified.
 
+The first installed K28 invocation failed in 6.48 s before target creation or
+Spacesuit installation:
+`./target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::model::external_kubernetes::selected_external_kubernetes_access_preserves_scope_and_read_only_authority --ignored --exact --nocapture --test-threads=1`.
+Docker reported that all predefined address pools were fully subnetted. Independent
+inspection confirmed no target containers, network or volumes and the unchanged
+hosting baseline. The target now requests `10.238.28.0/24`, verified against current
+Docker networks and host routes; Docker also rejects overlap at creation. This
+test-only correction is included in the compilation below and still needs a live rerun. The credential-free
+332-byte temporary ownership record remains retained because command policy blocked
+its removal. No external-access or successful target-cleanup verdict is claimed.
+
 Full trusted specification validation passed at
 `53b5b181e82cf5acb423579876555348dad0dcd2`: validator exit 0, 390,567 ms,
 using the pinned base and enforcement root recorded below. This includes the
@@ -393,6 +420,43 @@ after recording success cannot satisfy this ordering assertion. Independent
 source review, formatting and the combined compilation/Clippy checks above passed.
 The stronger installed assertion has not yet run; the historical TLS result below
 does not qualify it or the remaining protected-work/authentication journey.
+
+The installed K16 live-input fixture is implemented and linked to its security
+testcase. It uses two prepared registrations with one selected live authentication
+file, synthetic RO/RW and copied data, separate environment disks and six real
+model turns. Exact finite pidfd guards prevent managed authentication writers from
+racing the explicit full-source publication; the fixture stages current cluster
+authentication privately before that explicit refresh. This is test preparation,
+not a new synchronization behavior. Concurrent official refresh requests must
+produce changed private tokens and an advancing refresh timestamp; RPC success
+alone cannot pass. Homes, workspace, histories, shared inodes, continued useful
+work, original cluster inventory and private-file cleanup are checked. It adds
+one test module and a narrow common registration helper, without production
+changes. Full public registration, directory and invalid-input boundaries,
+interrupted helpers and all installed K16 results remain unqualified.
+
+The bounded K20 storage mechanism preflight is also implemented and linked. It
+uses one ordinary authentication-free environment as its tool source, one 64 MiB
+loop/ext4 filesystem and in-memory canaries. It checks ownership, modes, timestamps,
+hard links, symlinks and xattrs through copy-in and copy-out, actual ENOSPC, a checked
+recovery write and ordinary unmount/detach cleanup. An uncertain cleanup preserves
+the installation for recovery. This adds one test module, a narrow test-helper
+visibility change and a dev-only edge to the existing locked `tar` crate; no new
+crate version, product component, helper image or evidence store is introduced.
+Source review corrected a sysfs-read failure that could otherwise look like an
+empty detached-loop binding. No product volume is touched, and full environment,
+Controller and Hub storage durability remain unproven.
+
+The combined Runtime/provider library compilation passed in 31.04 s after removing
+one unused test import; both packages' all-target/all-feature Clippy passed in
+37.30 s. Formatting, schema, trace and whitespace checks passed. This includes
+the K16 fixture, K20 mechanism preflight and K28 explicit-subnet correction. The
+Runtime test executable is `spacesuit_runtime-b2c30eec045a0f23.exe`, SHA-256
+`20caaf0c83d865fe14517b0cb9317efa68359d491ef0b1343cd23a5917fd4440`;
+the provider executable is `spacesuit_provider_kubernetes-ac8ebb725804d414.exe`,
+SHA-256 `47915bce509d9a2d8f3519151d5686504cbbd5c7bc651b7cf938f4a32ba7bcaa`.
+Production images and the native CLI remain unchanged. These checks establish no
+new installed K16, full-storage mechanism or K28 verdict.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and

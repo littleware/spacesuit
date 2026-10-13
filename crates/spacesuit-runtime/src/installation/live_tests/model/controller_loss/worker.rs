@@ -35,7 +35,7 @@ fn wait_for(mut check: impl FnMut() -> bool, seconds: u64, message: &str) {
 }
 
 // Cordon only for initial placement; restore every original value before loss.
-fn schedulable(original: &Value, blocked: bool) {
+pub(super) fn schedulable(original: &Value, blocked: bool) {
     let name = original["metadata"]["name"].as_str().unwrap();
     let current = node_observation(name);
     assert!(current["metadata"]["uid"] == original["metadata"]["uid"]);

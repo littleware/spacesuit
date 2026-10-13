@@ -129,6 +129,10 @@ impl ExternalTarget {
                 "--servers=1",
                 "--agents=0",
                 "--servers-memory=2g",
+                // The reference cell's Docker automatic subnet pool may be
+                // exhausted. This target has its own nonoverlapping /24;
+                // Docker refuses creation if that subnet is already occupied.
+                "--subnet=10.238.28.0/24",
                 "--api-port=127.0.0.1:random",
                 "--no-lb",
                 "--no-image-volume",

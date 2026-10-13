@@ -4,6 +4,7 @@ use super::*;
 mod api;
 mod drift;
 mod engine;
+mod full_storage;
 mod oom;
 mod policy;
 mod worker;

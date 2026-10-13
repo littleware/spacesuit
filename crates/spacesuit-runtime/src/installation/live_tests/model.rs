@@ -6,6 +6,7 @@ use super::*;
 mod controller_loss;
 mod external_kubernetes;
 mod image_replacement;
+mod live_inputs;
 mod strong;
 mod strong_tamper;
 mod system_upgrade;
@@ -144,16 +145,26 @@ fn register_model_project_with_kubeconfig(
     }
     let configuration =
         ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())
-            .unwrap()
-            .with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap())
             .unwrap();
+    register_model_configuration(fixture, configuration, &std::env::current_dir().unwrap())
+}
+
+fn register_model_configuration(
+    fixture: &InstalledFixture,
+    configuration: ConfigurationDocument,
+    root: &Path,
+) -> crate::PreparedProject {
+    let configuration = configuration
+        .with_kubernetes_backend(&fixture.deployment.backend_configuration().unwrap())
+        .unwrap();
+    let mounts = spacesuit_core::projections::prepare_live_mounts(&configuration, root).unwrap();
     let discovery = fixture
         .client
         .discover_runtime(&fixture.deployment)
         .unwrap();
     let sources = fixture
         .client
-        .prepare_source_bindings(&fixture.deployment, &[])
+        .prepare_source_bindings(&fixture.deployment, &mounts)
         .unwrap();
     let binding = discovery
         .plan_binding(&fixture.deployment, &sources)
@@ -184,14 +195,13 @@ fn register_model_project_with_kubeconfig(
         },
     )
     .unwrap();
-    let root = std::env::current_dir().unwrap();
     let mut prepared = crate::PreparedProject {
         runtime_id: fixture.runtime.runtime_id.clone(),
         target_fingerprint: fixture.runtime.target.fingerprint().clone(),
         workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
         projections: prepare_projection_set(
             compile_projection_manifest(&configuration, &plan).unwrap(),
-            &root,
+            root,
         )
         .unwrap(),
         configuration,
@@ -201,19 +211,29 @@ fn register_model_project_with_kubeconfig(
         codex_image_refresh_allowed: false,
         authentication: None,
         codex_egress: None,
-        dev_container_attach: DevContainerAttachIdentity::for_project_root(&root).unwrap(),
+        dev_container_attach: DevContainerAttachIdentity::for_project_root(root).unwrap(),
         project_quota: fixture.deployment.quotas,
     };
-    prepared.capture_authentication().unwrap();
     assert!(
-        prepared.authentication.is_some(),
-        "selected Codex sign-in is unavailable"
+        prepared.projections.mounts == mounts,
+        "prepared live mount selection changed"
     );
+    prepared.capture_authentication().unwrap();
+    if spacesuit_core::projections::configured_authentication_delivery(&prepared.configuration)
+        .unwrap()
+        == Some(spacesuit_core::projections::AuthenticationDelivery::Copy)
+    {
+        assert!(
+            prepared.authentication.is_some(),
+            "selected Codex sign-in is unavailable"
+        );
+    }
     prepared
         .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
         .unwrap();
     let administration =
         crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+    crate::native_kubernetes::publish_sources(&administration, &prepared, false).unwrap();
     let request = ControllerAdminRequest::RegisterProject {
         project: Box::new(prepared),
     };

@@ -91,3 +91,11 @@ command can activate it. Retained data, stale-route refusal, exact upstream hist
 and an independently tested edit establish the bounded continuation claim. The
 test restores owned observer files and uses public uninstall; it does not qualify
 full storage or independently sample the transient closed pre-admission gate.
+
+The [full-storage mechanism preflight](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/full_storage.rs)
+qualifies only the bounded fixture mechanism: one owned 64 MiB loop/ext4 filesystem,
+metadata and xattr preservation, actual ENOSPC, a checked recovery write and exact
+cleanup. It borrows tools from one ordinary installed environment and touches no
+product volume. Uncertain mount/loop cleanup retains the installation for recovery.
+This preflight supplies no product durability, acknowledgement or unsafe-boot
+verdict; those K20 assertions remain required before full-storage qualification.

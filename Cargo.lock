@@ -2611,6 +2611,7 @@ dependencies = [
  "spacesuit-provider-docker",
  "spacesuit-provider-kubernetes",
  "spacesuit-radio",
+ "tar",
  "tungstenite 0.30.0",
  "ureq",
  "zeroize",

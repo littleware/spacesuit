@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-13'
 level: security
 verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: []
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work]
 ---
 
 # Deny credential peer and runtime boundary violations
@@ -70,3 +70,19 @@ timings. Keep secrets, private paths, raw transcripts and bulk output private.
 PASS requires every required assertion; missing behavior or automation is
 BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim.
 Implementation adds the actual automation links when those tests exist.
+
+The installed live-input case shares only the selected authentication file and
+synthetic live file between two registered environments. It checks RO/RW access,
+independent copied data, private homes/workspaces/upstream histories, useful work
+with host sources unavailable, and preserved cluster data on reconnect to stale
+host sources.
+For explicit full refresh, finite fixture guardians hold the exact managed writers
+while the fixture privately stages current authentication; this is test arrangement,
+not automatic reverse synchronization. Both existing mounts must observe the
+in-place publication. Concurrent official refresh requests must yield changed
+private token material and an advancing refresh timestamp, with the same shared
+inode and continued real work in both environments. Public uninstall, original
+cluster inventory and private fixture-file removal are checked independently.
+This bounded case does not cover directory inputs, invalid-source boundaries,
+interrupted helper publication, or the full public registration path; its installed
+verdict belongs in the package report.
