@@ -279,8 +279,21 @@ an optional test-only quota arrangement in the existing installer, and public
 uninstall with exact inventory/profile cleanup. It adds no production component.
 `cargo test --locked -p spacesuit-runtime --lib --no-run` passed in 39.37 s,
 including this fixture and the corrected policy baseline. Schema, trace,
-formatting and whitespace checks passed. The quota case has not run live and
-does not qualify uncertain creation, OOM or full-storage behavior.
+formatting and whitespace checks passed.
+
+The native quota case subsequently passed in 674.93 s: one test, no failures or
+ignored cases. The exact invocation was
+`./target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::quota::native_launch_race_and_retained_quota_release --ignored --exact --nocapture --test-threads=1`.
+The test executable SHA-256 was
+`24af407833a4e1ec3c15dd572db91523dc0a4146a4d0cd25b617b8329f244991`,
+using the unchanged private CLI `71d91c2d`, Controller `00639b19`, engine, base and
+Hub pins recorded above. Exactly one concurrent request was admitted; keyed
+replay preserved receipts and effects. Stable running and total refusals, retained
+stop, full removal and fresh-key admission passed with unrelated claims retained.
+Public uninstall and fixture identity checks passed. Independent final checks
+confirmed four baseline namespaces, zero volumes, the original three nodes,
+no owned profiles or API-partition residue, and no native fixture process.
+This result does not qualify uncertain creation, OOM or full-storage behavior.
 
 The K21 worker fixture is implemented with a bounded API-control partition,
 independent writer observation, exact Docker worker death, UID-fenced Node removal
