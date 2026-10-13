@@ -1140,6 +1140,7 @@ whose complete digests are recorded in this report.
 
 | Command | Outcome |
 |---|---|
+| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::performance::actual_codex_attachment_on_prepared_strong_environment -- --ignored --exact --nocapture` | PASS: 1 test, 918.46 s after 38.53 s compilation; native Codex 0.162.1 attached to the prepared strong environment on the exact thread/workspace, preserved independently tested work and exited gracefully without forced cleanup. Attachment readiness was 50,501.721 ms, one unmeasured sample above the advisory 6 s target. Public uninstall and independent cleanup passed. |
 | `cargo test --locked -p spacesuit-core --lib operations::contract::tests -- --nocapture` | PASS: 6 tests after 42.00 s compilation, including canonical Docker/Kubernetes status compatibility and unknown-provider refusal. |
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::image_replacement::registered_image_replacement_recovers_seed_interruption_and_discarded_completion -- --ignored --exact --nocapture` | PASS: 1 test, 1,110.94 s after 40.75 s compilation; installed default-mode interrupted replacement, discarded completion, original-operation replay after Controller restart, preserved identities/data, same-thread independently verified work and public cleanup. Private prepared selection only. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::storage_tests -- --nocapture` | PASS: 14 tests, 1.32 s, including ordinary deletion completion, replay without mutation, retained inspection after a Controller image change, stale-creation refusal and changed-qualification admission refusal |
@@ -1419,24 +1420,16 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   this is neither public image delivery nor signed-artifact qualification.
 - **T005 — Real clients.** Qualify the actual CLI, Desktop, VS Code, Slack and
   phone paths through saved registrations, including useful same-environment and
-  same-thread continuation with the originating machine off. Native attachment
-  automation is undergoing smoke verification. The 0.162.1 native client displayed
-  the expected thread and editable composer, but status confirmation and graceful
-  exit remained unproven. The adapter now waits for an exact command echo before
-  sending Enter. The subsequent run failed in 970.71 s: the command echo was
-  observed and Enter was written, but required status-card readiness was not proved. Public cleanup
-  completed; independent checks found only the four base namespaces, no persistent
-  volumes or fixture CLI processes, and no owned node profiles on all three nodes.
-  The diagnostic run failed in 900.03 s, but proved a fresh status card with the
-  exact workspace and thread and a current editable composer; the redundant
-  post-command footer identity predicate was false. The exact footer change is
-  unproven. The adapter now retains that footer guard before sending the command
-  and requires the fresh exact card, current composer and no current waiting/error
-  indicator afterward. PowerShell parsing and eleven direct predicate checks
-  passed, including stale/crossed cards, wrong identities, provisional input and
-  waiting/error states. Public uninstall and independent namespace, volume,
-  process and three-node profile cleanup passed. The corrected adapter awaits a
-  live result; headless work and transport checks do not close client acceptance.
+  same-thread continuation with the originating machine off. Native Codex 0.162.1
+  attachment smoke passed in 918.46 s on the private prepared strong fixture,
+  with exact workspace/thread status, editable composer, preserved independently
+  tested files and graceful exit without forced cleanup. The adapter confirms
+  configuration before input, observes the command echo before Enter, and then
+  requires a fresh exact status card and usable composer. Eleven direct predicate
+  checks also passed. Readiness took 50,501.721 ms, above the advisory 6 s target;
+  this is one unmeasured sample, not the required distribution. Public uninstall
+  and independent namespace, volume, process and three-node profile cleanup passed.
+  Broader real-client useful-work journeys and complete K25 remain unqualified.
 - **T006 — Strong admission and policy services.** Complete the remaining strong
   isolation, hostname/server, port and protocol assertions. Private-pin useful
   model work, protected requirements at first use/change/removal, running update
