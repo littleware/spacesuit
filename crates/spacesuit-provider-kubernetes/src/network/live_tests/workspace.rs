@@ -2,16 +2,20 @@
 //! real SSH Git acquisition, pinned recovery after source advancement, and
 //! retained work with no remote in an owned environment.
 use super::*;
-use crate::{KubernetesResourceSet, KubernetesRuntimeProvider, ResourceKind, ResourceScope};
+use crate::{
+    KubernetesResourceSet, KubernetesRuntimeProvider, KubernetesWorkspaceExporter, ResourceKind,
+    ResourceScope,
+};
 use spacesuit_core::{
     backend::{
         ContainerImage, DevContainerAttachIdentity, RuntimeEffect, RuntimeProvider,
-        RuntimeResources, RuntimeWorkspaceRequest,
+        RuntimeResources, RuntimeWorkspaceRequest, removal_preview,
     },
     configuration::{ConfigurationDocument, ResolvedPlan},
-    host_control::HostControlError,
+    host_control::{HostControlError, Journal},
+    operations::{DestructiveOperation, DurabilityScope, ExportPreview, OperationScope},
     projections::{compile_projection_manifest, prepare_projection_set},
-    workspace::{RefSource, ResolvedWorkspaceCreation},
+    workspace::{ExportDestinationKind, RefSource, ResolvedWorkspaceCreation},
 };
 use std::{
     fs,
@@ -66,8 +70,17 @@ impl Drop for Keys {
             "host",
             "host.pub",
             "known_hosts",
+            "workspace.tar",
+            "workspace-stopped.tar",
+            "export.jsonl",
         ] {
             let _ = fs::remove_file(self.0.join(name));
+        }
+        for name in ["workspace.tar", "workspace-stopped.tar"] {
+            let _ = fs::remove_file(
+                self.0
+                    .join(format!("{name}.spacesuit-partial-{}", std::process::id())),
+            );
         }
         let _ = fs::remove_dir(&self.0);
     }
@@ -121,10 +134,101 @@ pub(super) fn execute(
     Ok(result.stdout)
 }
 
+fn check_running_export(
+    client: &KubernetesClient,
+    deployment: &Deployment,
+    resources: &KubernetesResourceSet,
+    plan: &ResolvedPlan,
+    directory: &Path,
+    head: &[u8],
+) -> Result<(), crate::KubernetesError> {
+    // FR-BACKEND-KUBERNETES-006-OPERATIONS: use the real transport and shared receipt.
+    let original_pod = selected(client, deployment, resources)?;
+    let destination = directory.join("workspace.tar");
+    let mut exporter = KubernetesWorkspaceExporter::new(
+        KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?,
+        resources.clone(),
+        &destination,
+    )
+    .unwrap();
+    let observations = exporter.observations().unwrap();
+    let preview = ExportPreview::create(
+        OperationScope::Environment {
+            project_id: resources.project_id().clone(),
+            environment_id: resources.environment_id().clone(),
+        },
+        plan.fingerprint().clone(),
+        Id::new("workspace-export-check").unwrap(),
+        &observations,
+    )
+    .unwrap();
+    let mut journal = Journal::open(directory.join("export.jsonl")).unwrap();
+    let receipt = preview
+        .execution(&observations, &mut journal)
+        .apply(&mut exporter)
+        .unwrap();
+    let mut archive = Vec::new();
+    fs::File::open(&destination)
+        .unwrap()
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut archive)
+        .unwrap();
+    assert!(
+        archive.len() <= 4 * 1024 * 1024,
+        "fixture archive exceeded its bound"
+    );
+    let digest = Digest::of_bytes(&archive);
+    assert_eq!(receipt.export.content_digest, digest);
+    assert_eq!(receipt.preview_digest, preview.preview_digest);
+    assert_eq!(receipt.ownership, preview.workspace_ownership);
+    assert_eq!(
+        receipt.export.workspace_id,
+        preview.workspace_ownership.resource_id.as_str()
+    );
+    assert_eq!(
+        receipt.export.destination_kind,
+        ExportDestinationKind::Archive
+    );
+    assert_eq!(receipt.export.head_ref, "main");
+    assert!(!receipt.export.unborn);
+    assert_eq!(
+        receipt.export.head_commit.as_deref(),
+        Some(std::str::from_utf8(head.trim_ascii()).unwrap())
+    );
+    for (path, expected) in [
+        ("./tracked", "first synthetic commit\nowned change\ndirty\n"),
+        ("./untracked", "untracked\n"),
+    ] {
+        assert_eq!(
+            execute(
+                client,
+                deployment,
+                resources,
+                &["/usr/bin/tar", "-xOf", "-", path],
+                Zeroizing::new(archive.clone()),
+            )?,
+            expected.as_bytes()
+        );
+    }
+    assert!(
+        KubernetesWorkspaceExporter::new(
+            KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?,
+            resources.clone(),
+            &destination,
+        )
+        .is_err()
+    );
+    assert_eq!(Digest::of_bytes(&fs::read(&destination).unwrap()), digest);
+    client.check_pod(deployment, &original_pod)?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires explicit local k3d and installed engine and environment image pins"]
 fn ssh_workspace_recovers_and_keeps_work_after_source_change() {
-    let (client, facts, mut deployment, cleanup) = installed_engine_fixture("workspace-check");
+    let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("workspace-check");
+    // A failed check must retain the installation needed for exact node cleanup.
+    let namespaces = std::mem::take(&mut cleanup.namespaces);
     let image = ImagePin::new(std::env::var("SPACESUIT_K8S_NETWORK_TEST_IMAGE").unwrap()).unwrap();
     let result = (|| {
         client.prepare_storage(&deployment)?;
@@ -146,8 +250,9 @@ fn ssh_workspace_recovers_and_keeps_work_after_source_change() {
             compile_environment_plan(configuration, &discovery, &binding)
         })
     })();
+    result.expect("remote workspace check or cleanup failed; installation retained");
+    cleanup.namespaces = namespaces;
     cleanup.finish_with_storage(&deployment);
-    result.expect("real remote workspace acquisition did not pass");
 }
 
 fn check(
@@ -328,7 +433,47 @@ fn check(
         &["git", "-C", "/workspace", "rev-parse", "HEAD"],
         Zeroizing::default(),
     )?;
+    check_running_export(client, deployment, &ready, &plan, &keys.0, &before)?;
     let stopped = provider.stop_environment(&effect, &ready)?;
+    let stopped_destination = keys.0.join("workspace-stopped.tar");
+    let files_before = fs::read_dir(&keys.0).unwrap().count();
+    assert!(matches!(
+        KubernetesWorkspaceExporter::new(
+            KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?,
+            stopped.clone(),
+            &stopped_destination,
+        ),
+        Err(error) if error == HostControlError::invalid(
+            "Kubernetes workspace export requires a running environment"
+        )
+    ));
+    assert!(!stopped_destination.exists());
+    assert_eq!(fs::read_dir(&keys.0).unwrap().count(), files_before);
+    let pods: Api<Pod> = Api::namespaced(
+        client.api.clone(),
+        deployment.workload_namespace.name.as_str(),
+    );
+    assert!(
+        client
+            .call(
+                "check stopped export created no Pod",
+                false,
+                pods.list(&Default::default())
+            )?
+            .items
+            .is_empty()
+    );
+    for claim in stopped
+        .handles()
+        .iter()
+        .filter(|handle| handle.kind == ResourceKind::PersistentVolumeClaim)
+    {
+        assert!(client.inspect_resource(deployment, claim)?.is_some());
+    }
+    assert!(!stopped.running());
+    eprintln!(
+        "workspace export: archive bytes, receipt and destination preservation passed; stopped export preserved claims and created no Pod"
+    );
     document["workspace"]["repository"]["url"] =
         json!("ssh://developer@localhost:2223/tmp/spacesuit-git-fixture/changed.git");
     request.configuration =
@@ -387,7 +532,32 @@ fn check(
         ],
         Zeroizing::default(),
     )?;
-    provider.stop_environment(&effect, &retained)?;
+    let stopped = provider.stop_environment(&effect, &retained)?;
+    let installation = client.installation_removal_targets(deployment)?;
+    let nodes = client.node_removal_targets(deployment)?;
+    let preview = removal_preview(
+        DestructiveOperation::Remove,
+        &stopped,
+        changed_plan.fingerprint(),
+        vec![
+            DurabilityScope::Compute,
+            DurabilityScope::Workspace,
+            DurabilityScope::CodexSession,
+            DurabilityScope::Engine,
+        ],
+    )
+    .unwrap();
+    let removal = Id::new("remove-workspace-check").unwrap();
+    provider.remove_environment_resources(
+        &RuntimeEffect::new(&removal, "remove", &changed_plan).unwrap(),
+        &stopped,
+        &preview,
+        removal.clone(),
+    )?;
+    assert!(provider.remaining_resources(&stopped)?.is_empty());
+    client.remove_installation_claims(deployment, &installation)?;
+    client.remove_node_files(deployment, &nodes)?;
+    client.stop_node_engine(deployment, &nodes.engine_uid)?;
     eprintln!(
         "environment check: SSH Git acquisition, pinned publish recovery, local commits and dirty restart after source change passed"
     );
