@@ -12,9 +12,26 @@ contract's Kubernetes provider as well as Docker. Both validators previously
 rejected Kubernetes before status could be rendered. The six operations-contract
 tests passed, including both supported providers and an unknown provider through
 state validation, report construction and report validation. Runtime
-all-target/all-feature Clippy passed in 26.25 s. This repair has not yet been
-qualified through installed public status. Persisted degraded/historical reporting
-during Kubernetes observation loss remains an identified implementation gap.
+all-target/all-feature Clippy passed in 26.25 s.
+
+The following admission-status repair retains the actual initial admission and
+later observations in the existing provider record. Only a validated initial
+apply and completed closed-to-open transition establish admission history;
+later missing history stays unverified. API, engine and policy observation loss
+retain the same boot's historical proof with degraded status, while positive
+protection mismatch still triggers normal stop. Shared Controller inspection
+persists the observation before acting and carries it to public status and
+diagnostics. A confirmed stop remains stopped even without admission history,
+and Controller recovery reconciles a retained stop after reopening. No public
+schema, service, store or dependency was added. Full quiescence/cutoff proof
+mapping and installed public-status qualification remain open.
+
+At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
+tests and 30 contract tests, 106 Runtime library and five Controller tests, and
+172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
+CLI live cases. Four-package all-target/all-feature Clippy passed in 29.23 s;
+formatting and whitespace checks passed. These results do not qualify the
+previously built installed candidates against the new status behavior.
 
 The current namespace-engine packet fixture passed in 166.21 s with engine index
 `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`,
@@ -66,8 +83,14 @@ six live tests ignored. The new case is compiled, not live-qualified. Its comman
 `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::public_setup_reconciles_and_reinstalls_retained_state -- --ignored --exact --nocapture`.
 It consumes four explicitly pinned public candidates through the CLI's existing
 image settings and checks repeated setup, retained removal/reinstall, stable
-namespace/claim/runtime identities and full public cleanup. No imported-image
-substitute is used in this case.
+namespace/claim/runtime identities and full public cleanup. At `fa4eace`, the
+existing case additionally registers a synthetic project through the public CLI,
+mutates and independently reads its workspace and selected read/write source,
+and preserves their bytes and exact bindings through retained reinstall and a
+fresh launch. It checks that reconciliation does not replace running compute,
+reinstall does not launch compute, full removal retires the saved project, and
+the original host source survives. The expanded case compiles; it still awaits
+public images. No imported-image substitute is used in this case.
 
 `python -B -m unittest discover -s release -p 'test_*.py'` passed all 19 checks.
 The changed-file credential/personal-path pattern scan had no matches. Anonymous
@@ -1140,6 +1163,12 @@ whose complete digests are recorded in this report.
 
 | Command | Outcome |
 |---|---|
+| `cargo test --locked -p spacesuit-core --lib host_control::admission::tests -- --nocapture` | PASS: 6 tests, 0.10 s after 35.94 s compilation; canonical admission validity and enforcement-state evidence. |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib --test contract -- --nocapture` | PASS: 87 unit and 30 contract tests; 13 live cases explicitly ignored. Includes historical admission, observation loss, current drift, confirmed stops and resource round-trips. |
+| `cargo test --locked -p spacesuit-runtime --lib --bin spacesuit-runtime-controller -- --nocapture` | PASS: 106 library and 5 Controller tests; 12 live cases explicitly ignored. Includes persisted observations and reconciliation of a retained stop after Controller reopen. |
+| `cargo test --locked -p spacesuit-cli --bin spacesuit -- --nocapture` | PASS: 172 tests, 4 live cases explicitly ignored, 42.36 s; includes degraded historical proof and no-history stopped/unknown public status. |
+| `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-kubernetes -p spacesuit-runtime -p spacesuit-cli --all-targets --all-features -- -D warnings` | PASS: 29.23 s after the admission-status repair. `cargo fmt --all -- --check` and `git diff --check` also passed. |
+| `target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall --ignored --exact --nocapture` | PASS: expanded test, 583.61 s; foreign ConfigMap UID/data and selected synthetic SSH originals preserved through retained and complete removal, original Node and StatefulSet identities checked, and exact cluster-object cleanup verified. Independent namespace, volume, node-profile, native-selection and fixture-process cleanup passed. The binary was built by the Runtime suite above; installed CLI/Controller pins remain the earlier private candidates. |
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::performance::actual_codex_attachment_on_prepared_strong_environment -- --ignored --exact --nocapture` | PASS: 1 test, 918.46 s after 38.53 s compilation; native Codex 0.162.1 attached to the prepared strong environment on the exact thread/workspace, preserved independently tested work and exited gracefully without forced cleanup. Attachment readiness was 50,501.721 ms, one unmeasured sample above the advisory 6 s target. Public uninstall and independent cleanup passed. |
 | `cargo test --locked -p spacesuit-core --lib operations::contract::tests -- --nocapture` | PASS: 6 tests after 42.00 s compilation, including canonical Docker/Kubernetes status compatibility and unknown-provider refusal. |
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::controller_loss::registered_model_control_continues_during_controller_loss -- --ignored --exact --nocapture` | PASS: 1 test, 1,095.69 s after 36.83 s compilation; actual same-thread edits, steering, interrupt and retained authenticated reconnect during Controller absence, immutable independent tests, exact boot/process/runtime/policy/claim identities, restoration and public uninstall. Separate namespace, volume, three-node profile and fixture-process cleanup passed. Private prepared pins only. |
@@ -1453,9 +1482,13 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   test now additionally checks preservation of an exact foreign ConfigMap and the
   selected synthetic SSH source originals after retained and complete removal.
   Canary cleanup uses UID/resource-version preconditions even after an assertion
-  failure. Runtime all-target/all-feature Clippy passed in 26.15 s; the expanded
-  case awaits live qualification. Selected live-source bindings and retained
-  reinstall with an environment remain unqualified.
+  failure. The expanded case passed in 583.61 s with the earlier private CLI and
+  Controller candidates; independent cleanup found four base namespaces, no
+  volumes or fixture native processes, and no profile on any of the three nodes.
+  An earlier invocation omitted the required synthetic Git image setting and
+  stopped after partial setup; public cleanup and independent checks passed
+  before the corrected invocation. Retained reinstall with an environment and
+  selected live source is implemented and compiled but awaits public images.
   A bounded installed Controller-loss case now exercises actual managed model edits,
   steering, interruption and authenticated reconnect through the retained route,
   with immutable independent tests, exact boot/process/runtime/policy identities,
