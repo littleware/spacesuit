@@ -71,20 +71,22 @@ impl KubernetesError {
     }
 
     pub(crate) fn api(error: &kube::Error, action: &'static str, mutation: bool) -> Self {
-        let reason = match error {
-            kube::Error::Api(response) if matches!(response.code, 401 | 403) => {
-                KubernetesReason::PermissionDenied
-            }
-            kube::Error::Api(response) if matches!(response.code, 409 | 422) => {
-                KubernetesReason::ResourceConflict
-            }
+        let code = match error {
+            kube::Error::Api(response) => Some(response.code),
+            kube::Error::UpgradeConnection(
+                kube::client::UpgradeConnectionError::ProtocolSwitch(status),
+            ) => Some(status.as_u16()),
+            _ => None,
+        };
+        let reason = match code {
+            Some(401 | 403) => KubernetesReason::PermissionDenied,
+            Some(409 | 422) => KubernetesReason::ResourceConflict,
             _ => KubernetesReason::ApiUnavailable,
         };
         Self {
             reason,
             detail: action,
-            may_have_mutated: mutation
-                && !matches!(error, kube::Error::Api(response) if (400..500).contains(&response.code)),
+            may_have_mutated: mutation && !code.is_some_and(|code| (400..500).contains(&code)),
         }
     }
 }
@@ -128,6 +130,42 @@ impl From<KubernetesError> for HostControlError {
 mod tests {
     use super::*;
     use spacesuit_core::{backend::effect_failure, host_control::HostControlErrorCode};
+
+    #[test]
+    fn api_and_exec_upgrade_failures_preserve_http_status_and_uncertainty() {
+        use kube::client::UpgradeConnectionError;
+
+        for (code, reason, uncertain) in [
+            (401, KubernetesReason::PermissionDenied, false),
+            (403, KubernetesReason::PermissionDenied, false),
+            (409, KubernetesReason::ResourceConflict, false),
+            (422, KubernetesReason::ResourceConflict, false),
+            (404, KubernetesReason::ApiUnavailable, false),
+            (503, KubernetesReason::ApiUnavailable, true),
+        ] {
+            let errors = [
+                kube::Error::Api(Box::new(
+                    kube::core::Status::failure("private server detail", "Failure").with_code(code),
+                )),
+                kube::Error::UpgradeConnection(UpgradeConnectionError::ProtocolSwitch(
+                    http::StatusCode::from_u16(code).unwrap(),
+                )),
+            ];
+            for error in errors {
+                for mutation in [false, true] {
+                    let error = KubernetesError::api(&error, "open selected exec stream", mutation);
+                    assert_eq!(error.reason, reason);
+                    assert_eq!(error.may_have_mutated, mutation && uncertain);
+                    assert_eq!(error.detail, "open selected exec stream");
+                }
+            }
+        }
+        let error =
+            kube::Error::UpgradeConnection(UpgradeConnectionError::MissingUpgradeWebSocketHeader);
+        let failure = KubernetesError::api(&error, "open selected exec stream", true);
+        assert_eq!(failure.reason, KubernetesReason::ApiUnavailable);
+        assert!(failure.may_have_mutated);
+    }
 
     #[test]
     fn provider_failure_retains_authored_diagnostic_and_uncertainty() {

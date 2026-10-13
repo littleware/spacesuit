@@ -55,6 +55,20 @@ impl KubernetesDiscovery {
 }
 
 impl KubernetesClient {
+    // This precedes placement; the selected node still requires exact admission.
+    pub(crate) fn require_engine_observation(
+        &self,
+        deployment: &Deployment,
+    ) -> Result<(), KubernetesError> {
+        let discovered = self.discover_runtime(deployment)?;
+        observable_engine(
+            discovered
+                .engines
+                .iter()
+                .map(|selected| self.network_engine_hello(deployment, selected).map(|_| ())),
+        )
+    }
+
     pub fn discover_runtime(
         &self,
         deployment: &Deployment,
@@ -143,6 +157,30 @@ impl KubernetesClient {
             engines,
         })
     }
+}
+
+fn observable_engine(
+    observations: impl Iterator<Item = Result<(), KubernetesError>>,
+) -> Result<(), KubernetesError> {
+    let mut unavailable = KubernetesError::new(
+        KubernetesReason::ApiUnavailable,
+        "no installed namespace engine is observable",
+    );
+    for observation in observations {
+        match observation {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if matches!(
+                    error.reason,
+                    KubernetesReason::ApiUnavailable | KubernetesReason::PermissionDenied
+                ) =>
+            {
+                unavailable = error
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(unavailable)
 }
 
 impl RuntimeDiscovery<KubernetesResourceSet> for KubernetesDiscovery {
@@ -305,7 +343,7 @@ impl RuntimeDiscovery<KubernetesResourceSet> for KubernetesDiscovery {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     // TC-CON-BACKEND-KUBERNETES-001 / TC-SEC-BACKEND-KUBERNETES-001.
     use super::*;
     use kube::{Client, client::Body};
@@ -316,16 +354,17 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    enum Fault {
+    pub(crate) enum Fault {
         None,
         Namespace,
         Forbidden,
         EngineImage,
         NoEngine,
         DuplicateNode,
+        ExecForbidden,
     }
 
-    fn client(
+    pub(crate) fn client(
         deployment: &Deployment,
         fault: Fault,
     ) -> (KubernetesClient, Arc<Mutex<Vec<String>>>) {
@@ -344,7 +383,21 @@ mod tests {
                 json!({"major":"1", "minor":"36", "gitVersion":"v1.36.2", "gitCommit":"fixture",
                     "gitTreeState":"clean", "buildDate":"2026-10-10T00:00:00Z", "goVersion":"go1.26",
                     "compiler":"gc", "platform":"linux/amd64"})
-            } else if path == "/api/v1/namespaces/spacesuit-engine/pods" {
+            } else if matches!(fault, Fault::ExecForbidden)
+                && path.starts_with("/api/v1/namespaces/spacesuit-workloads/configmaps/")
+            {
+                assert_eq!(request.method(), http::Method::GET);
+                code = 404;
+                json!({"apiVersion":"v1", "kind":"Status", "status":"Failure", "reason":"NotFound", "code":404, "message":"policy configuration absent"})
+            } else if path == "/api/v1/namespaces/spacesuit-engine/pods/engine-node/exec" {
+                assert!(matches!(fault, Fault::ExecForbidden));
+                code = 403;
+                json!({"apiVersion":"v1", "kind":"Status", "status":"Failure", "reason":"Forbidden", "code":403, "message":"engine execution denied"})
+            } else if matches!(
+                path,
+                "/api/v1/namespaces/spacesuit-engine/pods"
+                    | "/api/v1/namespaces/spacesuit-engine/pods/engine-node"
+            ) {
                 let mut pod = json!({"apiVersion":"v1", "kind":"Pod", "metadata":{
                     "name":"engine-node", "namespace":deployment.network_engine.namespace.name,
                     "uid":"00000000-0000-0000-0000-000000000005",
@@ -359,12 +412,16 @@ mod tests {
                 if matches!(fault, Fault::EngineImage) {
                     pod["spec"]["containers"][0]["image"] = json!("foreign-image");
                 }
-                let items = match fault {
-                    Fault::NoEngine => vec![],
-                    Fault::DuplicateNode => vec![pod.clone(), pod],
-                    _ => vec![pod],
-                };
-                json!({"apiVersion":"v1", "kind":"PodList", "metadata":{}, "items":items})
+                if path.ends_with("/engine-node") {
+                    pod
+                } else {
+                    let items = match fault {
+                        Fault::NoEngine => vec![],
+                        Fault::DuplicateNode => vec![pod.clone(), pod],
+                        _ => vec![pod],
+                    };
+                    json!({"apiVersion":"v1", "kind":"PodList", "metadata":{}, "items":items})
+                }
             } else {
                 let namespace = [
                     &deployment.system_namespace,
@@ -403,6 +460,51 @@ mod tests {
         }"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn engine_candidates_skip_only_unavailable_observation() {
+        let mut attempts = 0;
+        let observations = [
+            Ok(()),
+            Err(KubernetesError::new(
+                KubernetesReason::TargetMismatch,
+                "unused candidate",
+            )),
+        ];
+        observable_engine(observations.into_iter().inspect(|_| attempts += 1)).unwrap();
+        assert_eq!(attempts, 1);
+        for reason in [
+            KubernetesReason::ApiUnavailable,
+            KubernetesReason::PermissionDenied,
+        ] {
+            let mut attempts = 0;
+            let observations = [Err(KubernetesError::new(reason, "unavailable")), Ok(())];
+            observable_engine(observations.into_iter().inspect(|_| attempts += 1)).unwrap();
+            assert_eq!(attempts, 2);
+            let errors = [reason, reason]
+                .into_iter()
+                .map(|reason| Err(KubernetesError::new(reason, "unavailable")));
+            assert_eq!(observable_engine(errors).unwrap_err().reason, reason);
+        }
+        for reason in [
+            KubernetesReason::TargetMismatch,
+            KubernetesReason::ResourceConflict,
+            KubernetesReason::UnsupportedCapability,
+        ] {
+            let mut attempts = 0;
+            let observations = [
+                Err(KubernetesError::new(reason, "invalid evidence")),
+                Ok(()),
+            ];
+            let error =
+                observable_engine(observations.into_iter().inspect(|_| attempts += 1)).unwrap_err();
+            assert_eq!(error.reason, reason);
+            assert_eq!(
+                attempts, 1,
+                "invalid engine evidence was masked by another candidate"
+            );
+        }
     }
 
     #[test]

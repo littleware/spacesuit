@@ -1014,6 +1014,7 @@ impl KubernetesRuntimeProvider {
         } else {
             None
         };
+        self.client.require_engine_observation(&self.deployment)?;
         let policy_handles = if resources.mode() == PrivilegeMode::Strong {
             timing.next("kubernetes.policy-create");
             self.policy_objects(resources)?.ensure(self)?
@@ -1187,6 +1188,7 @@ impl KubernetesRuntimeProvider {
             .name
             .clone()
             .ok_or_else(conflict)?;
+        self.client.require_engine_observation(&self.deployment)?;
         timing.next("kubernetes.workload-create");
         let workload = self.ensure_workload(effect, request, &mut desired)?;
         let resources = (|| {

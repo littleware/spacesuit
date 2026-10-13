@@ -198,6 +198,34 @@ fn admission_observed(
     resources.clone().with_admission(Some(snapshot))
 }
 
+fn observed_programs(
+    observations: impl IntoIterator<Item = Result<KubernetesNetworkObservation, KubernetesError>>,
+) -> Result<Option<KubernetesNetworkObservation>, KubernetesError> {
+    let mut failure = None::<KubernetesError>;
+    for observation in observations {
+        let error = match observation {
+            Ok(observed) if observed.program_state == KubernetesProgramState::Mismatched => {
+                return Ok(Some(observed));
+            }
+            Ok(observed) if observed.program_state == KubernetesProgramState::Matched => continue,
+            Ok(_) => KubernetesError::new(
+                KubernetesReason::ApiUnavailable,
+                "namespace program observation is unavailable",
+            ),
+            Err(error) => error,
+        };
+        if failure.as_ref().is_none_or(|previous| {
+            matches!(
+                previous.reason,
+                KubernetesReason::ApiUnavailable | KubernetesReason::PermissionDenied
+            )
+        }) {
+            failure = Some(error);
+        }
+    }
+    failure.map_or(Ok(None), Err)
+}
+
 /// The caller supplies halt evidence only after exact Pod absence and zero
 /// compute replicas were independently observed. A process exit is insufficient.
 pub(super) fn record_quiescence(
@@ -410,26 +438,29 @@ impl KubernetesRuntimeProvider {
                 Err(error)
             };
         }
-        let mut unknown = None;
-        for previous in resources
-            .physical()
-            .map(|physical| &physical.network)
-            .into_iter()
-            .chain(resources.policy_network())
-        {
-            match self.observe_network(previous) {
-                Ok(observed) if observed.program_state == KubernetesProgramState::Mismatched => {
-                    return admission_observed(resources, AdmissionObservation::Revoked)?
-                        .with_network_observation(observed);
-                }
-                Ok(observed) if observed.program_state == KubernetesProgramState::Matched => {}
-                Ok(_) => unknown = Some(Ok(ObservationLoss::EngineUnavailable)),
-                Err(error) if error.reason == KubernetesReason::ApiUnavailable => {
-                    unknown = Some(Ok(ObservationLoss::EngineUnavailable));
-                }
-                Err(error) => unknown = Some(Err(error)),
+        let unknown = match observed_programs(
+            resources
+                .physical()
+                .map(|physical| &physical.network)
+                .into_iter()
+                .chain(resources.policy_network())
+                .map(|previous| self.observe_network(previous)),
+        ) {
+            Ok(Some(observed)) => {
+                return admission_observed(resources, AdmissionObservation::Revoked)?
+                    .with_network_observation(observed);
             }
-        }
+            Ok(None) => None,
+            Err(error)
+                if matches!(
+                    error.reason,
+                    KubernetesReason::ApiUnavailable | KubernetesReason::PermissionDenied
+                ) =>
+            {
+                Some(Ok(ObservationLoss::EngineUnavailable))
+            }
+            Err(error) => Some(Err(error)),
+        };
         match self.observe_cleanup_resources(resources) {
             Ok(observed) if observed.compute_stopped() => Ok(observed),
             Ok(observed) => {
@@ -445,7 +476,8 @@ impl KubernetesRuntimeProvider {
                 observed.with_admission(Some(restored))
             }
             Err(error) if error.reason == KubernetesReason::ApiUnavailable => {
-                let cause = if let Some(Ok(cause)) = unknown {
+                let cause = if let Some(cause) = unknown {
+                    let cause = cause?;
                     match self.current_primary(
                         resources,
                         spacesuit_core::backend::RuntimeTransportAccess::Retained,
@@ -463,13 +495,14 @@ impl KubernetesRuntimeProvider {
             }
             Err(error) => {
                 if let Some(cause) = unknown {
+                    let cause = cause?;
                     // Prove the retained boot still exists before interpreting
                     // an old target's missing observation as loss of its observer.
                     self.current_primary(
                         resources,
                         spacesuit_core::backend::RuntimeTransportAccess::Retained,
                     )?;
-                    return admission_observed(resources, AdmissionObservation::Degraded(cause?));
+                    return admission_observed(resources, AdmissionObservation::Degraded(cause));
                 }
                 // An unavailable required listener is observation loss, not
                 // permission to restart an unchanged admitted environment.
@@ -1481,6 +1514,66 @@ pub(super) mod admission_tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn mixed_program_observations_preserve_hard_failures_and_prioritize_drift() {
+        let matched = physical(true).network;
+        let mismatched = drifted_resources().physical().unwrap().network.clone();
+        let mut unknown = matched.clone();
+        unknown.program_state = KubernetesProgramState::Unverifiable;
+        unknown.program_disposition = KubernetesProgramDisposition::Unknown;
+        unknown.program_digest = None;
+        for observed in [&matched, &mismatched, &unknown] {
+            observed.validate().unwrap();
+        }
+        assert_eq!(observed_programs([Ok(matched.clone())]).unwrap(), None);
+        let invalid = KubernetesError::new(KubernetesReason::TargetMismatch, "invalid observation");
+        for outcomes in [
+            [Err(invalid.clone()), Ok(unknown.clone())],
+            [Ok(unknown), Err(invalid.clone())],
+        ] {
+            assert_eq!(observed_programs(outcomes).unwrap_err(), invalid);
+        }
+        for loss in [
+            KubernetesReason::ApiUnavailable,
+            KubernetesReason::PermissionDenied,
+        ] {
+            let unavailable = KubernetesError::new(loss, "observer unavailable");
+            assert_eq!(
+                observed_programs([Err(unavailable.clone()), Ok(matched.clone())]).unwrap_err(),
+                unavailable
+            );
+            for hard in [
+                KubernetesReason::TargetMismatch,
+                KubernetesReason::AdmissionFailed,
+            ] {
+                let invalid = KubernetesError::new(hard, "invalid observation");
+                for outcomes in [
+                    [Err(invalid.clone()), Err(unavailable.clone())],
+                    [Err(unavailable.clone()), Err(invalid.clone())],
+                ] {
+                    assert_eq!(observed_programs(outcomes).unwrap_err(), invalid);
+                }
+            }
+        }
+        for reason in [
+            KubernetesReason::ApiUnavailable,
+            KubernetesReason::PermissionDenied,
+            KubernetesReason::TargetMismatch,
+            KubernetesReason::AdmissionFailed,
+        ] {
+            let failure = KubernetesError::new(reason, "observation failed");
+            for outcomes in [
+                [Err(failure.clone()), Ok(mismatched.clone())],
+                [Ok(mismatched.clone()), Err(failure.clone())],
+            ] {
+                assert_eq!(
+                    observed_programs(outcomes).unwrap(),
+                    Some(mismatched.clone())
+                );
+            }
+        }
     }
 
     #[test]

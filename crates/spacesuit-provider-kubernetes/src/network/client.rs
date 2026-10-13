@@ -45,7 +45,7 @@ impl KubernetesClient {
             .map_err(|_| unavailable(false))?;
         let mut reader = channel.take_stdout().ok_or_else(|| unavailable(false))?;
         let hello: NetworkEngineHello =
-            read_engine_frame(&mut reader).map_err(|_| unavailable(false))?;
+            read_engine_frame(&mut reader).map_err(|error| frame_failure(error, false))?;
         validate_hello(&hello, selected, &hello.executable_digest)?;
         self.check_pod(deployment, selected)?;
         Ok(hello)
@@ -150,7 +150,7 @@ impl KubernetesClient {
         let mut reader = channel.take_stdout().ok_or_else(|| unavailable(false))?;
         let mut writer = channel.take_stdin().ok_or_else(|| unavailable(false))?;
         let hello: NetworkEngineHello =
-            read_engine_frame(&mut reader).map_err(|_| unavailable(false))?;
+            read_engine_frame(&mut reader).map_err(|error| frame_failure(error, false))?;
         validate_hello(&hello, selected, expected_executable)?;
         self.check_pod(deployment, selected)?;
         let request = request(&hello)?;
@@ -162,7 +162,7 @@ impl KubernetesClient {
         let mutation = request.operation != NetworkEngineOperation::Inspect;
         write_engine_frame(&mut writer, &request).map_err(|_| unavailable(mutation))?;
         let response: NetworkEngineResponse =
-            read_engine_frame(&mut reader).map_err(|_| unavailable(mutation))?;
+            read_engine_frame(&mut reader).map_err(|error| frame_failure(error, mutation))?;
         response.validate_for(&request).map_err(|mut error| {
             error.may_have_mutated = mutation;
             error
@@ -176,6 +176,15 @@ impl KubernetesClient {
         }
         Ok(response)
     }
+}
+
+fn frame_failure(error: std::io::Error, may_have_mutated: bool) -> KubernetesError {
+    let mut failure = match error.kind() {
+        std::io::ErrorKind::InvalidData => mismatch("engine frame is invalid"),
+        _ => unavailable(may_have_mutated),
+    };
+    failure.may_have_mutated = may_have_mutated;
+    failure
 }
 
 fn validate_hello(
@@ -211,6 +220,33 @@ fn unavailable(may_have_mutated: bool) -> KubernetesError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_frames_distinguish_invalid_evidence_from_lost_transport() {
+        for (frame, reason) in [
+            (Vec::new(), KubernetesReason::ApiUnavailable),
+            (vec![0, 0, 0, 2, b'{'], KubernetesReason::ApiUnavailable),
+            (vec![0, 0, 0, 1, b'{'], KubernetesReason::TargetMismatch),
+            (
+                vec![0, 0, 0, 2, b'{', b'}'],
+                KubernetesReason::TargetMismatch,
+            ),
+            (vec![0, 0, 0, 0], KubernetesReason::TargetMismatch),
+        ] {
+            let error = read_engine_frame::<NetworkEngineHello>(frame.as_slice())
+                .map_err(|error| frame_failure(error, false))
+                .unwrap_err();
+            assert_eq!(error.reason, reason);
+            assert!(!error.may_have_mutated);
+            for mutation in [false, true] {
+                let error = read_engine_frame::<NetworkEngineResponse>(frame.as_slice())
+                    .map_err(|error| frame_failure(error, mutation))
+                    .unwrap_err();
+                assert_eq!(error.reason, reason);
+                assert_eq!(error.may_have_mutated, mutation);
+            }
+        }
+    }
 
     #[test]
     fn hello_rejects_replaced_container_or_unqualified_executable() {

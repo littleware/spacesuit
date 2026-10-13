@@ -303,6 +303,41 @@ fn recorded(
     .unwrap()
 }
 
+#[test]
+fn unavailable_engine_refuses_fresh_and_retained_boots_before_resource_writes() {
+    use crate::discovery::tests::{Fault, client};
+
+    for network in ["default-allow", "default-deny"] {
+        let (fixture, _) = provider(None);
+        let (plan, request) =
+            request_configuration(&fixture.deployment, "container", "container", network);
+        let effect = RuntimeEffect::new(&Id::new("engine-loss").unwrap(), "launch", &plan).unwrap();
+        let objects = build(&fixture, &effect, &request).unwrap();
+        let mut retained = recorded(&fixture, &request, &objects);
+        retained.record_stopped();
+        let (client, requests) = client(&fixture.deployment, Fault::ExecForbidden);
+        let provider = KubernetesRuntimeProvider::new(client, fixture.deployment).unwrap();
+        let failure = provider
+            .realize_environment(&effect, &request)
+            .err()
+            .expect("unavailable engine must refuse realization");
+        assert_eq!(failure.diagnostic.unwrap().code, "K8S_PERMISSION_DENIED");
+        assert!(!failure.may_have_mutated);
+        let error = provider.start_environment(&effect, &retained).unwrap_err();
+        assert_eq!(error.reason, KubernetesReason::PermissionDenied);
+        assert!(!error.may_have_mutated);
+        let requests = requests.lock().unwrap();
+        assert!(requests.iter().any(|request| request.ends_with("/exec")));
+        assert!(
+            requests.iter().all(|request| {
+                request.starts_with("GET ")
+                    || (request.starts_with("POST ") && request.ends_with("/exec"))
+            }),
+            "engine loss allowed a resource mutation"
+        );
+    }
+}
+
 fn stopped_objects(
     fixture: &KubernetesRuntimeProvider,
     original: &KubernetesResourceSet,
