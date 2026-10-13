@@ -1142,6 +1142,7 @@ whose complete digests are recorded in this report.
 |---|---|
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::performance::actual_codex_attachment_on_prepared_strong_environment -- --ignored --exact --nocapture` | PASS: 1 test, 918.46 s after 38.53 s compilation; native Codex 0.162.1 attached to the prepared strong environment on the exact thread/workspace, preserved independently tested work and exited gracefully without forced cleanup. Attachment readiness was 50,501.721 ms, one unmeasured sample above the advisory 6 s target. Public uninstall and independent cleanup passed. |
 | `cargo test --locked -p spacesuit-core --lib operations::contract::tests -- --nocapture` | PASS: 6 tests after 42.00 s compilation, including canonical Docker/Kubernetes status compatibility and unknown-provider refusal. |
+| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::controller_loss::registered_model_control_continues_during_controller_loss -- --ignored --exact --nocapture` | PASS: 1 test, 1,095.69 s after 36.83 s compilation; actual same-thread edits, steering, interrupt and retained authenticated reconnect during Controller absence, immutable independent tests, exact boot/process/runtime/policy/claim identities, restoration and public uninstall. Separate namespace, volume, three-node profile and fixture-process cleanup passed. Private prepared pins only. |
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::image_replacement::registered_image_replacement_recovers_seed_interruption_and_discarded_completion -- --ignored --exact --nocapture` | PASS: 1 test, 1,110.94 s after 40.75 s compilation; installed default-mode interrupted replacement, discarded completion, original-operation replay after Controller restart, preserved identities/data, same-thread independently verified work and public cleanup. Private prepared selection only. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::storage_tests -- --nocapture` | PASS: 14 tests, 1.32 s, including ordinary deletion completion, replay without mutation, retained inspection after a Controller image change, stale-creation refusal and changed-qualification admission refusal |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::removal::tests::namespace_removal_observation_accepts_gc_but_refuses_replacement_and_failed_reads -- --exact` | PASS: 1 test, 0.01 s, after replacing the racy Namespace read pair with one optional metadata observation |
@@ -1448,7 +1449,7 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   passed in 27.52 s. They are not live-qualified, and older receipts do not cover
   the expanded cleanup assertions. The public-removal test now also verifies
   retained StatefulSet identity, original Node UIDs, and independent absence of
-  the preview-bound StorageClass, ClusterRole and ClusterRoleBinding. These
+  the preview-bound StorageClass, ClusterRole and ClusterRoleBinding. The
   test now additionally checks preservation of an exact foreign ConfigMap and the
   selected synthetic SSH source originals after retained and complete removal.
   Canary cleanup uses UID/resource-version preconditions even after an assertion
@@ -1458,9 +1459,14 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   A bounded installed Controller-loss case now exercises actual managed model edits,
   steering, interruption and authenticated reconnect through the retained route,
   with immutable independent tests, exact boot/process/runtime/policy identities,
-  three intended additional turns and public cleanup. The final case passed
-  Runtime Clippy in 26.15 s and awaits live qualification;
-  it does not establish new-authority refusal under unavailable observation, other
+  three intended additional turns and public cleanup. The case passed live in
+  1,095.69 s using the private prepared Controller `66c3d9bd` and base `0d915946`
+  pins. Restoration preserved authority and runtime bindings; independent cleanup
+  confirmed the four original namespaces, no volumes, three original nodes with
+  no owned profiles, and no fixture native process. The initial attempt stopped
+  before effects because full Node objects exceeded the fixture's output bound;
+  inventory now reads only kind, name and UID. This pass does not establish the
+  later admission-status changes, new-authority refusal under unavailable observation, other
   fault domains or native-client acceptance. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects
   any leftover resource, but unrecorded ownership is not inferred for deletion.
