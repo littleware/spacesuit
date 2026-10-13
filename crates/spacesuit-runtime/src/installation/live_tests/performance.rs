@@ -829,11 +829,18 @@ fn codex_attachment(project: &Id, thread: &str) -> f64 {
             ]
             .contains(code)
         }));
-        diagnostic["readyMs"] = json!(
-            result["readyMs"]
-                .as_f64()
-                .filter(|value| value.is_finite() && *value >= 0.0)
-        );
+        for key in [
+            "configuredThreadMs",
+            "statusSubmittedMs",
+            "readyMs",
+            "exitMs",
+        ] {
+            diagnostic[key] = json!(
+                result[key]
+                    .as_f64()
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+            );
+        }
         diagnostic["failure"] = json!(match result["failure"].as_str() {
             Some(
                 kind @ ("RuntimeException"

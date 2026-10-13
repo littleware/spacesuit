@@ -128,6 +128,9 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
         $Progress['footerNonEmptySeen'] = $Progress['footerNonEmptySeen'] -or $screen.Footer.Trim().Length -ne 0
         $Progress['composerSeen'] = $Progress['composerSeen'] -or $screen.Composer
         $footerMatches = $screen.Footer -cmatch $identity
+        if ($footerMatches -and $null -eq $Progress['configuredThreadMs']) {
+            $Progress['configuredThreadMs'] = [Math]::Round($Clock.Elapsed.TotalMilliseconds, 3)
+        }
         $Progress['configuredThreadSeen'] = $Progress['configuredThreadSeen'] -or $footerMatches
         $Progress['expectedThreadAnywhere'] = $Progress['expectedThreadAnywhere'] -or $screen.Text.Contains($ExpectedThread.ToString())
         $Progress['footerFormatMismatch'] = $Progress['footerFormatMismatch'] -or ($screen.Footer.Contains($ExpectedThread.ToString()) -and -not $footerMatches)
@@ -164,6 +167,7 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
         if (-not $sent -and $settled -and $footerMatches) {
             $before = [Regex]::Matches($screen.Text, $status).Count
             Send-CodexCommand $Child $Clock $InputHandle $OutputHandle '/status' $TimeoutSeconds
+            $Progress['statusSubmittedMs'] = [Math]::Round($Clock.Elapsed.TotalMilliseconds, 3)
             $Progress['statusCommandEchoed'] = $true
             $sent = $true
             $Progress['statusRequested'] = $true
@@ -182,6 +186,7 @@ $child = $null
 $inputHandle = [IntPtr]::Zero
 $outputHandle = [IntPtr]::Zero
 $result = [ordered]@{ client = 'codex'; passed = $false; stage = 'prepare'; readyMs = $null; pollMs = 10; composerSeen = $false; configuredThreadSeen = $false; statusRequested = $false; gracefulExit = $false; forcedCleanup = $false
+    configuredThreadMs = $null; statusSubmittedMs = $null; exitMs = $null
     statusCommandEchoed = $false; quitCommandEchoed = $false
     directoryFieldSeen = $false; expectedDirectorySeen = $false; expectedDirectoryFieldSeen = $false; sessionFieldSeen = $false; expectedSessionFieldSeen = $false
     footerIdentityCurrent = $false; composerCurrent = $false; footerWaitingCurrent = $false; footerErrorCurrent = $false; settledAfterStatus = $false; freshStatusCardSeen = $false
@@ -228,6 +233,7 @@ try {
     if (-not $child.WaitForExit([int][Math]::Max(0, 10000 - $exitClock.ElapsedMilliseconds))) { throw 'Client exit deadline expired' }
     $result.gracefulExit = $child.ExitCode -eq 0
     if (-not $result.gracefulExit) { throw 'Client exited unsuccessfully' }
+    $result.exitMs = [Math]::Round($exitClock.Elapsed.TotalMilliseconds, 3)
     $result.passed = $true
     $result.stage = 'complete'
 } catch {
