@@ -178,6 +178,23 @@ the three original nodes without owned profiles or API-partition residue, and
 zero native processes. This is bounded API-loss evidence, not other fault domains,
 native-client acceptance or a complete K35/G12 verdict.
 
+The separate engine-observation-loss invocation at `281750f` also **passed**:
+`cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::controller_loss::registered_model_control_continues_during_engine_observation_loss -- --ignored --exact --nocapture --test-threads=1`.
+It ran one test with zero ignored in 1,073.53 s, using the same production pins;
+its test executable SHA-256 was
+`bece28a3e4de911f3f25df31fc500524a9e04e492385ae872cb041905f66e437`.
+Removing only the Controller's engine-exec permission left API observations and
+workload authority intact. Changed-credential refresh and fresh launch were
+refused with the specified receipts; fresh launch failed definitively because
+API inventory could still prove absence. Public degraded status, real model edits,
+steer, interrupt, authenticated reconnect, immutable independent tests and exact
+boot/process/claim/credential identity all passed. Exact Role restoration recovered
+healthy admission without replay; the final public activation also passed. Public
+uninstall and independent cleanup confirmed the four baseline namespaces, zero
+PersistentVolumes, the three original nodes without owned profiles or API-partition
+residue, and zero native processes. Other fault domains and complete acceptance
+remain open.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
@@ -1709,8 +1726,8 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   later admission-status changes, new-authority refusal under unavailable observation, other
   fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
   Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
-  authored and compiled. The corrected API-loss case passed as recorded above;
-  engine loss, drift recovery and policy outage still await execution against
+  authored and compiled. The corrected API-loss and engine-loss cases passed as
+  recorded above; drift recovery and policy outage still await execution against
   the current implementation;
   the policy case claims local admitted work and reachable retained control during
   the outage, with model work after recovery. Fixture setup before its first saved
