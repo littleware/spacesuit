@@ -236,8 +236,9 @@ beyond those normal fixes requires owner direction.
 
 Registration freezes the named runtime and available image. Compatible Codex
 updates activate in the running default Pod at observed idle. Running strong
-environments defer. A required image change uses the separate host build/delivery
-workflow and an explicit clean recreation, respecting selected volume retention.
+environments defer. A required base-image change uses the separate host build/delivery
+workflow and explicit offline replacement in place on the same environment disk
+and StatefulSet, preserving workspace, Codex state and selected volume claims.
 No automatic local-volume or cross-cluster history migration occurs.
 
 System upgrade and rollback require compatible retained state; refuse unsupported

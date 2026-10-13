@@ -309,6 +309,16 @@ pairing metadata updates now share the existing removal lock and recheck the
 original ready installation, preventing an in-flight launch from republishing
 connections after removal.
 
+A later K25 smoke exposed an immediate native lock refusal after the Controller
+launch completed. Kubernetes publication now uses the existing foreground wait
+(at most 45 s), then performs the same ready-installation and identity checks
+under the acquired lock. The competing process was not identified. The focused
+regression passed both brief contention followed by successful publication and
+removal completed while publication waits; the latter still refuses publication
+and preserves the existing native files. The 12 foundation tests also passed,
+including bounded lock failure. The CLI rebuilt successfully. No launch or API
+retry was added; real-client qualification remains separate.
+
 Focused SSH tests passed 14 cases with one external test ignored, including
 ownership, replacement, lock exclusion and incomplete/replaced/forgotten runtime
 checks. The eight Desktop declaration tests passed. Provider units passed 85
@@ -1460,6 +1470,13 @@ pinned revisions plus local amendments. A shortened requirement ID in a live-tes
 comment was corrected to the existing workspace requirement IDs. The focused
 drift check reported a Windows decoding warning for unchanged
 NFR-PLATFORM-OPS-004; an independent byte comparison confirmed it matches the base.
+
+The plan's rollout sentence was reconciled with the existing offline, in-place
+base-image replacement contract. Schema and trace checks passed. Full trusted
+validation used the same base and enforcement root, with
+`--head-commit db30ada195ab0d1ed6e3d367548c4c3ae06a5026` and that local plan amendment:
+validator exit 0, 432,131 ms. This validates contract coherence; the installed
+replacement-interruption and completion-replay assertions still need live evidence.
 
 The packet fixture now proves drift cuts an established stream as well as fresh
 connections. It does not establish Controller-owned normal stop, autonomous
