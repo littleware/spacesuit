@@ -334,7 +334,17 @@ fn first_launch(fixture: &InstalledFixture, project: &Id) {
         let launched = worker.join();
         cancelled.cancel();
         let observed = watcher.join().unwrap();
-        launched.unwrap();
+        let launched = launched.unwrap();
+        let release = launched["codexRelease"].as_str().unwrap();
+        assert!(
+            release.len() <= 64
+                && release.starts_with(|character: char| character.is_ascii_digit())
+                && release
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte)),
+            "managed Codex release metadata was invalid"
+        );
+        eprintln!("K25 managed_codex_release={release}");
         observed
     });
     let mut seeds = BTreeMap::new();
@@ -1217,7 +1227,7 @@ fn cached_strong_launch_clients_and_resource_measurements() {
             }
         }
         eprintln!(
-            "K25 ssh_command='ssh -T -o BatchMode=yes -o ConnectTimeout=30 <Spacesuit-generated-alias> <independent-file-test>' boundary=authenticated_shell_file_test_exit; status_command='spacesuit status --project <primary> --format json' boundary=valid_exact_environment_receipt; codex_command='spacesuit launch --registered-project <primary> --connect -- resume <thread> --no-alt-screen -c tui.status_line=[\"thread-id\"]' boundary=fresh_status_card_exact_thread_host_alias_and_editable_composer; remote_workspace=independently_verified"
+            "K25 ssh_command='ssh -T -o BatchMode=yes -o ConnectTimeout=30 <Spacesuit-generated-alias> <independent-file-test>' boundary=authenticated_shell_file_test_exit; status_command='spacesuit status --project <primary> --format json' boundary=valid_exact_environment_receipt; codex_command='spacesuit launch --registered-project <primary> --connect -- resume <thread> --no-alt-screen -c tui.status_line=[\"thread-id\"] -c check_for_update_on_startup=false' boundary=fresh_status_card_exact_thread_host_alias_and_editable_composer; remote_workspace=independently_verified"
         );
         distribution("ssh_attachment", &ssh, Some(6000.0));
         distribution("status", &status, Some(1000.0));
@@ -1227,7 +1237,7 @@ fn cached_strong_launch_clients_and_resource_measurements() {
         assert_eq!(claims(&fixture.deployment), expected_claims);
         verify(primary);
         eprintln!(
-            "K25 bounded_cached_measurements=complete acceptance=BLOCKED_first_public_image_pull_frozen_cell_review_and_node_host_fixture_overhead; default_latency_distribution=unmeasured; active_workload=public_exec_file_edits_and_status_every_5s_Controller_exercised_Hub_may_idle; shared_Docker_sequence=T002_separate_evidence"
+            "K25 bounded_cached_measurements=complete acceptance=BLOCKED_first_public_image_pull_frozen_cell_review_and_node_host_fixture_overhead; default_latency_distribution=unmeasured; active_workload=public_exec_file_edits_and_status_Controller_exercised_Hub_may_idle; between_sample_sleep_seconds=5 CPU_intervals=reported_observations; shared_Docker_sequence=T002_separate_evidence"
         );
     });
 }

@@ -83,7 +83,7 @@ function Write-CodexKeys([IntPtr]$InputHandle, [string]$Text) {
 }
 
 function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHandle, [Guid]$ExpectedThread, [string]$ExpectedDirectory, [int]$TimeoutSeconds, [Collections.IDictionary]$Progress) {
-    # Codex 0.153.4 renders an editable provisional composer before configuration.
+    # Codex 0.162.1 renders an editable provisional composer before configuration.
     # /status adds its card immediately, before its asynchronous rate-limit refresh:
     # upstream tui/src/chatwidget/{slash_dispatch,status_controls}.rs.
     # A different Directory or Session field ends this card; never pair cards.
@@ -93,7 +93,7 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
     $mode = 'Plan mode(?: \(shift\+tab to cycle\))?(?: · IDE context)?|IDE context'
     $right = '(?:Vim: (?:Insert|Normal)(?: \| (?:' + $mode + '))?|' + $mode + ')'
     $identity = '(?m)^[ \t]*' + [Regex]::Escape($ExpectedThread.ToString()) + '(?:[ \t]+' + $right + ')?[ \t]*$'
-    $waiting = 'Resuming session…|Forking session…|Booting MCP server:|Starting MCP servers|Reconnecting to app-server…'
+    $waiting = 'Resuming session…|Forking session…|Booting MCP server:|Starting MCP servers|Reconnecting to server…'
     $knownError = 'Reconnect failed — check the endpoint, then relaunch|MCP startup incomplete'
     $sent = $false
     $before = 0
@@ -165,7 +165,7 @@ try {
     if ($Session) { $arguments += @('--session', $Session) }
     # Invocation-only display field: upstream omits it until the thread starts.
     # It exposes initialization even when resumed history hides the model header.
-    $arguments += @('--', 'resume', $Thread.ToString(), '--no-alt-screen', '-c', 'tui.status_line=["thread-id"]')
+    $arguments += @('--', 'resume', $Thread.ToString(), '--no-alt-screen', '-c', 'tui.status_line=["thread-id"]', '-c', 'check_for_update_on_startup=false')
     foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
     # The existing Windows/Linux transport maps /workspace to this host alias.
     # Match upstream status/helpers.rs home abbreviation; keep the fixture path
