@@ -580,11 +580,14 @@ fn registered_policy_outage_preserves_admitted_work_and_control() {
         // Interrupting a turn need not cancel a detached shell.
         witness(fixture, current, "touch /workspace/policy-release");
         let receipt = api::refresh(&administration, &authentication_request);
-        assert!(
-            receipt.outcome == RuntimeControllerOutcome::Failed
-                && receipt.error_code == Some(RuntimeControllerErrorCode::Runtime)
-                && receipt.retryable == Some(false),
-            "outage permitted new credential delivery"
+        assert_eq!(
+            (receipt.outcome, receipt.error_code, receipt.retryable),
+            (
+                RuntimeControllerOutcome::Failed,
+                Some(RuntimeControllerErrorCode::Runtime),
+                Some(false),
+            ),
+            "credential refresh did not return the expected policy-outage refusal"
         );
         api::public_status(
             &project,

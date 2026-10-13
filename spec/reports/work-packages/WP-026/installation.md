@@ -91,6 +91,17 @@ Public uninstall and independent cleanup passed: four base namespaces, zero
 PersistentVolumes, no owned profiles on three nodes and zero native processes.
 No API-loss behavior is qualified by this failed attempt.
 
+The same command at `39c84a3` then reached the installed partition and degraded
+admission checks, but failed the credential-refresh receipt assertion in 958.88 s.
+The combined assertion did not retain its outcome, error code or retryability,
+so it does not establish that credentials were delivered or identify the refused
+request's path. Those three bounded fields are now reported on assertion failure;
+the expected refusal is unchanged. The analogous policy-outage assertion uses
+the same bounded diagnostics. Public uninstall completed, and independent checks
+confirmed the four baseline namespaces, zero PersistentVolumes, three original
+nodes without owned profiles or API-partition residue, and zero native processes.
+API-loss continuation remains unqualified pending the diagnostic rerun.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
@@ -1622,7 +1633,8 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   later admission-status changes, new-authority refusal under unavailable observation, other
   fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
   Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
-  authored and compiled. They await execution against the current implementation;
+  authored and compiled. API-loss execution failed as recorded above; the other
+  cases await execution against the current implementation;
   the policy case claims local admitted work and reachable retained control during
   the outage, with model work after recovery. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects

@@ -557,11 +557,14 @@ pub(super) fn deny_authority(
         FreshOutcome, RuntimeControllerErrorCode, RuntimeControllerOutcome,
     };
     let receipt = refresh(administration, authentication);
-    assert!(
-        receipt.outcome == RuntimeControllerOutcome::Failed
-            && receipt.error_code == Some(RuntimeControllerErrorCode::Runtime)
-            && receipt.retryable == Some(cause == ObservationLoss::ApiUnavailable),
-        "observation loss permitted credential delivery"
+    assert_eq!(
+        (receipt.outcome, receipt.error_code, receipt.retryable),
+        (
+            RuntimeControllerOutcome::Failed,
+            Some(RuntimeControllerErrorCode::Runtime),
+            Some(cause == ObservationLoss::ApiUnavailable),
+        ),
+        "credential refresh did not return the expected observation-loss refusal"
     );
     let authentication_receipt = receipt;
     // Fresh goes last: its uncertain reservation must not mask maintenance with a conflict.
