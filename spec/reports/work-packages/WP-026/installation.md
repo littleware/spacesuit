@@ -862,6 +862,23 @@ UIDs, workspace files and Codex authentication while loading the successor image
 files. Completed-operation replay passed with the same compute-instance identity;
 this bounded evidence does not establish complete K11 acceptance.
 
+The installed Controller default-mode case introduced in `faf29a3` passed in
+1,110.94 s with Controller `66c3d9bd`, base `0d915946` and the private successor
+`7cf979bd` recorded below. It observed the successor's image-seed container exit
+73 and restart while the primary remained waiting, then recovered the original
+operation to completion. The test discarded that completion before native import,
+restarted the Controller, and replayed the exact original key and operation ID.
+The completed receipt digest, admitted Pod/container/process/runtime/generation,
+StatefulSet and claims stayed unchanged. Workspace and Codex bytes, directory
+inodes, permissions and SSH identity survived; a post-completion `/etc` marker
+proved replay did not reseed. The same upstream thread made a second source edit,
+and immutable tests plus new independent assertions passed. Public uninstall and
+independent checks found only four base namespaces, no PersistentVolumes or fixture
+CLI processes, and no owned profile on any of the three nodes. This qualifies
+prepared private selection and a simulated discarded completion at the native
+administration boundary, not public image selection, arbitrary in-flight API loss,
+strong/separate-volume replacement or complete K11.
+
 The automated connected sequence passed in 564.41 s with the registered SSH
 workspace described above. Public launch and exec created and used the
 Controller-owned environment. A removal dry-run made no changes;
@@ -1114,6 +1131,7 @@ whose complete digests are recorded in this report.
 
 | Command | Outcome |
 |---|---|
+| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::image_replacement::registered_image_replacement_recovers_seed_interruption_and_discarded_completion -- --ignored --exact --nocapture` | PASS: 1 test, 1,110.94 s after 40.75 s compilation; installed default-mode interrupted replacement, discarded completion, original-operation replay after Controller restart, preserved identities/data, same-thread independently verified work and public cleanup. Private prepared selection only. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::storage_tests -- --nocapture` | PASS: 14 tests, 1.32 s, including ordinary deletion completion, replay without mutation, retained inspection after a Controller image change, stale-creation refusal and changed-qualification admission refusal |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::removal::tests::namespace_removal_observation_accepts_gc_but_refuses_replacement_and_failed_reads -- --exact` | PASS: 1 test, 0.01 s, after replacing the racy Namespace read pair with one optional metadata observation |
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall -- --ignored --exact --nocapture` | PASS: 564.41 s; public registered SSH acquisition/exec, exact commit, offline reuse, protected keys, dry-run, four-claim retention, interrupted uninstall and exact namespace/storage/node-profile/native-selection cleanup. Setup and registration used imported images and synthetic prepared inputs. |
@@ -1382,10 +1400,10 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   prepared registration and imported images; they do not establish the complete
   public registration or input journeys. The new running export and stopped-export
   refusal assertions are compiled but not live-qualified. The installed default-mode
-  image-replacement test now compiles, including interrupted seeding, discarded
-  completion, exact-key replay after Controller restart and same-thread useful work;
-  its private successor fixture is built and imported, while live behavior remains
-  unqualified. The test-only image adds 30,819 bytes to the selected base and its
+  image-replacement test passed in 1,110.94 s, including interrupted seeding,
+  discarded completion, exact-key replay after Controller restart and independently
+  tested same-thread work in the default embedded layout. Broader K11 assertions
+  remain unqualified. The test-only image adds 30,819 bytes to the selected base and its
   isolated wrapper check passed one injected copy failure followed by recovery.
   Its index is `sha256:7cf979bd3df60395f77dc0929e6fe222140df35b154d483025f17d04384c31fd`;
   this is neither public image delivery nor signed-artifact qualification.
