@@ -257,6 +257,20 @@ owned profiles or partition residue, and zero native processes. This qualifies
 the bounded policy-outage journey, not model inference through a stopped gateway,
 the separate packet-cutoff case or complete K35/native-client acceptance.
 
+The separate packet-cutoff case then passed on the same candidate pins:
+`cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::namespace_engine_installs_inspects_cuts_drift_and_removes_one_target -- --ignored --exact --nocapture --test-threads=1`.
+It passed one test, zero failed or ignored, in 165.83 s after 59.09 s compilation.
+The engine executable was independently verified from the pinned image as
+`sha256:483f6d256c35699d1cbbf6712ae9eb108edfb87b83a83109cfb9283981342431`.
+The provider test executable SHA-256 was
+`66252eafbb8dcd8329431ad31f2634c17dd384af1c853ec2ce719e1bb6ba277b`.
+Before drift, the held stream delivered bytes. After drop-all, its same origin
+socket offered new bytes while the peer remained alive and its read timed out.
+Exact target removal, repeated removal and node-profile cleanup passed. Independent
+final checks confirmed baseline namespaces, zero volumes, the original three nodes
+without owned profiles or partition residue, and zero native processes. Broader
+protocol/origin and complete K35 acceptance remain separate.
+
 The bounded K20 native quota fixture is implemented. It races two native launches
 under the specified two-total/one-running limit, verifies exact-key replay and
 stable quota refusals, then checks stop/removal capacity release with unrelated
