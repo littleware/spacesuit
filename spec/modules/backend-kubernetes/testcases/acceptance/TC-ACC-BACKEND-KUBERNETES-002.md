@@ -48,6 +48,10 @@ exercises default-mode update and actual thread continuation. The
 [strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
 exercises the deferred next-start path; its current blocker remains explicit in
 the installation report. The
+[modified-package journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong_tamper.rs)
+requires an activation-specific refusal, closed supervision without a child,
+and unchanged active package and claims after an admitted agent modifies the
+staged archive. The
 [Controller upgrade journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/system_upgrade.rs)
 checks private installed Controller compatibility through public exec and actual
 same-thread edits across upgrade and rollback. These entry points

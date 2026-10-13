@@ -167,6 +167,7 @@ impl Boot {
             // Only immutable supervisor code reads or publishes this package
             // while closed. No archive member is executed during verification.
             if package::activate(package, &self.nonce).is_err() {
+                eprintln!("Spacesuit admission supervisor: staged package activation refused");
                 return Ok(Response::Refused {});
             }
         }

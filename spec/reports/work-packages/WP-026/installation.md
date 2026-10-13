@@ -211,6 +211,16 @@ disconnection or malformed output. Native provider units passed 85 cases with
 13 live tests ignored, and provider/Runtime/CLI all-target/all-feature Clippy
 passed. Installed strong-mode continuation remains unqualified pending rerun.
 
+The separate modified-package fixture is implemented and passes native
+all-target/all-feature Clippy. It binds the exact Pod, environment claim and
+runtime-owned node storage before reading the active package's symlink and
+hashes with node tools. After admitted UID 1000 changes the staged archive,
+it requires a replacement boot, an activation-specific supervisor refusal,
+closed inspection without a child, unchanged active package and claims, and
+public uninstall. Its fixed refusal diagnostic changes the protected supervisor
+in the existing shared base image. This fixture is not live-qualified; it needs
+a rebuilt base and positive/negative runs against that same pin.
+
 ## Native client cleanup
 
 Full runtime removal now retires this machine's exact-owned Kubernetes SSH and
@@ -282,14 +292,11 @@ startup; strong Kubernetes retains its protected mount and verification before
 opening. No latency or complete containment verdict is established by this
 investigation.
 
-Full trusted validation at `a3ac2433529e5011a2a562898bf42c27fc73feea`
-passed with exit 0 in 399,386 ms, using the same base and enforcement root recorded
-above. The operation-store suite also passed all 39 cases after the scoped lock
-diagnostic change.
-
-The approved wording and its work-package delta passed full trusted validation
-at `cf1bf315e16653a84e6cc1b79157e946a1468cf6`, exit 0 in 406,892 ms, with the
-same base and enforcement root. This is contract validation, not a G12 verdict.
+Full trusted validation, including the approved wording and work-package delta,
+passed at `1950edc1566096d9cc911a6ac8800dfa8429e021`, exit 0 in 403,097 ms,
+with the same base and enforcement root recorded above. The operation-store
+suite also passed all 39 cases after the scoped lock diagnostic change.
+This is contract validation, not a G12 verdict.
 
 ## Current implementation work
 
