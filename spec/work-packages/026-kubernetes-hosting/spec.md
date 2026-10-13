@@ -61,7 +61,7 @@ and is not required for installation or execution.
 | Updates | Default mode switches Codex at observed idle inside the same Pod, preserving tools and the thread; strong mode defers while running and the closed supervisor applies the verified package at the next start |
 | Recovery | Kubernetes releases failed-node compute/storage; Controller continues automatically with the same data and a fresh closed boot, without force deletion or replay |
 | Clients | Real CLI, Desktop SSH, Slack, phone Remote and VS Code SSH reach the same environment and applicable clients continue the same task |
-| Latency | Warm launch goal 2–3 seconds; p95 limits start 15 s, attachment 6 s, status 1 s; first pull/provisioning/storage attach reported separately |
+| Latency | Non-blocking warm launch goal 2–3 seconds and p95 targets: start 15 s, Codex-client attachment 6 s, SSH-shell attachment 6 s, status 1 s; attachment series measured independently and target misses reported; first pull/provisioning/storage attach reported separately |
 
 The owner and cluster are trusted. The first reference cell is Kubernetes 1.36,
 Linux amd64 on local k3d with Windows native clients and qualified exclusive,

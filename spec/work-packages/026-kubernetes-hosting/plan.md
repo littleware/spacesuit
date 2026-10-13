@@ -215,10 +215,24 @@ one implementation, not merely passing provider-local tests.
 ## Performance and rollout
 
 Measure shared launch on Docker in T002. The warm start goal is 2–3 seconds;
-Kubernetes p95 limits match Docker: start 15 s, attach 6 s, status 1 s. Record each
+Kubernetes p95 targets are start 15 s, Codex-client attachment 6 s, SSH-shell
+attachment 6 s, and status 1 s. All latency targets are non-blocking. Record each
 necessary step, parallel overlap and total time. Report first pull/provisioning
 and storage attach separately. Use event-driven readiness and short justified
 failure-recovery waits; never recopy or reverify the image runtime on every start.
+
+On 2026-10-12, the owner confirmed separate K25 attachment series for the actual
+Codex client through `spacesuit launch --connect` and a shell through the supported
+Spacesuit SSH path. Each series, along with start and status, has one unmeasured
+warm-up and 20 measured samples. Report each attachment distribution independently
+against its 6 s p95 target. Latency target misses are reported without failing K25;
+measurement, automation, useful-work evidence, CPU/RSS bounds and security remain
+required. K25 sampling remains separate from broader Docker/G9 qualification under
+NFR-PLATFORM-PERF-001.
+
+Address straightforward bottlenecks supported by the measurements, then remeasure
+and report remaining target misses and their known causes. Further optimization
+beyond those normal fixes requires owner direction.
 
 Registration freezes the named runtime and available image. Compatible Codex
 updates activate in the running default Pod at observed idle. Running strong

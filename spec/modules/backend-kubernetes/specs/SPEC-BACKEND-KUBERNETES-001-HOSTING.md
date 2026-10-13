@@ -239,10 +239,12 @@ writable by the agent as on Docker. Newly staged packages are verified once.
 | Shared setup/session check | Materialize required inputs and verify useful connection | Shared setup and handshake durations |
 
 Record all durations and end-to-end time. The warm launch goal is 2 to 3 seconds.
-Kubernetes uses the same pass/fail limits as Docker: start 15 s, attachment 6 s,
-status 1 s, measured as specified in NFR-PLATFORM-OPS-005. First image pull and
-first volume provisioning are separately reported. Every additional start-path
-step needs a concrete necessity and cost; no speculative preparation is allowed.
+Kubernetes reports non-blocking p95 targets of start 15 s, Codex-client attachment
+6 s, SSH-shell attachment 6 s, and status 1 s, with separate attachment series as
+specified in NFR-PLATFORM-OPS-005. Report latency target misses; a miss alone does
+not fail K25. First image pull and first volume provisioning are separately
+reported. Every additional start-path step needs a concrete necessity and cost;
+no speculative preparation is allowed.
 
 Use API watches and child/readiness events. A disconnected watch performs a bounded
 relist to recover missed changes; it never changes a mutation identity. No fixed

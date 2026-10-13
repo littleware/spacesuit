@@ -33,7 +33,7 @@ enforcement for network cases so the product's own protection is exercised.
 
 Use product commands with saved project/runtime selection. Pin every actual command
 and finite test deadline before the run; operation timeout remains pending/uncertain,
-never a second operation. Product latency limits are K25's. Read logical identity
+never a second operation. Product latency targets are K25's. Read logical identity
 through the single spacesuit.list/v3 format and physical identity through its
 optional provider observation plus exact authenticated reads. Ready flags alone
 do not prove useful work. The supervisor's managed app-server needs a current
@@ -389,14 +389,23 @@ the accepted environment/volume lifetime rules.
 ## K25 — Measure launch latency and resource budgets
 
 Measure the shared launch on Docker first. For Kubernetes, measure bare Pod start
-with the same image/storage and no product logic. Take at least 20 samples for warm
-existing-environment start, attach and status; report p50/p95/max. Require p95 start
-<=15 s, attach <=6 s, status <=1 s. Report every launch against the 2–3 s goal,
-which is not a pass/fail threshold. Report first pull, first provisioning and storage
-attach separately. Time each necessary start step, overlap, policy preparation and
-filesystem work; state each wait's reliability reason. Verify event-based readiness
+with the same image/storage and no product logic. Take 20 measured samples after
+one unmeasured warm-up for each series: warm existing-environment start, Codex-client
+attachment through `spacesuit launch --connect`, SSH-shell attachment through the
+supported Spacesuit SSH path, and status. Both attachment series target an already
+running, ready environment. Record each series' exact command and readiness/completion
+boundary and report its p50/p95/max separately.
+
+Report against non-blocking p95 targets of start 15 s, Codex-client attachment 6 s,
+SSH-shell attachment 6 s, and status 1 s, with each attachment target assessed
+independently. Report every launch against the 2–3 s goal as well. A latency target
+miss alone does not fail K25; required measurement, automation and useful-work
+evidence remain acceptance conditions. Report first pull, first provisioning and
+storage attach separately. Time each necessary start step, overlap, policy preparation
+and filesystem work; state each wait's reliability reason. Verify event-based readiness
 and no per-start runtime recopy/reverification. Measure ten-minute idle and active
-product resources separately from the cluster/storage fixture.
+product resources separately from the cluster/storage fixture; the existing CPU/RSS
+bounds remain required.
 
 <a id="k27"></a>
 
