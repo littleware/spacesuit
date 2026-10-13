@@ -53,13 +53,15 @@ function Read-CodexConsole([IntPtr]$OutputHandle) {
     $raw = $buffer.ToString()
     $lines = for ($row = 0; $row -lt $rows; $row++) { $raw.Substring($row * $width, $width).TrimEnd() }
     $cursorRow = [int]$info.Cursor.Y - $top
+    $currentLine = if ($cursorRow -ge 0 -and $cursorRow -lt $rows) { $lines[$cursorRow] } else { '' }
     $text = $lines -join "`n"
     $pairingPrompt = 'Pair a phone for Codex Remote now? [y/N] '
     [pscustomobject]@{
         Text = $text
         Viewport = $lines[([int]$info.Window.Top - $top)..([int]$info.Window.Bottom - $top)] -join "`n"
         Footer = $lines[([Math]::Max(0, $cursorRow - 3))..([Math]::Min($rows - 1, $cursorRow + 5))] -join "`n"
-        Composer = $cursorRow -ge 0 -and $cursorRow -lt $rows -and $lines[$cursorRow] -match '^\s*›'
+        Composer = $currentLine -match '^\s*›'
+        ComposerLine = $currentLine
         PairingPrompt = $info.Cursor.Y -ge $info.Window.Top -and $info.Cursor.Y -le $info.Window.Bottom -and
             $info.Cursor.X -eq $pairingPrompt.Length -and $lines[$cursorRow] -ceq $pairingPrompt.TrimEnd()
         # Numeric diagnostics only: columns, buffer rows, viewport top/bottom, cursor x/y.
@@ -80,6 +82,25 @@ function Write-CodexKeys([IntPtr]$InputHandle, [string]$Text) {
     }
     $written = [uint32]0
     if (-not [CodexConsoleProbe]::WriteConsoleInputW($InputHandle, $records.ToArray(), $records.Count, [ref]$written) -or $written -ne $records.Count) { throw 'Console input failed' }
+}
+
+function Send-CodexCommand($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHandle, [string]$Command, [int]$TimeoutSeconds) {
+    # Upstream 0.162.1 buffers rapid Char events as paste. Enter before that
+    # buffer reaches the textarea becomes a newline, not a slash command.
+    # Observe its exact visible echo before sending Enter, once per command.
+    # See tui/src/bottom_pane/chat_composer/{reconnect,paste_input}.rs.
+    Write-CodexKeys $InputHandle $Command
+    $echo = '^\s*›\s*' + [Regex]::Escape($Command) + '\s*$'
+    while ($Clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        if ($Child.HasExited) { throw 'Client exited before command submission' }
+        $screen = Read-CodexConsole $OutputHandle
+        if ($screen.Composer -and $screen.ComposerLine -cmatch $echo) {
+            Write-CodexKeys $InputHandle "`r"
+            return
+        }
+        Start-Sleep -Milliseconds 10
+    }
+    throw 'Client command deadline expired'
 }
 
 function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHandle, [Guid]$ExpectedThread, [string]$ExpectedDirectory, [int]$TimeoutSeconds, [Collections.IDictionary]$Progress) {
@@ -128,7 +149,8 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
         $settled = $screen.Composer -and $footerMatches -and $screen.Footer -cnotmatch $waiting -and $screen.Footer -cnotmatch $knownError
         if (-not $sent -and $settled) {
             $before = [Regex]::Matches($screen.Text, $status).Count
-            Write-CodexKeys $InputHandle "/status`r"
+            Send-CodexCommand $Child $Clock $InputHandle $OutputHandle '/status' $TimeoutSeconds
+            $Progress['statusCommandEchoed'] = $true
             $sent = $true
             $Progress['statusRequested'] = $true
         } elseif ($sent -and $settled -and [Regex]::Matches($screen.Text, $status).Count -gt $before) {
@@ -145,6 +167,7 @@ $child = $null
 $inputHandle = [IntPtr]::Zero
 $outputHandle = [IntPtr]::Zero
 $result = [ordered]@{ client = 'codex'; passed = $false; stage = 'prepare'; readyMs = $null; pollMs = 10; composerSeen = $false; configuredThreadSeen = $false; statusRequested = $false; gracefulExit = $false; forcedCleanup = $false
+    statusCommandEchoed = $false; quitCommandEchoed = $false
     pairingPromptSeen = $false; pairingDeclined = $false; footerNonEmptySeen = $false; consoleReads = 0; nonEmptyReads = 0; composerRowsMax = 0; consoleGeometry = $null; failureCode = $null
     expectedThreadAnywhere = $false; footerFormatMismatch = $false; waitingStateSeen = $false; knownErrorSeen = $false; trustPromptSeen = $false; updatePromptSeen = $false }
 try {
@@ -182,8 +205,10 @@ try {
     $child = [Diagnostics.Process]::Start($start)
     $result.readyMs = Wait-CodexReady $child $clock $inputHandle $outputHandle $Thread $expectedDirectory $DeadlineSeconds $result
     $result.stage = 'exit'
-    Write-CodexKeys $inputHandle "/quit`r"
-    if (-not $child.WaitForExit(10000)) { throw 'Client exit deadline expired' }
+    $exitClock = [Diagnostics.Stopwatch]::StartNew()
+    Send-CodexCommand $child $exitClock $inputHandle $outputHandle '/quit' 10
+    $result.quitCommandEchoed = $true
+    if (-not $child.WaitForExit([int][Math]::Max(0, 10000 - $exitClock.ElapsedMilliseconds))) { throw 'Client exit deadline expired' }
     $result.gracefulExit = $child.ExitCode -eq 0
     if (-not $result.gracefulExit) { throw 'Client exited unsuccessfully' }
     $result.passed = $true
@@ -195,6 +220,7 @@ try {
         'Console state unavailable' = 'console-state'; 'Unsupported terminal dimensions' = 'console-dimensions'
         'Console read failed' = 'console-read'; 'Console input failed' = 'console-input'
         'Client exited before readiness' = 'client-exited'; 'Client readiness deadline expired' = 'readiness-deadline'
+        'Client exited before command submission' = 'client-exited'; 'Client command deadline expired' = 'command-deadline'
         'A dedicated Windows console is required' = 'console-required'; 'Console access unavailable' = 'console-open'
         'Result path already exists' = 'result-exists'; 'Client exit deadline expired' = 'exit-deadline'
         'Client exited unsuccessfully' = 'client-exit'
