@@ -105,6 +105,12 @@ no packet probes. Setup and automated acceptance prove the packet behavior.
 
 ## Delivery and acceptance
 
+Current implementation and qualification use private, unsigned candidate images.
+Public image distribution and release signing belong to later public-release
+preparation and do not block the current tasks. Installed behavior, ownership,
+data preservation and cleanup remain required; a private-candidate result does
+not claim anonymous registry delivery or signed release qualification.
+
 Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md),
 [network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md),
 [provider contract](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md),

@@ -5,6 +5,37 @@ Controller execution, native commands, strong policy services and running worksp
 export are connected. The evidence below establishes only its stated bounds;
 complete public-command and real-client acceptance and G12 remain open.
 
+## T003 completion with private candidates
+
+T003 is complete under the current private, unsigned candidate scope. Public
+image distribution, anonymous-registry CLI setup and release signing are deferred
+to public-release preparation. The following evidence covers the installation
+stage; it does not close complete environment/client acceptance or G12.
+
+| Installation scope | Evidence |
+|---|---|
+| K01/K03: setup and reconciliation | The shared product setup sequence installed the three namespaces, storage, authority, node engines, Controller and Hub. Retained reinstall preserved runtime/namespace/claim identities and left environment compute stopped. Explicit native launch recovered the workspace; setup while running preserved all owned Pod UIDs and data. Existing added-node and three-node qualification results cover automatic profile arrival and storage/packet prerequisites. |
+| K02/K17: invalid targets and prerequisites | Existing native missing-context/unavailable-image refusals, namespace/ownership and API-fault checks, single-installation tests and closed schema/plan validation remain applicable. Synthetic API-fault cases retain their stated scope. |
+| K14/K22: authority and certificates | Existing installed bidirectional control, 26 unauthorized API refusals, automatic renewal/revocation, interrupted publication recovery and independent Hub lifecycle results remain applicable. |
+| K27: installation retention and removal | The expanded installed case passed retained removal, shared setup/reinstall and running reconciliation, then interrupted and resumed public full removal. Runtime bindings, all four claims, environment StatefulSet, workspace bytes, source originals and the foreign canary were checked. Independent cleanup returned the fixture to its exact baseline. |
+| K32: installation artifact checks | Existing dependency/MSRV, license, image/lockfile scan and packaging checks remain applicable. The four-image private publisher passed its 19 local tests; signing and public delivery are deferred. |
+
+The existing removal case now exercises the same setup implementation used by
+`runtime add`. Only image lookup receives the already imported immutable fixture
+pins; the public entry point retains its existing registry verification. No new
+test service, dependency or framework was introduced.
+
+At `2140568` with these scoped amendments, trusted full specification validation
+passed in 415.54 s. `cargo test --locked -p spacesuit-runtime --lib --quiet`
+passed 109 tests with 20 live cases excluded (36.29 s). The single live command
+`cargo test --locked -p spacesuit-runtime --lib installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall -- --ignored --exact --nocapture --test-threads=1`
+passed in 935.85 s after 34.48 s compilation, with no skipped assertions.
+Independent inspection found three original schedulable nodes, four baseline
+namespaces and no remaining volumes, node profiles, owned API objects or native
+fixture processes. The earlier invocation stopped after successful setup because
+the Git fixture image setting was omitted; public uninstall restored the baseline.
+The corrected case starts that fixture before cluster effects.
+
 ## Candidate checkpoint checks
 
 Shared environment-state and compatibility-report validation now accept the
@@ -1925,16 +1956,10 @@ available for subsequent qualification.
 
 ## Remaining work
 
-T003-T007 remain in progress and T008 remains pending. The bounded passes above
+T004-T007 remain in progress and T008 remains pending. The bounded passes above
 do not close their complete acceptance cases. Current gaps follow the canonical
 [tasks](../../../work-packages/026-kubernetes-hosting/tasks.md):
 
-- **T003 — Installation and physical provider.** Qualify public setup, retained
-  reinstall and the remaining prerequisite, installation and authority assertions.
-  Prepared-fixture public removal, automatic certificate renewal/revocation and
-  interrupted-publication recovery, and independent Hub lifecycle have passing
-  installed evidence. Publication remains private and unsigned under the owner's
-  direction; imported candidates do not establish public setup or signed delivery.
 - **T004 — Default environments and live inputs.** Complete public project
   registration and the remaining default, native-client, input, isolation and
   Pod-replacement assertions. Public registered SSH Git launch/exec, retained data

@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-13'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-005-TRANSPORT]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -187,6 +187,13 @@ adapter, additional permission, process or store. Full trusted validation preced
 implementation of the corrected observation.
 
 ## Ordered delivery
+
+Qualify the current implementation with private, unsigned candidates. Public
+image publication and signing are deferred to later public-release preparation,
+not prerequisites for T003 or the following implementation stages. Preserve the
+remaining installation, retained-state and cleanup assertions. Exercise shared
+setup with prepared private image pins; keep anonymous-registry CLI qualification
+separate until public candidates are available.
 
 1. T001, complete: all direct artifacts are aligned, validated and ratified.
 2. T002, in three separately reviewable parts on Docker: first replace probe-based

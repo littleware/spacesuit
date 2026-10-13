@@ -5,7 +5,7 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-13'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
@@ -13,6 +13,10 @@ plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.
+
+Public image publication and release signing are deferred to later public-release
+preparation. Current task completion uses private, unsigned candidates and retains
+every other required installation, behavior, data-preservation and cleanup check.
 
 ### T001 - Close and ratify the implementation contract
 - Depends on: []
@@ -50,7 +54,7 @@ complete, so production work is open from T002.
   1. Implement `spacesuit runtime add` and `spacesuit remove runtime`, generated connection/deployment records, namespaces, address/storage discovery, the shared source claim, certificates and automatic renewal, exact RBAC and node preparation. Install the unconditional node filter from the shared Docker definition, including new nodes. Implement typed provider transport and single-environment engine apply/inspect/remove. Keep startup closed until exact namespace read-back and node readiness. Prove no network plugin dependency.
 - Definition of done:
   - K01-K03 and installation, transport, certificate and authority assertions in K14/K17/K22/K32 pass without manual Kubernetes operations. K27 installation cleanup and explicit retained removal pass through the public command; complete environment qualification follows T004.
-- Status: in progress. The [installation report](../../reports/work-packages/WP-026/installation.md) records installed-provider evidence and passing public removal with a prepared environment fixture. Public setup and signed-artifact qualification are blocked while publication remains private. Retained reinstall remains unqualified; its public-command test is implemented and awaits public candidate images.
+- Status: complete for the current private-candidate scope. The [T003 result](../../reports/work-packages/WP-026/installation.md#t003-completion-with-private-candidates) records shared initial setup, retained reinstall, running reconciliation, transport/authority/certificate checks and public removal with exact cleanup. Anonymous-registry CLI setup and signed/public delivery remain deferred to public-release preparation. Complete environment qualification and the frozen-cell G12 verdict remain with the later tasks.
 
 ### T004 - Deliver default environments and live inputs
 - Depends on: [T003]
@@ -98,7 +102,7 @@ complete, so production work is open from T002.
   1. Inject drift, control/policy/engine/API loss, boot replacement, uncertain replies, quotas, full storage and address/UID races. Verify drop-all cuts open connections, closed restart, automatic cluster-driven node recovery, exclusive storage and zero uncertain-turn replay. Exercise compatible upgrades and exact claim-owned deletion beside foreign canaries.
 - Definition of done:
   - K12/K18-K25/K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
-- Status: in progress. Focused failure, ownership and cleanup checks have bounded evidence. Private Controller upgrade and compatible rollback passed same-thread model edits and independent tests with healthy Pod/process/runtime/claims preserved, followed by public uninstall. Complete recovery, resource-limit, Hub/state compatibility and signed-upgrade acceptance remains open.
+- Status: in progress. Focused failure, ownership and cleanup checks have bounded evidence. Private Controller upgrade and compatible rollback passed same-thread model edits and independent tests with healthy Pod/process/runtime/claims preserved, followed by public uninstall. Complete recovery, resource-limit and Hub/state compatibility acceptance remain open. Signed upgrade delivery is deferred to public-release preparation.
 
 ### T008 - Run complete release acceptance
 - Depends on: [T007]

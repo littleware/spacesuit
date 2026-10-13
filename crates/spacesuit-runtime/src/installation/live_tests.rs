@@ -1,4 +1,4 @@
-//! K01/K27 installation, retained maintenance and cleanup through public commands.
+//! K01/K27 shared installation, retained maintenance and public removal.
 use super::*;
 mod git_remote;
 mod model;
@@ -628,13 +628,43 @@ fn installed_fixture_with_quota(
 #[test]
 #[ignore = "requires an idle explicit k3d fixture, imported image pins and the built public CLI"]
 fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
-    let InstalledFixture {
-        store,
-        client,
-        deployment,
-        runtime,
-    } = installed_fixture("wp026-removal-command", true);
-    let name = runtime.name.clone();
+    let store = OperationsStore::for_current_user().unwrap();
+    let name = Id::new("wp026-removal-command").unwrap();
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    let mut remote = git_remote::GitRemote::start();
+    // Only registry lookup is supplied by the private, imported candidate pins.
+    // Initial setup, reconciliation and retained reinstall use the same product sequence.
+    let setup = || {
+        add_with_image_resolver(
+            &store,
+            RuntimeAdd {
+                name: name.clone(),
+                kubeconfig: PathBuf::from(setting("SPACESUIT_K8S_TEST_KUBECONFIG")),
+                context: Some(setting("SPACESUIT_K8S_TEST_CONTEXT")),
+                radio: true,
+                controller_image: setting("SPACESUIT_K8S_CONTROLLER_IMAGE"),
+                engine_image: setting("SPACESUIT_K8S_ENGINE_IMAGE"),
+                hub_image: setting("SPACESUIT_K8S_HUB_IMAGE"),
+                qualification_image: setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE"),
+            },
+            |stage| eprintln!("installation setup: {stage:?}"),
+            |reference| ImagePin::new(reference).map_err(Into::into),
+        )
+        .unwrap()
+    };
+    let installed = setup();
+    let client = KubernetesClient::connect(&installed.connection).unwrap();
+    let deployment = installed.deployment.unwrap();
+    let runtime = store
+        .read_runtime::<KubernetesTarget>(&name)
+        .unwrap()
+        .unwrap();
     let node_identities = || {
         object_identities(&["get", "nodes"])
             .into_iter()
@@ -653,7 +683,6 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             .is_none()
     );
     store.write_project_runtime(&project).unwrap();
-    let mut remote = git_remote::GitRemote::start();
     let source_root = remote.root.clone();
     let source_digests = || {
         ["identity", "known_hosts"].map(|name| {
@@ -885,6 +914,84 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
         );
         eprintln!(
             "public removal: dry-run had no effect; retained removal stopped Controller, Hub and engines with exact claims preserved"
+        );
+
+        let restored = setup();
+        assert!(restored.ready);
+        assert!(restored.removal.is_none());
+        let restored_deployment = restored.deployment.unwrap();
+        assert_eq!(restored_deployment.runtime_id, deployment.runtime_id);
+        assert_eq!(
+            restored_deployment.system_namespace,
+            deployment.system_namespace
+        );
+        assert_eq!(
+            restored_deployment.workload_namespace,
+            deployment.workload_namespace
+        );
+        assert_eq!(
+            restored_deployment.network_engine.namespace,
+            deployment.network_engine.namespace
+        );
+        assert_eq!(claims(&deployment), original_claims);
+        assert_eq!(environment_statefulsets(), original_statefulsets);
+        assert!(
+            object_identities(&[
+                "get",
+                "pods",
+                "-n",
+                deployment.workload_namespace.name.as_str()
+            ])
+            .is_empty()
+        );
+        command(
+            &setting("SPACESUIT_K8S_TEST_CLI"),
+            &[
+                "launch",
+                "--registered-project",
+                project.project_id.as_str(),
+                "--format",
+                "json",
+            ],
+            true,
+        );
+        let installation_pods = || {
+            [
+                &deployment.system_namespace,
+                &deployment.workload_namespace,
+                &deployment.network_engine.namespace,
+            ]
+            .map(|namespace| object_identities(&["get", "pods", "-n", namespace.name.as_str()]))
+        };
+        let running_pods = installation_pods();
+        assert!(setup().ready);
+        assert_eq!(installation_pods(), running_pods);
+        assert_eq!(claims(&deployment), original_claims);
+        assert_eq!(environment_statefulsets(), original_statefulsets);
+        assert_eq!(
+            command(
+                &setting("SPACESUIT_K8S_TEST_CLI"),
+                &[
+                    "exec",
+                    "--registered-project",
+                    project.project_id.as_str(),
+                    "--",
+                    "cat",
+                    "/workspace/removal-check"
+                ],
+                true,
+            ),
+            b"retained-environment-data\n"
+        );
+        preserved_inputs();
+        assert_eq!(
+            remove_command(&name, &["--retain-state", "--yes"])["complete"],
+            true
+        );
+        no_pods(&deployment);
+        assert_eq!(claims(&deployment), original_claims);
+        eprintln!(
+            "retained reinstall: shared setup preserved bindings and data; repeat setup preserved running Pods; public retained removal stopped all writers again"
         );
 
         let full = remove_command(&name, &["--dry-run"]);

@@ -31,8 +31,10 @@ complete runtime uninstall, explicitly retained reinstall and exact environment
 removal. K27 defines the complete cleanup and retention checks. Measure the advisory
 latency targets and warm-start goal, and verify the required CPU/RSS bounds, with
 separately reported infrastructure costs. Review
-one shared implementation and real Docker conformance. Verify signed artifacts,
-dependencies and trusted full validation before a G12 claim.
+one shared implementation and real Docker conformance. Verify immutable candidate
+artifacts, dependencies and trusted full validation before a G12 claim. Public
+image delivery and release signing follow the qualification rules' deferral;
+all other assertions remain required with private candidates.
 
 Required cases: [K01](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k01), [K02](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k02), [K03](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k03), [K18](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k18), [K20](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k20), [K22](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k22), [K23](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k23), [K24](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k24), [K25](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k25), [K27](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k27), [K30](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k30), [K31](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k31), [K32](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k32), [K35](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k35).
 

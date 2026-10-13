@@ -134,7 +134,19 @@ pub fn load(
 pub fn add(
     store: &OperationsStore,
     request: RuntimeAdd,
+    progress: impl FnMut(SetupProgress),
+) -> Result<RuntimeInstallation, HostControlError> {
+    let registry = images::Registry::open()?;
+    add_with_image_resolver(store, request, progress, |reference| {
+        registry.resolve(reference)
+    })
+}
+
+fn add_with_image_resolver(
+    store: &OperationsStore,
+    request: RuntimeAdd,
     mut progress: impl FnMut(SetupProgress),
+    resolve_image: impl Fn(&str) -> Result<ImagePin, HostControlError>,
 ) -> Result<RuntimeInstallation, HostControlError> {
     let _guard = store.lock_environment_set()?;
     progress(SetupProgress::Connecting);
@@ -227,13 +239,12 @@ pub fn add(
             .deployment
             .as_ref()
             .is_some_and(|record| record.radio_enabled);
-    let registry = images::Registry::open()?;
-    let controller_image = registry.resolve(&request.controller_image)?;
-    let engine_image = registry.resolve(&request.engine_image)?;
+    let controller_image = resolve_image(&request.controller_image)?;
+    let engine_image = resolve_image(&request.engine_image)?;
     let hub_image = radio
-        .then(|| registry.resolve(&request.hub_image))
+        .then(|| resolve_image(&request.hub_image))
         .transpose()?;
-    let qualification_image = registry.resolve(&request.qualification_image)?;
+    let qualification_image = resolve_image(&request.qualification_image)?;
     let operation_id = unique_id("setup")?;
     let intent_digest = Digest::of_json(&serde_json::json!({
         "name": state.name, "runtimeId": state.connection.runtime_id,

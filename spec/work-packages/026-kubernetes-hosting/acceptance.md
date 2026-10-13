@@ -8,10 +8,17 @@ requires every assertion in a cell.
 
 ## Fixture and evidence rules
 
-Freeze the candidate commit, signed image digests, actual Codex/client versions,
+Freeze the candidate commit, immutable image digests, actual Codex/client versions,
 Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and storage.
 The reference cell uses Linux amd64 workers and Windows native clients. Each
 additional advertised platform needs its own complete cell.
+
+Current qualification uses private, unsigned candidates. Public image distribution
+and image/release signatures are deferred to later public-release preparation.
+Use the shared setup sequence with prepared private pins for installation checks;
+the anonymous-registry CLI journey is qualified when public candidates exist.
+All other installed behavior, data-preservation and cleanup assertions remain
+required. Record this evidence scope without claiming public or signed delivery.
 
 Use two synthetic projects, at most three environments and small files on one
 disposable local k3d cluster with one server/two workers. K28 adds one temporary
@@ -377,7 +384,7 @@ staged package against the Controller's digest and switches before opening, as U
 
 ## K24 — Upgrade and roll back compatible system state
 
-Upgrade signed Controller/Hub artifacts with a supported state version; healthy
+Upgrade immutable Controller/Hub artifacts with a supported state version; healthy
 environments and their disks stay intact. Verify same-thread useful continuation.
 Rollback only when retained state is compatible; otherwise refuse and preserve the
 retained state. No automatic project-image rollout, duplicate RuntimeId writer
@@ -477,11 +484,13 @@ conformance command; no passing result is inferred from schema validation.
 
 <a id="k32"></a>
 
-## K32 — Qualify signed artifacts and freeze support claims
+## K32 — Qualify candidate artifacts and freeze support claims
 
-Verify immutable image/release signatures, SBOMs/licenses, dependency/MSRV bounds,
-published instructions and clean secret/public-content scans. Run trusted full
-specification validation at the candidate head. Execute every case in this document automatically
+Verify immutable image identities, SBOMs/licenses, dependency/MSRV bounds,
+installation instructions and clean secret/public-content scans. Public image
+delivery and image/release signatures are deferred to public-release preparation.
+Run trusted full specification validation at the candidate head.
+Execute every case in this document automatically
 in the frozen cell and report every assertion. G12 may cover only fully passing
 cells, independently of G9; missing prerequisites/automation are visible BLOCKED
 results. Do not claim physical power/storage-array or production-HA qualification
