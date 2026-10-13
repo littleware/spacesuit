@@ -129,6 +129,23 @@ tests (30.37 s) and five Controller tests; 16 live cases remained explicitly ign
 Four-package all-target/all-feature Clippy passed in 35.15 s; repository formatting
 and whitespace checks passed.
 
+Trusted full specification validation passed at
+`87e75b5dd00a3ca51582e6d110125530b122c831`: validator exit 0, 401,497 ms,
+with the same pinned base and enforcement root. The native build,
+`cargo build --locked -p spacesuit-cli --bin spacesuit`, passed in 62 s from
+that clean source. Its executable SHA-256 is
+`71d91c2d71e21863f4e0a7d5d6e8cba15ef1d772676719da4fa449f9f1b4184d`.
+The full production Controller image build also passed:
+`docker --context desktop-linux build --platform linux/amd64 --progress plain --tag spacesuit-runtime-controller:wp026-auth-87e75b5 --file images/runtime-controller/Dockerfile .`.
+Its index is
+`sha256:00639b19005a716001f0e805ffffbf13cebbaaffea37317901c87d8576c2e17c`
+and amd64 manifest is
+`sha256:815c23ea7f97388ea86296bf82b314dcc367ef66db738edf88ff086aa53f7e9b`.
+Direct k3d import and exact digest verification/aliasing passed on all three nodes.
+Engine, Hub and base pins remain unchanged. The pre-retry cluster baseline again
+contained only the four standard namespaces, no volumes, no owned profiles or
+API-partition directories on the three original nodes, and no native processes.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
