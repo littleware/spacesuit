@@ -252,6 +252,18 @@ including this fixture and the corrected policy baseline. Schema, trace,
 formatting and whitespace checks passed. The quota case has not run live and
 does not qualify uncertain creation, OOM or full-storage behavior.
 
+The K21 worker fixture is implemented with a bounded API-control partition,
+independent writer observation, exact Docker worker death, UID-fenced Node removal
+and ordinary Pod release before automatic recovery. It verifies fresh admission
+on the other worker, retained disk/tools/markers and upstream history, useful
+model continuation, and fenced worker rejoin before public uninstall. It adds one
+test module and registration, without production changes. Source review, schema,
+trace, formatting and whitespace checks passed. The Runtime library suite passed
+109 tests with 18 live cases explicitly ignored in 29.37 s after 43.35 s compilation;
+Runtime all-target/all-feature Clippy passed in 45.90 s. This compiled snapshot
+also contains the quota and retained-policy-route corrections. The worker case has
+not run live; safe release, automatic migration and complete K21 remain unqualified.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four

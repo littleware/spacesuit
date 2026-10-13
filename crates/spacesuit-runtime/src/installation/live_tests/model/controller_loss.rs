@@ -5,6 +5,7 @@ mod api;
 mod drift;
 mod engine;
 mod policy;
+mod worker;
 use spacesuit_core::{
     backend::{RuntimeProvider, RuntimeResources},
     configuration::Digest,

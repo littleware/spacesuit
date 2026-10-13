@@ -12,7 +12,7 @@ level: integration
 verifies: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-004-DURABILITY, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control]
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/worker.rs::registered_model_recovers_after_fenced_worker_death]
 ---
 
 # Retain exact workspace and task state through faults
@@ -74,3 +74,11 @@ control accepts steering, reconnect and interruption. New credential delivery in
 that affected environment is refused. Exact healthy observation restores model
 work on the same boot and upstream thread without replay. This case does not claim
 model inference through an unavailable gateway or a global gate on other environments.
+
+The worker-loss case follows K21's control partition, independently witnessed live
+writer, exact worker stop and UID-fenced Node removal. Ordinary Kubernetes release
+must precede automatic Controller recovery on the other worker. The test checks
+fresh admission, retained claims, K07 tools and markers, unchanged upstream history
+and an independently tested edit. Rejoin requires the old Pod's authority and tasks
+to be gone; failed verification keeps the old worker stopped. Restored scheduling,
+the replacement Node identity and public uninstall are part of cleanup.
