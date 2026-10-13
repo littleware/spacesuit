@@ -227,7 +227,11 @@ fn policy_services(action: &str) -> Result<(), Box<dyn Error>> {
     use spacesuit_provider_kubernetes::network::policy;
     match action {
         "serve" => policy::serve()?,
-        "request" => policy::request()?,
+        "request" => {
+            if policy::request()? == policy::PolicyRequestOutcome::TransportUnavailable {
+                std::process::exit(policy::TRANSPORT_UNAVAILABLE_EXIT_CODE);
+            }
+        }
         "health" => policy::health()?,
         _ => unreachable!("clap validates the fixed action"),
     }

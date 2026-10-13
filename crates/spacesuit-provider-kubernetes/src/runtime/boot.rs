@@ -507,6 +507,10 @@ impl KubernetesRuntimeProvider {
                 // An unavailable required listener is observation loss, not
                 // permission to restart an unchanged admitted environment.
                 if resources.mode() == PrivilegeMode::Strong {
+                    self.current_primary(
+                        resources,
+                        spacesuit_core::backend::RuntimeTransportAccess::Retained,
+                    )?;
                     let mut network = resources.physical().ok_or_else(admission)?.network.clone();
                     match self.observe_policy(resources, &mut network) {
                         Ok(()) if network.policy_services != KubernetesPolicyServices::Healthy => {

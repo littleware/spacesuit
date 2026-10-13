@@ -22,6 +22,15 @@ use spacesuit_core::{
 pub(crate) const BINARY: &str = "/usr/local/bin/spacesuit-runtime-controller";
 pub(crate) const CONFIGURATION: &str = "/etc/spacesuit/policy.json";
 
+/// Only the fixed request entrypoint uses this status, with no output bytes.
+pub const TRANSPORT_UNAVAILABLE_EXIT_CODE: i32 = 75;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolicyRequestOutcome {
+    Complete,
+    TransportUnavailable,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PolicyConfiguration {

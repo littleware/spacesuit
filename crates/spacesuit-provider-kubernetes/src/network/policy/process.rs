@@ -261,9 +261,39 @@ fn exchange_at(
     read_engine_frame(&mut stream)
 }
 
-pub fn request() -> io::Result<()> {
-    let request: PolicyRequest = read_engine_frame(io::stdin().lock())?;
-    write_engine_frame(io::stdout().lock(), &exchange(&request)?)
+fn request_at(
+    socket: &Path,
+    input: impl Read,
+    output: impl io::Write,
+    deadline: Instant,
+) -> io::Result<PolicyRequestOutcome> {
+    let request: PolicyRequest = read_engine_frame(input)?;
+    let observed = match exchange_at(socket, &request, deadline) {
+        Ok(observed) => observed,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::WouldBlock
+                    | io::ErrorKind::TimedOut
+            ) =>
+        {
+            return Ok(PolicyRequestOutcome::TransportUnavailable);
+        }
+        Err(error) => return Err(error),
+    };
+    write_engine_frame(output, &observed)?;
+    Ok(PolicyRequestOutcome::Complete)
+}
+
+pub fn request() -> io::Result<PolicyRequestOutcome> {
+    request_at(
+        Path::new(SOCKET),
+        io::stdin().lock(),
+        io::stdout().lock(),
+        Instant::now() + TIMEOUT,
+    )
 }
 
 pub fn health() -> io::Result<()> {
@@ -325,6 +355,16 @@ mod tests {
         })).unwrap()
     }
 
+    fn inspect(
+        socket: &Path,
+        output: impl Write,
+        deadline: Instant,
+    ) -> io::Result<PolicyRequestOutcome> {
+        let mut bytes = Vec::new();
+        write_engine_frame(&mut bytes, &PolicyRequest::Inspect).unwrap();
+        request_at(socket, bytes.as_slice(), output, deadline)
+    }
+
     #[test]
     fn inspect_waits_for_delayed_socket_and_sends_one_request() {
         // TC-INT-BACKEND-KUBERNETES-001 / K33: Running may precede local serving.
@@ -340,9 +380,15 @@ mod tests {
                 assert_eq!(stream.read(&mut extra).unwrap(), 0);
                 assert!(matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
             });
-            let observed =
-                exchange_at(&socket.0, &PolicyRequest::Inspect, Instant::now() + TIMEOUT).unwrap();
-            assert_eq!(observed, observation());
+            let mut output = Vec::new();
+            assert_eq!(
+                inspect(&socket.0, &mut output, Instant::now() + TIMEOUT).unwrap(),
+                PolicyRequestOutcome::Complete
+            );
+            assert_eq!(
+                read_engine_frame::<PolicyObservation>(output.as_slice()).unwrap(),
+                observation()
+            );
             server.join().unwrap();
         });
     }
@@ -365,6 +411,12 @@ mod tests {
                 }
             );
             assert!(Instant::now() >= deadline);
+            let mut output = Vec::new();
+            assert_eq!(
+                inspect(&socket.0, &mut output, deadline).unwrap(),
+                PolicyRequestOutcome::TransportUnavailable
+            );
+            assert!(output.is_empty());
         }
     }
 
@@ -378,12 +430,14 @@ mod tests {
             io::ErrorKind::NotFound
         );
         fs::write(&socket.0, b"").unwrap();
+        let mut output = Vec::new();
         assert_eq!(
-            connect_control(&socket.0.join("child"), Some(start + TIMEOUT))
+            inspect(&socket.0.join("child"), &mut output, start + TIMEOUT)
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::NotADirectory
         );
+        assert!(output.is_empty());
         assert!(start.elapsed() < TIMEOUT / 2);
     }
 
@@ -404,9 +458,9 @@ mod tests {
                         stream.write_all(&[0; 4]).unwrap();
                     }
                 });
-                let error =
-                    exchange_at(&socket.0, &PolicyRequest::Inspect, Instant::now() + TIMEOUT)
-                        .unwrap_err();
+                let mut output = Vec::new();
+                let error = inspect(&socket.0, &mut output, Instant::now() + TIMEOUT).unwrap_err();
+                assert!(output.is_empty());
                 assert_eq!(
                     error.kind(),
                     if malformed {
@@ -421,5 +475,74 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[test]
+    fn stalled_socket_is_unavailable_without_response_or_replay() {
+        let socket = SocketPath::new();
+        let listener = UnixListener::bind(&socket.0).unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        thread::scope(|scope| {
+            let server_listener = &listener;
+            let server = scope.spawn(move || {
+                let mut stream = accept(server_listener);
+                assert_eq!(
+                    read_engine_frame::<PolicyRequest>(&mut stream).unwrap(),
+                    PolicyRequest::Inspect
+                );
+                wait.recv_timeout(TIMEOUT + Duration::from_secs(1)).unwrap();
+            });
+            let mut output = Vec::new();
+            assert_eq!(
+                inspect(&socket.0, &mut output, Instant::now() + TIMEOUT).unwrap(),
+                PolicyRequestOutcome::TransportUnavailable
+            );
+            assert!(output.is_empty());
+            release.send(()).unwrap();
+            server.join().unwrap();
+            assert!(
+                matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+            );
+        });
+    }
+
+    #[test]
+    fn malformed_input_and_failed_output_are_not_socket_loss() {
+        let socket = SocketPath::new();
+        let mut output = Vec::new();
+        assert_eq!(
+            request_at(&socket.0, &[0; 4][..], &mut output, Instant::now())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(output.is_empty());
+        struct FailedOutput;
+        impl Write for FailedOutput {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let listener = UnixListener::bind(&socket.0).unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let mut stream = accept(&listener);
+                assert_eq!(
+                    read_engine_frame::<PolicyRequest>(&mut stream).unwrap(),
+                    PolicyRequest::Inspect
+                );
+                write_engine_frame(&mut stream, &observation()).unwrap();
+            });
+            assert_eq!(
+                inspect(&socket.0, FailedOutput, Instant::now() + TIMEOUT)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::WouldBlock
+            );
+            server.join().unwrap();
+        });
     }
 }

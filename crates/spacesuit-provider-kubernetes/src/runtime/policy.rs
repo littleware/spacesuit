@@ -8,7 +8,10 @@ use k8s_openapi::api::{
 };
 use kube::{Api, api::ListParams};
 use serde_json::{Value, json};
-use spacesuit_core::{backend::RuntimeWorkspaceRequest, network_control::*};
+use spacesuit_core::{
+    backend::{CapturedExecResult, RuntimeWorkspaceRequest},
+    network_control::*,
+};
 use std::{collections::BTreeSet, time::Instant};
 use zeroize::Zeroizing;
 
@@ -34,6 +37,51 @@ fn invalid() -> KubernetesError {
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, KubernetesError> {
     serde_json::from_value(value).map_err(|_| invalid())
+}
+
+fn unavailable() -> KubernetesError {
+    failure(
+        KubernetesReason::ApiUnavailable,
+        "policy control transport is unavailable",
+    )
+}
+
+fn decode_policy_reply(
+    output: &CapturedExecResult,
+    inspect: bool,
+) -> Result<Option<PolicyObservation>, KubernetesError> {
+    let result = (|| {
+        if output.exit_code == Some(policy::TRANSPORT_UNAVAILABLE_EXIT_CODE)
+            && output.stdout.is_empty()
+            && output.stderr.is_empty()
+        {
+            return if inspect {
+                Ok(None)
+            } else {
+                Err(unavailable())
+            };
+        }
+        if output.exit_code != Some(0) || !output.stderr.is_empty() {
+            return Err(failure(
+                KubernetesReason::AdmissionFailed,
+                "policy control command failed",
+            ));
+        }
+        let mut bytes = output.stdout.as_slice();
+        let observed = crate::network::read_engine_frame(&mut bytes).map_err(|_| invalid())?;
+        if !bytes.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Some(observed))
+    })();
+    // A completed exec does not prove whether a failed Activate took effect.
+    result.map_err(|error| {
+        if inspect {
+            error
+        } else {
+            after_mutation(error)
+        }
+    })
 }
 
 impl PolicyObjects {
@@ -131,7 +179,9 @@ impl KubernetesRuntimeProvider {
     ) -> Result<KubernetesResourceSet, KubernetesError> {
         let objects = self.policy_objects(&resources)?;
         let (selected, _) = self.policy_pod(&resources, &objects)?;
-        let observed = self.policy_exchange(&selected, &PolicyRequest::Inspect)?;
+        let observed = self
+            .policy_exchange(&selected, &PolicyRequest::Inspect)?
+            .ok_or_else(unavailable)?;
         validate_process(&objects.configuration, &observed)?;
         let old = previous
             .network_targets()
@@ -197,7 +247,9 @@ impl KubernetesRuntimeProvider {
             return Err(invalid());
         }
         let (selected, pod) = self.policy_pod(resources, &objects)?;
-        let observed = self.policy_exchange(&selected, &PolicyRequest::Inspect)?;
+        let observed = self
+            .policy_exchange(&selected, &PolicyRequest::Inspect)?
+            .ok_or_else(unavailable)?;
         validate_process(&objects.configuration, &observed)?;
         let addresses = pod_addresses(&pod)?;
         let (namespace, interfaces) = observed
@@ -286,51 +338,57 @@ impl KubernetesRuntimeProvider {
             .policy
             .as_ref()
             .ok_or_else(invalid)?;
-        let observed = self.policy_exchange(
-            selected,
-            &PolicyRequest::Activate(Box::new(policy::PolicyActivation {
-                nonce: binding.policy_boot_nonce_digest.clone(),
-                policy: plans.policy.clone(),
-                baseline: baseline.clone(),
-            })),
-        )?;
-        if !observed.healthy
-            || observed.binding.as_ref() != Some(binding)
-            || observed.peer != baseline.binding.bindings.policy_peer
-        {
-            return Err(failure(
-                KubernetesReason::AdmissionFailed,
-                "policy activation readiness or binding differs",
-            ));
-        }
-        let objects = self.policy_objects(resources)?;
-        validate_process(&objects.configuration, &observed)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let (address, endpoints, ready) = self.policy_endpoints(
-                resources,
-                &objects,
+        let observed = self
+            .policy_exchange(
                 selected,
-                &baseline.binding.target.pod_addresses,
-            )?;
-            if address != binding.service_address || endpoints != binding.endpoint_inventory_digest
+                &PolicyRequest::Activate(Box::new(policy::PolicyActivation {
+                    nonce: binding.policy_boot_nonce_digest.clone(),
+                    policy: plans.policy.clone(),
+                    baseline: baseline.clone(),
+                })),
+            )?
+            .ok_or_else(unavailable)?;
+        (|| {
+            if !observed.healthy
+                || observed.binding.as_ref() != Some(binding)
+                || observed.peer != baseline.binding.bindings.policy_peer
             {
                 return Err(failure(
                     KubernetesReason::AdmissionFailed,
-                    "policy endpoint binding changed during activation",
+                    "policy activation readiness or binding differs",
                 ));
             }
-            if ready {
-                return Ok(());
+            let objects = self.policy_objects(resources)?;
+            validate_process(&objects.configuration, &observed)?;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let (address, endpoints, ready) = self.policy_endpoints(
+                    resources,
+                    &objects,
+                    selected,
+                    &baseline.binding.target.pod_addresses,
+                )?;
+                if address != binding.service_address
+                    || endpoints != binding.endpoint_inventory_digest
+                {
+                    return Err(failure(
+                        KubernetesReason::AdmissionFailed,
+                        "policy endpoint binding changed during activation",
+                    ));
+                }
+                if ready {
+                    return Ok(());
+                }
+                if Instant::now() >= deadline {
+                    return Err(failure(
+                        KubernetesReason::AdmissionFailed,
+                        "policy endpoint readiness deadline expired",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
-            if Instant::now() >= deadline {
-                return Err(failure(
-                    KubernetesReason::AdmissionFailed,
-                    "policy endpoint readiness deadline expired",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        })()
+        .map_err(after_mutation)
     }
 
     pub(super) fn observe_policy(
@@ -358,15 +416,19 @@ impl KubernetesRuntimeProvider {
         {
             return Err(invalid());
         }
-        let observed = self.policy_exchange(&selected, &PolicyRequest::Inspect)?;
-        validate_process(&objects.configuration, &observed)?;
         let (address, endpoints, ready) =
             self.policy_endpoints(resources, &objects, &selected, &pod_addresses(&pod)?)?;
+        if address != binding.service_address || endpoints != binding.endpoint_inventory_digest {
+            return Err(invalid());
+        }
+        let Some(observed) = self.policy_exchange(&selected, &PolicyRequest::Inspect)? else {
+            network.policy_services = KubernetesPolicyServices::Unverifiable;
+            return Ok(());
+        };
+        validate_process(&objects.configuration, &observed)?;
         if observed.binding.as_ref() != Some(binding)
             || observed.peer.as_ref() != Some(&network.binding.target)
             || observed.nonce != binding.policy_boot_nonce_digest
-            || address != binding.service_address
-            || endpoints != binding.endpoint_inventory_digest
         {
             return Err(invalid());
         }
@@ -681,7 +743,7 @@ impl KubernetesRuntimeProvider {
         &self,
         selected: &PodSelection,
         request: &PolicyRequest,
-    ) -> Result<PolicyObservation, KubernetesError> {
+    ) -> Result<Option<PolicyObservation>, KubernetesError> {
         let mut input = Vec::new();
         crate::network::write_engine_frame(&mut input, request).map_err(|_| invalid())?;
         if input.len() > crate::network::MAX_ENGINE_FRAME_BYTES + 4 {
@@ -698,29 +760,17 @@ impl KubernetesRuntimeProvider {
             crate::network::MAX_ENGINE_FRAME_BYTES + 4,
             Duration::from_secs(8),
         )?;
-        if output.exit_code != Some(0) || !output.stderr.is_empty() {
-            return Err(failure(
-                KubernetesReason::AdmissionFailed,
-                match request {
-                    PolicyRequest::Inspect if output.exit_code == Some(1)
-                        && output.stderr == b"spacesuit-runtime-controller: No such file or directory (os error 2)\n" =>
-                        "policy control Inspect socket is absent",
-                    PolicyRequest::Inspect if output.exit_code == Some(1)
-                        && output.stderr == b"spacesuit-runtime-controller: Connection refused (os error 111)\n" =>
-                        "policy control Inspect socket refused the connection",
-                    PolicyRequest::Inspect => "policy control Inspect command failed",
-                    PolicyRequest::Activate(_) => "policy control Activate command failed",
-                },
-            ));
-        }
-        let observed =
-            crate::network::read_engine_frame(output.stdout.as_slice()).map_err(|_| {
-                failure(
-                    KubernetesReason::AdmissionFailed,
-                    "policy control response is malformed",
-                )
+        let inspect = matches!(request, PolicyRequest::Inspect);
+        let observed = decode_policy_reply(&output, inspect)?;
+        self.client
+            .check_pod(&self.deployment, selected)
+            .map_err(|error| {
+                if inspect {
+                    error
+                } else {
+                    after_mutation(error)
+                }
             })?;
-        self.client.check_pod(&self.deployment, selected)?;
         Ok(observed)
     }
 
@@ -839,4 +889,70 @@ fn configuration_from(config: &ConfigMap) -> Result<PolicyConfiguration, Kuberne
     let configuration: PolicyConfiguration = serde_json::from_str(bytes).map_err(|_| invalid())?;
     configuration.validate()?;
     Ok(configuration)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(exit: i32, stdout: &[u8], stderr: &[u8]) -> CapturedExecResult {
+        CapturedExecResult {
+            exit_code: Some(exit),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            stdout_digest: Digest::of_bytes(stdout),
+            stderr_digest: Digest::of_bytes(stderr),
+        }
+    }
+
+    #[test]
+    fn only_an_empty_transport_marker_can_make_inspection_unverifiable() {
+        let output = reply(policy::TRANSPORT_UNAVAILABLE_EXIT_CODE, &[], &[]);
+        assert!(decode_policy_reply(&output, true).unwrap().is_none());
+        let failed_activation = decode_policy_reply(&output, false).unwrap_err();
+        assert_eq!(failed_activation.reason, KubernetesReason::ApiUnavailable);
+        assert!(failed_activation.may_have_mutated);
+        for output in [
+            reply(policy::TRANSPORT_UNAVAILABLE_EXIT_CODE, b"x", &[]),
+            reply(policy::TRANSPORT_UNAVAILABLE_EXIT_CODE, &[], b"x"),
+            reply(1, &[], &[]),
+            reply(0, &[], &[]),
+        ] {
+            for inspect in [true, false] {
+                let error = decode_policy_reply(&output, inspect).unwrap_err();
+                assert_eq!(error.reason, KubernetesReason::AdmissionFailed);
+                assert_eq!(error.may_have_mutated, !inspect);
+            }
+        }
+    }
+
+    #[test]
+    fn valid_unhealthy_observation_is_distinct_from_absent_or_malformed_reply() {
+        let digest = Digest::of_text("policy-reply-fixture");
+        let observed: PolicyObservation = serde_json::from_value(json!({
+            "configurationDigest":digest,"nonce":digest,"executableDigest":digest,
+            "network":{"namespaceDevice":1,"namespaceInode":2,"interfaces":[]},
+            "security":{"uid":1000,"gid":1000,"rootIsMapped":true,"noNewPrivileges":true,
+                "seccompMode":2,"effectiveCapabilities":0,"permittedCapabilities":0,"boundingCapabilities":0},
+            "healthy":false,"binding":null,"peer":null
+        })).unwrap();
+        let mut bytes = Vec::new();
+        crate::network::write_engine_frame(&mut bytes, &observed).unwrap();
+        for inspect in [true, false] {
+            assert_eq!(
+                decode_policy_reply(&reply(0, &bytes, &[]), inspect).unwrap(),
+                Some(observed.clone())
+            );
+            for output in [
+                reply(0, &bytes[..bytes.len() - 1], &[]),
+                reply(0, &[0; 4], &[]),
+                reply(0, &[bytes.as_slice(), b"x"].concat(), &[]),
+                reply(0, &bytes, b"x"),
+            ] {
+                let error = decode_policy_reply(&output, inspect).unwrap_err();
+                assert_eq!(error.reason, KubernetesReason::AdmissionFailed);
+                assert_eq!(error.may_have_mutated, !inspect);
+            }
+        }
+    }
 }
