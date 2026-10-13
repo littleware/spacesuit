@@ -748,8 +748,19 @@ API writes. The former inventory-only live fixture is replaced by a self-contain
 that requires public exec and three independently verified edits on one upstream
 thread across upgrade and compatible rollback. It also observes the actual managed
 PID/start time, Pod, runtime and claim identities, and always performs public
-uninstall. It compiles but has not yet run. Signed/public delivery, Hub upgrade,
-incompatible-state refusal and the complete K24 verdict remain unqualified.
+uninstall. The journey passed in 964.63 s with Controller index
+`sha256:ca7b07dc7e6cf05b1c0e7abe7dc27b24992ce1bce20ec540d0a2dc84241e7db4`
+upgraded to `sha256:27ff8337ce4d58377082494f4508fc0544c2e5a61bd25de9648ebe17a7e83c15`
+and rolled back to the original index. It used base
+`sha256:0d915946e123aeb4c5be188f25ab7d5a5187564d6e71665530cea85d46007f1b`
+and engine `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`.
+All three model edits passed independent tests on the same upstream thread;
+each transition preserved the healthy Pod/container, managed PID/start time,
+runtime, generation, claims and saved registration. Public uninstall passed.
+Independent checks found four base namespaces, no PersistentVolumes, no owned
+seccomp profile on any node and no selected-project native SSH/Desktop setup
+declarations. Signed/public delivery, Hub upgrade, incompatible-state refusal
+and the complete K24 verdict remain unqualified.
 
 Explicit workspace and Codex-home volume selections now create separate PVCs,
 mount their data and seed them through the existing first-boot init step. Retained
@@ -1067,7 +1078,7 @@ whose complete digests are recorded in this report.
 | `cargo test --locked -p spacesuit-cli --bin spacesuit --quiet` | PASS: 165 tests, 4 explicitly selected cases ignored, 42.69 s after the native SSH forwarding correction |
 | `cargo test --locked -p spacesuit-runtime --lib readiness_ -- --nocapture` | PASS: 9 tests, 26.53 s, including service DNS readiness, Docker endpoint restrictions and retained readiness/recovery. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::removal::tests -- --nocapture` | PASS: 2 tests, 0.01 s; GET/DELETE garbage-collection races, exact preconditions, changed UID, denied access and API failure without replay. |
-| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::system_upgrade::registered_model_work_continues_through_controller_upgrade_and_rollback -- --ignored --exact --nocapture` | COMPILED, not live-qualified. Replaces the earlier 45.07-s inventory-only fixture with public exec, actual process observation and same-thread useful work across upgrade and rollback. Complete K24 is not claimed. |
+| `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::system_upgrade::registered_model_work_continues_through_controller_upgrade_and_rollback -- --ignored --exact --nocapture` | PASS, 964.63 s. Public exec and three independently verified same-thread model edits across private Controller upgrade/rollback; exact healthy process/Pod/runtime/claims preserved and public cleanup passed. Complete K24 is not claimed. |
 | `cargo clippy --locked -p spacesuit-runtime --all-targets -- -D warnings` | PASS: 57.36 s after the public-removal witness correction |
 | `cargo check --locked -p spacesuit-cli --all-targets` | PASS: 21.64 s after separate storage and the shared confirmed-removal input were connected |
 | `cargo test --locked -p spacesuit-provider-kubernetes storage_tests --lib` | PASS: 9 cases, 1.08 s after making the seed handoff one stopped-template/start update; covers scope selection, retained receipts, missing storage, selected claim provisioning, captured environment bindings, explicit image/rebuild intent, quiescence and lost-reply recovery |

@@ -98,7 +98,7 @@ complete, so production work is open from T002.
   1. Inject drift, control/policy/engine/API loss, boot replacement, uncertain replies, quotas, full storage and address/UID races. Verify drop-all cuts open connections, closed restart, automatic cluster-driven node recovery, exclusive storage and zero uncertain-turn replay. Exercise compatible upgrades and exact claim-owned deletion beside foreign canaries.
 - Definition of done:
   - K12/K18-K25/K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
-- Status: in progress. Focused failure, ownership and cleanup checks have bounded evidence; complete recovery, resource-limit and compatible-upgrade acceptance remains open.
+- Status: in progress. Focused failure, ownership and cleanup checks have bounded evidence. Private Controller upgrade and compatible rollback passed same-thread model edits and independent tests with healthy Pod/process/runtime/claims preserved, followed by public uninstall. Complete recovery, resource-limit, Hub/state compatibility and signed-upgrade acceptance remains open.
 
 ### T008 - Run complete release acceptance
 - Depends on: [T007]
