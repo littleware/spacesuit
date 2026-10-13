@@ -57,6 +57,7 @@ function Read-CodexConsole([IntPtr]$OutputHandle) {
     $pairingPrompt = 'Pair a phone for Codex Remote now? [y/N] '
     [pscustomobject]@{
         Text = $text
+        Viewport = $lines[([int]$info.Window.Top - $top)..([int]$info.Window.Bottom - $top)] -join "`n"
         Footer = $lines[([Math]::Max(0, $cursorRow - 3))..([Math]::Min($rows - 1, $cursorRow + 5))] -join "`n"
         Composer = $cursorRow -ge 0 -and $cursorRow -lt $rows -and $lines[$cursorRow] -match '^\s*›'
         PairingPrompt = $info.Cursor.Y -ge $info.Window.Top -and $info.Cursor.Y -le $info.Window.Bottom -and
@@ -87,8 +88,13 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
     # upstream tui/src/chatwidget/{slash_dispatch,status_controls}.rs.
     # A different Directory or Session field ends this card; never pair cards.
     $status = '(?m)^.*\bDirectory:\s+' + [Regex]::Escape($ExpectedDirectory) + '\s*[│┃║]?\s*$\n(?:(?![^\n]*\b(?:Directory|Session):)[^\n]*\n){0,16}[^\n]*\bSession:\s+' + [Regex]::Escape($ExpectedThread.ToString()) + '\b'
-    $identity = '(?m)^\s*' + [Regex]::Escape($ExpectedThread.ToString()) + '\s*$'
-    $waiting = '(?i)Resuming session…|Forking session…|Starting MCP server|Reconnecting|Reconnect failed|MCP startup incomplete'
+    # Upstream can put these mode indicators at the right of the UUID's row:
+    # bottom_pane/{chat_composer,footer,textarea}.rs. No arbitrary suffix is valid.
+    $mode = 'Plan mode(?: \(shift\+tab to cycle\))?(?: · IDE context)?|IDE context'
+    $right = '(?:Vim: (?:Insert|Normal)(?: \| (?:' + $mode + '))?|' + $mode + ')'
+    $identity = '(?m)^[ \t]*' + [Regex]::Escape($ExpectedThread.ToString()) + '(?:[ \t]+' + $right + ')?[ \t]*$'
+    $waiting = 'Resuming session…|Forking session…|Booting MCP server:|Starting MCP servers|Reconnecting to app-server…'
+    $knownError = 'Reconnect failed — check the endpoint, then relaunch|MCP startup incomplete'
     $sent = $false
     $before = 0
     while ($Clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -100,7 +106,16 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
         $Progress['composerRowsMax'] = [Math]::Max([int]$Progress['composerRowsMax'], $screen.ComposerRows)
         $Progress['footerNonEmptySeen'] = $Progress['footerNonEmptySeen'] -or $screen.Footer.Trim().Length -ne 0
         $Progress['composerSeen'] = $Progress['composerSeen'] -or $screen.Composer
-        $Progress['configuredThreadSeen'] = $Progress['configuredThreadSeen'] -or $screen.Footer -match $identity
+        $footerMatches = $screen.Footer -cmatch $identity
+        $Progress['configuredThreadSeen'] = $Progress['configuredThreadSeen'] -or $footerMatches
+        $Progress['expectedThreadAnywhere'] = $Progress['expectedThreadAnywhere'] -or $screen.Text.Contains($ExpectedThread.ToString())
+        $Progress['footerFormatMismatch'] = $Progress['footerFormatMismatch'] -or ($screen.Footer.Contains($ExpectedThread.ToString()) -and -not $footerMatches)
+        $Progress['waitingStateSeen'] = $Progress['waitingStateSeen'] -or $screen.Viewport -cmatch $waiting
+        $Progress['knownErrorSeen'] = $Progress['knownErrorSeen'] -or $screen.Viewport -cmatch $knownError
+        $Progress['trustPromptSeen'] = $Progress['trustPromptSeen'] -or ($screen.Viewport.Contains('Do you trust the contents of this directory?') -and
+            $screen.Viewport.Contains('Yes, continue') -and $screen.Viewport.Contains('No, quit'))
+        $Progress['updatePromptSeen'] = $Progress['updatePromptSeen'] -or ($screen.Viewport.Contains('Update available!') -and
+            $screen.Viewport.Contains('Update now (runs `') -and $screen.Viewport.Contains('Skip until next version'))
         if ($screen.PairingPrompt) {
             $Progress['pairingPromptSeen'] = $true
             # remote.rs prints this exact current-line prompt before starting Codex.
@@ -110,7 +125,7 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
                 $Progress['pairingDeclined'] = $true
             }
         }
-        $settled = $screen.Composer -and $screen.Footer -match $identity -and $screen.Footer -notmatch $waiting
+        $settled = $screen.Composer -and $footerMatches -and $screen.Footer -cnotmatch $waiting -and $screen.Footer -cnotmatch $knownError
         if (-not $sent -and $settled) {
             $before = [Regex]::Matches($screen.Text, $status).Count
             Write-CodexKeys $InputHandle "/status`r"
@@ -130,7 +145,8 @@ $child = $null
 $inputHandle = [IntPtr]::Zero
 $outputHandle = [IntPtr]::Zero
 $result = [ordered]@{ client = 'codex'; passed = $false; stage = 'prepare'; readyMs = $null; pollMs = 10; composerSeen = $false; configuredThreadSeen = $false; statusRequested = $false; gracefulExit = $false; forcedCleanup = $false
-    pairingPromptSeen = $false; pairingDeclined = $false; footerNonEmptySeen = $false; consoleReads = 0; nonEmptyReads = 0; composerRowsMax = 0; consoleGeometry = $null; failureCode = $null }
+    pairingPromptSeen = $false; pairingDeclined = $false; footerNonEmptySeen = $false; consoleReads = 0; nonEmptyReads = 0; composerRowsMax = 0; consoleGeometry = $null; failureCode = $null
+    expectedThreadAnywhere = $false; footerFormatMismatch = $false; waitingStateSeen = $false; knownErrorSeen = $false; trustPromptSeen = $false; updatePromptSeen = $false }
 try {
     if (-not $IsWindows -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { throw 'A dedicated Windows console is required' }
     if (Test-Path -LiteralPath $ResultPath) { throw 'Result path already exists' }

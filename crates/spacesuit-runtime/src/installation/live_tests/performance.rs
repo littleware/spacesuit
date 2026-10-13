@@ -763,6 +763,12 @@ fn codex_attachment(project: &Id, thread: &str) -> f64 {
             "pairingPromptSeen",
             "pairingDeclined",
             "footerNonEmptySeen",
+            "expectedThreadAnywhere",
+            "footerFormatMismatch",
+            "waitingStateSeen",
+            "knownErrorSeen",
+            "trustPromptSeen",
+            "updatePromptSeen",
             "gracefulExit",
             "forcedCleanup",
         ] {
