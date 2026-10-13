@@ -876,16 +876,26 @@ fn verify_transport(
             SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
             CancellationToken::default(),
         )?;
-    if outcome.termination != SupervisedTermination::Natural
-        || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
-        || outcome.stdout != b"spacesuit-ssh-ready"
-    {
-        return Err(HostControlError::invalid(
-            "Desktop SSH authentication or execution failed; the environment is not ready for SSH clients",
-        )
-        .into());
-    }
-    Ok(())
+    let failure = match (outcome.termination, outcome.process) {
+        (SupervisedTermination::TimedOut, _) => "Desktop SSH verification timed out",
+        (SupervisedTermination::Cancelled, _) => "Desktop SSH verification was cancelled",
+        (SupervisedTermination::Backpressure(_), _) => {
+            "Desktop SSH verification exceeded its output limit"
+        }
+        (SupervisedTermination::Natural, NativeProcessTermination::Signal { .. }) => {
+            "Desktop SSH verification process was terminated by a signal"
+        }
+        (SupervisedTermination::Natural, NativeProcessTermination::Exit { exit_code: 0 }) => {
+            if outcome.stdout == b"spacesuit-ssh-ready" {
+                return Ok(());
+            }
+            "Desktop SSH verification returned an unexpected readiness response"
+        }
+        (SupervisedTermination::Natural, NativeProcessTermination::Exit { .. }) => {
+            "Desktop SSH verification process exited unsuccessfully"
+        }
+    };
+    Err(HostControlError::invalid(failure).into())
 }
 
 pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {
