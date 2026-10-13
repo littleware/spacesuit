@@ -3,6 +3,7 @@
 //! upstream thread reuse after restart.
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
+mod image_replacement;
 mod strong;
 mod strong_tamper;
 mod system_upgrade;
@@ -111,7 +112,7 @@ pub(super) fn register_model_project(
     project: &Id,
     network: &str,
     attribution: Option<&str>,
-) {
+) -> crate::PreparedProject {
     let auth_file = setting("SPACESUIT_K8S_CODEX_AUTH_FILE");
     let mut configuration = json!({
         "schema_version":"1", "project":{"name":project}, "runtime":fixture.runtime.name,
@@ -194,14 +195,17 @@ pub(super) fn register_model_project(
         .unwrap();
     let administration =
         crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+    let request = ControllerAdminRequest::RegisterProject {
+        project: Box::new(prepared),
+    };
     assert!(matches!(
-        administration
-            .controller_admin(&ControllerAdminRequest::RegisterProject {
-                project: Box::new(prepared)
-            })
-            .unwrap(),
+        administration.controller_admin(&request).unwrap(),
         ControllerAdminResponse::ProjectRegistered { .. }
     ));
+    let ControllerAdminRequest::RegisterProject { project } = request else {
+        unreachable!()
+    };
+    *project
 }
 
 #[test]

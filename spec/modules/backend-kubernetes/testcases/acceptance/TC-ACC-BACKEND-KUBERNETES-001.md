@@ -41,8 +41,9 @@ Retain exact commands, concise assertions, versions, identity comparisons and
 timings. Keep secrets, private paths, raw transcripts and bulk output private.
 PASS requires every required assertion; missing behavior or automation is
 BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim.
-The [default model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs)
-and [strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
-exercise their stated public-command, file-change and thread-continuation assertions.
+The [default model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs),
+[strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
+and [installed image replacement case](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/image_replacement.rs)
+exercise their stated public-command, file-change, thread-continuation and original-operation replay assertions.
 Their bounded results and blockers are recorded in the installation report;
-neither substitutes for the required real-client journeys or a complete-case verdict.
+none substitutes for the required real-client journeys or a complete-case verdict.

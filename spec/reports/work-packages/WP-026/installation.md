@@ -1381,11 +1381,19 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   default same-thread Codex update have bounded passes. Those journeys used
   prepared registration and imported images; they do not establish the complete
   public registration or input journeys. The new running export and stopped-export
-  refusal assertions are compiled but not live-qualified.
+  refusal assertions are compiled but not live-qualified. The installed default-mode
+  image-replacement test now compiles, including interrupted seeding, discarded
+  completion, exact-key replay after Controller restart and same-thread useful work;
+  its private successor fixture and live behavior remain unqualified.
 - **T005 — Real clients.** Qualify the actual CLI, Desktop, VS Code, Slack and
   phone paths through saved registrations, including useful same-environment and
   same-thread continuation with the originating machine off. Native attachment
-  automation is undergoing smoke verification. Headless model work, transport
+  automation is undergoing smoke verification. The 0.162.1 native client displayed
+  the expected thread and editable composer, but status confirmation and graceful
+  exit remained unproven. The adapter now waits for an exact command echo before
+  sending Enter, addressing upstream paste buffering without command retries or
+  weaker readiness. Parser, command-synchronization checks and Runtime Clippy passed;
+  the corrected client path awaits a live result. Headless model work, transport
   tests and native declaration cleanup do not close these client journeys.
 - **T006 — Strong admission and policy services.** Complete the remaining strong
   isolation, hostname/server, port and protocol assertions. Private-pin useful
