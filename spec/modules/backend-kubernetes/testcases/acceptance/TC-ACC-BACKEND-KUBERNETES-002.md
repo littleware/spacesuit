@@ -55,5 +55,10 @@ and unchanged active package and claims after an admitted agent modifies the
 staged archive. The
 [Controller upgrade journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/system_upgrade.rs)
 checks private installed Controller compatibility through public exec and actual
-same-thread edits across upgrade and rollback. These entry points
+same-thread edits across upgrade and rollback, unsupported retained-state refusal,
+exact state preservation and guarded restoration. The
+[cached measurement runner](../../../../../crates/spacesuit-runtime/src/installation/live_tests/performance.rs)
+implements separate start, actual Codex-client, SSH-shell and status series with
+independent useful-work checks and ten-minute resource windows. Its private cached
+arrangement does not qualify first public image delivery. These entry points
 cover their stated assertions; the complete required-case verdict remains separate.

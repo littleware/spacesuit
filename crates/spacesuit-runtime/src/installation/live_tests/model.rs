@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const MODEL_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const TEST_SOURCE: &str = "import unittest\nfrom total import total\n\nclass TotalTests(unittest.TestCase):\n    def test_sum(self):\n        self.assertEqual(total([2, 3]), 5)\n        self.assertEqual(total([]), 0)\n        self.assertEqual(total([-4, 7, 1]), 4)\n\nif __name__ == '__main__':\n    unittest.main()\n";
 
-fn model_command(project: &Id, thread: Option<&str>, prompt: &str) -> String {
+pub(super) fn model_command(project: &Id, thread: Option<&str>, prompt: &str) -> String {
     let cli = setting("SPACESUIT_K8S_TEST_CLI");
     let output_limit = MODEL_OUTPUT_BYTES.to_string();
     let mut args = vec![
@@ -88,7 +88,7 @@ fn model_command(project: &Id, thread: Option<&str>, prompt: &str) -> String {
     started.expect("actual upstream thread identity")
 }
 
-fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
+pub(super) fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
     let output_limit = MODEL_OUTPUT_BYTES.to_string();
     let mut args = vec![
         "exec",
@@ -106,7 +106,7 @@ fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
     command(&setting("SPACESUIT_K8S_TEST_CLI"), &args, success)
 }
 
-fn register_model_project(
+pub(super) fn register_model_project(
     fixture: &InstalledFixture,
     project: &Id,
     network: &str,

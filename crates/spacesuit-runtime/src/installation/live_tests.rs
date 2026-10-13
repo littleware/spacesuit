@@ -2,6 +2,8 @@
 use super::*;
 mod git_remote;
 mod model;
+#[cfg(windows)]
+mod performance;
 use crate::{ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration};
 use spacesuit_core::{
     backend::{ContainerImage, DevContainerAttachIdentity, RuntimeDiscovery, RuntimeTarget},
