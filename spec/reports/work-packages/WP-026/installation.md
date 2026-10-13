@@ -211,7 +211,9 @@ live qualification. The first subsequent failed strong fixture completed public
 removal with no selected-project SSH files. The later SSH-verification failure
 showed that file publication preceded ownership recording. Kubernetes now writes
 the exact reconnect and cleanup identity into the initial wrapper before verifying
-SSH. The regression exercises real file publication, failed verification and exact
+SSH. The wrapper also precedes its endpoint: a refused wrapper replacement leaves
+the prior endpoint unchanged, as verified with a Windows reader holding the file.
+The regression exercises real file publication, failed verification and exact
 cleanup while preserving keys and unrelated state; all 15 focused SSH tests pass
 with one external test ignored. The two incomplete task-created files were moved
 to recovery storage after exact selector, timestamp, path and content checks.

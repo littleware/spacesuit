@@ -762,11 +762,6 @@ fn register_transport(
         identity.key_id,
         identity.key_id,
     );
-    replace_file(
-        &endpoint_path,
-        endpoint_configuration.as_bytes(),
-        Some(0o600),
-    )?;
     let (preparation, failed_preparation) = match selector.filter(|_| proxy.is_none()) {
         Some(selector) => {
             let command = preparation_command(
@@ -792,6 +787,11 @@ fn register_transport(
     if previous.as_deref() != Some(configuration.as_bytes()) {
         replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     }
+    replace_file(
+        &endpoint_path,
+        endpoint_configuration.as_bytes(),
+        Some(0o600),
+    )?;
     verify_transport(&alias, &ready.endpoint, &endpoint_path, proxy.is_some())?;
     Ok(DesktopSshRegistration {
         host_alias: alias,
@@ -1840,6 +1840,12 @@ mod tests {
         let prefix = client_registration_prefix(&ClientRegistration::default()).unwrap();
         let contents = format!("{prefix}{}", registration_text(&selector));
         fs::write(&path, &contents).unwrap();
+        let endpoint = path.with_extension("endpoint");
+        let endpoint_before = format!(
+            "{CONNECTION_PREFIX}{}\n  HostName 127.0.0.1\n  Port 2222\n",
+            selector.encode().unwrap()
+        );
+        fs::write(&endpoint, &endpoint_before).unwrap();
         // Match the OpenSSH reader: another reader is allowed, replacement is not.
         let reader = OpenOptions::new()
             .read(true)
@@ -1861,6 +1867,24 @@ mod tests {
             prefix
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        let clients = ClientRegistration {
+            kubernetes: Some(kubernetes_resources(&selector, "replacement-runtime")),
+            ..Default::default()
+        };
+        let ready = RuntimeSshReady {
+            endpoint: RuntimeSshEndpoint {
+                host_address: "127.0.0.1".into(),
+                host_port: 0,
+                runtime_user: Id::new("developer").unwrap(),
+            },
+            radio_endpoint: None,
+            host_public_key: "unused fixture key".into(),
+        };
+        // Windows must refuse the changed wrapper before advancing its endpoint.
+        // The invalid port also prevents external SSH if publication regresses.
+        assert!(register_transport(&identity, ready, Some(&selector), None, &clients).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        assert_eq!(fs::read_to_string(&endpoint).unwrap(), endpoint_before);
         drop(reader);
     }
 
