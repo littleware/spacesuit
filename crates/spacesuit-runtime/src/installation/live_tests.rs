@@ -191,6 +191,35 @@ fn public_setup_reconciles_and_reinstalls_retained_state() {
     }
     let store = OperationsStore::for_current_user().unwrap();
     let name = Id::new("wp026-public-install").unwrap();
+    let project = unique_id("wp026-public-reinstall").unwrap();
+    let root = std::env::temp_dir().join(project.as_str());
+    let project_root = root.join("project");
+    let configuration = project_root.join(".devcontainer/spacesuit.yaml");
+    let compose = project_root.join(".devcontainer/spacesuit.compose.yaml");
+    let source = root.join("source-original.txt");
+    let cli = setting("SPACESUIT_K8S_TEST_CLI");
+    let host_original = || assert_eq!(std::fs::read(&source).unwrap(), b"host-original\n");
+    let project_command = |action: &str, arguments: &[&str]| {
+        let mut args = vec![action, "--registered-project", project.as_str()];
+        args.extend(arguments);
+        command(&cli, &args, true)
+    };
+    let launch = || project_command("launch", &["--format", "json"]);
+    let exec = |script| project_command("exec", &["--", "/bin/sh", "-c", script]);
+    let environment = || {
+        let inventory: serde_json::Value = serde_json::from_slice(&command(
+            &cli,
+            &["list", "--project", project.as_str(), "--format", "json"],
+            true,
+        ))
+        .unwrap();
+        assert_eq!(inventory["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(inventory["projects"][0]["projectId"], project.as_str());
+        let entries = inventory["projects"][0]["environments"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let id = entries[0]["environment"]["environmentId"].as_str().unwrap();
+        Id::new(id).unwrap()
+    };
     assert!(load(&store, &name).unwrap().is_none());
     assert!(
         store
@@ -198,6 +227,7 @@ fn public_setup_reconciles_and_reinstalls_retained_state() {
             .unwrap()
             .is_none()
     );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
     let add = || {
         let response: serde_json::Value = serde_json::from_slice(&command(
             &setting("SPACESUIT_K8S_TEST_CLI"),
@@ -217,17 +247,138 @@ fn public_setup_reconciles_and_reinstalls_retained_state() {
         assert_eq!(response["ready"], true);
         serde_json::from_value::<Deployment>(response["deployment"].clone()).unwrap()
     };
+    std::fs::create_dir(&root).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::fs::create_dir_all(configuration.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"host-original\n").unwrap();
+        std::fs::write(
+            &configuration,
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version":"1", "project":{"name":project}, "runtime":name,
+                "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}},
+                "network":{"mode":"default-allow"}, "agents":{"codex":{"auto_update":false}},
+                "mounts":{"read_write":[{"source":source,"target":"/workspace/rw-source"}]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            &compose,
+            serde_json::to_vec(&serde_json::json!({
+                "services":{"spacesuit":{"image":setting("SPACESUIT_BASE_IMAGE")}}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         let original = add();
+        assert_eq!(claims(&original).len(), 3);
+        let objects = |kind| {
+            object_identities(&["get", kind, "-n", original.workload_namespace.name.as_str()])
+        };
+        let registered: serde_json::Value = serde_json::from_slice(&command(
+            &cli,
+            &[
+                "project",
+                "register",
+                "--project",
+                project_root.to_str().unwrap(),
+                "--format",
+                "json",
+            ],
+            true,
+        ))
+        .unwrap();
+        assert_eq!(registered["kind"], "project-registered");
+        assert_eq!(registered["project"]["projectId"], project.as_str());
+        let original_project = store.read_project_runtime(&project).unwrap().unwrap();
+        assert_eq!(original_project.runtime_id, original.runtime_id);
+        assert_eq!(original_project.runtime_name, name);
+        assert!(objects("statefulsets").is_empty());
+        host_original();
+        launch();
+        exec(
+            "test \"$(cat /workspace/rw-source)\" = host-original && printf 'workspace-retained\\n' > /workspace/reinstall-marker && printf 'source-retained\\n' > /workspace/rw-source && sync",
+        );
+        let retained_data = || {
+            assert_eq!(
+                exec("cat /workspace/reinstall-marker"),
+                b"workspace-retained\n"
+            );
+            assert_eq!(exec("cat /workspace/rw-source"), b"source-retained\n");
+            host_original();
+        };
+        retained_data();
+        let original_environment = environment();
         let original_claims = claims(&original);
-        assert_eq!(original_claims.len(), 3);
+        assert_eq!(original_claims.len(), 4);
+        let original_statefulsets = objects("statefulsets");
+        let original_pods = objects("pods");
+        assert_eq!(original_statefulsets.len(), 1);
+        assert_eq!(original_pods.len(), 1);
+        let source_binding = || {
+            let projection = concat!(
+                r#"jsonpath={.spec.template.spec.volumes[?(@.name=="live-sources")].persistentVolumeClaim.claimName}{"\t"}"#,
+                r#"{range .spec.template.spec.containers[?(@.name=="environment")].volumeMounts[?(@.mountPath=="/workspace/rw-source")]}"#,
+                r#"{.name}{"\t"}{.subPath}{"\t"}{.readOnly}{end}"#,
+            );
+            String::from_utf8(command(
+                "kubectl",
+                &[
+                    "--context",
+                    &setting("SPACESUIT_K8S_TEST_CONTEXT"),
+                    "get",
+                    "statefulset",
+                    &original_statefulsets[0][1],
+                    "-n",
+                    original.workload_namespace.name.as_str(),
+                    "-o",
+                    projection,
+                ],
+                true,
+            ))
+            .unwrap()
+        };
+        let original_source = source_binding();
+        let selected: Vec<_> = original_source.split('\t').collect();
+        assert_eq!(selected.len(), 4);
+        assert_eq!(selected[1], "live-sources");
+        assert!(!selected[2].is_empty());
+        assert!(matches!(selected[3], "" | "false"));
+        assert_eq!(
+            original_claims
+                .iter()
+                .filter(
+                    |claim| claim["namespace"] == original.workload_namespace.name.as_str()
+                        && claim["name"] == selected[0]
+                )
+                .count(),
+            1
+        );
+        let retained_bindings = || {
+            assert_eq!(claims(&original), original_claims);
+            assert_eq!(objects("statefulsets"), original_statefulsets);
+            assert_eq!(source_binding(), original_source);
+            assert_eq!(
+                store.read_project_runtime(&project).unwrap(),
+                Some(original_project.clone())
+            );
+        };
         for retain in [false, true] {
             if retain {
+                let preview = remove_command(&name, &["--retain-state", "--dry-run"]);
+                assert_eq!(preview["installation"]["retainState"], true);
+                assert_eq!(
+                    preview["installation"]["runtimeId"],
+                    serde_json::json!(original.runtime_id)
+                );
+                assert_eq!(objects("pods"), original_pods);
+                retained_data();
                 let removal = remove_command(&name, &["--retain-state", "--yes"]);
                 assert_eq!(removal["complete"], true);
                 assert_eq!(removal["retainState"], true);
                 no_pods(&original);
-                assert_eq!(claims(&original), original_claims);
+                retained_bindings();
+                host_original();
             }
             let restored = add();
             assert_eq!(restored.runtime_id, original.runtime_id);
@@ -237,7 +388,20 @@ fn public_setup_reconciles_and_reinstalls_retained_state() {
                 restored.network_engine.namespace,
                 original.network_engine.namespace
             );
-            assert_eq!(claims(&restored), original_claims);
+            retained_bindings();
+            if retain {
+                assert!(objects("pods").is_empty());
+                // Saved inputs must restart the same environment without republishing host data.
+                launch();
+                let restored_pods = objects("pods");
+                assert_eq!(restored_pods.len(), 1);
+                assert_ne!(restored_pods[0][2], original_pods[0][2]);
+            } else {
+                assert_eq!(objects("pods"), original_pods);
+            }
+            retained_bindings();
+            assert_eq!(environment(), original_environment);
+            retained_data();
             let saved = store
                 .read_runtime::<KubernetesTarget>(&name)
                 .unwrap()
@@ -254,29 +418,49 @@ fn public_setup_reconciles_and_reinstalls_retained_state() {
             );
         }
     }));
-    if load(&store, &name).unwrap().is_some() {
-        let preview = preview_removal(&store, &name, false).unwrap();
-        assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
-        for binding in &preview.namespaces {
-            assert!(
-                kubectl(&[
-                    "get",
-                    "namespace",
-                    binding.name.as_str(),
-                    "--ignore-not-found"
-                ])
-                .is_null()
-            );
+    let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if load(&store, &name).unwrap().is_some() {
+            let preview = preview_removal(&store, &name, false).unwrap();
+            assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
+            for binding in &preview.namespaces {
+                assert!(
+                    kubectl(&[
+                        "get",
+                        "namespace",
+                        binding.name.as_str(),
+                        "--ignore-not-found"
+                    ])
+                    .is_null()
+                );
+            }
+        }
+        assert!(load(&store, &name).unwrap().is_none());
+        assert!(
+            store
+                .read_runtime::<KubernetesTarget>(&name)
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.read_project_runtime(&project).unwrap().is_none());
+        if result.is_ok() || source.exists() {
+            host_original();
+        }
+    }));
+    for file in [&configuration, &compose, &source] {
+        if file.exists() {
+            std::fs::remove_file(file).unwrap();
         }
     }
-    assert!(load(&store, &name).unwrap().is_none());
-    assert!(
-        store
-            .read_runtime::<KubernetesTarget>(&name)
-            .unwrap()
-            .is_none()
-    );
-    if let Err(failure) = result {
+    for directory in [
+        configuration.parent().unwrap(),
+        project_root.as_path(),
+        root.as_path(),
+    ] {
+        if directory.exists() {
+            std::fs::remove_dir(directory).unwrap();
+        }
+    }
+    if let Err(failure) = result.and(cleanup) {
         std::panic::resume_unwind(failure);
     }
 }
