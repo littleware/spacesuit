@@ -7,6 +7,15 @@ complete public-command and real-client acceptance and G12 remain open.
 
 ## Candidate checkpoint checks
 
+Shared environment-state and compatibility-report validation now accept the
+contract's Kubernetes provider as well as Docker. Both validators previously
+rejected Kubernetes before status could be rendered. The six operations-contract
+tests passed, including both supported providers and an unknown provider through
+state validation, report construction and report validation. Runtime
+all-target/all-feature Clippy passed in 26.25 s. This repair has not yet been
+qualified through installed public status. Persisted degraded/historical reporting
+during Kubernetes observation loss remains an identified implementation gap.
+
 The current namespace-engine packet fixture passed in 166.21 s with engine index
 `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`,
 executable `sha256:483f6d256c35699d1cbbf6712ae9eb108edfb87b83a83109cfb9283981342431`,
@@ -1131,6 +1140,7 @@ whose complete digests are recorded in this report.
 
 | Command | Outcome |
 |---|---|
+| `cargo test --locked -p spacesuit-core --lib operations::contract::tests -- --nocapture` | PASS: 6 tests after 42.00 s compilation, including canonical Docker/Kubernetes status compatibility and unknown-provider refusal. |
 | `cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::image_replacement::registered_image_replacement_recovers_seed_interruption_and_discarded_completion -- --ignored --exact --nocapture` | PASS: 1 test, 1,110.94 s after 40.75 s compilation; installed default-mode interrupted replacement, discarded completion, original-operation replay after Controller restart, preserved identities/data, same-thread independently verified work and public cleanup. Private prepared selection only. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib runtime::objects::storage_tests -- --nocapture` | PASS: 14 tests, 1.32 s, including ordinary deletion completion, replay without mutation, retained inspection after a Controller image change, stale-creation refusal and changed-qualification admission refusal |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::removal::tests::namespace_removal_observation_accepts_gc_but_refuses_replacement_and_failed_reads -- --exact` | PASS: 1 test, 0.01 s, after replacing the racy Namespace read pair with one optional metadata observation |
