@@ -1131,7 +1131,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{compile_projection_manifest, projection_target_claims};
+    use super::{compile_projection_manifest, prepare_live_mounts, projection_target_claims};
     use crate::{
         configuration::{
             ConfigurationDocument, Digest, compile_test_plan, compile_test_plan_with_claims,
@@ -1199,6 +1199,118 @@ mod tests {
         let plan = compile_test_plan(&configuration);
         let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
         assert!(manifest.descriptors().is_empty());
+    }
+
+    /// FR-BACKEND-KUBERNETES-003-INPUTS / K16: the shared pre-publication boundary.
+    #[test]
+    fn live_source_preparation_enforces_missing_sources_and_target_boundaries() {
+        let directory = source_test_directory();
+        let mut value = base_value();
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadOnly": {"enabled": true, "items": [{
+                "id": "selected", "source": {"base": "project", "path": "selected"},
+                "target": {"base": "workspace", "path": "selected"},
+                "access": "read-only", "required": true
+            }]}
+        });
+        assert!(prepare_live_mounts(&document(&value), directory.path()).is_err());
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0]["required"] = json!(false);
+        assert!(
+            prepare_live_mounts(&document(&value), directory.path())
+                .unwrap()
+                .is_empty()
+        );
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0]["required"] = json!(true);
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["enabled"] = json!(false);
+        assert!(
+            prepare_live_mounts(&document(&value), directory.path())
+                .unwrap()
+                .is_empty()
+        );
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["enabled"] = json!(true);
+        fs::write(directory.path().join("selected"), b"selected source").unwrap();
+        let mounts = prepare_live_mounts(&document(&value), directory.path()).unwrap();
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].target_path(), "/workspace/selected");
+        assert!(!mounts[0].writable());
+
+        let mut conflict = value.clone();
+        let mut other = conflict["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0].clone();
+        other["id"] = json!("other");
+        conflict["capabilities"]["hostInputs"]["liveReadOnly"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(other);
+        assert!(prepare_live_mounts(&document(&conflict), directory.path()).is_err());
+        for field in ["source", "target"] {
+            let mut unsafe_path = value.clone();
+            unsafe_path["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0][field]["path"] =
+                json!("../outside");
+            assert!(
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&unsafe_path).unwrap())
+                    .is_err(),
+                "{field} traversal must fail before source preparation"
+            );
+        }
+    }
+
+    /// Capture must recheck the selected object before any archive is published.
+    #[test]
+    fn live_source_capture_refuses_disappeared_or_changed_types() {
+        use crate::projections::{ProjectionEntryType, materialize::live};
+        let directory = source_test_directory();
+        let path = directory.path().join("selected");
+        let mut value = base_value();
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadWrite": {"enabled": true, "items": [{
+                "id": "selected", "source": {"base": "project", "path": "selected"},
+                "target": {"base": "workspace", "path": "selected"}, "access": "read-write"
+            }]}
+        });
+        let configuration = document(&value);
+        fs::write(&path, b"selected source").unwrap();
+        let file = prepare_live_mounts(&configuration, directory.path())
+            .unwrap()
+            .remove(0);
+        assert_eq!(file.entry_type(), Some(ProjectionEntryType::File));
+        assert!(live::capture(&file).is_ok());
+        fs::remove_file(&path).unwrap();
+        assert!(live::capture(&file).is_err());
+        fs::create_dir(&path).unwrap();
+        assert!(live::capture(&file).is_err());
+        let tree = prepare_live_mounts(&configuration, directory.path())
+            .unwrap()
+            .remove(0);
+        assert_eq!(tree.entry_type(), Some(ProjectionEntryType::Directory));
+        assert!(live::capture(&tree).is_ok());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, b"replacement file").unwrap();
+        assert!(live::capture(&tree).is_err());
+
+        let mut authentication = auth_document(
+            json!({"kind": "official-codex-auth-file", "path": {
+                "base": "absolute", "path": path
+            }}),
+            true,
+        )
+        .resolved_value()
+        .clone();
+        authentication["capabilities"]["credentials"]["authentication"]["items"][0]["mode"] =
+            json!("live");
+        authentication["capabilities"]["credentials"]["authentication"]["items"][0]["target"]["direction"] =
+            json!("bidirectional");
+        let authentication = document(&authentication);
+        assert_eq!(
+            prepare_live_mounts(&authentication, directory.path())
+                .unwrap()
+                .len(),
+            1
+        );
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(prepare_live_mounts(&authentication, directory.path()).is_err());
     }
 
     #[test]

@@ -534,6 +534,21 @@ original prepared-registration scope. Complete directory/invalid-input,
 private-Git and interrupted-helper K16 qualification remains open.
 Anonymous-registry CLI registration follows the public-image delivery deferral.
 
+The shared source-boundary checks passed at `19041d4` with the focused test
+addition: required missing sources fail, optional and disabled sources produce no
+mount, traversal and target collisions fail, and capture rejects disappearance or
+file/directory replacement after preparation. Selected live authentication accepts
+the file positive control and refuses a directory. The existing projection suite
+passed all 32 cases in 2.94 s with
+`cargo test --locked -p spacesuit-core --lib projections:: --quiet`.
+`cargo clippy --locked -p spacesuit-core --all-targets --all-features -- -D warnings`
+passed in 49.11 s; formatting, schema, traces and diff checks passed.
+An initial authentication fixture used copy-direction metadata with live mode and
+was correctly rejected by the schema; correcting it to the specified bidirectional
+mode produced the pass. These are host pre-publication checks, without cluster
+resources, a new framework or production changes. Installed source interruption,
+symlink boundaries and complete K16/T004 qualification remain open.
+
 The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
 were removed: they did not test Spacesuit durable writes. Full environment,
 Controller and Hub storage durability remain unproven. The separate native-client
