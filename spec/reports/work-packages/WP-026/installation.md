@@ -195,6 +195,22 @@ PersistentVolumes, the three original nodes without owned profiles or API-partit
 residue, and zero native processes. Other fault domains and complete acceptance
 remain open.
 
+The installed drift recovery command at `9a1989b` **passed**:
+`cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::controller_loss::drift::registered_drift_halts_and_recovers_with_retained_public_proof -- --ignored --exact --nocapture --test-threads=1`.
+Both default-allow and default-deny completed within one test, with zero ignored,
+in 1,890.15 s. The test executable SHA-256 was
+`b82e9e1a903950064fa990f728916fd2cb040a790eee14590cf0082552451bfa`;
+the production Controller and CLI remained the `87e75b5` builds above. Observed
+time to normal halt was 33,580.498 ms and 69,831.780 ms respectively; these are
+not packet-cutoff measurements. The Controller normally stopped the exact workload,
+and public cutoff/halt proof survived Controller restart. Fresh admission preserved
+claims, filesystem work and the upstream thread, refused the old boot's transport,
+and made an independently tested edit without replaying the interrupted command.
+Both public uninstalls passed. Independent final checks confirmed four baseline
+namespaces, zero PersistentVolumes, the three original nodes without owned profiles
+or API-partition residue, and zero native processes. Policy outage, the separate
+packet-cutoff check and complete K35/native-client acceptance remain open.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
@@ -1696,8 +1712,7 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   recovery, Hub upgrade, exact cleanup and shared Docker conformance assertions.
   Private compatible Controller upgrade/rollback, prepared-fixture retained and
   interrupted public uninstall, and established-stream drift cutoff have bounded
-  passes. Complete K24/K27/K35 remain open, including Controller-owned normal stop
-  and useful same-boot continuation under the required faults. The new assertions
+  passes. Complete K24/K27/K35 remain open. The new assertions
   for unsupported-state refusal/restoration are compiled; the affected Clippy run
   passed in 27.52 s. They are not live-qualified, and older receipts do not cover
   the expanded cleanup assertions. The public-removal test now also verifies
@@ -1726,9 +1741,9 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   later admission-status changes, new-authority refusal under unavailable observation, other
   fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
   Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
-  authored and compiled. The corrected API-loss and engine-loss cases passed as
-  recorded above; drift recovery and policy outage still await execution against
-  the current implementation;
+  authored and compiled. The corrected API-loss, engine-loss and both-mode drift
+  recovery cases passed as recorded above; policy outage still awaits execution
+  against the current implementation;
   the policy case claims local admitted work and reachable retained control during
   the outage, with model work after recovery. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects
