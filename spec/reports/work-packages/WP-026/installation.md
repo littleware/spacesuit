@@ -80,6 +80,17 @@ and its amd64 manifest is
 Engine, Hub and base pins remain unchanged. These builds do not establish
 installed outage or final resource qualification.
 
+The first current-candidate API-loss invocation,
+`cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::controller_loss::registered_model_control_continues_during_api_observation_loss -- --ignored --exact --nocapture --test-threads=1`,
+failed after 931.68 s during endpoint preparation, before applying the partition.
+The node's AWK command did not split NUL-delimited process environment records.
+A synthetic canary reproduced the missed read; converting delimiters with `tr`
+before the exact field filter returned only the two expected endpoint fields.
+The fixture reader was corrected without changing the product or endpoint checks.
+Public uninstall and independent cleanup passed: four base namespaces, zero
+PersistentVolumes, no owned profiles on three nodes and zero native processes.
+No API-loss behavior is qualified by this failed attempt.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four

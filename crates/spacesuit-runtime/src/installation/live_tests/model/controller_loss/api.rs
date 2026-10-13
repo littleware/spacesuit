@@ -66,10 +66,10 @@ impl Partition {
         .into();
         let environment = String::from_utf8(fault.node(
             &[
-                "awk",
-                "-v",
-                "RS=\\0",
-                "/^KUBERNETES_SERVICE_(HOST|PORT)=/ { print }",
+                "sh",
+                "-c",
+                r#"tr '\000' '\n' < "$1" | awk '/^KUBERNETES_SERVICE_(HOST|PORT)=/ { print }'"#,
+                "fixture",
                 &format!("/proc/{}/environ", fault.controller_pid),
             ],
             &[],
