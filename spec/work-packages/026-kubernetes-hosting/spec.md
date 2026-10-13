@@ -145,6 +145,10 @@ qualification contract:
 Shared runtime selection and physical effects, input materialization, network
 admission/hostname routing and ADR-013 continuation on both backends:
 
+- The owner-approved K25 measurement clarification amends NFR-PLATFORM-OPS-005
+  and SPEC-BACKEND-KUBERNETES-001-HOSTING: measure actual Codex-client and
+  SSH-shell attachment separately and report non-blocking latency targets;
+  measurement, useful-work evidence and resource/security bounds remain required.
 - The owner-approved strong requirements mount amends
   SPEC-PROJECTIONS-001-MATERIALIZATION, SPEC-BACKEND-KUBERNETES-001-HOSTING,
   TC-ACC-PROJECTIONS-002 and TC-CON-BACKEND-KUBERNETES-001. The shared prepared

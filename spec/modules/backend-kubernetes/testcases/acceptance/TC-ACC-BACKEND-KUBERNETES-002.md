@@ -46,8 +46,8 @@ cover public setup, retained reinstall and removal. The
 [model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs)
 exercises default-mode update and actual thread continuation. The
 [strong model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong.rs)
-exercises the deferred next-start path; its current blocker remains explicit in
-the installation report. The
+exercises the deferred next-start path; its passing assertions and remaining
+qualification are recorded in the installation report. The
 [modified-package journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/strong_tamper.rs)
 requires an activation-specific refusal, closed supervision without a child,
 and unchanged active package and claims after an admitted agent modifies the

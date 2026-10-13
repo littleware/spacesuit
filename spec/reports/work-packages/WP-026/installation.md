@@ -93,6 +93,27 @@ Its command is:
 cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::strong::registered_strong_model_work_continues_after_next_start_update -- --ignored --exact --nocapture
 ```
 
+The current private-pin run passed in 2,453.42 s, including installation, model
+work, update/restarts and complete uninstall. Controller index
+`sha256:27ff8337ce4d58377082494f4508fc0544c2e5a61bd25de9648ebe17a7e83c15`
+used base `sha256:60555a5a90bb572fab685d76b4cb1abd776da6ee7c35ee5b9eb752edcc878d92`
+and engine `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`.
+Both independently tested model edits used the same upstream thread. The exact
+official 0.162.1 archive was deferred while running, then activated by the closed
+supervisor on the next boot as UID 1000 with zero capabilities and no escalation.
+First configured requirements, a changed value and removal applied only at their
+respective restarts; configured files were root-owned and non-writable. Claims,
+workspace changes and independent tests survived. These are functional results,
+not startup-latency measurements.
+
+Public uninstall removed runtime/project bindings. Independent checks found only
+the four base namespaces, no PersistentVolumes, no owned seccomp profile on any
+of the three nodes, and no selected-project SSH or Desktop setup declarations.
+This qualifies the fixture's assertions; modified-package refusal, other strong
+security cases, public delivery and complete K23/K33/G12 remain separate.
+
+Earlier failures below explain the corrections included in that passing run.
+
 The first run failed before model execution because the API omits false Pod
 `hostNetwork`, `hostPID` and `hostIPC` fields. Exact comparison now accepts those
 documented false defaults while rejecting enabled host authority and missing
@@ -209,7 +230,7 @@ passed with `cargo test --locked --release --package spacesuit-provider-kubernet
 bounded absence/refusal, immediate permanent/no-wait errors and no replay after
 disconnection or malformed output. Native provider units passed 85 cases with
 13 live tests ignored, and provider/Runtime/CLI all-target/all-feature Clippy
-passed. Installed strong-mode continuation remains unqualified pending rerun.
+passed. The passing installed continuation run above includes this correction.
 
 The separate modified-package fixture is implemented and passes native
 all-target/all-feature Clippy. It binds the exact Pod, environment claim and
