@@ -218,7 +218,43 @@ pub fn serve() -> io::Result<()> {
 }
 
 fn exchange(request: &PolicyRequest) -> io::Result<PolicyObservation> {
-    let mut stream = UnixStream::connect(SOCKET)?;
+    exchange_at(Path::new(SOCKET), request, Instant::now() + TIMEOUT)
+}
+
+fn connect_control(socket: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
+    loop {
+        match UnixStream::connect(socket) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => {
+                let remaining = deadline
+                    .filter(|_| {
+                        matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                        )
+                    })
+                    .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_default();
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                thread::sleep(Duration::from_millis(20).min(remaining));
+            }
+        }
+    }
+}
+
+fn exchange_at(
+    socket: &Path,
+    request: &PolicyRequest,
+    deadline: Instant,
+) -> io::Result<PolicyObservation> {
+    // Running precedes the control socket's publication. Only inspection may
+    // await that socket; once connected, no request or response is replayed.
+    let mut stream = connect_control(
+        socket,
+        matches!(request, PolicyRequest::Inspect).then_some(deadline),
+    )?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     write_engine_frame(&mut stream, request)?;
@@ -235,5 +271,155 @@ pub fn health() -> io::Result<()> {
         Ok(())
     } else {
         Err(invalid())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Write, path::PathBuf};
+
+    struct SocketPath(PathBuf);
+    impl SocketPath {
+        fn new() -> Self {
+            let mut nonce = [0; 16];
+            getrandom::getrandom(&mut nonce).unwrap();
+            Self(std::env::temp_dir().join(format!(
+                "spacesuit-policy-{}.sock",
+                &Digest::of_bytes(&nonce).as_str()[7..31]
+            )))
+        }
+    }
+    impl Drop for SocketPath {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    fn accept(listener: &UnixListener) -> UnixStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+                    return stream;
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "test request did not arrive");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("test accept failed: {error}"),
+            }
+        }
+    }
+
+    fn observation() -> PolicyObservation {
+        let digest = Digest::of_text("socket-fixture");
+        serde_json::from_value(serde_json::json!({
+            "configurationDigest":digest, "nonce":digest, "executableDigest":digest,
+            "network":{"namespaceDevice":1,"namespaceInode":2,"interfaces":[]},
+            "security":{"uid":1000,"gid":1000,"rootIsMapped":true,"noNewPrivileges":true,
+                "seccompMode":2,"effectiveCapabilities":0,"permittedCapabilities":0,"boundingCapabilities":0},
+            "healthy":false,"binding":null,"peer":null
+        })).unwrap()
+    }
+
+    #[test]
+    fn inspect_waits_for_delayed_socket_and_sends_one_request() {
+        // TC-INT-BACKEND-KUBERNETES-001 / K33: Running may precede local serving.
+        let socket = SocketPath::new();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                thread::sleep(Duration::from_millis(40));
+                let listener = UnixListener::bind(&socket.0).unwrap();
+                let mut stream = accept(&listener);
+                assert_eq!(read_engine_frame::<PolicyRequest>(&mut stream).unwrap(), PolicyRequest::Inspect);
+                write_engine_frame(&mut stream, &observation()).unwrap();
+                let mut extra = [0; 1];
+                assert_eq!(stream.read(&mut extra).unwrap(), 0);
+                assert!(matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+            });
+            let observed =
+                exchange_at(&socket.0, &PolicyRequest::Inspect, Instant::now() + TIMEOUT).unwrap();
+            assert_eq!(observed, observation());
+            server.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn absent_and_refused_sockets_stop_at_the_connect_deadline() {
+        for refused in [false, true] {
+            let socket = SocketPath::new();
+            if refused {
+                drop(UnixListener::bind(&socket.0).unwrap());
+            }
+            let deadline = Instant::now() + Duration::from_millis(40);
+            let error = connect_control(&socket.0, Some(deadline)).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                if refused {
+                    io::ErrorKind::ConnectionRefused
+                } else {
+                    io::ErrorKind::NotFound
+                }
+            );
+            assert!(Instant::now() >= deadline);
+        }
+    }
+
+    #[test]
+    fn permanent_errors_and_no_wait_connections_return_immediately() {
+        let socket = SocketPath::new();
+        let start = Instant::now();
+        // Activate passes no startup deadline, even while the socket is absent.
+        assert_eq!(
+            connect_control(&socket.0, None).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        fs::write(&socket.0, b"").unwrap();
+        assert_eq!(
+            connect_control(&socket.0.join("child"), Some(start + TIMEOUT))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotADirectory
+        );
+        assert!(start.elapsed() < TIMEOUT / 2);
+    }
+
+    #[test]
+    fn disconnected_or_malformed_response_never_replays_inspection() {
+        for malformed in [false, true] {
+            let socket = SocketPath::new();
+            let listener = UnixListener::bind(&socket.0).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            thread::scope(|scope| {
+                let server = scope.spawn(|| {
+                    let mut stream = accept(&listener);
+                    assert_eq!(
+                        read_engine_frame::<PolicyRequest>(&mut stream).unwrap(),
+                        PolicyRequest::Inspect
+                    );
+                    if malformed {
+                        stream.write_all(&[0; 4]).unwrap();
+                    }
+                });
+                let error =
+                    exchange_at(&socket.0, &PolicyRequest::Inspect, Instant::now() + TIMEOUT)
+                        .unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    if malformed {
+                        io::ErrorKind::InvalidData
+                    } else {
+                        io::ErrorKind::UnexpectedEof
+                    }
+                );
+                server.join().unwrap();
+                assert!(
+                    matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+                );
+            });
+        }
     }
 }

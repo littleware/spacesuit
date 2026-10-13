@@ -190,6 +190,27 @@ independent checks found only the four initial namespaces, no PersistentVolumes
 and no owned node profiles on all three nodes. The second left two generated SSH
 files, exposing the partial-publication ownership gap described below.
 
+A further run with that Controller passed the first model edit, retained
+requirements mount and deferred package staging, then failed in 1,521.88 s at
+`policy control Inspect command failed`. This precedes EndpointSlice validation.
+The new policy container was Running but not ready; its EndpointSlice already
+named the correct new Pod. Public uninstall completed, and independent checks
+found no owned namespaces, volumes, node profiles or selected-project SSH files.
+Source inspection identified a startup gap: container Running can precede local
+control-socket publication. The original operating-system error was not retained,
+so that run alone does not prove the exact connection failure.
+
+Inspection now waits at most the existing three-second bound for an absent or
+refused local socket, before sending any request. Activation, other connection
+errors and failures after connection are never retried. Exact absent/refused
+errors have fixed diagnostics; raw stderr remains private. All four Linux tests
+passed with `cargo test --locked --release --package spacesuit-provider-kubernetes
+--lib network::policy::process::tests -- --nocapture`: delayed socket publication,
+bounded absence/refusal, immediate permanent/no-wait errors and no replay after
+disconnection or malformed output. Native provider units passed 85 cases with
+13 live tests ignored, and provider/Runtime/CLI all-target/all-feature Clippy
+passed. Installed strong-mode continuation remains unqualified pending rerun.
+
 ## Native client cleanup
 
 Full runtime removal now retires this machine's exact-owned Kubernetes SSH and
@@ -265,6 +286,10 @@ Full trusted validation at `a3ac2433529e5011a2a562898bf42c27fc73feea`
 passed with exit 0 in 399,386 ms, using the same base and enforcement root recorded
 above. The operation-store suite also passed all 39 cases after the scoped lock
 diagnostic change.
+
+The approved wording and its work-package delta passed full trusted validation
+at `cf1bf315e16653a84e6cc1b79157e946a1468cf6`, exit 0 in 406,892 ms, with the
+same base and enforcement root. This is contract validation, not a G12 verdict.
 
 ## Current implementation work
 

@@ -702,6 +702,12 @@ impl KubernetesRuntimeProvider {
             return Err(failure(
                 KubernetesReason::AdmissionFailed,
                 match request {
+                    PolicyRequest::Inspect if output.exit_code == Some(1)
+                        && output.stderr == b"spacesuit-runtime-controller: No such file or directory (os error 2)\n" =>
+                        "policy control Inspect socket is absent",
+                    PolicyRequest::Inspect if output.exit_code == Some(1)
+                        && output.stderr == b"spacesuit-runtime-controller: Connection refused (os error 111)\n" =>
+                        "policy control Inspect socket refused the connection",
                     PolicyRequest::Inspect => "policy control Inspect command failed",
                     PolicyRequest::Activate(_) => "policy control Activate command failed",
                 },
