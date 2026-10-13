@@ -134,7 +134,7 @@ impl GitRemote {
         )
     }
 
-    pub fn stop(mut self) {
+    pub fn stop(&mut self) {
         let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
         command(
             "docker",

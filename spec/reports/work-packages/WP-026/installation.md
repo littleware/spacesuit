@@ -1449,12 +1449,17 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   the expanded cleanup assertions. The public-removal test now also verifies
   retained StatefulSet identity, original Node UIDs, and independent absence of
   the preview-bound StorageClass, ClusterRole and ClusterRoleBinding. These
-  additions compiled in the 33.98 s Runtime Clippy run; live qualification is pending.
+  test now additionally checks preservation of an exact foreign ConfigMap and the
+  selected synthetic SSH source originals after retained and complete removal.
+  Canary cleanup uses UID/resource-version preconditions even after an assertion
+  failure. Runtime all-target/all-feature Clippy passed in 26.15 s; the expanded
+  case awaits live qualification. Selected live-source bindings and retained
+  reinstall with an environment remain unqualified.
   A bounded installed Controller-loss case now exercises actual managed model edits,
   steering, interruption and authenticated reconnect through the retained route,
   with immutable independent tests, exact boot/process/runtime/policy identities,
-  three intended additional turns and public cleanup. Its initial compiled draft
-  passed Runtime Clippy in 26.25 s. The case awaits live qualification;
+  three intended additional turns and public cleanup. The final case passed
+  Runtime Clippy in 26.15 s and awaits live qualification;
   it does not establish new-authority refusal under unavailable observation, other
   fault domains or native-client acceptance. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects

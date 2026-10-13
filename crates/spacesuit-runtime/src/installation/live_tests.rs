@@ -383,7 +383,15 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             .is_none()
     );
     store.write_project_runtime(&project).unwrap();
-    let remote = git_remote::GitRemote::start();
+    let mut remote = git_remote::GitRemote::start();
+    let source_root = remote.root.clone();
+    let source_digests = || {
+        ["identity", "known_hosts"].map(|name| {
+            let content = zeroize::Zeroizing::new(std::fs::read(source_root.join(name)).unwrap());
+            Digest::of_bytes(&content)
+        })
+    };
+    let original_source_digests = source_digests();
     let configuration = ConfigurationDocument::from_yaml_bytes(
         &serde_json::to_vec(&serde_json::json!({
             "schema_version":"1", "project":{"name":project.project_id},
@@ -552,170 +560,237 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             &ObjectName::new("controller").unwrap(),
         )
         .unwrap();
-    let preview = remove_command(&name, &["--retain-state", "--dry-run"]);
-    assert_eq!(preview["installation"]["retainState"], true);
-    assert_eq!(
-        preview["installation"]["runtimeId"],
-        serde_json::json!(deployment.runtime_id)
-    );
-    client.check_pod(&deployment, &controller).unwrap();
-    assert_eq!(claims(&deployment), original_claims);
-    assert_eq!(environment_statefulsets(), original_statefulsets);
-    let retained = remove_command(&name, &["--retain-state", "--yes"]);
-    assert_eq!(retained["complete"], true);
-    assert_eq!(retained["retainState"], true);
-    no_pods(&deployment);
-    assert_eq!(claims(&deployment), original_claims);
-    assert_eq!(environment_statefulsets(), original_statefulsets);
-    assert!(
-        store
-            .read_project_runtime(&project.project_id)
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(
-        load(&store, &name).unwrap().unwrap().removal.unwrap().stage,
-        RemovalStage::Retained
-    );
-    eprintln!(
-        "public removal: dry-run had no effect; retained removal stopped Controller, Hub and engines with exact claims preserved"
-    );
+    let kube_input = |arguments: &[&str], input: serde_json::Value| {
+        let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
+        let mut args = vec!["--context", context.as_str()];
+        args.extend(arguments);
+        command_with_input(
+            "kubectl",
+            &args,
+            true,
+            zeroize::Zeroizing::new(serde_json::to_vec(&input).unwrap()),
+        )
+    };
+    let canary_name = unique_id("wp026-removal-canary").unwrap();
+    let canary: serde_json::Value = serde_json::from_slice(&kube_input(
+        &["create", "-f", "-", "-o", "json"],
+        serde_json::json!({"apiVersion":"v1", "kind":"ConfigMap",
+            "metadata":{"name":canary_name,"namespace":"default"},
+            "data":{"value":"preserved"}}),
+    ))
+    .unwrap();
+    let canary_uid = canary["metadata"]["uid"].as_str().unwrap();
+    let preserved_inputs = || {
+        let observed = kubectl(&["get", "configmap", canary_name.as_str(), "-n", "default"]);
+        assert_eq!(observed["metadata"]["uid"], canary_uid);
+        assert_eq!(observed["data"], canary["data"]);
+        assert_eq!(source_digests(), original_source_digests);
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let preview = remove_command(&name, &["--retain-state", "--dry-run"]);
+        assert_eq!(preview["installation"]["retainState"], true);
+        assert_eq!(
+            preview["installation"]["runtimeId"],
+            serde_json::json!(deployment.runtime_id)
+        );
+        client.check_pod(&deployment, &controller).unwrap();
+        assert_eq!(claims(&deployment), original_claims);
+        assert_eq!(environment_statefulsets(), original_statefulsets);
+        let retained = remove_command(&name, &["--retain-state", "--yes"]);
+        assert_eq!(retained["complete"], true);
+        assert_eq!(retained["retainState"], true);
+        no_pods(&deployment);
+        assert_eq!(claims(&deployment), original_claims);
+        assert_eq!(environment_statefulsets(), original_statefulsets);
+        preserved_inputs();
+        assert!(
+            store
+                .read_project_runtime(&project.project_id)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            load(&store, &name).unwrap().unwrap().removal.unwrap().stage,
+            RemovalStage::Retained
+        );
+        eprintln!(
+            "public removal: dry-run had no effect; retained removal stopped Controller, Hub and engines with exact claims preserved"
+        );
 
-    let full = remove_command(&name, &["--dry-run"]);
-    assert_eq!(full["installation"]["retainState"], false);
-    no_pods(&deployment);
-    assert_eq!(environment_statefulsets(), original_statefulsets);
-    let preview = preview_removal(&store, &name, false).unwrap();
-    // Interrupt after the Controller removes the environment and system writers
-    // stop, before installation claims are deleted. Resume through the public CLI.
-    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        remove(&store, &preview, |stage| {
-            if stage == RemovalStage::Claims {
-                std::panic::resume_unwind(Box::new("injected removal interruption"));
-            }
-            Ok(())
-        })
-        .unwrap();
+        let full = remove_command(&name, &["--dry-run"]);
+        assert_eq!(full["installation"]["retainState"], false);
+        no_pods(&deployment);
+        assert_eq!(environment_statefulsets(), original_statefulsets);
+        let preview = preview_removal(&store, &name, false).unwrap();
+        // Interrupt after the Controller removes the environment and system writers
+        // stop, before installation claims are deleted. Resume through the public CLI.
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            remove(&store, &preview, |stage| {
+                if stage == RemovalStage::Claims {
+                    std::panic::resume_unwind(Box::new("injected removal interruption"));
+                }
+                Ok(())
+            })
+            .unwrap();
+        }));
+        assert!(interrupted.is_err());
+        let pending = load(&store, &name).unwrap().unwrap();
+        assert_eq!(
+            pending.removal.as_ref().unwrap().stage,
+            RemovalStage::Claims
+        );
+        assert_eq!(pending.removal.as_ref().unwrap().preview, preview);
+        assert_eq!(claims(&deployment), installation_claims);
+        assert!(environment_statefulsets().is_empty());
+        assert!(preview_removal(&store, &name, true).is_err());
+        command(
+            &setting("SPACESUIT_K8S_TEST_CLI"),
+            &[
+                "runtime",
+                "add",
+                name.as_str(),
+                "--context",
+                &setting("SPACESUIT_K8S_TEST_CONTEXT"),
+                "--format",
+                "json",
+            ],
+            false,
+        );
+        assert_eq!(claims(&deployment), installation_claims);
+        // Native cleanup can fail after cluster cleanup. Keep the exact original
+        // selection and local bindings until it succeeds through the public retry.
+        let cleanup_error =
+            HostControlError::backend_rejected("injected native registration cleanup failure");
+        assert_eq!(
+            remove(&store, &preview, |stage| {
+                if stage == RemovalStage::Complete {
+                    return Err(cleanup_error.clone());
+                }
+                Ok(())
+            }),
+            Err(cleanup_error)
+        );
+        let pending = load(&store, &name).unwrap().unwrap();
+        assert_eq!(
+            pending.removal.as_ref().unwrap().stage,
+            RemovalStage::Complete
+        );
+        assert_eq!(pending.removal.as_ref().unwrap().preview, preview);
+        assert_eq!(preview_removal(&store, &name, false).unwrap(), preview);
+        assert_eq!(
+            store.read_runtime::<KubernetesTarget>(&name).unwrap(),
+            Some(runtime)
+        );
+        assert_eq!(
+            store.read_project_runtime(&project.project_id).unwrap(),
+            Some(project.clone())
+        );
+        let removed = remove_command(&name, &["--yes"]);
+        assert_eq!(removed["complete"], true);
+        assert_eq!(removed["retainState"], false);
+        assert!(load(&store, &name).unwrap().is_none());
+        assert!(
+            store
+                .read_runtime::<KubernetesTarget>(&name)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .read_project_runtime(&project.project_id)
+                .unwrap()
+                .is_none()
+        );
+        for binding in &preview.namespaces {
+            assert!(
+                kubectl(&[
+                    "get",
+                    "namespace",
+                    binding.name.as_str(),
+                    "--ignore-not-found"
+                ])
+                .is_null()
+            );
+        }
+        for kind in ["StorageClass", "ClusterRole", "ClusterRoleBinding"] {
+            let object = preview
+                .installation
+                .objects
+                .iter()
+                .find(|object| object.namespace.is_none() && object.resource.kind == kind)
+                .expect("installation preview binds each generated cluster resource");
+            let resource = format!("{}.{}", object.resource.plural, object.resource.group);
+            assert!(
+                kubectl(&["get", &resource, object.name.as_str(), "--ignore-not-found",]).is_null()
+            );
+        }
+        let volumes = kubectl(&["get", "pv"]);
+        assert!(
+            !volumes["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|volume| volume["spec"]["storageClassName"]
+                    == serde_json::json!(deployment.storage.class_name))
+        );
+        for node in preview.nodes.nodes.keys() {
+            assert!(node.as_str().starts_with("k3d-spacesuit-wp026-impl-"));
+            command(
+                "docker",
+                &[
+                    "--context",
+                    &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                    "exec",
+                    node.as_str(),
+                    "test",
+                    "!",
+                    "-e",
+                    "/var/lib/kubelet/seccomp/spacesuit/codex.json",
+                ],
+                true,
+            );
+        }
+        assert_eq!(node_identities(), original_nodes);
+        preserved_inputs();
+        eprintln!(
+            "public removal: interrupted cleanup resumed; owned namespaces, storage, node profiles and native selections were removed; cluster retained"
+        );
     }));
-    assert!(interrupted.is_err());
-    let pending = load(&store, &name).unwrap().unwrap();
-    assert_eq!(
-        pending.removal.as_ref().unwrap().stage,
-        RemovalStage::Claims
-    );
-    assert_eq!(pending.removal.as_ref().unwrap().preview, preview);
-    assert_eq!(claims(&deployment), installation_claims);
-    assert!(environment_statefulsets().is_empty());
-    assert!(preview_removal(&store, &name, true).is_err());
-    command(
-        &setting("SPACESUIT_K8S_TEST_CLI"),
-        &[
-            "runtime",
-            "add",
-            name.as_str(),
-            "--context",
-            &setting("SPACESUIT_K8S_TEST_CONTEXT"),
-            "--format",
-            "json",
-        ],
-        false,
-    );
-    assert_eq!(claims(&deployment), installation_claims);
-    // Native cleanup can fail after cluster cleanup. Keep the exact original
-    // selection and local bindings until it succeeds through the public retry.
-    let cleanup_error =
-        HostControlError::backend_rejected("injected native registration cleanup failure");
-    assert_eq!(
-        remove(&store, &preview, |stage| {
-            if stage == RemovalStage::Complete {
-                return Err(cleanup_error.clone());
-            }
-            Ok(())
-        }),
-        Err(cleanup_error)
-    );
-    let pending = load(&store, &name).unwrap().unwrap();
-    assert_eq!(
-        pending.removal.as_ref().unwrap().stage,
-        RemovalStage::Complete
-    );
-    assert_eq!(pending.removal.as_ref().unwrap().preview, preview);
-    assert_eq!(preview_removal(&store, &name, false).unwrap(), preview);
-    assert_eq!(
-        store.read_runtime::<KubernetesTarget>(&name).unwrap(),
-        Some(runtime)
-    );
-    assert_eq!(
-        store.read_project_runtime(&project.project_id).unwrap(),
-        Some(project.clone())
-    );
-    let removed = remove_command(&name, &["--yes"]);
-    assert_eq!(removed["complete"], true);
-    assert_eq!(removed["retainState"], false);
-    assert!(load(&store, &name).unwrap().is_none());
-    assert!(
-        store
-            .read_runtime::<KubernetesTarget>(&name)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        store
-            .read_project_runtime(&project.project_id)
-            .unwrap()
-            .is_none()
-    );
-    for binding in &preview.namespaces {
+    // Cleanup still runs after an assertion failure and cannot delete a replacement.
+    let remaining = kubectl(&[
+        "get",
+        "configmap",
+        canary_name.as_str(),
+        "-n",
+        "default",
+        "--ignore-not-found",
+    ]);
+    if !remaining.is_null() {
+        kube_input(
+            &[
+                "delete",
+                "--raw",
+                &format!("/api/v1/namespaces/default/configmaps/{canary_name}"),
+                "-f",
+                "-",
+            ],
+            serde_json::json!({"apiVersion":"v1", "kind":"DeleteOptions",
+                "preconditions":{"uid":canary_uid,
+                    "resourceVersion":remaining["metadata"]["resourceVersion"]}}),
+        );
         assert!(
             kubectl(&[
                 "get",
-                "namespace",
-                binding.name.as_str(),
-                "--ignore-not-found"
+                "configmap",
+                canary_name.as_str(),
+                "-n",
+                "default",
+                "--ignore-not-found",
             ])
             .is_null()
         );
     }
-    for kind in ["StorageClass", "ClusterRole", "ClusterRoleBinding"] {
-        let object = preview
-            .installation
-            .objects
-            .iter()
-            .find(|object| object.namespace.is_none() && object.resource.kind == kind)
-            .expect("installation preview binds each generated cluster resource");
-        let resource = format!("{}.{}", object.resource.plural, object.resource.group);
-        assert!(
-            kubectl(&["get", &resource, object.name.as_str(), "--ignore-not-found",]).is_null()
-        );
+    if let Err(failure) = result {
+        std::panic::resume_unwind(failure);
     }
-    let volumes = kubectl(&["get", "pv"]);
-    assert!(
-        !volumes["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|volume| volume["spec"]["storageClassName"]
-                == serde_json::json!(deployment.storage.class_name))
-    );
-    for node in preview.nodes.nodes.keys() {
-        assert!(node.as_str().starts_with("k3d-spacesuit-wp026-impl-"));
-        command(
-            "docker",
-            &[
-                "--context",
-                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
-                "exec",
-                node.as_str(),
-                "test",
-                "!",
-                "-e",
-                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
-            ],
-            true,
-        );
-    }
-    assert_eq!(node_identities(), original_nodes);
-    eprintln!(
-        "public removal: interrupted cleanup resumed; owned namespaces, storage, node profiles and native selections were removed; cluster retained"
-    );
 }
