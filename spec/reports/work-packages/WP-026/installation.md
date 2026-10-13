@@ -162,6 +162,22 @@ zero PersistentVolumes, the three original nodes without owned profiles or
 API-partition residue, and zero native processes. The next attempt uses the same
 production image and CLI with the corrected fixture.
 
+The same API-loss command at `221c9f4`, with `RUST_BACKTRACE=1`, then **passed**:
+one test, zero ignored, 1,153.34 s. The test executable SHA-256 was
+`4cda7af8255e331a93014c3f99c538c41b04bac02b49725dbc62530d05b18eb0`;
+the production Controller and CLI remained the `87e75b5` builds above. The exact
+Controller-only partition matched API traffic and public status retained degraded
+historical admission. Valid changed-credential refresh was refused before delivery;
+fresh launch remained uncertain without new workload objects or access. Actual
+model edits passed immutable independent tests during the outage, including steer,
+interrupt and authenticated reconnect on the same boot and upstream thread.
+Restoration verified the original healthy admission, unchanged credentials and
+receipts, exact resource/claim identities and no replay. Public uninstall passed;
+independent checks confirmed four baseline namespaces, zero PersistentVolumes,
+the three original nodes without owned profiles or API-partition residue, and
+zero native processes. This is bounded API-loss evidence, not other fault domains,
+native-client acceptance or a complete K35/G12 verdict.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
@@ -1693,8 +1709,9 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   later admission-status changes, new-authority refusal under unavailable observation, other
   fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
   Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
-  authored and compiled. API-loss execution failed as recorded above; the other
-  cases await execution against the current implementation;
+  authored and compiled. The corrected API-loss case passed as recorded above;
+  engine loss, drift recovery and policy outage still await execution against
+  the current implementation;
   the policy case claims local admitted work and reachable retained control during
   the outage, with model work after recovery. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects
