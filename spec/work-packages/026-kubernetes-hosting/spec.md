@@ -150,6 +150,10 @@ admission/hostname routing and ADR-013 continuation on both backends:
   TC-ACC-PROJECTIONS-002 and TC-CON-BACKEND-KUBERNETES-001. The shared prepared
   content remains authoritative; strong publication uses the existing protected
   bootstrap configuration at the next start.
+- The owner-approved readiness wording aligns FR-PROJECTIONS-002-CONTEXT,
+  SPEC-PROJECTIONS-001-MATERIALIZATION and TC-ACC-PROJECTIONS-002 with completed
+  input publication before client access to a new default Kubernetes boot,
+  preserving Docker process ordering and strong verification before opening.
 - The owner-directed process inspection correction limits observation to the
   supervisor's managed app-server child and keeps shared Codex activity checks.
   It amends IFC-BACKEND-KUBERNETES-PROVIDER-001 and its schema,
