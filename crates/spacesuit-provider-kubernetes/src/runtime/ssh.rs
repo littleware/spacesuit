@@ -74,9 +74,9 @@ impl KubernetesRuntimeProvider {
         radio: Option<(&[u8], u64)>,
         expected_host: Option<&str>,
     ) -> Result<RuntimeSshReady, KubernetesError> {
-        let lifetime = self.codex_process_lifetime(resources, process)?;
-        let (selected, _, network) =
+        let (selected, primary, network) =
             self.current_primary(resources, RuntimeTransportAccess::New)?;
+        let lifetime = self.observed_codex_process_lifetime(resources, process, &primary)?;
         let desktop = desktop
             .map(|key| normalize_ed25519_public_key(key).ok_or_else(invalid))
             .transpose()?;

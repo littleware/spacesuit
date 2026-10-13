@@ -311,12 +311,21 @@ impl KubernetesRuntimeProvider {
         process: &AppServerProcess,
     ) -> Result<ProcessLifetime, KubernetesError> {
         let (_, primary, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
+        self.observed_codex_process_lifetime(resources, process, &primary)
+    }
+
+    pub(super) fn observed_codex_process_lifetime(
+        &self,
+        resources: &KubernetesResourceSet,
+        process: &AppServerProcess,
+        primary: &Inspection,
+    ) -> Result<ProcessLifetime, KubernetesError> {
         if self
             .process_observation(
                 resources,
                 &process.app_server_instance_id,
                 &process.runtime_digest,
-                &primary,
+                primary,
             )?
             .as_ref()
             != Some(process)
