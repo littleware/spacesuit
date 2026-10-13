@@ -16,7 +16,7 @@ use kube::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use spacesuit_core::{
-    backend::{ProviderFailure, RuntimeEffect, RuntimeWorkspaceRequest},
+    backend::{ProviderFailure, RuntimeEffect, RuntimePhaseTiming, RuntimeWorkspaceRequest},
     configuration::{StorageConfiguration, StorageMode},
     environment::PreparedEnvironment,
 };
@@ -973,6 +973,8 @@ impl KubernetesRuntimeProvider {
         effect: &RuntimeEffect<'_>,
         resources: &KubernetesResourceSet,
     ) -> Result<KubernetesResourceSet, KubernetesError> {
+        let mut timing =
+            RuntimePhaseTiming::new(&effect.operation_id, "kubernetes.start-observation");
         self.effect_request(effect, resources, ProviderOperation::Start, None)?;
         self.check(resources)?;
         if effect.preserve_compute_intent && self.protection_requires_stop(resources) == Ok(true) {
@@ -1001,10 +1003,12 @@ impl KubernetesRuntimeProvider {
             None
         };
         let policy_handles = if resources.mode() == PrivilegeMode::Strong {
+            timing.next("kubernetes.policy-create");
             self.policy_objects(resources)?.ensure(self)?
         } else {
             Vec::new()
         };
+        timing.next("kubernetes.primary-start");
         let workload = match retained_intent {
             Some(current) => current,
             None => self
@@ -1012,7 +1016,9 @@ impl KubernetesRuntimeProvider {
                 .set_compute_running(&self.deployment, workload, true)?,
         };
         (|| {
+            timing.next("kubernetes.primary-pod-ready");
             let pod = self.wait_environment_pod(&workload)?;
+            timing.next("kubernetes.resource-readback");
             let primary = receipt(&self.deployment, ResourceKind::Pod, &pod.metadata)?;
             let mut handles = resources.handles().to_vec();
             for value in &mut handles {
@@ -1045,6 +1051,7 @@ impl KubernetesRuntimeProvider {
                 physical: None,
                 deletions: Vec::new(),
             })?;
+            timing.next("kubernetes.admission");
             self.admit(effect, next, Some(resources))
         })()
         .map_err(after_mutation)
@@ -1089,6 +1096,7 @@ impl KubernetesRuntimeProvider {
         >,
         ProviderFailure,
     > {
+        let mut timing = RuntimePhaseTiming::new(&effect.operation_id, "kubernetes.resource-plan");
         let credential = super::workspace::credentials(request)?;
         let mut desired = build(self, effect, request)?;
         let extension = KubernetesProviderRequestExtension {
@@ -1138,8 +1146,10 @@ impl KubernetesRuntimeProvider {
             .name
             .clone()
             .ok_or_else(conflict)?;
+        timing.next("kubernetes.workload-create");
         let workload = self.ensure_workload(effect, request, &mut desired)?;
         let resources = (|| {
+            timing.next("kubernetes.storage-and-bootstrap");
             let workload_receipt = receipt(
                 &self.deployment,
                 ResourceKind::StatefulSet,
@@ -1192,17 +1202,22 @@ impl KubernetesRuntimeProvider {
             }
             let service = ensure(self, ResourceKind::Service, &desired.service)?;
             let bootstrap = ensure(self, ResourceKind::ConfigMap, &desired.bootstrap)?;
+            timing.next("kubernetes.policy-create");
             let policy_handles = desired
                 .policy
                 .as_ref()
                 .map(|policy| policy.ensure(self))
                 .transpose()?
                 .unwrap_or_default();
+            timing.next("kubernetes.primary-start");
             self.client
                 .set_compute_running(&self.deployment, &workload_receipt, true)?;
+            timing.next("kubernetes.primary-pod-ready");
             let pod = self.wait_environment_pod(&workload_receipt)?;
+            timing.next("kubernetes.seed-template-completion");
             let (workload, pod) =
                 self.complete_seed(&desired.workload, desired.policy.is_some(), workload, pod)?;
+            timing.next("kubernetes.resource-readback");
             let mut handles = vec![
                 receipt(
                     &self.deployment,
@@ -1290,9 +1305,11 @@ impl KubernetesRuntimeProvider {
                 .and_then(KubernetesResourceSet::workspace_progress)
                 .cloned();
             let resources = resources.with_workspace_progress(workspace)?;
+            timing.next("kubernetes.admission");
             self.admit(effect, resources, request.prior.as_ref())
         })()
         .map_err(after_mutation)?;
+        timing.next("kubernetes.workspace-acquisition");
         let resources = self
             .acquire_workspace(effect, request, resources, credential.as_ref())
             .map_err(|mut failure| {

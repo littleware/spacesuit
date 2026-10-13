@@ -5,7 +5,66 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{io::Write, path::Path, sync::OnceLock, time::Instant};
+
+static PHASE_TIMING_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+/// Metadata-only launch diagnostics. A scope ending, including on error or
+/// unwind, reports elapsed work without claiming success. All offsets share
+/// this process's monotonic origin, so overlapping scopes remain distinguishable.
+#[must_use]
+pub struct RuntimePhaseTiming {
+    operation: Digest,
+    phase: &'static str,
+    origin: Instant,
+    started: Instant,
+}
+
+impl RuntimePhaseTiming {
+    pub fn new(operation: &Id, phase: &'static str) -> Self {
+        Self {
+            operation: Digest::of_text(operation.as_str()),
+            phase,
+            origin: *PHASE_TIMING_ORIGIN.get_or_init(Instant::now),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn next(&mut self, phase: &'static str) {
+        self.record();
+        self.phase = phase;
+        self.started = Instant::now();
+    }
+
+    /// Associate existing effect identities without logging their raw values.
+    pub fn link(parent: &Id, operation: &Id) {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "spacesuit-phase-link parent={} operation={}",
+            Digest::of_text(parent.as_str()),
+            Digest::of_text(operation.as_str()),
+        );
+    }
+
+    fn record(&self) {
+        let duration = self.started.elapsed();
+        // Diagnostic I/O cannot change a launch result or expose its inputs.
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "spacesuit-phase operation={} phase={} start_us={} duration_us={}",
+            self.operation,
+            self.phase,
+            self.started.duration_since(self.origin).as_micros(),
+            duration.as_micros(),
+        );
+    }
+}
+
+impl Drop for RuntimePhaseTiming {
+    fn drop(&mut self) {
+        self.record();
+    }
+}
 
 /// A selected physical target. Providers retain their own closed target type;
 /// the lifecycle owner needs only its provider and immutable binding.

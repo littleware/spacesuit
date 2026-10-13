@@ -11,7 +11,7 @@ use spacesuit_admission_supervisor::{
     AdmissionState, EXECUTABLE, ImageRuntimeFiles, Inspection, OpenRequest,
 };
 use spacesuit_core::{
-    backend::RuntimeEffect,
+    backend::{RuntimeEffect, RuntimePhaseTiming},
     codex::{
         CodexRuntimeIdentity,
         image::{CodexPackageManifest, CodexRuntimeContract, ImageContract},
@@ -766,6 +766,8 @@ impl KubernetesRuntimeProvider {
         mut resources: KubernetesResourceSet,
         previous: Option<&KubernetesResourceSet>,
     ) -> Result<KubernetesResourceSet, KubernetesError> {
+        let mut timing =
+            RuntimePhaseTiming::new(&effect.operation_id, "kubernetes.boot-observation");
         let selected = self.selected(&resources)?;
         let primary = self.supervisor(&selected)?;
         let mut runtime = self.image_runtime(&resources, &selected)?;
@@ -814,7 +816,9 @@ impl KubernetesRuntimeProvider {
             }
         }
         let (resources, network) = if resources.mode() == PrivilegeMode::Strong {
+            timing.next("kubernetes.strong-policy-prepare");
             let policy = self.prepare_policy(effect, &resources, target.clone())?;
+            timing.next("kubernetes.network-compile");
             let binding = policy
                 .application
                 .desired
@@ -857,18 +861,30 @@ impl KubernetesRuntimeProvider {
                 policy.application.retained(),
             ])?;
             self.record_progress(effect, &resources)?;
+            timing.next("kubernetes.network-admission");
             let (policy_result, primary_result) = std::thread::scope(|scope| {
-                let primary_job = scope.spawn(|| self.apply_network(primary_application));
-                let policy_result = self.apply_network(policy.application).and_then(|baseline| {
-                    self.activate_policy(&resources, &policy.selected, &plans, &baseline)?;
-                    Ok(baseline)
+                let primary_job = scope.spawn(|| {
+                    let _timing =
+                        RuntimePhaseTiming::new(&effect.operation_id, "kubernetes.primary-network");
+                    self.apply_network(primary_application)
                 });
+                let policy_result = {
+                    let _timing = RuntimePhaseTiming::new(
+                        &effect.operation_id,
+                        "kubernetes.policy-network-readiness",
+                    );
+                    self.apply_network(policy.application).and_then(|baseline| {
+                        self.activate_policy(&resources, &policy.selected, &plans, &baseline)?;
+                        Ok(baseline)
+                    })
+                };
                 let primary_result = primary_job
                     .join()
                     .map_err(|_| admission())
                     .and_then(|result| result);
                 (policy_result, primary_result)
             });
+            timing.next("kubernetes.protection-readback");
             let resources = resources.with_policy_network(policy_result?)?;
             let mut network = self.inspect_network(&primary_result?)?;
             self.observe_policy(&resources, &mut network)?;
@@ -879,13 +895,16 @@ impl KubernetesRuntimeProvider {
             }
             (resources, network)
         } else {
+            timing.next("kubernetes.network-compile");
             let desired = self.baseline_desired(effect, &resources, target)?;
             let application = self.prepare_network(effect, desired)?;
             let resources = resources.with_network_targets(vec![application.retained()])?;
             self.record_progress(effect, &resources)?;
+            timing.next("kubernetes.primary-network");
             let network = self.apply_network(application)?;
             (resources, network)
         };
+        timing.next("kubernetes.preopen-checks");
         if resources.private_control_ingress().is_some()
             && self.client.hub_ingress(&self.deployment)?
                 != network.binding.bindings.private_control_ingress
@@ -899,6 +918,7 @@ impl KubernetesRuntimeProvider {
         if resources.mode() == PrivilegeMode::Strong {
             self.verify_strong_requirements(&resources, &selected)?;
         }
+        timing.next("kubernetes.boot-open");
         let open = OpenRequest {
             admission_nonce_digest: primary.admission_nonce_digest.clone(),
             runtime_artifact_digest: runtime.runtime_digest.to_string(),
@@ -935,6 +955,7 @@ impl KubernetesRuntimeProvider {
                 return Err(admission());
             }
         }
+        timing.next("kubernetes.app-server-child-ready");
         let deadline = std::time::Instant::now() + Duration::from_secs(8);
         let primary = loop {
             let current = self.supervisor(&selected)?;
@@ -954,6 +975,7 @@ impl KubernetesRuntimeProvider {
             }
             std::thread::sleep(Duration::from_millis(25));
         };
+        timing.next("kubernetes.boot-directories");
         // /run is per-boot tmpfs. The image's Radio transfer directories must
         // exist again before shared runtime inspection and session setup.
         let initialized = self.captured(
@@ -970,6 +992,7 @@ impl KubernetesRuntimeProvider {
         if initialized.exit_code != Some(0) {
             return Err(admission());
         }
+        timing.next("kubernetes.ready-observation");
         let physical = self.physical(&resources, &selected, primary, &runtime, network)?;
         resources.observed(KubernetesProviderResponseExtension {
             kind: ProviderResponseKind::KubernetesResponse,

@@ -74,4 +74,4 @@ pub use runtime::RuntimeDiscovery;
 
 pub use runtime::RuntimeHubAccess;
 
-pub use runtime::{at_step, effect_failure, launch_operation_id};
+pub use runtime::{RuntimePhaseTiming, at_step, effect_failure, launch_operation_id};

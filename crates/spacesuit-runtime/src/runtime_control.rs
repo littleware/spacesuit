@@ -689,12 +689,14 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
 ) -> Result<(LaunchedEnvironment<P::ResourceSet>, Option<String>), HostControlError> {
     use crate::project::prepare_runtime_workspace;
-    use spacesuit_core::backend::{at_step, effect_failure};
+    use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
+    let _launch_timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.launch");
     // Workspace credentials and source resolution belong to this launch,
     // never to the next project handled by the long-lived Controller.
     let mut provider = owner.fork();
     let target = provider.target();
     if project.configuration.radio_enabled() {
+        let _timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.hub-readiness");
         let status = provider
             .hub_request(
                 spacesuit_core::backend::RuntimeHubAccess::Admin,
@@ -713,6 +715,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         }
     }
     let resources = prepare_runtime_workspace(provider.as_mut(), operation, input, applied_inputs)?;
+    let mut timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.retained-identity");
     let environment_generation = match prior {
         None => 1,
         Some(prior)
@@ -736,6 +739,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     };
     let environment_id = resources.environment_id();
     let key = if project.configuration.radio_enabled() {
+        timing.next("runtime.hub-identity");
         let credential_ref =
             format!("environment-{environment_id}-generation-{environment_generation}");
         let response = provider
@@ -765,6 +769,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         None
     };
 
+    timing.next("runtime.app-server-inspection");
     let instance = Id::new(format!("app-server-{}", resources.environment_id()))?;
     let (mut runtime, mut existing_process) = provider
         .inspect_app_server_runtime(&resources, &instance)
@@ -779,6 +784,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             reason: None,
         });
     if let Some((release, archive)) = cached.filter(|_| !resources.defers_runtime_activation()) {
+        timing.next("runtime.update-selection");
         if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
             && release.architecture == runtime.architecture
             && provider
@@ -811,6 +817,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
                         .then(|| "the cached update is deferred: inspect active work, target architecture and release compatibility".to_owned())));
         }
     }
+    timing.next("runtime.authentication-check");
     let next_process_generation = existing_process
         .as_ref()
         .map(|process| process.process_generation)
@@ -832,6 +839,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
                 at_step("inspect-container-authentication", effect_failure(failure))
             })?
     {
+        timing.next("runtime.authentication-publication");
         // Stop the old process before publication so its cached credentials
         // cannot overwrite the new file. Unchanged sources preserve it.
         if let Some(process) = existing_process.take() {
@@ -877,6 +885,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     let process = match existing_process {
         Some(process) => process,
         None => {
+            timing.next("runtime.app-server-start");
             let request = spacesuit_core::backend::AppServerRequest::new(
                 resources.clone(),
                 instance,
@@ -898,6 +907,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             .map_err(crate::codex_update::backend_failure)?
         }
     };
+    timing.next("runtime.remote-project-session");
     let label = if resources.environment_instance_id().is_default() {
         resources.project_id().to_string()
     } else {
@@ -909,6 +919,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     };
     crate::register_remote_project(provider.as_mut(), &resources, &process, &label)
         .map_err(|error| at_step("register-remote-project", error))?;
+    timing.next("runtime.ssh-readiness");
     let ssh = provider
         .start_environment_ssh(
             &resources,
@@ -5971,10 +5982,13 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
     pub fn execute_pending_runtime_launch(
         &mut self,
     ) -> Result<Option<FreshReceipt>, HostControlError> {
+        use spacesuit_core::backend::RuntimePhaseTiming;
         let Some((request, instance, input_digest)) = self.controller.pending_runtime_launch()?
         else {
             return Ok(None);
         };
+        let _pending_timing =
+            RuntimePhaseTiming::new(&request.idempotency_key, "runtime.pending-launch");
         let environment_id = Id::new(
             spacesuit_core::environment::derive_environment_id(
                 request.project_id.as_str(),
@@ -5988,6 +6002,8 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             &environment_id,
             input_digest.as_ref(),
         );
+        let mut timing =
+            RuntimePhaseTiming::new(&request.idempotency_key, "runtime.launch-outcome");
         let receipt = match result {
             Ok(receipt) => Ok(receipt),
             Err(error) => {
@@ -6022,12 +6038,14 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 )
             }
         }?;
+        timing.next("runtime.launch-input-retirement");
         self.discard_unadmitted_launch_inputs()?;
         if matches!(
             receipt.outcome,
             spacesuit_core::runtime_control::FreshOutcome::Created
                 | spacesuit_core::runtime_control::FreshOutcome::Failed
         ) {
+            timing.next("runtime.launch-state-publication");
             if let Some(selection) = self
                 .backend
                 .state
@@ -6057,6 +6075,9 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         environment_id: &Id,
         input_digest: Option<&Digest>,
     ) -> Result<FreshReceipt, HostControlError> {
+        use spacesuit_core::backend::RuntimePhaseTiming;
+        let mut timing =
+            RuntimePhaseTiming::new(&request.idempotency_key, "runtime.launch-input-selection");
         let inputs = self.backend.store.root.join("environment-inputs");
         ensure_private_directory(&inputs)?;
         let input_path = self.launch_input_path(&request.idempotency_key);
@@ -6116,6 +6137,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         }
         crate::project::write(&input_path, &launch)?;
         let project = &launch.project;
+        timing.next("runtime.launch-update-selection");
         let latest_policy = self.prepared_project(&request.project_id)?;
         let automatic = latest_policy.configuration.codex_auto_update_enabled();
         let existing = self
@@ -6204,6 +6226,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             );
             self.backend.store.save(&self.backend.state)?;
         }
+        timing.next("runtime.launch-workspace-request");
         let retained_prior = self.backend.state.environments.get(environment_id).cloned();
         let prior = retained_prior.as_ref();
         if launch.rebuild
@@ -6272,11 +6295,13 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .ok_or_else(HostControlError::provider_contract_mismatch)?,
             preserve_compute_intent: false,
         };
+        RuntimePhaseTiming::link(&request.idempotency_key, &operation.operation_id);
         let authentication_source_version = project
             .authentication
             .as_ref()
             .map(|snapshot| snapshot.source_version().clone())
             .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
+        timing.next("runtime.launch-effects");
         let (launched, key) = self.backend.with_physical_progress(|provider| {
             launch_environment(
                 provider,
@@ -6290,6 +6315,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 cached,
             )
         })??;
+        timing.next("runtime.environment-publication");
         let readiness = EnvironmentReadinessRegistration::for_clients(
             &launched.process,
             &launched.ssh,
@@ -6355,6 +6381,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;
         sync_directory(&inputs)?;
         if project.configuration.radio_enabled() {
+            timing.next("runtime.hub-registration");
             let receipt = self.controller.runtime_launch_receipt(
                 &request.idempotency_key,
                 &profile,
@@ -6366,6 +6393,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             )?;
             self.reconcile_collaboration_environment(&environment.environment_id)?;
         }
+        timing.next("runtime.launch-receipt");
         self.controller.finish_runtime_launch(
             &request.idempotency_key,
             profile,

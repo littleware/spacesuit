@@ -396,11 +396,12 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     applied_inputs: Option<&crate::PreparedProject>,
 ) -> Result<P::ResourceSet, HostControlError> {
     use crate::codex_update::backend_failure;
-    use spacesuit_core::backend::{at_step, effect_failure};
+    use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
     use spacesuit_core::{
         backend::{ProviderOperation, ProviderStatus, materialize_projections},
         projections::ProjectionFileRecord,
     };
+    let mut timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.workspace-inputs");
     let project_id = Id::new(input.configuration.project_id())?;
     let environment_id = Id::new(
         spacesuit_core::environment::derive_environment_id(
@@ -418,11 +419,14 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     let projections = input.projections.clone();
     let mut effect =
         RuntimeEffect::new(&operation.operation_id, "ensure-workspace", operation.plan)?;
+    RuntimePhaseTiming::link(&operation.operation_id, &effect.operation_id);
     effect.staged_runtime = operation.staged_runtime;
     effect.process_generation = operation.process_generation;
+    timing.next("runtime.provider-realize");
     let response = provider
         .realize(&effect, input)
         .map_err(|failure| at_step("ensure-workspace", effect_failure(failure)))?;
+    timing.next("runtime.workspace-observation");
     let target = provider.target();
     crate::runtime_control::validate_effect_metadata(
         &effect,
@@ -451,8 +455,10 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
         return Err(HostControlError::provider_contract_mismatch());
     }
     if !resources.running() {
+        timing.next("runtime.provider-start");
         let mut effect =
             RuntimeEffect::new(&operation.operation_id, "start-workspace", operation.plan)?;
+        RuntimePhaseTiming::link(&operation.operation_id, &effect.operation_id);
         effect.staged_runtime = operation.staged_runtime;
         effect.process_generation = operation.process_generation;
         let response = provider
@@ -470,6 +476,7 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
             return Err(HostControlError::partial_state());
         }
     }
+    timing.next("runtime.input-publication");
     let previous_files = applied_inputs
         .into_iter()
         .flat_map(|applied| &applied.projections.files)
