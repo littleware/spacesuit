@@ -530,8 +530,8 @@ independent clean hosting baseline passed again. An initial refactor attempt fai
 in 476.98 s because Cargo's crate working directory had no Compose input; normal
 cleanup passed. The fixture now uses its manifest-derived repository root rather
 than the process working directory. The six-turn K16 result above retains its
-original prepared-registration scope. Complete directory/invalid-input,
-private-Git and interrupted-helper K16 qualification remains open.
+original prepared-registration scope. Complete directory/invalid-input and
+private-Git K16 qualification remains open; source-failure evidence follows below.
 Anonymous-registry CLI registration follows the public-image delivery deferral.
 
 The shared source-boundary checks passed at `19041d4` with the focused test
@@ -546,8 +546,34 @@ passed in 49.11 s; formatting, schema, traces and diff checks passed.
 An initial authentication fixture used copy-direction metadata with live mode and
 was correctly rejected by the schema; correcting it to the specified bidirectional
 mode produced the pass. These are host pre-publication checks, without cluster
-resources, a new framework or production changes. Installed source interruption,
-symlink boundaries and complete K16/T004 qualification remain open.
+resources, a new framework or production changes. Symlink boundaries and complete
+K16/T004 qualification remain open.
+
+The source-only installed failure case passed at `b96d2ed` with the focused test
+addition in 543.04 s (36.62 s compilation):
+
+```powershell
+cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::inputs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers -- --ignored --exact --nocapture --test-threads=1
+```
+
+Dropping the real API upgrade response interrupted one explicit refresh before
+source transfer. The product returned uncertainty without retrying, removed the
+helper with its selected UID, and preserved the source inode and bytes. A second
+fault made the final cluster child an incompatible directory. Actual publication
+wrote the first child, then failed visibly with uncertainty; the partial write and
+directory identity remained. Ordinary seeding did not replay newer host bytes,
+the independent source was unchanged, and every helper was removed. This covers
+transport loss and a filesystem-aborted partial refresh, not a process-kill fault.
+The earlier transport-only version passed in 459.21 s.
+
+Existing installation-removal operations reclaimed claims, node files, namespaces,
+roles and storage configuration. Independent checks found three schedulable nodes,
+four baseline namespaces and no PVs, profiles, API residue, native fixture
+processes or temporary source directories. Provider all-target/all-feature Clippy
+with warnings denied passed in 8.54 s; formatting, schema and traces passed.
+The test uses existing private images, SDK transport and fixture helpers, with no
+production changes, dependencies, persistent services or retained raw evidence.
+It does not close full K16 or T004.
 
 The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
 were removed: they did not test Spacesuit durable writes. Full environment,

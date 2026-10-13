@@ -14,6 +14,129 @@ use spacesuit_core::{
 use std::{fs, path::PathBuf};
 use zeroize::Zeroizing;
 
+// Drop only the real publication upgrade response. All setup, inspection and
+// UID-preconditioned cleanup requests still reach the installed API.
+fn interrupt_source_refresh(
+    client: &KubernetesClient,
+    deployment: &Deployment,
+    mount: &spacesuit_core::projections::ProjectionMount,
+) -> Result<(), crate::KubernetesError> {
+    use kube::client::Body;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let publications = Arc::new(AtomicUsize::new(0));
+    let selected = Arc::new(Mutex::new(None::<(String, String)>));
+    let removed = Arc::new(Mutex::new(None::<String>));
+    let calls = publications.clone();
+    let helper = selected.clone();
+    let cleanup = removed.clone();
+    let api = client.api.clone();
+    let namespace = deployment.workload_namespace.name.as_str().to_owned();
+    let prefix = format!("/api/v1/namespaces/{namespace}/pods/source-");
+    let service = tower::service_fn(move |request: http::Request<Body>| {
+        let (api, namespace, prefix, calls, helper, cleanup) = (
+            api.clone(),
+            namespace.clone(),
+            prefix.clone(),
+            calls.clone(),
+            helper.clone(),
+            cleanup.clone(),
+        );
+        async move {
+            let path = request.uri().path().to_owned();
+            if path.starts_with(&prefix)
+                && path.ends_with("/exec")
+                && request.uri().query().is_some_and(|query| {
+                    query
+                        .split('&')
+                        .any(|parameter| parameter == "command=refresh")
+                })
+            {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let pods: Api<Pod> = Api::namespaced(api.clone(), &namespace);
+                let name = path.rsplit('/').nth(1).unwrap();
+                let pod = pods.get(name).await?;
+                let response = api.send(request).await?;
+                assert_eq!(response.status(), http::StatusCode::SWITCHING_PROTOCOLS);
+                *helper.lock().unwrap() = Some((
+                    path.trim_end_matches("/exec").into(),
+                    pod.metadata.uid.unwrap(),
+                ));
+                drop(response);
+                return Err(kube::Error::Service(
+                    std::io::Error::new(
+                        std::io::ErrorKind::ConnectionAborted,
+                        "selected source transfer interrupted",
+                    )
+                    .into(),
+                ));
+            }
+            if request.method() == http::Method::DELETE {
+                let expected = helper.lock().unwrap().clone();
+                if let Some((helper_path, uid)) = expected
+                    && path == helper_path
+                {
+                    let (parts, body) = request.into_parts();
+                    let bytes = body.collect_bytes().await?;
+                    let params: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(params["preconditions"]["uid"].as_str(), Some(uid.as_str()));
+                    let response = api
+                        .send(http::Request::from_parts(parts, Body::from(bytes.to_vec())))
+                        .await?;
+                    assert!(response.status().is_success());
+                    *cleanup.lock().unwrap() = Some(uid);
+                    return Ok(response);
+                }
+            }
+            api.send(request).await
+        }
+    });
+    let interrupted = {
+        let _entered = crate::client::executor()?.enter();
+        KubernetesClient {
+            api: kube::Client::new(service, deployment.workload_namespace.name.as_str()),
+            runtime_id: client.runtime_id.clone(),
+        }
+    };
+    let mounts = std::slice::from_ref(mount);
+    let bindings = client.prepare_source_bindings(deployment, mounts)?;
+    let error = interrupted
+        .materialize_sources(deployment, mounts, &bindings, true)
+        .unwrap_err();
+    assert!(
+        error.may_have_mutated,
+        "a lost exec reply must retain uncertainty"
+    );
+    assert_eq!(
+        publications.load(Ordering::SeqCst),
+        1,
+        "publication was replayed"
+    );
+    let (path, uid) = selected
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("real helper selected");
+    assert_eq!(removed.lock().unwrap().as_deref(), Some(uid.as_str()));
+    let pods: Api<Pod> = Api::namespaced(
+        client.api.clone(),
+        deployment.workload_namespace.name.as_str(),
+    );
+    assert!(
+        client
+            .call(
+                "confirm interrupted helper removal",
+                false,
+                pods.get_opt(path.rsplit('/').next().unwrap())
+            )?
+            .is_none()
+    );
+    Ok(())
+}
+
 struct Inputs(PathBuf);
 impl Inputs {
     fn create() -> Self {
@@ -35,7 +158,7 @@ impl Inputs {
 }
 impl Drop for Inputs {
     fn drop(&mut self) {
-        for name in ["shared", "tree/child", "sibling"] {
+        for name in ["shared", "tree/child", "tree/z-refusal", "sibling"] {
             let _ = fs::remove_file(self.0.join(name));
         }
         let _ = fs::remove_dir(self.0.join("tree"));
@@ -267,4 +390,205 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
     result
         .expect("live input fixture assertion failed")
         .expect("real shared inputs did not pass");
+}
+
+#[test]
+#[ignore = "requires explicit local k3d and current Controller, engine and environment image pins"]
+fn live_source_failures_preserve_uncertainty_and_clean_exact_helpers() {
+    use k8s_openapi::api::core::v1::{PersistentVolume, PersistentVolumeClaim};
+    let inputs = Inputs::create();
+    fs::write(inputs.0.join("tree/z-refusal"), b"host-refusal\n").unwrap();
+    let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("source-fault");
+    let image = ImagePin::new(std::env::var("SPACESUIT_K8S_NETWORK_TEST_IMAGE").unwrap()).unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || -> Result<(), crate::KubernetesError> {
+            client.prepare_storage(&deployment)?;
+            deployment.default_runtime.qualification_digest = client.qualify_installation(
+                &deployment,
+                &facts,
+                &image,
+                &Id::new("qualify-source-fault").unwrap(),
+            )?;
+            let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+                "schema_version":"1", "project":{"name":"source-fault"}, "runtime":"qualification",
+                "workspace":{"mode":"local-only"},
+                "container":{"engine":{"host":"deny","private":{"enabled":false}}},
+                "mounts":{"read_write":[
+                    {"source":inputs.0.join("shared"),"target":"/workspace/shared"},
+                    {"source":inputs.0.join("tree"),"target":"/workspace/tree"}
+                ]}
+            })).unwrap()).unwrap().with_kubernetes_backend(&deployment.backend_configuration()?).unwrap();
+            let mounts = prepare_live_mounts(&configuration, &inputs.0).unwrap();
+            let sources = client.prepare_source_bindings(&deployment, &mounts)?;
+            assert_eq!(
+                client.materialize_sources(&deployment, &mounts, &sources, false)?,
+                2
+            );
+
+            // Observe only the synthetic source on its exact bound fixture volume.
+            let source = &sources.bindings[0].binding;
+            let claims: Api<PersistentVolumeClaim> = Api::namespaced(
+                client.api.clone(),
+                deployment.workload_namespace.name.as_str(),
+            );
+            let claim = client.call(
+                "bind source witness",
+                false,
+                claims.get(source.claim_name.as_str()),
+            )?;
+            assert_eq!(
+                claim.metadata.uid.as_deref(),
+                Some(source.claim_uid.as_str())
+            );
+            let volumes: Api<PersistentVolume> = Api::all(client.api.clone());
+            let volume = client.call(
+                "bind source volume witness",
+                false,
+                volumes.get(claim.spec.as_ref().unwrap().volume_name.as_deref().unwrap()),
+            )?;
+            let volume = volume.spec.unwrap();
+            assert_eq!(
+                volume.claim_ref.unwrap().uid.as_deref(),
+                Some(source.claim_uid.as_str())
+            );
+            let root = volume.host_path.unwrap().path;
+            assert!(root.starts_with(&format!(
+                "/var/lib/spacesuit-shared/{}/",
+                &Digest::of_text(deployment.runtime_id.as_str()).as_str()[7..39]
+            )));
+            let path = format!("{root}/{}", source.relative_path);
+            let nodes = client.node_removal_targets(&deployment)?;
+            let node = nodes.nodes.keys().next().unwrap().as_str();
+            assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+            let context = std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT").unwrap();
+            let observe = || {
+                private_command(
+                    "selected source witness",
+                    &[
+                        "--context",
+                        &context,
+                        "exec",
+                        node,
+                        "sh",
+                        "-c",
+                        "stat -c %i \"$1\"; cat \"$1\"",
+                        "source-witness",
+                        &path,
+                    ],
+                    Zeroizing::default(),
+                )
+            };
+            let before = observe();
+            assert!(before.ends_with("\nhost-file\n"));
+            fs::write(inputs.0.join("shared"), b"interrupted-refresh\n").unwrap();
+            interrupt_source_refresh(&client, &deployment, &mounts[0])?;
+            assert_eq!(*observe(), *before);
+            assert_eq!(
+                client.materialize_sources(&deployment, &mounts, &sources, false)?,
+                0
+            );
+            assert_eq!(*observe(), *before);
+            assert_eq!(fs::read(inputs.0.join("sibling")).unwrap(), b"unselected\n");
+            eprintln!(
+                "source fault: one interrupted publication, visible uncertainty, exact helper UID cleanup, unchanged source inode and bytes, no stale-host replay"
+            );
+            // A current cluster type conflict aborts publication after the first
+            // child write. The archive itself was captured from valid host files.
+            let tree_mount = mounts
+                .iter()
+                .find(|mount| mount.target_path() == "/workspace/tree")
+                .unwrap();
+            let tree_source = sources
+                .bindings
+                .iter()
+                .find(|source| source.binding.target_path == tree_mount.target_path())
+                .unwrap();
+            let tree = format!("{root}/{}", tree_source.binding.relative_path);
+            let read_tree = || {
+                private_command(
+                    "partial source witness",
+                    &[
+                        "--context",
+                        &context,
+                        "exec",
+                        node,
+                        "sh",
+                        "-c",
+                        "set -eu; stat -c %i \"$1\"; cat \"$1/child\"; test -d \"$1/z-refusal\"",
+                        "source-witness",
+                        &tree,
+                    ],
+                    Zeroizing::default(),
+                )
+            };
+            private_command(
+                "selected source conflict",
+                &[
+                    "--context",
+                    &context,
+                    "exec",
+                    node,
+                    "sh",
+                    "-c",
+                    "set -eu; test \"$(cat \"$1/z-refusal\")\" = host-refusal; rm -- \"$1/z-refusal\"; mkdir -- \"$1/z-refusal\"",
+                    "source-conflict",
+                    &tree,
+                ],
+                Zeroizing::default(),
+            );
+            let tree_before = read_tree();
+            assert!(tree_before.ends_with("\nhost-child\n"));
+            fs::write(inputs.0.join("tree/child"), b"partial-refresh\n").unwrap();
+            let tree_mounts = std::slice::from_ref(tree_mount);
+            let tree_sources = client.prepare_source_bindings(&deployment, tree_mounts)?;
+            let error = client
+                .materialize_sources(&deployment, tree_mounts, &tree_sources, true)
+                .unwrap_err();
+            assert!(error.may_have_mutated);
+            let partial = read_tree();
+            assert_eq!(partial.lines().next(), tree_before.lines().next());
+            assert!(partial.ends_with("\npartial-refresh\n"));
+            fs::write(inputs.0.join("tree/child"), b"unrequested-replay\n").unwrap();
+            assert_eq!(
+                client.materialize_sources(&deployment, tree_mounts, &tree_sources, false)?,
+                0
+            );
+            assert_eq!(*read_tree(), *partial);
+            assert_eq!(*observe(), *before);
+            let pods: Api<Pod> = Api::namespaced(
+                client.api.clone(),
+                deployment.workload_namespace.name.as_str(),
+            );
+            assert!(
+                client
+                    .call(
+                        "confirm failed publication helper cleanup",
+                        false,
+                        pods.list(&Default::default())
+                    )?
+                    .items
+                    .is_empty()
+            );
+            eprintln!(
+                "source fault: partial directory refresh remained visible and uncertain; ordinary seed did not replay it, other source preserved and all helpers removed"
+            );
+            Ok(())
+        },
+    ));
+    let removed = (|| -> Result<(), crate::KubernetesError> {
+        let targets = client.installation_removal_targets(&deployment)?;
+        let nodes = client.node_removal_targets(&deployment)?;
+        client.set_installation_removing(&deployment, true)?;
+        client.remove_installation_claims(&deployment, &targets)?;
+        client.remove_node_files(&deployment, &nodes)?;
+        client.stop_node_engine(&deployment, &nodes.engine_uid)?;
+        client.remove_installation_namespaces(&deployment, &targets)?;
+        client.retire_storage_configuration(&deployment)?;
+        cleanup.namespaces.clear();
+        Ok(())
+    })();
+    removed.expect("source-fault installation cleanup incomplete");
+    result
+        .expect("source-fault assertion failed")
+        .expect("source-fault qualification failed");
 }

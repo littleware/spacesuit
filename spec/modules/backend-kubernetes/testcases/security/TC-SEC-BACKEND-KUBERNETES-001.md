@@ -12,7 +12,7 @@ level: security
 verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work, crates/spacesuit-core/src/projections/compile.rs::live_source_preparation_enforces_missing_sources_and_target_boundaries, crates/spacesuit-core/src/projections/compile.rs::live_source_capture_refuses_disappeared_or_changed_types]
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work, crates/spacesuit-core/src/projections/compile.rs::live_source_preparation_enforces_missing_sources_and_target_boundaries, crates/spacesuit-core/src/projections/compile.rs::live_source_capture_refuses_disappeared_or_changed_types, crates/spacesuit-provider-kubernetes/src/network/live_tests/inputs.rs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers]
 ---
 
 # Deny credential peer and runtime boundary violations
@@ -93,3 +93,16 @@ disappearance or file/directory replacement between preparation and capture, and
 refusal of a directory as selected live authentication. Valid file and directory
 captures are positive controls. These tests use temporary synthetic host files;
 they establish pre-publication checks, not installed helper or registration behavior.
+
+The source-only installed fault case drops the real API upgrade response for one
+explicit helper refresh. It requires an uncertain result, one publication attempt,
+successful cleanup with the selected helper UID, and confirmed helper absence.
+Independent observation of the exact synthetic source volume must show unchanged
+inode and bytes, including after an ordinary seed with stale host data. Teardown
+uses the existing installation removal operations for claims, node files, API
+resources and storage configuration. This transport fault occurs before transfer
+of source bytes. A second fault changes the last selected cluster child to an
+incompatible directory, aborting real publication after the first child is written.
+Require visible uncertainty, preserved directory identity and the partial first
+write, no implicit replay from newer host bytes, an unchanged independent source,
+and removal of every transient helper.
