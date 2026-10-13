@@ -361,6 +361,20 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
         runtime,
     } = installed_fixture("wp026-removal-command", true);
     let name = runtime.name.clone();
+    let node_identities = || {
+        kubectl(&["get", "nodes"])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| {
+                (
+                    node["metadata"]["name"].as_str().unwrap().to_owned(),
+                    node["metadata"]["uid"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let original_nodes = node_identities();
     let project = runtime.bind_project(Id::new("wp026-removal-selection").unwrap());
     assert!(
         store
@@ -510,6 +524,26 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
     );
     let original_claims = claims(&deployment);
     assert_eq!(original_claims.len(), 4);
+    let environment_statefulsets = || {
+        kubectl(&[
+            "get",
+            "statefulsets",
+            "-n",
+            deployment.workload_namespace.name.as_str(),
+        ])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|workload| {
+                (
+                    workload["metadata"]["name"].clone(),
+                    workload["metadata"]["uid"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let original_statefulsets = environment_statefulsets();
+    assert_eq!(original_statefulsets.len(), 1);
     let controller = client
         .select_pod(
             &deployment,
@@ -526,11 +560,13 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
     );
     client.check_pod(&deployment, &controller).unwrap();
     assert_eq!(claims(&deployment), original_claims);
+    assert_eq!(environment_statefulsets(), original_statefulsets);
     let retained = remove_command(&name, &["--retain-state", "--yes"]);
     assert_eq!(retained["complete"], true);
     assert_eq!(retained["retainState"], true);
     no_pods(&deployment);
     assert_eq!(claims(&deployment), original_claims);
+    assert_eq!(environment_statefulsets(), original_statefulsets);
     assert!(
         store
             .read_project_runtime(&project.project_id)
@@ -548,6 +584,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
     let full = remove_command(&name, &["--dry-run"]);
     assert_eq!(full["installation"]["retainState"], false);
     no_pods(&deployment);
+    assert_eq!(environment_statefulsets(), original_statefulsets);
     let preview = preview_removal(&store, &name, false).unwrap();
     // Interrupt after the Controller removes the environment and system writers
     // stop, before installation claims are deleted. Resume through the public CLI.
@@ -568,6 +605,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
     );
     assert_eq!(pending.removal.as_ref().unwrap().preview, preview);
     assert_eq!(claims(&deployment), installation_claims);
+    assert!(environment_statefulsets().is_empty());
     assert!(preview_removal(&store, &name, true).is_err());
     command(
         &setting("SPACESUIT_K8S_TEST_CLI"),
@@ -638,6 +676,24 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             .is_null()
         );
     }
+    for kind in ["StorageClass", "ClusterRole", "ClusterRoleBinding"] {
+        let object = preview
+            .installation
+            .objects
+            .iter()
+            .find(|object| object.namespace.is_none() && object.resource.kind == kind)
+            .expect("installation preview binds each generated cluster resource");
+        let resource = format!("{}.{}", object.resource.plural, object.resource.group);
+        assert!(
+            kubectl(&[
+                "get",
+                &resource,
+                object.name.as_str(),
+                "--ignore-not-found",
+            ])
+            .is_null()
+        );
+    }
     let volumes = kubectl(&["get", "pv"]);
     assert!(
         !volumes["items"]
@@ -664,13 +720,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             true,
         );
     }
-    assert_eq!(
-        kubectl(&["get", "nodes"])["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        preview.nodes.nodes.len()
-    );
+    assert_eq!(node_identities(), original_nodes);
     eprintln!(
         "public removal: interrupted cleanup resumed; owned namespaces, storage, node profiles and native selections were removed; cluster retained"
     );

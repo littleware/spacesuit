@@ -1384,16 +1384,25 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   refusal assertions are compiled but not live-qualified. The installed default-mode
   image-replacement test now compiles, including interrupted seeding, discarded
   completion, exact-key replay after Controller restart and same-thread useful work;
-  its private successor fixture and live behavior remain unqualified.
+  its private successor fixture is built and imported, while live behavior remains
+  unqualified. The test-only image adds 30,819 bytes to the selected base and its
+  isolated wrapper check passed one injected copy failure followed by recovery.
+  Its index is `sha256:7cf979bd3df60395f77dc0929e6fe222140df35b154d483025f17d04384c31fd`;
+  this is neither public image delivery nor signed-artifact qualification.
 - **T005 — Real clients.** Qualify the actual CLI, Desktop, VS Code, Slack and
   phone paths through saved registrations, including useful same-environment and
   same-thread continuation with the originating machine off. Native attachment
   automation is undergoing smoke verification. The 0.162.1 native client displayed
   the expected thread and editable composer, but status confirmation and graceful
   exit remained unproven. The adapter now waits for an exact command echo before
-  sending Enter, addressing upstream paste buffering without command retries or
-  weaker readiness. Parser, command-synchronization checks and Runtime Clippy passed;
-  the corrected client path awaits a live result. Headless model work, transport
+  sending Enter. The subsequent run failed in 970.71 s: the command echo was
+  observed and Enter was written, but required status-card readiness was not proved. Public cleanup
+  completed; independent checks found only the four base namespaces, no persistent
+  volumes or fixture CLI processes, and no owned node profiles on all three nodes.
+  Additional boolean-only card/composer predicates now distinguish the unresolved
+  readiness conditions without retaining terminal text or weakening acceptance.
+  PowerShell parsing, diff checks and Runtime all-target/all-feature Clippy passed
+  (33.98 s); the new diagnostics await a live result. Headless model work, transport
   tests and native declaration cleanup do not close these client journeys.
 - **T006 — Strong admission and policy services.** Complete the remaining strong
   isolation, hostname/server, port and protocol assertions. Private-pin useful
@@ -1411,7 +1420,10 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   and useful same-boot continuation under the required faults. The new assertions
   for unsupported-state refusal/restoration are compiled; the affected Clippy run
   passed in 27.52 s. They are not live-qualified, and older receipts do not cover
-  the expanded cleanup assertions.
+  the expanded cleanup assertions. The public-removal test now also verifies
+  retained StatefulSet identity, original Node UIDs, and independent absence of
+  the preview-bound StorageClass, ClusterRole and ClusterRoleBinding. These
+  additions compiled in the 33.98 s Runtime Clippy run; live qualification is pending.
   K25 full measurement series have not run. Six CPU/resource fixture unit checks
   passed; allocation preflight and harness checks do not establish live CPU/RSS
   bounds. Measurement is required, while latency targets remain advisory.
