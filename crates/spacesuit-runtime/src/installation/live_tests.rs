@@ -4,6 +4,7 @@ mod git_remote;
 mod model;
 #[cfg(windows)]
 mod performance;
+mod quota;
 use crate::{ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration};
 use spacesuit_core::{
     backend::{ContainerImage, DevContainerAttachIdentity, RuntimeDiscovery, RuntimeTarget},
@@ -473,6 +474,14 @@ struct InstalledFixture {
 }
 
 fn installed_fixture(name: &str, radio: bool) -> InstalledFixture {
+    installed_fixture_with_quota(name, radio, None)
+}
+
+fn installed_fixture_with_quota(
+    name: &str,
+    radio: bool,
+    quota: Option<RuntimeControllerQuota>,
+) -> InstalledFixture {
     let store = OperationsStore::for_current_user().unwrap();
     let name = Id::new(name).unwrap();
     assert!(
@@ -513,6 +522,10 @@ fn installed_fixture(name: &str, radio: bool) -> InstalledFixture {
         radio.then(|| ImagePin::new(setting("SPACESUIT_K8S_HUB_IMAGE")).unwrap()),
     )
     .unwrap();
+    if let Some(quota) = quota {
+        quota.validate().unwrap();
+        deployment.quotas = quota;
+    }
     // Fixture arrangement uses imported candidates. Public runtime-add and
     // anonymous registry delivery are separate acceptance assertions.
     state.deployment = Some(deployment.clone());

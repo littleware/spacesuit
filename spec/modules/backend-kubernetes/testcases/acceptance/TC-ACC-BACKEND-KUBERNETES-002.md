@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-13'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-OPS-005, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: []
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/quota.rs::native_launch_race_and_retained_quota_release]
 ---
 
 # Install operate update and remove the cluster deployment
@@ -62,3 +62,10 @@ implements separate start, actual Codex-client, SSH-shell and status series with
 independent useful-work checks and ten-minute resource windows. Its private cached
 arrangement does not qualify first public image delivery. These entry points
 cover their stated assertions; the complete required-case verdict remains separate.
+
+The installed quota case races native launches under K20's total/running limits,
+checks exact-key replay and stable quota refusals, then verifies stop and full
+removal release only their corresponding capacity and preserve unrelated claims.
+Its private prepared registrations cover no remote Fresh, uncertain creation,
+OOM or full-storage assertion. Public uninstall must restore the original
+namespace, volume and Node inventory and remove the installed node profiles.

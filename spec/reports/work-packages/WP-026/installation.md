@@ -226,6 +226,17 @@ Public uninstall and independent cleanup confirmed four baseline namespaces,
 zero PersistentVolumes, three original nodes without owned profiles or partition
 residue, and zero native processes. Policy-outage behavior remains unqualified.
 
+The bounded K20 native quota fixture is implemented. It races two native launches
+under the specified two-total/one-running limit, verifies exact-key replay and
+stable quota refusals, then checks stop/removal capacity release with unrelated
+claims preserved. It uses synthetic prepared registrations without sign-in,
+an optional test-only quota arrangement in the existing installer, and public
+uninstall with exact inventory/profile cleanup. It adds no production component.
+`cargo test --locked -p spacesuit-runtime --lib --no-run` passed in 39.37 s,
+including this fixture and the corrected policy baseline. Schema, trace,
+formatting and whitespace checks passed. The quota case has not run live and
+does not qualify uncertain creation, OOM or full-storage behavior.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
