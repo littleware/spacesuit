@@ -687,7 +687,12 @@ fn run_loss(loss: Loss) {
         );
         assert!(store.read_project_runtime(&project).unwrap() == Some(binding));
         assert!(verify(positive) == third);
-        exec(&project, &["sh", "/workspace/test_total.sh"], true);
+        // Native exec activates an environment. API loss deliberately retains
+        // another session's uncertain launch until cleanup; recovery above uses
+        // the original admitted connection and independently verifies its work.
+        if loss != Loss::Api {
+            exec(&project, &["sh", "/workspace/test_total.sh"], true);
+        }
     }));
     // All sockets/tunnel workers unwind before fault restoration. A failed
     // restoration retains its installation and tools for recovery.

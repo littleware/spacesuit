@@ -146,6 +146,22 @@ Engine, Hub and base pins remain unchanged. The pre-retry cluster baseline again
 contained only the four standard namespaces, no volumes, no owned profiles or
 API-partition directories on the three original nodes, and no native processes.
 
+The API-loss invocation against that candidate failed after 1,075.32 s with
+`OPS_BACKEND_FAILURE`: a public `exec` launch returned `Conflict`. Source tracing
+identified a deterministic mismatch at the fixture's final extra activation:
+`exec --registered-project` submits a new launch for the original environment,
+while this case deliberately preserves another session's uncertain creation
+until removal. The shared command diagnostic did not capture its caller, so this
+failed run is not an acceptance result. Only the API variant now omits that extra
+activation; its preceding exact retained connection, authenticated same-thread
+reconnect, unchanged receipts, identity checks and independent useful-work tests
+remain required. Controller- and engine-loss variants retain the extra public
+activation check. Formatting, whitespace and independent source review passed.
+Public uninstall and independent cleanup confirmed four baseline namespaces,
+zero PersistentVolumes, the three original nodes without owned profiles or
+API-partition residue, and zero native processes. The next attempt uses the same
+production image and CLI with the corrected fixture.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
