@@ -241,6 +241,22 @@ namespace, volume, node-profile, partition-residue and native-process cleanup
 passed. Interruption, credential refusal and restored-policy continuation remain
 unqualified until the complete case passes.
 
+The retained-route rerun passed: one test, zero failed or ignored, 939.07 s,
+using the same direct test command and Runtime executable SHA-256
+`865a1557a0135855e4600ea40def71421d2013973ec1992a61fa2170ca1b9cac`.
+Production Controller, engine, base and CLI pins remained unchanged. Actual
+policy-process loss made the governed DNS and cached gateway routes unavailable
+without direct fallback. Independent local work, exact boot/rules/claims/credential
+preservation, degraded public status, steering, authenticated retained-route
+reconnect, interruption and new-credential refusal all passed. Restoring that
+same policy task returned healthy observation without a boot change; an actual
+model edit on the same upstream thread passed independent immutable tests and
+history checks. Public uninstall passed. Independent cleanup confirmed four
+baseline namespaces, zero PersistentVolumes, the three original nodes without
+owned profiles or partition residue, and zero native processes. This qualifies
+the bounded policy-outage journey, not model inference through a stopped gateway,
+the separate packet-cutoff case or complete K35/native-client acceptance.
+
 The bounded K20 native quota fixture is implemented. It races two native launches
 under the specified two-total/one-running limit, verifies exact-key replay and
 stable quota refusals, then checks stop/removal capacity release with unrelated
@@ -263,6 +279,11 @@ trace, formatting and whitespace checks passed. The Runtime library suite passed
 Runtime all-target/all-feature Clippy passed in 45.90 s. This compiled snapshot
 also contains the quota and retained-policy-route corrections. The worker case has
 not run live; safe release, automatic migration and complete K21 remain unqualified.
+
+Full trusted specification validation passed at
+`d5041098c9cec610e1139b31a2bffd69ef9aa278`: validator exit 0, 402,858 ms,
+using the pinned base and enforcement root recorded below. This includes the
+quota and worker automation links; it establishes no additional live verdict.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
@@ -1795,8 +1816,7 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
   Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
   authored and compiled. The corrected API-loss, engine-loss and both-mode drift
-  recovery cases passed as recorded above; policy outage awaits a successful rerun
-  after correcting its healthy DNS baseline;
+  recovery and corrected policy-outage cases passed as recorded above;
   the policy case claims local admitted work and reachable retained control during
   the outage, with model work after recovery. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects
