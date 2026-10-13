@@ -446,7 +446,7 @@ pub(super) fn check(
 
     let deadline = Instant::now() + Duration::from_secs(240);
     let mut readiness_failure = None;
-    let (next_controller, next_hub) = loop {
+    let (next_controller, next_hub, completed_at) = loop {
         let next_controller = material(client, deployment, "controller-tls")?;
         let next_hub = material(client, deployment, "hub-tls")?;
         if next_controller.generation() != old.generation()
@@ -458,7 +458,7 @@ pub(super) fn check(
             // kubelet necessarily replaces its projected client credentials.
             // Completion also needs requests using both Pods' own projections.
             match client.check_hub_readiness(deployment) {
-                Ok(()) => break (next_controller, next_hub),
+                Ok(()) => break (next_controller, next_hub, SystemTime::now()),
                 Err(error) => readiness_failure = Some(error),
             }
         }
@@ -467,8 +467,13 @@ pub(super) fn check(
         }
         thread::sleep(Duration::from_millis(250));
     };
-    assert!(old.renewal_due(SystemTime::now()));
-    assert!(old.renewal_due(held_hub.require_closed()?));
+    assert!(old.renewal_due(completed_at));
+    let hub_retired_at = held_hub.require_closed()?;
+    assert!(old.renewal_due(hub_retired_at));
+    assert!(
+        hub_retired_at <= completed_at,
+        "old Hub connection retirement was observed after renewal completed"
+    );
     assert!(controller_health(client, deployment, &controller, &old_hub).is_err());
     assert!(hub_health(client, deployment, hub, &old_controller).is_err());
     controller_health(client, deployment, &controller, &next_hub)?;

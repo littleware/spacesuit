@@ -123,17 +123,23 @@ impl Worker {
                     .iter()
                     .any(|owner| owner["kind"] == "StatefulSet")
         );
-        let containers = ["initContainerStatuses", "containerStatuses"]
-            .into_iter()
-            .flat_map(|key| {
-                pod["status"][key].as_array().unwrap().iter().map(|status| {
-                    status["containerID"]
-                        .as_str()
-                        .unwrap()
-                        .strip_prefix("containerd://")
-                        .unwrap()
-                        .to_owned()
-                })
+        let containers = pod["status"]["containerStatuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(
+                pod["status"]["initContainerStatuses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
+            .map(|status| {
+                status["containerID"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("containerd://")
+                    .unwrap()
+                    .to_owned()
             })
             .collect::<Vec<_>>();
         let engine = fixture
@@ -195,7 +201,7 @@ impl Worker {
         worker.netns =
             String::from_utf8(worker.node(&["stat", "-Lc", "%d:%i", "/proc/1/ns/net"])).unwrap();
         // CRI does not restart absent tasks. Exclude the separate containerd
-        // restart monitor for every old Pod container, including its seed.
+        // restart monitor for every recorded container of the old Pod.
         for container in &worker.containers {
             let info: Value =
                 serde_json::from_slice(&worker.ctr(&["containers", "info", container])).unwrap();

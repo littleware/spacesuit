@@ -215,7 +215,11 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
         .unwrap()
         .trim()
         .to_owned();
-        let node_uid = node_observation(&selected.node_name)["metadata"]["uid"].clone();
+        let node_uid = node_observation(&selected.node_name)["metadata"]["uid"]
+            .as_str()
+            .filter(|uid| !uid.is_empty())
+            .expect("the OOM worker must have an observed Node identity")
+            .to_owned();
         let cid = selected.container_id.strip_prefix("containerd://").unwrap();
         let marker = format!("/tmp/spacesuit-k20-oom-{cid}");
         fixture

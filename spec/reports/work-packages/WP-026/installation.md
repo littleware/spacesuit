@@ -321,6 +321,17 @@ worker scheduling patches also request only a name receipt. No production bound
 or behavior changed. Compilation passed in 37.52 s and Runtime all-target/all-feature
 Clippy passed in 27.55 s. A corrected installed worker run remains necessary.
 
+The second worker invocation passed its initial real model edit and independent
+tests, then failed before the fault because the fixture required an init-container
+status array that is absent from the admitted, seeded single-container Pod. The
+run failed in 677.25 s; public uninstall and independent baseline cleanup passed.
+The reader now requires main-container status while including init-container
+status only when present. The OOM observer also requires a nonempty initial Node
+UID, so absence cannot satisfy an unchanged-identity comparison. Source review
+found no further Pod-shape mismatch. The combined Runtime/provider library
+compilation passed in 41.45 s and both packages' all-target/all-feature Clippy
+passed in 28.95 s. This run still supplies no worker-partition or recovery verdict.
+
 Full trusted specification validation passed at
 `d5041098c9cec610e1139b31a2bffd69ef9aa278`: validator exit 0, 402,858 ms,
 using the pinned base and enforcement root recorded below. This includes the
@@ -358,6 +369,14 @@ Full trusted specification validation passed at
 `53b5b181e82cf5acb423579876555348dad0dcd2`: validator exit 0, 390,567 ms,
 using the pinned base and enforcement root recorded below. This includes the
 OOM and selected external-access automation links; it establishes no live verdict.
+
+The existing installed K22 renewal case now timestamps its first successful
+bidirectional projected-credential readiness witness and requires the old held
+Hub connection's observed retirement no later than that time. Waiting for closure
+after recording success cannot satisfy this ordering assertion. Independent
+source review, formatting and the combined compilation/Clippy checks above passed.
+The stronger installed assertion has not yet run; the historical TLS result below
+does not qualify it or the remaining protected-work/authentication journey.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
