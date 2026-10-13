@@ -117,6 +117,27 @@ fn kubectl(arguments: &[&str]) -> serde_json::Value {
     }
 }
 
+fn object_identities(arguments: &[&str]) -> Vec<[String; 3]> {
+    let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
+    let mut args = vec!["--context", context.as_str()];
+    args.extend(arguments);
+    args.extend([
+        "-o",
+        r#"jsonpath={range .items[*]}{.kind}{"\t"}{.metadata.name}{"\t"}{.metadata.uid}{"\n"}{end}"#,
+    ]);
+    let output = command("kubectl", &args, true);
+    let mut rows: Vec<_> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            <[String; 3]>::try_from(line.split('\t').map(str::to_owned).collect::<Vec<_>>())
+                .expect("expected kind, name and UID metadata")
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
 fn claims(deployment: &Deployment) -> Vec<serde_json::Value> {
     [&deployment.system_namespace, &deployment.workload_namespace]
         .into_iter()
@@ -362,15 +383,11 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
     } = installed_fixture("wp026-removal-command", true);
     let name = runtime.name.clone();
     let node_identities = || {
-        kubectl(&["get", "nodes"])["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|node| {
-                (
-                    node["metadata"]["name"].as_str().unwrap().to_owned(),
-                    node["metadata"]["uid"].as_str().unwrap().to_owned(),
-                )
+        object_identities(&["get", "nodes"])
+            .into_iter()
+            .map(|[kind, name, uid]| {
+                assert_eq!(kind, "Node");
+                (name, uid)
             })
             .collect::<std::collections::BTreeMap<_, _>>()
     };

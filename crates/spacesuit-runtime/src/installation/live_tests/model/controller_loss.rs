@@ -179,7 +179,7 @@ impl Client {
     }
 }
 
-fn inventory(namespace: Option<&str>) -> Vec<Value> {
+fn inventory(namespace: Option<&str>) -> Vec<[String; 3]> {
     let args = match namespace {
         Some(namespace) => vec![
             "get",
@@ -189,20 +189,7 @@ fn inventory(namespace: Option<&str>) -> Vec<Value> {
         ],
         None => vec!["get", "nodes,namespaces,pv"],
     };
-    let mut rows: Vec<_> = kubectl(&args)["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| {
-            json!([
-                item["kind"],
-                item["metadata"]["name"],
-                item["metadata"]["uid"]
-            ])
-        })
-        .collect();
-    rows.sort_by_key(Value::to_string);
-    rows
+    object_identities(&args)
 }
 
 fn identity(provider: &mut KubernetesRuntimeProvider, current: &Connection) -> Value {
@@ -545,7 +532,7 @@ fn registered_model_control_continues_during_controller_loss() {
     );
     assert!(store.read_project_runtime(&project).unwrap().is_none());
     for node in original_inventory.iter().filter(|item| item[0] == "Node") {
-        let node = node[1].as_str().unwrap();
+        let node = node[1].as_str();
         assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
         command(
             "docker",
