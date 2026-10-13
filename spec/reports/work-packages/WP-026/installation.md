@@ -546,8 +546,24 @@ passed in 49.11 s; formatting, schema, traces and diff checks passed.
 An initial authentication fixture used copy-direction metadata with live mode and
 was correctly rejected by the schema; correcting it to the specified bidirectional
 mode produced the pass. These are host pre-publication checks, without cluster
-resources, a new framework or production changes. Symlink boundaries and complete
-K16/T004 qualification remain open.
+resources, a new framework or production changes. Complete K16/T004 qualification
+remains open.
+
+The same capture test was extended at `a26bff1` with native file/directory symbolic
+links and passed on Windows in 0.28 s after 31.10 s compilation:
+
+```powershell
+cargo test --locked -p spacesuit-core --lib projections::compile::tests::live_source_capture_refuses_disappeared_changed_or_linked_sources -- --exact --nocapture
+```
+
+Live preparation refused linked roots and parent paths, including the selected
+authentication file; capture refused a linked child added after preparation.
+Readable synthetic targets supplied positive controls, removing the child link
+restored valid capture, and the unselected target stayed intact. The change extends
+one existing test without a new fixture framework, dependency or production code.
+Core all-target/all-feature Clippy with warnings denied passed in 18.72 s;
+formatting, schema, traces and diff checks passed. This qualifies the shared host
+boundary and does not claim another installed registration or lifecycle run.
 
 The source-only installed failure case passed at `b96d2ed` with the focused test
 addition in 543.04 s (36.62 s compilation):

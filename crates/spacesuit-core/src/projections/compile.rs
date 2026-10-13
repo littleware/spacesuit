@@ -1257,8 +1257,12 @@ mod tests {
 
     /// Capture must recheck the selected object before any archive is published.
     #[test]
-    fn live_source_capture_refuses_disappeared_or_changed_types() {
+    fn live_source_capture_refuses_disappeared_changed_or_linked_sources() {
         use crate::projections::{ProjectionEntryType, materialize::live};
+        #[cfg(unix)]
+        use std::os::unix::fs::{symlink as symlink_directory, symlink as symlink_file};
+        #[cfg(windows)]
+        use std::os::windows::fs::{symlink_dir as symlink_directory, symlink_file};
         let directory = source_test_directory();
         let path = directory.path().join("selected");
         let mut value = base_value();
@@ -1311,6 +1315,39 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(prepare_live_mounts(&authentication, directory.path()).is_err());
+
+        let outside = source_test_directory();
+        let unselected = outside.path().join("private");
+        fs::write(&unselected, b"unselected canary").unwrap();
+        let child_link = path.join("linked-child");
+        symlink_file(&unselected, &child_link).unwrap();
+        assert_eq!(fs::read(&child_link).unwrap(), b"unselected canary");
+        assert!(live::capture(&tree).is_err());
+        fs::remove_file(&child_link).unwrap();
+        assert!(live::capture(&tree).is_ok());
+
+        fs::remove_dir(&path).unwrap();
+        symlink_directory(outside.path(), &path).unwrap();
+        assert!(prepare_live_mounts(&configuration, directory.path()).is_err());
+        value["capabilities"]["hostInputs"]["liveReadWrite"]["items"][0]["source"]["path"] =
+            json!("selected/private");
+        assert_eq!(
+            fs::read(path.join("private")).unwrap(),
+            b"unselected canary"
+        );
+        assert!(prepare_live_mounts(&document(&value), directory.path()).is_err());
+        #[cfg(windows)]
+        fs::remove_dir(&path).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&path).unwrap();
+
+        symlink_file(&unselected, &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"unselected canary");
+        assert!(prepare_live_mounts(&configuration, directory.path()).is_err());
+        assert!(prepare_live_mounts(&authentication, directory.path()).is_err());
+        assert!(live::capture(&file).is_err());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(fs::read(&unselected).unwrap(), b"unselected canary");
     }
 
     #[test]
