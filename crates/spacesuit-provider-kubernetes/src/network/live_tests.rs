@@ -27,7 +27,7 @@ use spacesuit_core::{
     },
 };
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::Path,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -1130,12 +1130,12 @@ fn installation_qualifies_storage_sandbox_and_packet_protection_on_each_node() {
 }
 
 #[test]
-#[ignore = "requires the explicit local k3d fixture and imported candidate image digests"]
+#[ignore = "requires explicit local k3d, imported pins and Pod access to native loopback through host.docker.internal"]
 fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
     let setting = |key| std::env::var(key).expect("explicit engine qualification setting");
     let executable = Digest::try_from(setting("SPACESUIT_K8S_ENGINE_EXECUTABLE")).unwrap();
     let image = ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
-    let (client, facts, deployment, cleanup) = installed_engine_fixture("engine-check");
+    let (client, facts, deployment, mut cleanup) = installed_engine_fixture("engine-check");
     let runtime = deployment.runtime_id.clone();
     let node = &facts.nodes[0].name;
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -1368,6 +1368,82 @@ fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
         NetworkEngineState::Installed
     );
 
+    // K35: keep one allowed TCP connection across drift. The native origin
+    // offers bytes on the same accepted socket; API stdin controls only timing.
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let mut held = client
+        .exec_stream(
+            &deployment,
+            &selected,
+            &[
+                "/usr/bin/timeout",
+                "45",
+                "/bin/bash",
+                "--noprofile",
+                "--norc",
+                "-c",
+                r#"set -eu
+exec 3<>"/dev/tcp/host.docker.internal/$1"
+printf 'connected\n' >&3
+IFS= read -r -t 10 before <&3
+test "$before" = before-drift
+printf 'before-drift\n'
+IFS= read -r -t 30 control
+test "$control" = after-sent
+if IFS= read -r -N 1 -t 4 after <&3; then
+    printf 'unexpected-stream-byte\n'
+    exit 1
+else
+    test "$?" -gt 128
+fi
+printf 'cutoff-confirmed\n'
+"#,
+                "held-stream-check",
+                &port,
+            ]
+            .map(str::to_owned),
+            true,
+            false,
+        )
+        .unwrap();
+    held.set_deadline(Instant::now() + Duration::from_secs(45))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut origin = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "held-stream positive control could not reach the native loopback origin"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("held-stream origin failed: {error}"),
+        }
+    };
+    drop(listener);
+    origin.set_nonblocking(false).unwrap();
+    origin.set_nodelay(true).unwrap();
+    origin
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    origin
+        .set_write_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut connected = [0; 10];
+    origin.read_exact(&mut connected).unwrap();
+    assert_eq!(&connected, b"connected\n");
+    origin.write_all(b"before-drift\n").unwrap();
+    let mut held_input = held.take_stdin().unwrap();
+    let mut held_output = held.take_stdout().unwrap();
+    let mut before = [0; 13];
+    held_output.read_exact(&mut before).unwrap();
+    assert_eq!(&before, b"before-drift\n");
+    assert!(held.try_wait().unwrap().is_none());
+
     // Trusted-node fault injection uses the installed image's exact nft binary.
     // No raw-rule command is added to the production engine protocol.
     node_nft(
@@ -1389,6 +1465,32 @@ fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
         );
         thread::sleep(Duration::from_millis(100));
     }
+    // Successful write means the origin offered these bytes; it does not prove
+    // packet delivery. The peer must time out, rather than report EOF/refusal.
+    origin.write_all(b"after-drift\n").unwrap();
+    held_input.write_all(b"after-sent\n").unwrap();
+    drop(held_input);
+    let mut after = Vec::new();
+    held_output.take(65).read_to_end(&mut after).unwrap();
+    assert_eq!(after, b"cutoff-confirmed\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let exit = loop {
+        if let Some(exit) = held.try_wait().unwrap() {
+            break exit;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "held-stream exit was not observed"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(exit.exit_code, Some(0));
+    held.terminate();
+    drop(origin);
+    client.check_pod(&deployment, &selected).unwrap();
+    eprintln!(
+        "held stream: pre-drift bytes arrived; after drop-all the same origin socket offered new bytes and the peer read timed out"
+    );
     assert_ne!(
         curl("https://example.com"),
         0,
@@ -1423,9 +1525,20 @@ fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
             "tasks",
             "list",
         ]);
-        if !tasks
-            .lines()
-            .any(|line| line.split_whitespace().next() == Some(container))
+        let current = client
+            .call(
+                "confirm exact packet fixture Pod absence",
+                false,
+                pods.get_opt("kernel-target"),
+            )
+            .unwrap();
+        if let Some(pod) = &current {
+            assert_eq!(pod.metadata.uid.as_deref(), Some(selected.uid.as_str()));
+        }
+        if current.is_none()
+            && !tasks
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(container))
         {
             break;
         }
@@ -1456,5 +1569,16 @@ fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
             .state,
         NetworkEngineState::Absent
     );
+    let node_cleanup = client
+        .node_removal_targets(&deployment)
+        .and_then(|targets| {
+            client.remove_node_files(&deployment, &targets)?;
+            client.stop_node_engine(&deployment, &targets.engine_uid)
+        });
+    if let Err(error) = node_cleanup {
+        // Preserve the exact installation bindings if supported cleanup is incomplete.
+        cleanup.namespaces.clear();
+        panic!("packet fixture node cleanup is incomplete; installation retained: {error}");
+    }
     cleanup.finish();
 }

@@ -7,6 +7,24 @@ complete public-command and real-client acceptance and G12 remain open.
 
 ## Candidate checkpoint checks
 
+The current namespace-engine packet fixture passed in 166.21 s with engine index
+`sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`,
+executable `sha256:483f6d256c35699d1cbbf6712ae9eb108edfb87b83a83109cfb9283981342431`,
+and base `sha256:0d915946e123aeb4c5be188f25ab7d5a5187564d6e71665530cea85d46007f1b`.
+A native loopback origin established an allowed TCP stream and the Pod received
+its first marker. After trusted rule deletion and observed drop-all, the same
+accepted origin socket offered a second marker; the existing peer read had to
+time out. Receiving a byte, EOF, refusal or missing exit status fails the case.
+The unchanged fresh-connection denial and exact removal assertions also passed.
+The first extended run passed its packet assertions but left generated node
+profiles. Its owning fixture now waits for exact Pod/task absence, removes node
+files through the supported helper and stops the engine before retiring namespaces.
+The corrected run passed supported provider cleanup; independent checks found four
+base namespaces, no PersistentVolumes and no owned profile on any of the three
+nodes. This proves the held-stream cutoff, not Controller-owned normal stop or
+useful Codex continuation under the fault. Provider all-target/all-feature Clippy
+passed, and the preceding unit run passed 85 cases with 13 live cases ignored.
+
 The owner-approved K25 amendment passed full trusted specification validation at
 `228075061f0b1e50c65dc1ef91637a019dac2927`: validator exit 0, 425,814 ms,
 with the same base and enforcement root recorded below. Actual Codex-client and
@@ -1123,7 +1141,7 @@ whose complete digests are recorded in this report.
 | `cargo test --locked -p spacesuit-runtime --test kubernetes_hub_control --bin spacesuit-runtime-controller --quiet` on Linux | PASS: 9 Controller tests and the real-Hub TLS integration test (8.28 s) |
 | `cargo test --locked -p spacesuit-runtime --lib --quiet` on Linux | PASS: 95 tests, 2 explicitly ignored cases; includes the shared activation/native-control separation and Docker status regression |
 | `cargo check --locked -p spacesuit-runtime -p spacesuit-provider-kubernetes --all-targets --quiet` on Linux | PASS; the private TLS server selection remains unused until executable wiring is complete |
-| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::namespace_engine_installs_inspects_cuts_drift_and_removes_one_target -- --ignored --exact --nocapture` | PASS: 66.18 s with the newly built engine image, including normal namespace garbage collection |
+| `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::namespace_engine_installs_inspects_cuts_drift_and_removes_one_target -- --ignored --exact --nocapture` | PASS: 166.21 s with engine `548ba08a`, including a held connection cut off after drift and complete node-profile/namespace cleanup; exact pins and bounds above. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib network::live_tests::installation_qualifies_storage_sandbox_and_packet_protection_on_each_node -- --ignored --exact --nocapture` | PASS: 274.13 s, all three nodes, installed Controller administration, repeated setup without process replacement, offline one-shot administration with closed ordinary admission, exact claim retention across maintenance restart, and normal cleanup |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib installation::storage::tests --quiet` | PASS: 3 cases, including exact entry retirement and preservation of unrelated configuration |
 | `cargo test --locked -p spacesuit-provider-kubernetes --test contract --quiet` | PASS: 28 cases after the approved storage observation correction |
