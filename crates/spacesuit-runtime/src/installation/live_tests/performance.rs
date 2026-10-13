@@ -794,6 +794,7 @@ fn codex_attachment(project: &Id, thread: &str) -> f64 {
             "updatePromptSeen",
             "gracefulExit",
             "forcedCleanup",
+            "finalConsoleRead",
         ] {
             diagnostic[key] = json!(result[key].as_bool());
         }
@@ -809,6 +810,18 @@ fn codex_attachment(project: &Id, thread: &str) -> f64 {
         diagnostic["consoleGeometry"] =
             json!(result["consoleGeometry"].as_array().filter(|values| {
                 values.len() == 6 && values.iter().all(|value| value.as_u64().is_some())
+            }));
+        diagnostic["spacesuitExitCode"] = json!(result["spacesuitExitCode"].as_i64());
+        diagnostic["finalConsoleFailureClass"] =
+            json!(result["finalConsoleFailureClass"].as_str().filter(|class| {
+                [
+                    "unclassified",
+                    "process-exit-error",
+                    "native-start-error",
+                    "tunnel-error",
+                    "multiple",
+                ]
+                .contains(class)
             }));
         diagnostic["failureCode"] = json!(result["failureCode"].as_str().filter(|code| {
             [
@@ -834,6 +847,7 @@ fn codex_attachment(project: &Id, thread: &str) -> f64 {
             "statusSubmittedMs",
             "readyMs",
             "exitMs",
+            "spacesuitExitMs",
         ] {
             diagnostic[key] = json!(
                 result[key]

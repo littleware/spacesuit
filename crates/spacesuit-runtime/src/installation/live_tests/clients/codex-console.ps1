@@ -84,6 +84,30 @@ function Write-CodexKeys([IntPtr]$InputHandle, [string]$Text) {
     if (-not [CodexConsoleProbe]::WriteConsoleInputW($InputHandle, $records.ToArray(), $records.Count, [ref]$written) -or $written -ne $records.Count) { throw 'Console input failed' }
 }
 
+function Get-ConsoleFailureClass([string]$Text) {
+    # Exact Spacesuit diagnostics from HostControlError and RemoteTunnel.
+    # These identify the reported failure, not the underlying disconnect cause.
+    $messages = [ordered]@{
+        'process-exit-error' = @('OPS_BACKEND_FAILURE: the environment process exited unsuccessfully')
+        'native-start-error' = @('CDX_TRANSPORT_LOST: native Codex Remote client failed to run')
+        'tunnel-error' = @(
+            'CDX_TRANSPORT_LOST: the app-server Remote target is not verified'
+            'CDX_TRANSPORT_LOST: host-loopback Remote bind failed'
+            'CDX_TRANSPORT_LOST: Remote tunnel worker could not start'
+            'CDX_TRANSPORT_LOST: Remote tunnel health is unavailable'
+            'CDX_TRANSPORT_LOST: app-server proxy provider is unavailable'
+            'CDX_TRANSPORT_LOST: Remote tunnel client worker could not start'
+            'CDX_TRANSPORT_LOST: Remote tunnel accept failed'
+        )
+    }
+    $seen = @($messages.Keys | Where-Object {
+        $messages[$_] | Where-Object { $Text.Contains($_) } | Select-Object -First 1
+    })
+    if ($seen.Count -eq 1) { return $seen[0] }
+    if ($seen.Count -gt 1) { return 'multiple' }
+    return 'unclassified'
+}
+
 function Send-CodexCommand($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHandle, [string]$Command, [int]$TimeoutSeconds) {
     # Upstream 0.162.1 buffers rapid Char events as paste. Enter before that
     # buffer reaches the textarea becomes a newline, not a slash command.
@@ -187,6 +211,7 @@ $inputHandle = [IntPtr]::Zero
 $outputHandle = [IntPtr]::Zero
 $result = [ordered]@{ client = 'codex'; passed = $false; stage = 'prepare'; readyMs = $null; pollMs = 10; composerSeen = $false; configuredThreadSeen = $false; statusRequested = $false; gracefulExit = $false; forcedCleanup = $false
     configuredThreadMs = $null; statusSubmittedMs = $null; exitMs = $null
+    spacesuitExitCode = $null; spacesuitExitMs = $null; finalConsoleRead = $false; finalConsoleFailureClass = 'unclassified'
     statusCommandEchoed = $false; quitCommandEchoed = $false
     directoryFieldSeen = $false; expectedDirectorySeen = $false; expectedDirectoryFieldSeen = $false; sessionFieldSeen = $false; expectedSessionFieldSeen = $false
     footerIdentityCurrent = $false; composerCurrent = $false; footerWaitingCurrent = $false; footerErrorCurrent = $false; settledAfterStatus = $false; freshStatusCardSeen = $false
@@ -251,7 +276,18 @@ try {
     $result.failureCode = $codes[$_.Exception.Message]
     if (-not $result.failureCode) { $result.failureCode = 'unexpected' }
 } finally {
-    if ($child -and -not $child.HasExited) {
+    if ($child -and $child.HasExited) {
+        # Sample natural exit before any owned-process termination is attempted.
+        $result.spacesuitExitCode = $child.ExitCode
+        $result.spacesuitExitMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 3)
+        try {
+            $screen = Read-CodexConsole $outputHandle
+            $result.finalConsoleRead = $true
+            $result.finalConsoleFailureClass = Get-ConsoleFailureClass $screen.Text
+        } catch {
+            # Diagnostics must not replace the original failure or prevent cleanup.
+        }
+    } elseif ($child) {
         $result.forcedCleanup = $true
         try {
             $child.Kill($true) # Only the process subtree created by this invocation.
