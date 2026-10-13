@@ -1417,11 +1417,16 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   observed and Enter was written, but required status-card readiness was not proved. Public cleanup
   completed; independent checks found only the four base namespaces, no persistent
   volumes or fixture CLI processes, and no owned node profiles on all three nodes.
-  Additional boolean-only card/composer predicates now distinguish the unresolved
-  readiness conditions without retaining terminal text or weakening acceptance.
-  PowerShell parsing, diff checks and Runtime all-target/all-feature Clippy passed
-  (33.98 s); the new diagnostics await a live result. Headless model work, transport
-  tests and native declaration cleanup do not close these client journeys.
+  The diagnostic run failed in 900.03 s, but proved a fresh status card with the
+  exact workspace and thread and a current editable composer; the redundant
+  post-command footer identity predicate was false. The exact footer change is
+  unproven. The adapter now retains that footer guard before sending the command
+  and requires the fresh exact card, current composer and no current waiting/error
+  indicator afterward. PowerShell parsing and eleven direct predicate checks
+  passed, including stale/crossed cards, wrong identities, provisional input and
+  waiting/error states. Public uninstall and independent namespace, volume,
+  process and three-node profile cleanup passed. The corrected adapter awaits a
+  live result; headless work and transport checks do not close client acceptance.
 - **T006 — Strong admission and policy services.** Complete the remaining strong
   isolation, hostname/server, port and protocol assertions. Private-pin useful
   model work, protected requirements at first use/change/removal, running update

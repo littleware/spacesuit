@@ -146,7 +146,7 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
                 $Progress['pairingDeclined'] = $true
             }
         }
-        $settled = $screen.Composer -and $footerMatches -and $screen.Footer -cnotmatch $waiting -and $screen.Footer -cnotmatch $knownError
+        $settled = $screen.Composer -and $screen.Footer -cnotmatch $waiting -and $screen.Footer -cnotmatch $knownError
         # Keep only predicates, never the rendered card or its private fields.
         $Progress['directoryFieldSeen'] = $Progress['directoryFieldSeen'] -or $screen.Text -cmatch '\bDirectory:'
         $Progress['expectedDirectorySeen'] = $Progress['expectedDirectorySeen'] -or $screen.Text.Contains($ExpectedDirectory)
@@ -161,15 +161,16 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
             $Progress['settledAfterStatus'] = $Progress['settledAfterStatus'] -or $settled
             $Progress['freshStatusCardSeen'] = $Progress['freshStatusCardSeen'] -or [Regex]::Matches($screen.Text, $status).Count -gt $before
         }
-        if (-not $sent -and $settled) {
+        if (-not $sent -and $settled -and $footerMatches) {
             $before = [Regex]::Matches($screen.Text, $status).Count
             Send-CodexCommand $Child $Clock $InputHandle $OutputHandle '/status' $TimeoutSeconds
             $Progress['statusCommandEchoed'] = $true
             $sent = $true
             $Progress['statusRequested'] = $true
         } elseif ($sent -and $settled -and [Regex]::Matches($screen.Text, $status).Count -gt $before) {
-            # A newly rendered card, not a historical Session line, proves the
-            # injected command reached initialized chat on the expected task.
+            # The configured footer gates initial input. This fresh card then
+            # proves the exact workspace and thread independently of footer
+            # presentation, with the current editable composer still required.
             return [Math]::Round($Clock.Elapsed.TotalMilliseconds, 3)
         }
         Start-Sleep -Milliseconds 10
