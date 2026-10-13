@@ -299,6 +299,17 @@ Full trusted specification validation passed at
 using the pinned base and enforcement root recorded below. This includes the
 quota and worker automation links; it establishes no additional live verdict.
 
+The bounded K20 group-OOM fixture is implemented and linked. It requires actual
+kernel OOM counters for the exact 4 GiB container/Pod, checks enclosing-worker
+headroom and counter preservation, and observes automatic fresh admission before
+retained-data and same-thread useful-work checks. The allocator and independent
+observer are finite; cleanup owns their marker and the normal public uninstall.
+Independent source review, schema, trace, formatting and whitespace checks passed.
+`cargo test --locked -p spacesuit-runtime --lib --no-run` passed in 34.38 s and
+Runtime all-target/all-feature Clippy passed in 29.85 s after a style correction.
+Compilation included the pending test-only external-kubeconfig registration helper.
+No OOM live verdict or full-storage qualification is claimed.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four

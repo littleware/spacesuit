@@ -12,7 +12,7 @@ level: integration
 verifies: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-004-DURABILITY, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/worker.rs::registered_model_recovers_after_fenced_worker_death]
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/worker.rs::registered_model_recovers_after_fenced_worker_death, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/oom.rs::registered_group_oom_recovers_automatically_with_retained_work]
 ---
 
 # Retain exact workspace and task state through faults
@@ -82,3 +82,12 @@ fresh admission, retained claims, K07 tools and markers, unchanged upstream hist
 and an independently tested edit. Rejoin requires the old Pod's authority and tasks
 to be gone; failed verification keeps the old worker stopped. Restored scheduling,
 the replacement Node identity and public uninstall are part of cleanup.
+
+The group-OOM case fills only the admitted container's canonical memory budget
+with one finite allocator. An independent bounded witness captures actual kernel
+OOM counters for the exact container/Pod and rejects worker-wide memory pressure.
+Automatic recovery must establish a fresh healthy admission before any useful
+command can activate it. Retained data, stale-route refusal, exact upstream history
+and an independently tested edit establish the bounded continuation claim. The
+test restores owned observer files and uses public uninstall; it does not qualify
+full storage or independently sample the transient closed pre-admission gate.
