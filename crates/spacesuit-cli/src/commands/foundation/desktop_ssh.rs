@@ -174,7 +174,7 @@ fn lock_kubernetes_registration_at(
     project: &Id,
     expected: &spacesuit_provider_kubernetes::KubernetesTarget,
 ) -> Result<EnvironmentSetGuard, CommandError> {
-    let guard = store.lock_environment_set()?;
+    let guard = super::lock_environment_set(store)?;
     let changed = || {
         HostControlError::invalid(
             "the Kubernetes registration changed before native client publication",
@@ -1467,6 +1467,8 @@ mod tests {
 
     #[test]
     fn kubernetes_publication_requires_the_locked_ready_original_installation() {
+        use std::sync::mpsc;
+
         // K27: a delayed native launch cannot recreate client declarations
         // after removal, publish during pending cleanup, or adopt a successor.
         let fixture = Fixture::new();
@@ -1515,14 +1517,6 @@ mod tests {
             .write_runtime_installation(&runtime.name, &installation)
             .unwrap();
 
-        let removal = store.lock_environment_set().unwrap();
-        assert!(lock_kubernetes_registration_at(&store, &selected.project_id, target).is_err());
-        drop(removal);
-        let publication =
-            lock_kubernetes_registration_at(&store, &selected.project_id, target).unwrap();
-        assert!(store.lock_environment_set().is_err());
-        drop(publication);
-
         let mut incomplete = installation.clone();
         incomplete["ready"] = serde_json::json!(false);
         store
@@ -1556,10 +1550,44 @@ mod tests {
         store
             .write_runtime_installation(&runtime.name, &installation)
             .unwrap();
-        let removal = store.lock_environment_set().unwrap();
-        store.forget_runtime(&runtime, &installation).unwrap();
-        drop(removal);
-        assert!(lock_kubernetes_registration_at(&store, &selected.project_id, target).is_err());
+        for remove_while_waiting in [false, true] {
+            let contender = store.lock_environment_set().unwrap();
+            let (started_tx, started_rx) = mpsc::channel();
+            let (result_tx, result_rx) = mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    started_tx.send(()).unwrap();
+                    result_tx
+                        .send(lock_kubernetes_registration_at(
+                            &store,
+                            &selected.project_id,
+                            target,
+                        ))
+                        .unwrap();
+                });
+                started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(matches!(
+                    result_rx.recv_timeout(Duration::from_millis(150)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ));
+                if remove_while_waiting {
+                    store.forget_runtime(&runtime, &installation).unwrap();
+                }
+                drop(contender);
+                let result = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                if remove_while_waiting {
+                    assert!(matches!(
+                        result,
+                        Err(CommandError::HostControl(error))
+                            if error.message == "the Kubernetes registration changed before native client publication"
+                    ));
+                } else {
+                    let publication = result.unwrap();
+                    assert!(store.lock_environment_set().is_err());
+                    drop(publication);
+                }
+            });
+        }
         assert_eq!(fs::read(path).unwrap(), ssh_before);
         assert_eq!(fs::read(config_path).unwrap(), desktop_before);
     }
