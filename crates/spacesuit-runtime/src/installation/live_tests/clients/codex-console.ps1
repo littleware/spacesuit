@@ -147,6 +147,20 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
             }
         }
         $settled = $screen.Composer -and $footerMatches -and $screen.Footer -cnotmatch $waiting -and $screen.Footer -cnotmatch $knownError
+        # Keep only predicates, never the rendered card or its private fields.
+        $Progress['directoryFieldSeen'] = $Progress['directoryFieldSeen'] -or $screen.Text -cmatch '\bDirectory:'
+        $Progress['expectedDirectorySeen'] = $Progress['expectedDirectorySeen'] -or $screen.Text.Contains($ExpectedDirectory)
+        $Progress['expectedDirectoryFieldSeen'] = $Progress['expectedDirectoryFieldSeen'] -or $screen.Text -cmatch ('(?m)\bDirectory:\s+' + [Regex]::Escape($ExpectedDirectory) + '\s*[│┃║]?\s*$')
+        $Progress['sessionFieldSeen'] = $Progress['sessionFieldSeen'] -or $screen.Text -cmatch '\bSession:'
+        $Progress['expectedSessionFieldSeen'] = $Progress['expectedSessionFieldSeen'] -or $screen.Text -cmatch ('\bSession:\s+' + [Regex]::Escape($ExpectedThread.ToString()) + '\b')
+        $Progress['footerIdentityCurrent'] = $footerMatches
+        $Progress['composerCurrent'] = $screen.Composer
+        $Progress['footerWaitingCurrent'] = $screen.Footer -cmatch $waiting
+        $Progress['footerErrorCurrent'] = $screen.Footer -cmatch $knownError
+        if ($sent) {
+            $Progress['settledAfterStatus'] = $Progress['settledAfterStatus'] -or $settled
+            $Progress['freshStatusCardSeen'] = $Progress['freshStatusCardSeen'] -or [Regex]::Matches($screen.Text, $status).Count -gt $before
+        }
         if (-not $sent -and $settled) {
             $before = [Regex]::Matches($screen.Text, $status).Count
             Send-CodexCommand $Child $Clock $InputHandle $OutputHandle '/status' $TimeoutSeconds
@@ -168,6 +182,8 @@ $inputHandle = [IntPtr]::Zero
 $outputHandle = [IntPtr]::Zero
 $result = [ordered]@{ client = 'codex'; passed = $false; stage = 'prepare'; readyMs = $null; pollMs = 10; composerSeen = $false; configuredThreadSeen = $false; statusRequested = $false; gracefulExit = $false; forcedCleanup = $false
     statusCommandEchoed = $false; quitCommandEchoed = $false
+    directoryFieldSeen = $false; expectedDirectorySeen = $false; expectedDirectoryFieldSeen = $false; sessionFieldSeen = $false; expectedSessionFieldSeen = $false
+    footerIdentityCurrent = $false; composerCurrent = $false; footerWaitingCurrent = $false; footerErrorCurrent = $false; settledAfterStatus = $false; freshStatusCardSeen = $false
     pairingPromptSeen = $false; pairingDeclined = $false; footerNonEmptySeen = $false; consoleReads = 0; nonEmptyReads = 0; composerRowsMax = 0; consoleGeometry = $null; failureCode = $null
     expectedThreadAnywhere = $false; footerFormatMismatch = $false; waitingStateSeen = $false; knownErrorSeen = $false; trustPromptSeen = $false; updatePromptSeen = $false }
 try {
