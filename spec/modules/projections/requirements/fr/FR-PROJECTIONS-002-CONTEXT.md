@@ -101,7 +101,7 @@ And the workspace AGENTS.md begins with one exact @ reference per generated name
 
 ```gherkin
 Given a project configures one custom Codex commit-attribution identity
-When the environment is activated before Codex starts
+When the environment is made available to Codex clients
 Then /etc/codex/requirements.toml contains the escaped authoritative instruction and one synchronous managed PreToolUse Bash handler using the fixed image helper
 And direct commits with a visible different or empty trailer are denied while matching or absent trailers and unrelated commands are allowed
 And removing the setting removes only an unchanged Spacesuit-owned requirements file

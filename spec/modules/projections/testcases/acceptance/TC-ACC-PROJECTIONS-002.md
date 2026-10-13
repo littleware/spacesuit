@@ -72,9 +72,15 @@ automated_by: [crates/spacesuit-core/src/configuration/project.rs::tests::public
 - Reconciliation creates, updates, and removes only an unchanged owned regular
   file; collisions, links, non-regular files, ownership mismatch, and drift
   fail visibly without overwriting or deleting them.
+- Docker publishes managed requirements before starting any Codex process.
+  Default Kubernetes may overlap app-server startup after admission with shared
+  input publication; supported client access to a new boot follows completed
+  publication. Existing same-boot, same-policy connections may continue during
+  a recheck.
 - Strong Kubernetes changes apply at the next Pod start through the owned
-  bootstrap object. The running file stays read-only, and verification neither
-  grants root nor starts another helper or service.
+  bootstrap object, with verification before opening the supervisor. The running
+  file stays read-only, and verification neither grants root nor starts another
+  helper or service.
 - `hooks/list` reports the handler as managed, trusted, enabled, and
   synchronous while unrelated hooks remain present and managed-only mode is
   absent.

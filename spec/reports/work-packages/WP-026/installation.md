@@ -240,14 +240,17 @@ and cleanup; it is not a Kubernetes startup benchmark. Its one read-only-root,
 capability-free disposable container, tmpfs credentials and temporary script were
 removed and absence was checked. No transcript was retained.
 
-The proposed extra startup phase was withdrawn. Code review found that the
-Controller serializes new-boot connection requests behind publication, launch
-progress exposes no connection, and saved native/Radio routes bind the prior boot.
-New SSH keys and Hub readiness are published after input materialization. Existing
-same-boot, same-policy work may continue during a recheck. The narrower default-mode
-wording correction remains pending owner approval; strong mode retains its protected
-mount and verification before opening. No latency or complete containment verdict
-is established by this investigation.
+The proposed extra startup phase was withdrawn. On 2026-10-12 the owner approved
+the wording correction: default Kubernetes may overlap app-server startup after
+admission with managed-input publication, which must complete before supported
+clients can access the new boot. Code review found that the Controller serializes
+new-boot connection requests behind publication, launch progress exposes no
+connection, and saved native/Radio routes bind the prior boot. New SSH keys and Hub
+readiness are published after input materialization. Existing same-boot, same-policy
+work may continue during a recheck. Docker retains publication before Codex process
+startup; strong Kubernetes retains its protected mount and verification before
+opening. No latency or complete containment verdict is established by this
+investigation.
 
 Full trusted validation at `a3ac2433529e5011a2a562898bf42c27fc73feea`
 passed with exit 0 in 399,386 ms, using the same base and enforcement root recorded

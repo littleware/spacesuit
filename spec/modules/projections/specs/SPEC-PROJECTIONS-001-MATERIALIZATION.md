@@ -193,20 +193,24 @@ session wire stays v3; file trust is a backend observation, not a new wire grant
    does not replay implicitly. No argv text, stdout, stderr, or value enters
    ordinary logs, errors, receipts, evidence, diagnostics, or persistent
    controller state outside final owned secret storage.
-10. Reconcile the optional managed-requirements intent before any Codex process
-    starts. Docker and default Kubernetes publish as root after the container
-    starts. Treat an absent path
-    as available, an unowned pre-existing path as a collision, and a
-    previously owned path as replaceable or removable only while its current
-    digest matches the fixed root-owned state record. Reject symlinks,
+10. Docker reconciles the optional managed-requirements intent before any Codex
+    process starts. Default Kubernetes may overlap managed app-server startup
+    after admission with shared input publication. Publication, including managed
+    requirements, must complete before supported clients can access the new boot.
+    Existing same-boot, same-policy connections may continue during a recheck.
+    Docker and default Kubernetes publish as root after the container starts.
+    Treat an absent path as available, an unowned pre-existing path as a
+    collision, and a previously owned path as replaceable or removable only
+    while its current digest matches the fixed root-owned state record. Reject symlinks,
     non-regular files, ownership mismatch, and drift; publish with bounded
     stdin, a same-directory temporary file, root ownership, and atomic rename.
     Strong Kubernetes realizes the same prepared content through its existing
     immutable bootstrap ConfigMap and a read-only exact-file mount, as defined
     in [the hosting design](../../backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md#6-registration-and-live-inputs).
-    It verifies ownership and content without root execution; configuration
-    changes and removal take effect on the next Pod start. The shared renderer,
-    collision protection and absence semantics are unchanged.
+    It verifies ownership and content without root execution before opening the
+    supervisor; configuration changes and removal take effect on the next Pod
+    start. The shared renderer, collision protection and absence semantics are
+    unchanged.
 11. For AKS kubeconfig, preserve exactly the selected Azure CLI, kubelogin, or
    workload-identity mechanism and its token-refresh contract. Registry
    credentials and private-endpoint routes remain separately authorized inputs
