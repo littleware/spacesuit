@@ -353,7 +353,7 @@ pub(super) fn hub_health(
 #[test]
 #[ignore = "requires the local k3d fixture and current Controller, Hub and environment image pins"]
 fn installed_private_control_survives_independent_hub_restart() {
-    let (client, facts, mut deployment, cleanup) = installed_engine_fixture("control-check");
+    let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("control-check");
     deployment.radio_enabled = true;
     deployment.images.hub =
         Some(ImagePin::new(std::env::var("SPACESUIT_K8S_HUB_IMAGE").unwrap()).unwrap());
@@ -505,20 +505,21 @@ fn installed_private_control_survives_independent_hub_restart() {
         super::renewal::check(&client, &deployment, &controller, &restarted)?;
         Ok::<_, crate::KubernetesError>(())
     }));
-    cleanup.finish();
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match client.retire_storage_configuration(&deployment) {
-            Ok(()) => break,
-            Err(error)
-                if error.reason == crate::KubernetesReason::StorageUnavailable
-                    && Instant::now() < deadline =>
-            {
-                thread::sleep(Duration::from_millis(200))
-            }
-            Err(error) => panic!("control-check cleanup failed: {error}"),
-        }
+    let removed = (|| {
+        let installation = client.installation_removal_targets(&deployment)?;
+        let nodes = client.node_removal_targets(&deployment)?;
+        client.set_installation_removing(&deployment, true)?;
+        client.stop_hub(&deployment)?;
+        client.stop_controller(&deployment)?;
+        client.remove_installation_claims(&deployment, &installation)?;
+        client.remove_node_files(&deployment, &nodes)?;
+        client.stop_node_engine(&deployment, &nodes.engine_uid)
+    })();
+    if let Err(error) = removed {
+        cleanup.namespaces.clear();
+        panic!("control fixture cleanup incomplete; installation retained: {error}");
     }
+    cleanup.finish_with_storage(&deployment);
     match result {
         Ok(result) => result.expect("installed private control check failed"),
         Err(panic) => std::panic::resume_unwind(panic),

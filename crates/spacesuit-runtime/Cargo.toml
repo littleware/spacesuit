@@ -25,7 +25,6 @@ zeroize.workspace = true
 jsonschema.workspace = true
 spacesuit-radio = { path = "../spacesuit-radio" }
 serde_yaml_ng.workspace = true
-tar.workspace = true
 
 [lints]
 workspace = true

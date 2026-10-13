@@ -418,8 +418,14 @@ bidirectional projected-credential readiness witness and requires the old held
 Hub connection's observed retirement no later than that time. Waiting for closure
 after recording success cannot satisfy this ordering assertion. Independent
 source review, formatting and the combined compilation/Clippy checks above passed.
-The stronger installed assertion has not yet run; the historical TLS result below
-does not qualify it or the remaining protected-work/authentication journey.
+The stronger assertion passed at `ec1811b` in 512.81 s using the existing private
+Controller, engine, base and Hub candidates:
+`./target/debug/deps/spacesuit_provider_kubernetes-ac8ebb725804d414.exe network::live_tests::control::installed_private_control_survives_independent_hub_restart --ignored --exact --nocapture --test-threads=1`.
+Independent cleanup found three generated node-profile files left by the fixture;
+their prior absence, node ownership, creation time and matching content were checked
+before exact removal. The fixture now uses the product's stop/claim/node-file
+removal operations and the existing shared storage cleanup. That cleanup change
+has not been rerun live. The remaining protected-work/authentication journey is open.
 
 The installed K16 live-input fixture is implemented and linked to its security
 testcase. It uses two prepared registrations with one selected live authentication
@@ -435,17 +441,19 @@ one test module and a narrow common registration helper, without production
 changes. Full public registration, directory and invalid-input boundaries,
 interrupted helpers and all installed K16 results remain unqualified.
 
-The bounded K20 storage mechanism preflight is also implemented and linked. It
-uses one ordinary authentication-free environment as its tool source, one 64 MiB
-loop/ext4 filesystem and in-memory canaries. It checks ownership, modes, timestamps,
-hard links, symlinks and xattrs through copy-in and copy-out, actual ENOSPC, a checked
-recovery write and ordinary unmount/detach cleanup. An uncertain cleanup preserves
-the installation for recovery. This adds one test module, a narrow test-helper
-visibility change and a dev-only edge to the existing locked `tar` crate; no new
-crate version, product component, helper image or evidence store is introduced.
-Source review corrected a sysfs-read failure that could otherwise look like an
-empty detached-loop binding. No product volume is touched, and full environment,
-Controller and Hub storage durability remain unproven.
+The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
+were removed: they did not test Spacesuit durable writes. Full environment,
+Controller and Hub storage durability remain unproven. The separate native-client
+attachment smoke was also removed; its assertions remain in K25's required
+benchmark warm-up and sample series. The benchmark now has one direct test body,
+and installation cases share one node-profile cleanup assertion.
+The affected Runtime library run passed 109 tests with 20 live cases explicitly
+ignored (`cargo test --locked -p spacesuit-runtime --lib --quiet`, 30.32 s).
+Provider test compilation passed (`cargo check --locked -p
+spacesuit-provider-kubernetes --tests`, 35.84 s). Formatting, schema, trace and
+whitespace checks passed. Independent final cleanup confirmed the four original
+namespaces, three schedulable nodes and no volumes, node profiles, installation
+API residue or native fixture processes.
 
 The combined Runtime/provider library compilation passed in 31.04 s after removing
 one unused test import; both packages' all-target/all-feature Clippy passed in
@@ -456,7 +464,8 @@ Runtime test executable is `spacesuit_runtime-b2c30eec045a0f23.exe`, SHA-256
 the provider executable is `spacesuit_provider_kubernetes-ac8ebb725804d414.exe`,
 SHA-256 `47915bce509d9a2d8f3519151d5686504cbbd5c7bc651b7cf938f4a32ba7bcaa`.
 Production images and the native CLI remain unchanged. These checks establish no
-new installed K16, full-storage mechanism or K28 verdict.
+new installed K16, full-storage mechanism or K28 verdict. The synthetic storage
+preflight described by that compiled snapshot is no longer retained.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and

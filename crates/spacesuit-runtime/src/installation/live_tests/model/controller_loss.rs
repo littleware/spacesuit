@@ -4,7 +4,6 @@ use super::*;
 mod api;
 mod drift;
 mod engine;
-mod full_storage;
 mod oom;
 mod policy;
 mod worker;
@@ -198,27 +197,6 @@ fn inventory(namespace: Option<&str>) -> Vec<[String; 3]> {
         None => vec!["get", "nodes,namespaces,pv"],
     };
     object_identities(&args)
-}
-
-fn assert_profiles_removed(original_inventory: &[[String; 3]]) {
-    for node in original_inventory.iter().filter(|item| item[0] == "Node") {
-        let node = node[1].as_str();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
-        command(
-            "docker",
-            &[
-                "--context",
-                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
-                "exec",
-                node,
-                "test",
-                "!",
-                "-e",
-                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
-            ],
-            true,
-        );
-    }
 }
 
 fn identity(provider: &mut KubernetesRuntimeProvider, current: &Connection) -> Value {

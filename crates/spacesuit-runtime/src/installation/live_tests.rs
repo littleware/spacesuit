@@ -118,6 +118,27 @@ fn kubectl(arguments: &[&str]) -> serde_json::Value {
     }
 }
 
+fn assert_profiles_removed(original_inventory: &[[String; 3]]) {
+    for node in original_inventory.iter().filter(|item| item[0] == "Node") {
+        let node = node[1].as_str();
+        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        command(
+            "docker",
+            &[
+                "--context",
+                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                "exec",
+                node,
+                "test",
+                "!",
+                "-e",
+                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
+            ],
+            true,
+        );
+    }
+}
+
 fn object_identities(arguments: &[&str]) -> Vec<[String; 3]> {
     let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
     let mut args = vec!["--context", context.as_str()];

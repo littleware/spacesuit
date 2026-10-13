@@ -411,20 +411,7 @@ fn selected_external_kubernetes_access_preserves_scope_and_read_only_authority()
         );
     }
     let original_inventory = object_identities(&["get", "nodes,namespaces,pv"]);
-    let profiles_absent = || {
-        for node in original_inventory.iter().filter(|item| item[0] == "Node") {
-            assert!(node[1].starts_with("k3d-spacesuit-wp026-impl-"));
-            docker(&[
-                "exec",
-                &node[1],
-                "test",
-                "!",
-                "-e",
-                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
-            ]);
-        }
-    };
-    profiles_absent();
+    assert_profiles_removed(&original_inventory);
     let mut target = ExternalTarget::new();
     let mut installed = None;
     let mut installation_attempted = false;
@@ -526,7 +513,7 @@ fn selected_external_kubernetes_access_preserves_scope_and_read_only_authority()
             object_identities(&["get", "nodes,namespaces,pv"]),
             original_inventory
         );
-        profiles_absent();
+        assert_profiles_removed(&original_inventory);
         assert!(load(&store, &runtime_name).unwrap().is_none());
         assert!(
             store

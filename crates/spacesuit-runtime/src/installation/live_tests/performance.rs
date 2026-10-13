@@ -34,17 +34,6 @@ fn kube(arguments: &[&str], input: Vec<u8>) -> Vec<u8> {
     output.stdout
 }
 
-fn kubectl(arguments: &[&str]) -> Value {
-    let mut args = arguments.to_vec();
-    args.extend(["-o", "json"]);
-    let output = kube(&args, vec![]);
-    if output.is_empty() && arguments.contains(&"--ignore-not-found") {
-        Value::Null
-    } else {
-        serde_json::from_slice(&output).unwrap()
-    }
-}
-
 fn public_json(arguments: &[&str]) -> Value {
     serde_json::from_slice(&command(
         &setting("SPACESUIT_K8S_TEST_CLI"),
@@ -1084,7 +1073,9 @@ fn resource_window(fixture: &InstalledFixture, project: &Id, active: bool) {
     );
 }
 
-fn with_fixture(measure: impl FnOnce(&InstalledFixture, &Id, &str)) {
+#[test]
+#[ignore = "requires exclusive frozen k3d, imported pins, real signed-in Codex and Windows console adapter; >=20 minutes"]
+fn cached_strong_launch_clients_and_resource_measurements() {
     let store = OperationsStore::for_current_user().unwrap();
     let name = Id::new("wp026-k25").unwrap();
     let primary = Id::new("wp026-k25-strong").unwrap();
@@ -1124,7 +1115,120 @@ fn with_fixture(measure: impl FnOnce(&InstalledFixture, &Id, &str)) {
             "Change /workspace/k25-value to contain 42 and /workspace/k25-answer.sh to print 42. Verify both using /bin/sh. Make no other edits.",
         );
         verify(&primary);
-        measure(&fixture, &primary, &thread);
+        {
+            let fixture = &fixture;
+            let primary = &primary;
+            let thread = thread.as_str();
+            let expected_claims = claims(&fixture.deployment);
+            bare_sample(fixture, primary);
+            let system = kubectl(&[
+                "get",
+                "pods",
+                "-n",
+                fixture.deployment.system_namespace.name.as_str(),
+            ]);
+            let controller = system["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|pod| pod["spec"]["containers"][0]["name"] == "controller")
+                .unwrap();
+            let mut starts = Vec::new();
+            let mut phase_totals = BTreeMap::new();
+            let mut receipt = Value::Null;
+            for sample in 0..=SAMPLES {
+                let old_pod = environment_pod(fixture, primary);
+                let owner: Value = serde_json::from_str(
+                    old_pod["metadata"]["annotations"]["spacesuit.dev/resource-owner"]
+                        .as_str()
+                        .unwrap(),
+                )
+                .unwrap();
+                stop(primary);
+                let since = jiff::Timestamp::now().to_string();
+                let before = Instant::now();
+                receipt = launch(primary);
+                assert_eq!(receipt["environmentId"], owner["environmentId"]);
+                let launch_ready_ms = before.elapsed().as_secs_f64() * 1000.0;
+                verify(primary);
+                let elapsed = before.elapsed().as_secs_f64() * 1000.0;
+                let current = environment_pod(fixture, primary);
+                assert_ne!(current["metadata"]["uid"], old_pod["metadata"]["uid"]);
+                assert!(
+                    current["spec"]["initContainers"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty),
+                    "cached retained boot must not repeat the first image seed"
+                );
+                assert_eq!(claims(&fixture.deployment), expected_claims);
+                if sample > 0 {
+                    starts.push(elapsed);
+                    eprintln!(
+                        "K25 start_sample={sample} useful_ms={elapsed:.3} launch_ready_ms={launch_ready_ms:.3} above_3s_goal={}",
+                        elapsed > 3000.0
+                    );
+                    phases(fixture, &since, controller, &mut phase_totals);
+                }
+            }
+            eprintln!(
+                "K25 primary=strong start_command='spacesuit launch --registered-project <primary> --format json; spacesuit exec --registered-project <primary> -- /bin/sh -c <independent-file-test>' boundary=ready_receipt_and_independent_file_test_completion; launch_ready_ms=reported_separately; phase_intervals=nested_and_parallel_not_summed"
+            );
+            distribution("start", &starts, Some(15000.0));
+            for (phase, samples) in phase_totals {
+                distribution(&phase, &samples, None);
+            }
+            let pod = environment_pod(fixture, primary);
+            let alias = receipt["desktopSshHost"].as_str().unwrap();
+            let mut ssh = Vec::new();
+            let mut status = Vec::new();
+            let mut codex = Vec::new();
+            for sample in 0..=SAMPLES {
+                let before = Instant::now();
+                command(
+                    "ssh",
+                    &[
+                        "-T",
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "ConnectTimeout=30",
+                        alias,
+                        CHECK,
+                    ],
+                    true,
+                );
+                let ssh_ms = before.elapsed().as_secs_f64() * 1000.0;
+                let before = Instant::now();
+                let observed =
+                    public_json(&["status", "--project", primary.as_str(), "--format", "json"]);
+                let status_ms = before.elapsed().as_secs_f64() * 1000.0;
+                assert_eq!(observed["environmentId"], receipt["environmentId"]);
+                let codex_ms = codex_attachment(primary, thread);
+                assert_eq!(
+                    environment_pod(fixture, primary)["metadata"]["uid"],
+                    pod["metadata"]["uid"]
+                );
+                verify(primary);
+                if sample > 0 {
+                    ssh.push(ssh_ms);
+                    status.push(status_ms);
+                    codex.push(codex_ms);
+                }
+            }
+            eprintln!(
+                "K25 ssh_command='ssh -T -o BatchMode=yes -o ConnectTimeout=30 <Spacesuit-generated-alias> <independent-file-test>' boundary=authenticated_shell_file_test_exit; status_command='spacesuit status --project <primary> --format json' boundary=valid_exact_environment_receipt; codex_command='spacesuit launch --registered-project <primary> --connect -- resume <thread> --no-alt-screen -c tui.status_line=[\"thread-id\"] -c check_for_update_on_startup=false' boundary=fresh_status_card_exact_thread_host_alias_and_editable_composer; remote_workspace=independently_verified"
+            );
+            distribution("ssh_attachment", &ssh, Some(6000.0));
+            distribution("status", &status, Some(1000.0));
+            distribution("codex_attachment", &codex, Some(6000.0));
+            resource_window(fixture, primary, false);
+            resource_window(fixture, primary, true);
+            assert_eq!(claims(&fixture.deployment), expected_claims);
+            verify(primary);
+            eprintln!(
+                "K25 bounded_cached_measurements=complete acceptance=BLOCKED_first_public_image_pull_frozen_cell_review_and_node_host_fixture_overhead; default_latency_distribution=unmeasured; active_workload=public_exec_file_edits_and_status_Controller_exercised_Hub_may_idle; between_sample_sleep_seconds=5 CPU_intervals=reported_observations; shared_Docker_sequence=T002_separate_evidence"
+            );
+        }
     }));
     if load(&store, &name).unwrap().is_some() {
         assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
@@ -1142,137 +1246,4 @@ fn with_fixture(measure: impl FnOnce(&InstalledFixture, &Id, &str)) {
     if let Err(failure) = result {
         std::panic::resume_unwind(failure);
     }
-}
-
-#[test]
-#[ignore = "requires exclusive k3d, imported pins, signed-in Codex and Windows hidden console"]
-fn actual_codex_attachment_on_prepared_strong_environment() {
-    with_fixture(|fixture, project, thread| {
-        let before = environment_pod(fixture, project);
-        let elapsed = codex_attachment(project, thread);
-        assert_eq!(
-            environment_pod(fixture, project)["metadata"]["uid"],
-            before["metadata"]["uid"]
-        );
-        verify(project);
-        eprintln!(
-            "K25 actual_client_smoke_ready_ms={elapsed:.3} exact_thread_and_preserved_work=true series=unmeasured"
-        );
-    });
-}
-
-#[test]
-#[ignore = "requires exclusive frozen k3d, imported pins, real signed-in Codex and Windows console adapter; >=20 minutes"]
-fn cached_strong_launch_clients_and_resource_measurements() {
-    with_fixture(|fixture, primary, thread| {
-        let expected_claims = claims(&fixture.deployment);
-        bare_sample(fixture, primary);
-        let system = kubectl(&[
-            "get",
-            "pods",
-            "-n",
-            fixture.deployment.system_namespace.name.as_str(),
-        ]);
-        let controller = system["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|pod| pod["spec"]["containers"][0]["name"] == "controller")
-            .unwrap();
-        let mut starts = Vec::new();
-        let mut phase_totals = BTreeMap::new();
-        let mut receipt = Value::Null;
-        for sample in 0..=SAMPLES {
-            let old_pod = environment_pod(fixture, primary);
-            let owner: Value = serde_json::from_str(
-                old_pod["metadata"]["annotations"]["spacesuit.dev/resource-owner"]
-                    .as_str()
-                    .unwrap(),
-            )
-            .unwrap();
-            stop(primary);
-            let since = jiff::Timestamp::now().to_string();
-            let before = Instant::now();
-            receipt = launch(primary);
-            assert_eq!(receipt["environmentId"], owner["environmentId"]);
-            let launch_ready_ms = before.elapsed().as_secs_f64() * 1000.0;
-            verify(primary);
-            let elapsed = before.elapsed().as_secs_f64() * 1000.0;
-            let current = environment_pod(fixture, primary);
-            assert_ne!(current["metadata"]["uid"], old_pod["metadata"]["uid"]);
-            assert!(
-                current["spec"]["initContainers"]
-                    .as_array()
-                    .is_none_or(Vec::is_empty),
-                "cached retained boot must not repeat the first image seed"
-            );
-            assert_eq!(claims(&fixture.deployment), expected_claims);
-            if sample > 0 {
-                starts.push(elapsed);
-                eprintln!(
-                    "K25 start_sample={sample} useful_ms={elapsed:.3} launch_ready_ms={launch_ready_ms:.3} above_3s_goal={}",
-                    elapsed > 3000.0
-                );
-                phases(fixture, &since, controller, &mut phase_totals);
-            }
-        }
-        eprintln!(
-            "K25 primary=strong start_command='spacesuit launch --registered-project <primary> --format json; spacesuit exec --registered-project <primary> -- /bin/sh -c <independent-file-test>' boundary=ready_receipt_and_independent_file_test_completion; launch_ready_ms=reported_separately; phase_intervals=nested_and_parallel_not_summed"
-        );
-        distribution("start", &starts, Some(15000.0));
-        for (phase, samples) in phase_totals {
-            distribution(&phase, &samples, None);
-        }
-        let pod = environment_pod(fixture, primary);
-        let alias = receipt["desktopSshHost"].as_str().unwrap();
-        let mut ssh = Vec::new();
-        let mut status = Vec::new();
-        let mut codex = Vec::new();
-        for sample in 0..=SAMPLES {
-            let before = Instant::now();
-            command(
-                "ssh",
-                &[
-                    "-T",
-                    "-o",
-                    "BatchMode=yes",
-                    "-o",
-                    "ConnectTimeout=30",
-                    alias,
-                    CHECK,
-                ],
-                true,
-            );
-            let ssh_ms = before.elapsed().as_secs_f64() * 1000.0;
-            let before = Instant::now();
-            let observed =
-                public_json(&["status", "--project", primary.as_str(), "--format", "json"]);
-            let status_ms = before.elapsed().as_secs_f64() * 1000.0;
-            assert_eq!(observed["environmentId"], receipt["environmentId"]);
-            let codex_ms = codex_attachment(primary, thread);
-            assert_eq!(
-                environment_pod(fixture, primary)["metadata"]["uid"],
-                pod["metadata"]["uid"]
-            );
-            verify(primary);
-            if sample > 0 {
-                ssh.push(ssh_ms);
-                status.push(status_ms);
-                codex.push(codex_ms);
-            }
-        }
-        eprintln!(
-            "K25 ssh_command='ssh -T -o BatchMode=yes -o ConnectTimeout=30 <Spacesuit-generated-alias> <independent-file-test>' boundary=authenticated_shell_file_test_exit; status_command='spacesuit status --project <primary> --format json' boundary=valid_exact_environment_receipt; codex_command='spacesuit launch --registered-project <primary> --connect -- resume <thread> --no-alt-screen -c tui.status_line=[\"thread-id\"] -c check_for_update_on_startup=false' boundary=fresh_status_card_exact_thread_host_alias_and_editable_composer; remote_workspace=independently_verified"
-        );
-        distribution("ssh_attachment", &ssh, Some(6000.0));
-        distribution("status", &status, Some(1000.0));
-        distribution("codex_attachment", &codex, Some(6000.0));
-        resource_window(fixture, primary, false);
-        resource_window(fixture, primary, true);
-        assert_eq!(claims(&fixture.deployment), expected_claims);
-        verify(primary);
-        eprintln!(
-            "K25 bounded_cached_measurements=complete acceptance=BLOCKED_first_public_image_pull_frozen_cell_review_and_node_host_fixture_overhead; default_latency_distribution=unmeasured; active_workload=public_exec_file_edits_and_status_Controller_exercised_Hub_may_idle; between_sample_sleep_seconds=5 CPU_intervals=reported_observations; shared_Docker_sequence=T002_separate_evidence"
-        );
-    });
 }

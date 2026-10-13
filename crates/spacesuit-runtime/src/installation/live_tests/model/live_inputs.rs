@@ -548,26 +548,7 @@ fn registered_live_auth_shares_only_selected_file_and_preserves_private_work() {
         assert!(store.read_project_runtime(project).unwrap().is_none());
     }
     let original = object_identities(&["get", "nodes,namespaces,pv"]);
-    let profiles_absent = || {
-        for node in original.iter().filter(|item| item[0] == "Node") {
-            assert!(node[1].starts_with("k3d-spacesuit-wp026-impl-"));
-            command(
-                "docker",
-                &[
-                    "--context",
-                    &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
-                    "exec",
-                    &node[1],
-                    "test",
-                    "!",
-                    "-e",
-                    "/var/lib/kubelet/seccomp/spacesuit/codex.json",
-                ],
-                true,
-            );
-        }
-    };
-    profiles_absent();
+    assert_profiles_removed(&original);
     let inputs = Inputs::create();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         inputs.populate();
@@ -826,7 +807,7 @@ fn registered_live_auth_shares_only_selected_file_and_preserves_private_work() {
                     .unwrap()
                     .is_none()
         );
-        profiles_absent();
+        assert_profiles_removed(&original);
         for project in &projects {
             assert!(store.read_project_runtime(project).unwrap().is_none());
         }

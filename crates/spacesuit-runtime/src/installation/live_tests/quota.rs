@@ -235,26 +235,6 @@ fn lifecycle(project: &Id, session: &str, remove: bool) {
     command(&setting("SPACESUIT_K8S_TEST_CLI"), &arguments, true);
 }
 
-fn profiles_absent(inventory: &[[String; 3]]) {
-    for node in inventory.iter().filter(|item| item[0] == "Node") {
-        assert!(node[1].starts_with("k3d-spacesuit-wp026-impl-"));
-        command(
-            "docker",
-            &[
-                "--context",
-                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
-                "exec",
-                &node[1],
-                "test",
-                "!",
-                "-e",
-                "/var/lib/kubelet/seccomp/spacesuit/codex.json",
-            ],
-            true,
-        );
-    }
-}
-
 #[test]
 #[ignore = "requires idle explicit k3d, imported candidate images and the built public CLI"]
 fn native_launch_race_and_retained_quota_release() {
@@ -276,7 +256,7 @@ fn native_launch_race_and_retained_quota_release() {
         assert!(store.read_project_runtime(project).unwrap().is_none());
     }
     let original_inventory = object_identities(&["get", "nodes,namespaces,pv"]);
-    profiles_absent(&original_inventory);
+    assert_profiles_removed(&original_inventory);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let fixture = installed_fixture_with_quota(
             name.as_str(),
@@ -418,7 +398,7 @@ fn native_launch_race_and_retained_quota_release() {
         object_identities(&["get", "nodes,namespaces,pv"]),
         original_inventory
     );
-    profiles_absent(&original_inventory);
+    assert_profiles_removed(&original_inventory);
     assert!(load(&store, &name).unwrap().is_none());
     assert!(
         store
