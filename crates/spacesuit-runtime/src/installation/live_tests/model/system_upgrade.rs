@@ -1,13 +1,73 @@
 //! K24 subset: private imported Controller artifacts preserve one registered
 //! environment and useful same-thread work across upgrade and compatible rollback.
-//! Signed/public delivery, Hub upgrades and incompatible-state refusal remain
-//! separate acceptance assertions; this fixture does not qualify them.
+//! Unsupported retained state is refused unchanged, then restored for continuation.
+//! Signed/public delivery and Hub upgrades remain separate acceptance assertions.
 use super::*;
 use spacesuit_core::{
     backend::{RuntimeProvider, RuntimeResources},
     configuration::Digest,
 };
 use spacesuit_provider_kubernetes::KubernetesRuntimeProvider;
+use std::time::Instant;
+use zeroize::Zeroizing;
+
+fn node_state(node: &str, arguments: &[&str], input: Zeroizing<Vec<u8>>) -> Zeroizing<Vec<u8>> {
+    let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
+    let mut args = vec!["--context", &context, "exec", "--interactive", node];
+    args.extend_from_slice(arguments);
+    let output = fixture_command("docker", &args)
+        .run_supervised_secret(
+            input,
+            SupervisionLimits::new(8 * 1024 * 1024, 8 * 1024 * 1024, Duration::from_secs(30))
+                .unwrap(),
+            CancellationToken::default(),
+        )
+        .unwrap();
+    let bytes = Zeroizing::new(output.stdout);
+    let _diagnostic = Zeroizing::new(output.stderr);
+    assert!(
+        output.termination == SupervisedTermination::Natural
+            && output.process == (NativeProcessTermination::Exit { exit_code: 0 }),
+        "private Controller state operation failed"
+    );
+    bytes
+}
+
+fn replace_state(
+    node: &str,
+    path: &str,
+    metadata: &str,
+    expected: &Digest,
+    bytes: &Zeroizing<Vec<u8>>,
+) {
+    let next = Digest::of_bytes(bytes);
+    assert!(node_state(node, &["sh", "-c", r#"
+set -eu
+umask 077
+stage="$1.spacesuit-k24-stage"
+check() {
+    test -f "$1"; test ! -L "$1"
+    test "$(stat -c '%u:%g:%a' "$1")" = "$3"
+    test "$(sha256sum "$1" | cut -d' ' -f1)" = "$2"
+    for side in "$1.new" "$1.previous"; do test ! -e "$side"; test ! -L "$side"; done
+}
+check "$1" "$2" "$3"
+test ! -e "$stage"; test ! -L "$stage"
+(set -C; : > "$stage")
+owned=$(stat -c '%d:%i' "$stage")
+trap 'if test -n "$owned" && test ! -L "$stage" && test "$(stat -c "%d:%i" "$stage")" = "$owned"; then rm -- "$stage"; fi' EXIT
+cat > "$stage"
+test "$(sha256sum "$stage" | cut -d' ' -f1)" = "$4"
+chown "${3%:*}" "$stage"
+chmod "${3##*:}" "$stage"
+test "$(stat -c '%u:%g:%a' "$stage")" = "$3"
+sync "$stage"
+check "$1" "$2" "$3"
+mv -T -- "$stage" "$1"
+owned=''
+sync "$(dirname "$1")"
+"#, "controller-state-fixture", path, &expected.as_str()[7..], metadata, &next.as_str()[7..]], bytes.clone()).is_empty());
+}
 
 #[test]
 #[ignore = "requires idle local k3d, distinct imported Controller pins, public CLI and selected signed-in Codex authentication"]
@@ -30,6 +90,7 @@ fn registered_model_work_continues_through_controller_upgrade_and_rollback() {
     );
     assert!(store.read_project_runtime(&project).unwrap().is_none());
 
+    let mut saved_state: Option<Zeroizing<Vec<u8>>> = None;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let fixture = installed_fixture(name.as_str(), false);
         let registration = fixture.runtime.bind_project(project.clone());
@@ -185,9 +246,214 @@ fn registered_model_work_continues_through_controller_upgrade_and_rollback() {
                 "Controller {stage}: public exec and same-thread model edit passed independent tests; healthy Pod, managed process, runtime and exact claims preserved"
             );
         }
+
+        // K24: a future version must be refused before rewriting retained state.
+        let deployment = &fixture.deployment;
+        let client = &fixture.client;
+        let ns = deployment.system_namespace.name.as_str();
+        let controller = kubectl(&["get", "statefulset", "controller", "-n", ns]);
+        let pod = kubectl(&["get", "pod", "controller-0", "-n", ns]);
+        assert!(
+            pod["metadata"]["ownerReferences"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|owner| owner["uid"] == controller["metadata"]["uid"]
+                    && owner["controller"] == true)
+        );
+        assert!(
+            pod["spec"]["volumes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|volume| volume["name"] == "state"
+                    && volume["persistentVolumeClaim"]["claimName"] == "controller-state")
+        );
+        let claim = kubectl(&["get", "pvc", "controller-state", "-n", ns]);
+        let volume_name = claim["spec"]["volumeName"].as_str().unwrap();
+        let volume = kubectl(&["get", "pv", volume_name]);
+        assert!(
+            volume["spec"]["claimRef"]["uid"] == claim["metadata"]["uid"]
+                && volume["spec"]["claimRef"]["namespace"] == ns
+                && volume["spec"]["claimRef"]["name"] == "controller-state"
+        );
+        let disk = volume["spec"]["hostPath"]["path"].as_str().unwrap();
+        assert!(
+            disk.starts_with(&format!(
+                "/var/lib/spacesuit-shared/{}/",
+                &Digest::of_text(fixture.runtime.runtime_id.as_str()).as_str()[7..39]
+            )) && !disk.split('/').any(|part| matches!(part, "." | ".."))
+        );
+        let path = format!("{disk}/runtime-controller/kubernetes/kubernetes-runtime-state.json");
+        let node = pod["spec"]["nodeName"].as_str().unwrap();
+        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        let node_uid = kubectl(&["get", "node", node])["metadata"]["uid"].clone();
+        let bindings = || {
+            client.check_installation(deployment).unwrap();
+            assert!(
+                kubectl(&["get", "statefulset", "controller", "-n", ns])["metadata"]["uid"]
+                    == controller["metadata"]["uid"]
+            );
+            let current_claim = kubectl(&["get", "pvc", "controller-state", "-n", ns]);
+            let current_volume = kubectl(&["get", "pv", volume_name]);
+            assert!(
+                current_claim["metadata"]["uid"] == claim["metadata"]["uid"]
+                    && current_claim["spec"]["volumeName"] == volume_name
+                    && current_volume["metadata"]["uid"] == volume["metadata"]["uid"]
+                    && current_volume["spec"] == volume["spec"]
+                    && kubectl(&["get", "node", node])["metadata"]["uid"] == node_uid,
+                "Controller state storage binding changed"
+            );
+        };
+        let read = || {
+            node_state(
+                node,
+                &[
+                    "sh",
+                    "-c",
+                    "set -eu; test -f \"$1\"; test ! -L \"$1\"; for side in \"$1.new\" \"$1.previous\"; do test ! -e \"$side\"; test ! -L \"$side\"; done; cat \"$1\"",
+                    "controller-state-fixture",
+                    &path,
+                ],
+                Zeroizing::default(),
+            )
+        };
+        let metadata = || {
+            node_state(
+                node,
+                &["stat", "-c", "%u:%g:%a", &path],
+                Zeroizing::default(),
+            )
+        };
+        client.stop_controller(deployment).unwrap();
+        bindings();
+        let original_metadata = String::from_utf8(metadata().to_vec()).unwrap();
+        let original_metadata = original_metadata.trim();
+        let original = read();
+        let original_digest = Digest::of_bytes(&original);
+        let mut state: Value = serde_json::from_slice(&original).unwrap();
+        let target = KubernetesTarget::new(deployment, None).unwrap();
+        assert!(state["target"] == serde_json::to_value(target).unwrap());
+        assert!(state["contractVersion"] == "2.0.0");
+        state["contractVersion"] = json!("999.0.0");
+        let injected = Zeroizing::new(serde_json::to_vec(&state).unwrap());
+        drop(state);
+        let injected_digest = Digest::of_bytes(&injected);
+        saved_state = Some(original);
+        let original = saved_state.as_ref().unwrap();
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            replace_state(node, &path, original_metadata, &original_digest, &injected);
+            client.start_controller(deployment).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(90);
+            let mut failed_uid = None;
+            loop {
+                let current =
+                    kubectl(&["get", "pod", "controller-0", "-n", ns, "--ignore-not-found"]);
+                if !current.is_null() {
+                    let uid = current["metadata"]["uid"].clone();
+                    assert!(uid != pod["metadata"]["uid"]);
+                    assert!(
+                        failed_uid.get_or_insert_with(|| uid.clone()) == &uid,
+                        "failed Controller Pod was replaced"
+                    );
+                    assert!(
+                        current["metadata"]["ownerReferences"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|owner| owner["uid"] == controller["metadata"]["uid"]
+                                && owner["controller"] == true)
+                    );
+                    if current["spec"]["nodeName"].is_string() {
+                        assert!(current["spec"]["nodeName"] == node);
+                    }
+                    let status = &current["status"]["containerStatuses"][0];
+                    if !status.is_null() {
+                        assert!(status["name"] == "controller" && status["ready"] != true);
+                        if status["lastState"]["terminated"]["exitCode"] == 1 {
+                            break;
+                        }
+                    }
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "unsupported state did not produce Controller exit 1"
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let logs = Zeroizing::new(command(
+                "kubectl",
+                &[
+                    "--context",
+                    &setting("SPACESUIT_K8S_TEST_CONTEXT"),
+                    "--request-timeout=10s",
+                    "logs",
+                    "controller-0",
+                    "-n",
+                    ns,
+                    "-c",
+                    "controller",
+                    "--previous",
+                    "--limit-bytes=4096",
+                ],
+                true,
+            ));
+            assert!(logs.trim_ascii() == b"spacesuit-runtime-controller: OPS_INVALID_REQUEST: runtime backend state is invalid or exceeds its bound",
+                "unsupported state diagnostic did not match");
+            assert!(
+                Digest::of_bytes(&read()) == injected_digest,
+                "refused state bytes changed"
+            );
+            assert!(
+                metadata().trim_ascii() == original_metadata.as_bytes(),
+                "state metadata changed"
+            );
+            assert_eq!(claims(deployment), before_claims);
+        }));
+        // Restoration is outside the fault catch; a failed restore leaves saved_state
+        // armed outside both catches and prevents the public uninstall below.
+        client.stop_controller(deployment).unwrap();
+        bindings();
+        let current = Digest::of_bytes(&read());
+        if current != original_digest {
+            assert!(
+                current == injected_digest,
+                "unexpected state preserved; restoration refused"
+            );
+            replace_state(node, &path, original_metadata, &injected_digest, original);
+        }
+        assert!(Digest::of_bytes(&read()) == original_digest);
+        assert!(metadata().trim_ascii() == original_metadata.as_bytes());
+        saved_state = None;
+        client.start_controller(deployment).unwrap();
+        wait_ready(client, deployment).unwrap();
+        if let Err(failure) = refused {
+            std::panic::resume_unwind(failure);
+        }
+        assert_eq!(verify(previous_assertions), previous_code);
+        assert!(
+            model_command(
+                &project,
+                Some(&thread),
+                "Add the docstring \"Return the scaled sum plus start.\" to total. Keep behavior unchanged, preserve test_total.py, and run python3 -m unittest -v."
+            ) == thread
+        );
+        let assertions = format!(
+            "{previous_assertions}; assert total.__doc__ == 'Return the scaled sum plus start.'"
+        );
+        assert_ne!(verify(&assertions), previous_code);
+        assert_eq!(identity(), before);
+        assert_eq!(claims(deployment), before_claims);
+        eprintln!(
+            "Controller incompatible state: startup exit and diagnostic, exact state preservation, restoration and same-thread useful work passed"
+        );
     }));
     // Public uninstall runs after either success or panic, including a partial
     // image transition whose ready flag has not yet been restored.
+    assert!(
+        saved_state.is_none(),
+        "Controller state restoration failed; installation retained"
+    );
     if load(&store, &name).unwrap().is_some() {
         assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
     }
