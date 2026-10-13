@@ -119,25 +119,6 @@ impl DesktopSshIdentity {
         self.record_client_registration(&state)
     }
 
-    pub(super) fn record_kubernetes(
-        &self,
-        resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
-    ) -> Result<(), CommandError> {
-        let (key, _) = identity_names(
-            resources.project_id().as_str(),
-            resources.environment_instance_id(),
-            resources.environment_id(),
-        );
-        if key != self.key_id || !resources.running() {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-        // A reconnect hint for this admitted boot, never lifecycle authority.
-        let mut state = self.client_registration()?;
-        state.container = None;
-        state.kubernetes = Some(resources.clone());
-        self.record_client_registration(&state)
-    }
-
     pub(super) fn record_client_registration(
         &self,
         state: &ClientRegistration,
@@ -147,10 +128,7 @@ impl DesktopSshIdentity {
             .ok_or_else(|| ssh_io("SSH registration is missing"))?;
         let text =
             std::str::from_utf8(&bytes).map_err(|_| ssh_io("SSH registration is invalid"))?;
-        let mut updated = format!(
-            "{CLIENT_STATE_PREFIX}{}\n",
-            serde_json::to_string(state).map_err(|_| ssh_io("client registration encoding"))?
-        );
+        let mut updated = client_registration_prefix(state)?;
         for line in text
             .lines()
             .filter(|line| !line.starts_with(CLIENT_STATE_PREFIX))
@@ -699,14 +677,27 @@ pub(super) fn register(
     ready: RuntimeSshReady,
     selector: Option<&ConnectionSelector>,
 ) -> Result<DesktopSshRegistration, CommandError> {
-    register_transport(identity, ready, selector, None)
+    let clients = identity.client_registration()?;
+    register_transport(identity, ready, selector, None, &clients)
 }
 
 pub(super) fn register_kubernetes(
     identity: &DesktopSshIdentity,
     ready: RuntimeSshReady,
     selector: &ConnectionSelector,
+    resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
 ) -> Result<DesktopSshRegistration, CommandError> {
+    let (key, _) = identity_names(
+        resources.project_id().as_str(),
+        resources.environment_instance_id(),
+        resources.environment_id(),
+    );
+    if key != identity.key_id || !resources.running() {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    let mut clients = identity.client_registration()?;
+    clients.container = None;
+    clients.kubernetes = Some(resources.clone());
     let executable = env::current_exe().map_err(|_| ssh_io("native executable discovery"))?;
     let executable = executable
         .to_str()
@@ -726,7 +717,7 @@ pub(super) fn register_kubernetes(
         quote(selector.project_id.as_str()),
         quote(selector.session.as_str())
     );
-    register_transport(identity, ready, Some(selector), Some(&proxy))
+    register_transport(identity, ready, Some(selector), Some(&proxy), &clients)
 }
 
 fn register_transport(
@@ -734,6 +725,7 @@ fn register_transport(
     ready: RuntimeSshReady,
     selector: Option<&ConnectionSelector>,
     proxy: Option<&str>,
+    clients: &ClientRegistration,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
     let known_hosts = identity
@@ -788,7 +780,9 @@ fn register_transport(
         }
         None => (String::new(), String::new()),
     };
-    let client_registration = client_registration_prefix(previous.as_deref())?;
+    // Publish the exact reconnect and cleanup identity with the wrapper, even
+    // when the subsequent SSH check fails before Desktop enrollment.
+    let client_registration = client_registration_prefix(clients)?;
     let configuration = format!(
         "{client_registration}{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
         identity.key_id,
@@ -805,17 +799,13 @@ fn register_transport(
     })
 }
 
-fn client_registration_prefix(previous: Option<&[u8]>) -> Result<String, CommandError> {
+fn client_registration_prefix(state: &ClientRegistration) -> Result<String, CommandError> {
     // OpenSSH may hold the wrapper open while its preparation command runs.
-    // Include the default state on first publication so a retained launch does
+    // Include client state on first publication so a retained launch does
     // not need to replace an otherwise identical wrapper on Windows.
-    let state = previous
-        .map(read_client_registration)
-        .transpose()?
-        .unwrap_or_default();
     Ok(format!(
         "{CLIENT_STATE_PREFIX}{}\n",
-        serde_json::to_string(&state).map_err(|_| ssh_io("client registration encoding"))?
+        serde_json::to_string(state).map_err(|_| ssh_io("client registration encoding"))?
     ))
 }
 
@@ -1766,6 +1756,73 @@ mod tests {
         assert_eq!(fs::read(config_path).unwrap(), config);
     }
 
+    #[test]
+    fn failed_verification_leaves_published_kubernetes_ownership_for_exact_cleanup() {
+        // K27: verification failure after file publication must not orphan the
+        // generated connection before its Kubernetes ownership is recorded.
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let other = fixture.selector(EnvironmentInstanceId::new("other").unwrap());
+        let other_path = fixture.declare(&other);
+        let other_before = fs::read(&other_path).unwrap();
+        let config_path = fixture.0.join("codex-app/config.json");
+        let desktop_before = fs::read(&config_path).unwrap();
+        let resources = kubernetes_resources(&selected, "removed-runtime");
+        let (key_id, host_alias) = identity_names(
+            selected.project_id.as_str(),
+            &selected.session,
+            &selected.environment_id,
+        );
+        let directory = fixture.0.join("ssh");
+        let path = directory.join(format!("{key_id}.conf"));
+        let key_path = directory.join(format!("{key_id}.key"));
+        fs::write(&key_path, b"reusable identity fixture").unwrap();
+        let identity = DesktopSshIdentity {
+            key_id,
+            host_alias,
+            directory: directory.clone(),
+            public_key: Vec::new(),
+        };
+        let clients = ClientRegistration {
+            kubernetes: Some(resources.clone()),
+            ..Default::default()
+        };
+        // The common writer publishes first. This invalid local port makes its
+        // verifier fail before discovering or executing an external SSH client.
+        let ready = RuntimeSshReady {
+            endpoint: RuntimeSshEndpoint {
+                host_address: "127.0.0.1".into(),
+                host_port: 0,
+                runtime_user: Id::new("developer").unwrap(),
+            },
+            radio_endpoint: None,
+            host_public_key: "unused fixture key".into(),
+        };
+        assert!(register_transport(&identity, ready, Some(&selected), None, &clients).is_err());
+        let published = fs::read(&path).unwrap();
+        let recorded = read_client_registration(&published).unwrap();
+        assert_eq!(recorded.kubernetes.as_ref(), Some(&resources));
+        assert!(recorded.container.is_none());
+        assert!(path.with_extension("endpoint").is_file());
+        assert!(
+            unregister_at(
+                &directory,
+                &fixture.0.join("codex-app"),
+                &selected.project_id,
+                &selected.session,
+                &selected.environment_id,
+                None,
+                Some(&published)
+            )
+            .unwrap()
+        );
+        assert!(!path.exists());
+        assert!(!path.with_extension("endpoint").exists());
+        assert_eq!(fs::read(key_path).unwrap(), b"reusable identity fixture");
+        assert_eq!(fs::read(other_path).unwrap(), other_before);
+        assert_eq!(fs::read(config_path).unwrap(), desktop_before);
+    }
+
     #[cfg(windows)]
     #[test]
     fn initial_client_registration_stays_unchanged_while_openssh_reads_it() {
@@ -1780,7 +1837,7 @@ mod tests {
         );
         let directory = fixture.0.join("ssh");
         let path = directory.join(format!("{key_id}.conf"));
-        let prefix = client_registration_prefix(None).unwrap();
+        let prefix = client_registration_prefix(&ClientRegistration::default()).unwrap();
         let contents = format!("{prefix}{}", registration_text(&selector));
         fs::write(&path, &contents).unwrap();
         // Match the OpenSSH reader: another reader is allowed, replacement is not.
@@ -1799,7 +1856,8 @@ mod tests {
             .record_client_registration(&ClientRegistration::default())
             .unwrap();
         assert_eq!(
-            client_registration_prefix(Some(contents.as_bytes())).unwrap(),
+            client_registration_prefix(&read_client_registration(contents.as_bytes()).unwrap())
+                .unwrap(),
             prefix
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);

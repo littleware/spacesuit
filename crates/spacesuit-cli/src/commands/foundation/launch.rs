@@ -676,9 +676,12 @@ fn register_kubernetes_clients(
     CommandError,
 > {
     let _environment_set = desktop_ssh::lock_kubernetes_registration(&environment.resources)?;
-    let desktop_ssh =
-        desktop_ssh::register_kubernetes(&identity, environment.ssh.clone(), selector)?;
-    identity.record_kubernetes(&environment.resources)?;
+    let desktop_ssh = desktop_ssh::register_kubernetes(
+        &identity,
+        environment.ssh.clone(),
+        selector,
+        &environment.resources,
+    )?;
     let clients = register_clients(
         &identity,
         &desktop_ssh,

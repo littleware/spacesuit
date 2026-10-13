@@ -176,18 +176,19 @@ PersistentVolumes. Independent checks found the owned node profile absent on all
 three nodes. Generated SSH/setup declarations were left behind, exposing
 the separate native cleanup defect under repair. K23/K33 and G12 remain unqualified.
 
-A subsequent run used the imported Controller index
+Two subsequent runs used the imported Controller index
 `sha256:c73f0f3fc4917df2023c00bb700b80c71aea0b40664ab954f0977bac2c23eb33`,
-which distinguishes policy startup and endpoint-admission failures. The run failed
-in 554.08 s before its first model assertion with native operations-store lock
-contention. The former diagnostic did not identify the command or lock scope;
-source review found no nested environment-set acquisition on registered launch
-or exec. Static diagnostics now distinguish runtime settings, environment records,
-contract records and the environment set, and the fixture identifies only the
-public command verb. Locking semantics remain unchanged. This attempt provides no
-new strong-mode qualification. Public uninstall completed; independent checks
-found only the four initial namespaces, no PersistentVolumes, no owned node
-profiles on all three nodes and no generated SSH files for the selected project.
+which distinguishes policy startup and endpoint-admission failures. Both failed
+before their first model assertion: one in 554.08 s with unidentified native-store
+lock contention, the next in 649.51 s during initial launch's SSH readiness check.
+Source review found no nested environment-set acquisition on registered launch
+or exec. Static diagnostics now distinguish lock scope, the public command verb
+and typed SSH verification outcomes without exposing command arguments or raw SSH
+output. Locking, deadlines and readiness success conditions remain unchanged.
+Neither attempt adds strong-mode qualification. Both removed cluster resources;
+independent checks found only the four initial namespaces, no PersistentVolumes
+and no owned node profiles on all three nodes. The second left two generated SSH
+files, exposing the partial-publication ownership gap described below.
 
 ## Native client cleanup
 
@@ -206,9 +207,15 @@ ownership, replacement, lock exclusion and incomplete/replaced/forgotten runtime
 checks. The eight Desktop declaration tests passed. Provider units passed 85
 cases, Runtime units passed 99, and CLI/provider/Runtime all-target/all-feature
 Clippy passed in 32.02 s. The expanded public-removal fixture compiles and awaits
-live qualification. The subsequent failed strong fixture completed public removal
-with the cleanup implementation and left no selected-project SSH files. Three
-stale test setup declarations and six SSH include files
+live qualification. The first subsequent failed strong fixture completed public
+removal with no selected-project SSH files. The later SSH-verification failure
+showed that file publication preceded ownership recording. Kubernetes now writes
+the exact reconnect and cleanup identity into the initial wrapper before verifying
+SSH. The regression exercises real file publication, failed verification and exact
+cleanup while preserving keys and unrelated state; all 15 focused SSH tests pass
+with one external test ignored. The two incomplete task-created files were moved
+to recovery storage after exact selector, timestamp, path and content checks.
+Three earlier stale test setup declarations and six SSH include files
 were separately retired with recovery copies after exact ownership and namespace
 absence checks. Cached entries previously imported into Desktop may still require
 its supported Connections removal action; removing setup declarations does not
