@@ -1654,11 +1654,17 @@ whose complete digests are recorded in this report.
   target for Linux amd64, with the same SBOM/provenance and vulnerability/secret
   scan requirements as the other installation images. Registry publication and
   signed-artifact qualification remain open.
+- The private release publisher now requires the namespace-engine image alongside
+  the base, Controller and Hub images. Its previous three-image archive check
+  rejected the complete installation bundle. The existing archive test reproduced
+  that failure before the fix and now independently supplies all four components,
+  with missing/substituted components rejected. No publication was performed.
 
 ## Verification
 
 | Command | Outcome |
 |---|---|
+| `python -m unittest discover -s release -p 'test_*.py'` | PASS: 19 tests, 0.235 s on the `a75e6fa` checkout with the four-image publisher amendment; local archive validation only, no signing or registry qualification. |
 | `cargo test --locked -p spacesuit-core --lib host_control::admission::tests -- --nocapture` | PASS: 6 tests, 0.10 s after 35.94 s compilation; canonical admission validity and enforcement-state evidence. |
 | `cargo test --locked -p spacesuit-provider-kubernetes --lib --test contract -- --nocapture` | PASS: 87 unit and 30 contract tests; 13 live cases explicitly ignored. Includes historical admission, observation loss, current drift, confirmed stops and resource round-trips. |
 | `cargo test --locked -p spacesuit-runtime --lib --bin spacesuit-runtime-controller -- --nocapture` | PASS: 106 library and 5 Controller tests; 12 live cases explicitly ignored. Includes persisted observations and reconciliation of a retained stop after Controller reopen. |

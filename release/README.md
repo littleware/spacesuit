@@ -47,9 +47,10 @@ Prepare one flat, reviewed asset directory containing:
   `.manifest.json` files, all from the same native source revision.
 - `spacesuit-source.tar.gz` from `git archive` of that exact revision.
 - `spacesuit-images-linux-amd64.tar.gz`: gzip-compressed `docker image save`
-  output containing exactly the tested `spacesuit-base`, `spacesuit-radio-hub`
-  and `spacesuit-runtime-controller` images. Export from Docker's containerd
-  image store so the OCI indices and attestations retain their exact digests.
+  output containing exactly the tested `spacesuit-base`, `spacesuit-radio-hub`,
+  `spacesuit-runtime-controller` and `spacesuit-network-engine` images. Export
+  from Docker's containerd image store so the OCI indices and attestations retain
+  their exact digests.
 - `release-notes.md`, accurately identifying the selected image evidence scope
   and outstanding manual/public-release checks.
 - `SHA256SUMS`, with one lowercase SHA-256, two spaces and filename per other

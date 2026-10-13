@@ -131,7 +131,11 @@ class Publication(unittest.TestCase):
             publish.native_packages(self.root, REVISION, {})
 
     def test_oci_archive_requires_all_components_matching_config_and_amd64(self):
-        def make_archive(architecture="amd64", extra=False):
+        # WP-026 installation delivery includes the namespace engine.
+        components = ("spacesuit-base", "spacesuit-radio-hub",
+                      "spacesuit-runtime-controller", "spacesuit-network-engine")
+
+        def make_archive(architecture="amd64", extra=False, selected=components):
             contents, descriptors, saved = {}, [], []
 
             def blob(value):
@@ -140,7 +144,7 @@ class Publication(unittest.TestCase):
                 contents["blobs/sha256/" + digest] = data
                 return "sha256:" + digest
 
-            for component in publish.COMPONENTS:
+            for component in selected:
                 config = blob({"architecture": architecture, "os": "linux", "component": component})
                 manifest = blob({"config": {"digest": config}})
                 index = blob({"manifests": [{"digest": manifest, "platform": {"os": "linux", "architecture": architecture}}]})
@@ -158,11 +162,15 @@ class Publication(unittest.TestCase):
                     archive.addfile(info, io.BytesIO(data))
             return path
 
-        self.assertEqual(set(publish.image_archive(make_archive())), set(publish.COMPONENTS))
+        self.assertEqual(set(publish.image_archive(make_archive())), set(components))
         with self.assertRaisesRegex(ValueError, "AMD64"):
             publish.image_archive(make_archive("arm64"))
-        with self.assertRaisesRegex(ValueError, "exactly three"):
+        with self.assertRaisesRegex(ValueError, "exactly 4"):
             publish.image_archive(make_archive(extra=True))
+        with self.assertRaisesRegex(ValueError, "exactly 4"):
+            publish.image_archive(make_archive(selected=components[:-1]))
+        with self.assertRaisesRegex(ValueError, "Unexpected or repeated image component"):
+            publish.image_archive(make_archive(selected=components[:-1] + ("unrecognized-image",)))
 
     def test_read_only_and_interrupted_publication_retry(self):
         args = argparse.Namespace(repository="owner/spacesuit", staging_tag="staging-test", tag=TAG,
