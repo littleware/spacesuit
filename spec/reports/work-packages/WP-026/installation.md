@@ -66,6 +66,20 @@ effect/ownership refusal. Cleanup observation additionally proves exact halt
 before recording a revoked environment as stopped and retains that proof through
 partial resource deletion.
 
+Full trusted specification validation passed at
+`09625596fd45354eb0d4a46aa546a14aac84a0a0`: validator exit 0, 405,819 ms,
+with the pinned base and enforcement root recorded below. The clean-source native
+CLI build passed in 66 s; its executable SHA-256 is
+`1df6c777389936469c71a0f70f644c715305992b51e626cd1d3030e41a4b5353`.
+The full production image command also passed:
+`docker --context desktop-linux build --platform linux/amd64 --progress plain --tag spacesuit-runtime-controller:wp026-observation-0962559 --file images/runtime-controller/Dockerfile .`.
+The Controller index is
+`sha256:5bf1b3c31119fbae4ca738800bb3dd341c96177f49ca916a33e51fc330612c15`
+and its amd64 manifest is
+`sha256:adee53da196783f47b8d92a600b854782d0fa39a694172add4f704c6024185c7`.
+Engine, Hub and base pins remain unchanged. These builds do not establish
+installed outage or final resource qualification.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
