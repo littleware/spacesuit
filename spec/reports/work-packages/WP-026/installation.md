@@ -211,6 +211,21 @@ namespaces, zero PersistentVolumes, the three original nodes without owned profi
 or API-partition residue, and zero native processes. Policy outage, the separate
 packet-cutoff check and complete K35/native-client acceptance remain open.
 
+The policy-outage attempt used that same frozen executable:
+`target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::model::controller_loss::policy::registered_policy_outage_preserves_admitted_work_and_control --ignored --exact --nocapture --test-threads=1`.
+It failed in 752.07 s during the healthy-route baseline, before applying the fault.
+The backtrace identifies that compound probe, not its first failing subcommand.
+Source review found a deterministic fixture mismatch: all IPv4 DNS destinations
+are redirected to the governed resolver, so an explicit alternative DNS address
+must return the same bounded synthetic answer while healthy. The fixture had
+incorrectly required failure. Its corrected healthy check requires that exact
+answer; during outage both DNS queries still must fail, and direct upstream TCP
+remains denied. This follows FR-NETWORK-CONTROL-002-EGRESS AC-9 without changing
+production behavior. Independent review, formatting and whitespace checks passed.
+Public uninstall and independent cleanup confirmed four baseline namespaces,
+zero PersistentVolumes, three original nodes without owned profiles or partition
+residue, and zero native processes. Policy-outage behavior remains unqualified.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
@@ -1742,8 +1757,8 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
   Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
   authored and compiled. The corrected API-loss, engine-loss and both-mode drift
-  recovery cases passed as recorded above; policy outage still awaits execution
-  against the current implementation;
+  recovery cases passed as recorded above; policy outage awaits a successful rerun
+  after correcting its healthy DNS baseline;
   the policy case claims local admitted work and reachable retained control during
   the outage, with model work after recovery. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects

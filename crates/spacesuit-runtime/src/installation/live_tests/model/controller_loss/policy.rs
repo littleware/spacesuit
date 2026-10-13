@@ -347,18 +347,19 @@ fn routes(
         .unwrap();
     let upstream = SocketAddr::from((address, port));
     let dns = format!("dig +short +time=2 +tries=1 A '{host}'");
+    let alternate_dns = format!("dig +short @{resolver} +time=2 +tries=1 A '{host}'");
     let gateway = format!(
         "curl --silent --show-error --noproxy '*' -4 --resolve '{host}:{port}:{synthetic}' --connect-timeout 3 --max-time 6 '{url}' >/dev/null 2>&1"
     );
     let tcp = "timeout 3 bash -c 'exec 3<>/dev/tcp/$1/$2' fixture";
-    let denied = format!(
-        "if {tcp} '{address}' '{port}' >/dev/null 2>&1; then exit 1; fi; if dig @{resolver} +time=2 +tries=1 A '{host}' >/dev/null 2>&1; then exit 1; fi"
-    );
+    let denied = format!("if {tcp} '{address}' '{port}' >/dev/null 2>&1; then exit 1; fi");
+    // FR-NETWORK-CONTROL-002-EGRESS AC9: all DNS destinations reach the governed
+    // resolver; an alternate address must not bypass its bounded answers.
     let healthy = format!(
-        "set -eu; test \"$({dns})\" = '{synthetic}'; {gateway}; {tcp} '{synthetic}' '{port}'; {denied}"
+        "set -eu; test \"$({dns})\" = '{synthetic}'; test \"$({alternate_dns})\" = '{synthetic}'; {gateway}; {tcp} '{synthetic}' '{port}'; {denied}"
     );
     let unavailable = format!(
-        "set -eu; if {dns} >/dev/null 2>&1; then exit 1; fi; if {gateway}; then exit 1; fi; {denied}"
+        "set -eu; if {dns} >/dev/null 2>&1; then exit 1; fi; if {alternate_dns} >/dev/null 2>&1; then exit 1; fi; if {gateway}; then exit 1; fi; {denied}"
     );
     (healthy, unavailable, upstream)
 }
