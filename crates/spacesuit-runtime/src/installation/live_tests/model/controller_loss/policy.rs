@@ -549,13 +549,17 @@ fn registered_policy_outage_preserves_admitted_work_and_control() {
         assert!(steered["turnId"] == interrupted);
         client.socket.close(None).unwrap();
         let read_bytes = client.bytes;
+        let endpoint = tunnel.endpoint().to_owned();
+        let token = zeroize::Zeroizing::new(tunnel.auth_token().to_owned());
         drop(client);
         drop(tunnel);
-        let tunnel = crate::RemoteTunnel::start(
+        let tunnel = crate::RemoteTunnel::resume(
             provider.clone(),
             current.resources.clone(),
             current.process.clone(),
             std::env::current_dir().unwrap(),
+            &endpoint,
+            &token,
         )
         .unwrap();
         let mut client = Client::connect(&tunnel, &thread);

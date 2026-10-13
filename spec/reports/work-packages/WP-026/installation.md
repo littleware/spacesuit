@@ -226,6 +226,21 @@ Public uninstall and independent cleanup confirmed four baseline namespaces,
 zero PersistentVolumes, three original nodes without owned profiles or partition
 residue, and zero native processes. Policy-outage behavior remains unqualified.
 
+The corrected-baseline retry failed in 845.52 s at retained-control reconnect.
+Its Runtime test executable SHA-256 was
+`b70882502807ad0c4a987fcd4e9f2fc3e1f05bce29fe7641deab733b5d815022`;
+production pins remained unchanged. Healthy route checks, fault injection,
+degraded status, exact boot/rule/claim/credential preservation, independent local
+work and steering passed before the failure. The fixture dropped its tunnel and
+called `RemoteTunnel::start`, which correctly refused a new route during policy
+loss. It now saves the original endpoint and bearer in memory and uses
+`RemoteTunnel::resume`, preserving the ADR-013 same-boot grant and the provider's
+per-connection identity verification. Independent source review confirmed this
+fixture error; no production change was needed. Public uninstall and independent
+namespace, volume, node-profile, partition-residue and native-process cleanup
+passed. Interruption, credential refusal and restored-policy continuation remain
+unqualified until the complete case passes.
+
 The bounded K20 native quota fixture is implemented. It races two native launches
 under the specified two-total/one-running limit, verifies exact-key replay and
 stable quota refusals, then checks stop/removal capacity release with unrelated
