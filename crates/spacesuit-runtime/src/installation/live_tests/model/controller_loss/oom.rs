@@ -215,7 +215,7 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
         .unwrap()
         .trim()
         .to_owned();
-        let node_uid = kubectl(&["get", "node", &selected.node_name])["metadata"]["uid"].clone();
+        let node_uid = node_observation(&selected.node_name)["metadata"]["uid"].clone();
         let cid = selected.container_id.strip_prefix("containerd://").unwrap();
         let marker = format!("/tmp/spacesuit-k20-oom-{cid}");
         fixture
@@ -336,7 +336,7 @@ exit 1"#,
             );
             serde_json::from_slice::<Value>(&observed.stdout).unwrap()
         });
-        assert!(kubectl(&["get", "node", &selected.node_name])["metadata"]["uid"] == node_uid);
+        assert!(node_observation(&selected.node_name)["metadata"]["uid"] == node_uid);
         // Observation only: no launch/exec/reconnect may rescue the killed boot.
         let deadline = Instant::now() + Duration::from_secs(300);
         let restored = loop {

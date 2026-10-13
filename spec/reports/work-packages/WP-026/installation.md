@@ -305,7 +305,21 @@ trace, formatting and whitespace checks passed. The Runtime library suite passed
 109 tests with 18 live cases explicitly ignored in 29.37 s after 43.35 s compilation;
 Runtime all-target/all-feature Clippy passed in 45.90 s. This compiled snapshot
 also contains the quota and retained-policy-route corrections. The worker case has
-not run live; safe release, automatic migration and complete K21 remain unqualified.
+not passed live; safe release, automatic migration and complete K21 remain unqualified.
+
+The first worker invocation failed during setup after 377.84 s, before applying
+the partition or stopping a worker:
+`./target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::model::controller_loss::worker::registered_model_recovers_after_fenced_worker_death --ignored --exact --nocapture --test-threads=1`.
+Full Node responses exceeded the fixture's output capacity because they included
+the accumulated cached-image inventory. Public uninstall and independent checks
+restored the three original schedulable nodes, four baseline namespaces and zero
+volumes, profiles, API-partition residue or native processes. A shared fixture
+query now requests only identity, scheduling, readiness, addresses and version
+fields, retaining absent observations. Its live read returned all three nodes in
+4,307 bytes. Worker, OOM and external-access node observations use that query;
+worker scheduling patches also request only a name receipt. No production bound
+or behavior changed. Compilation passed in 37.52 s and Runtime all-target/all-feature
+Clippy passed in 27.55 s. A corrected installed worker run remains necessary.
 
 Full trusted specification validation passed at
 `d5041098c9cec610e1139b31a2bffd69ef9aa278`: validator exit 0, 402,858 ms,
@@ -339,6 +353,11 @@ Source review corrected per-object kubectl JSON parsing and removed an invalid
 assumption that Kubernetes omits its service-address environment variables.
 Compilation passed in 39.27 s and Runtime all-target/all-feature Clippy passed
 in 28.54 s. Live K28 behavior remains unqualified.
+
+Full trusted specification validation passed at
+`53b5b181e82cf5acb423579876555348dad0dcd2`: validator exit 0, 390,567 ms,
+using the pinned base and enforcement root recorded below. This includes the
+OOM and selected external-access automation links; it establishes no live verdict.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and

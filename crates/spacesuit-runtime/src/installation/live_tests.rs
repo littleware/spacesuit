@@ -139,6 +139,41 @@ fn object_identities(arguments: &[&str]) -> Vec<[String; 3]> {
     rows
 }
 
+// The cached-image inventory can exceed the fixture's output bound. Query only
+// node identity, scheduling and readiness fields, preserving absent observations.
+fn node_observations(selectors: &[&str]) -> serde_json::Value {
+    let config = setting("SPACESUIT_K8S_TEST_KUBECONFIG");
+    let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
+    let mut args = vec![
+        "--kubeconfig",
+        &config,
+        "--context",
+        &context,
+        "get",
+        "nodes",
+    ];
+    args.extend_from_slice(selectors);
+    args.extend(["-o", r#"jsonpath={range .items[*]}{.metadata.name}{"\t"}{.metadata.uid}{"\t"}{.spec}{"\t"}{.status.conditions}{"\t"}{.status.addresses}{"\t"}{.status.nodeInfo}{"\n"}{end}"#]);
+    let output = String::from_utf8(command("kubectl", &args, true)).unwrap();
+    let items: Vec<_> = output.lines().map(|line| {
+        let fields: [&str; 6] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let field = |index: usize| -> serde_json::Value {
+            if fields[index].is_empty() { serde_json::Value::Null }
+            else { serde_json::from_str(fields[index]).unwrap() }
+        };
+        serde_json::json!({"metadata":{"name":fields[0],"uid":fields[1]},
+            "spec":field(2),"status":{"conditions":field(3),"addresses":field(4),"nodeInfo":field(5)}})
+    }).collect();
+    serde_json::json!({"items":items})
+}
+
+fn node_observation(name: &str) -> serde_json::Value {
+    let nodes = node_observations(&["--field-selector", &format!("metadata.name={name}")]);
+    let nodes = nodes["items"].as_array().unwrap();
+    assert!(nodes.len() <= 1);
+    nodes.first().cloned().unwrap_or(serde_json::Value::Null)
+}
+
 fn claims(deployment: &Deployment) -> Vec<serde_json::Value> {
     [&deployment.system_namespace, &deployment.workload_namespace]
         .into_iter()

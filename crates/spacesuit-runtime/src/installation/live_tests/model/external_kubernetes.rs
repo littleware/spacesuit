@@ -90,7 +90,7 @@ impl ExternalTarget {
     }
 
     fn start(&mut self) {
-        let nodes = kubectl(&["get", "nodes"]);
+        let nodes = node_observations(&[]);
         let servers: Vec<_> = nodes["items"]
             .as_array()
             .unwrap()
@@ -437,7 +437,7 @@ fn selected_external_kubernetes_access_preserves_scope_and_read_only_authority()
         // Hosting API is independently healthy; its protected endpoints must
         // remain unreachable from the workload even with selected external access.
         assert!(
-            !kubectl(&["get", "nodes"])["items"]
+            !node_observations(&[])["items"]
                 .as_array()
                 .unwrap()
                 .is_empty()

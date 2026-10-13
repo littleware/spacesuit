@@ -37,7 +37,7 @@ fn wait_for(mut check: impl FnMut() -> bool, seconds: u64, message: &str) {
 // Cordon only for initial placement; restore every original value before loss.
 fn schedulable(original: &Value, blocked: bool) {
     let name = original["metadata"]["name"].as_str().unwrap();
-    let current = kubectl(&["get", "node", name]);
+    let current = node_observation(name);
     assert!(current["metadata"]["uid"] == original["metadata"]["uid"]);
     let desired = if blocked {
         json!(true)
@@ -57,14 +57,18 @@ fn schedulable(original: &Value, blocked: bool) {
     } else {
         json!({"op":"add","path":"/spec/unschedulable","value":desired})
     });
-    kubectl(&[
-        "patch",
-        "node",
-        name,
-        "--type=json",
-        "-p",
-        &serde_json::to_string(&patch).unwrap(),
-    ]);
+    kube(
+        &[
+            "patch",
+            "node",
+            name,
+            "--type=json",
+            "-p",
+            &serde_json::to_string(&patch).unwrap(),
+            "--output=name",
+        ],
+        Vec::new(),
+    );
 }
 
 struct Worker {
@@ -96,7 +100,7 @@ impl Worker {
                 && !network.starts_with("container:"),
             "cold-stop proof requires the fixture's private process and network namespaces"
         );
-        let node = kubectl(&["get", "node", &name]);
+        let node = node_observation(&name);
         assert!(node_ready(&node));
         let pods = kubectl(&[
             "get",
@@ -136,12 +140,7 @@ impl Worker {
             .client
             .network_engine_on_node(&fixture.deployment, &name)
             .unwrap();
-        let servers = kubectl(&[
-            "get",
-            "nodes",
-            "-l",
-            "node-role.kubernetes.io/control-plane=true",
-        ]);
+        let servers = node_observations(&["-l", "node-role.kubernetes.io/control-plane=true"]);
         let servers = servers["items"].as_array().unwrap();
         assert!(servers.len() == 1, "fixture expects one API server");
         let server = &servers[0];
@@ -285,7 +284,7 @@ exec /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib
 
     fn release_dead_node(&self, fixture: &InstalledFixture) {
         self.confirm_dead();
-        let node = kubectl(&["get", "node", &self.name, "--ignore-not-found"]);
+        let node = node_observation(&self.name);
         if !node.is_null() {
             assert!(
                 node["metadata"]["uid"] == self.uid,
@@ -355,11 +354,11 @@ exec /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib
             }
         }
         wait_for(
-            || node_ready(&kubectl(&["get", "node", &self.name, "--ignore-not-found"])),
+            || node_ready(&node_observation(&self.name)),
             300,
             "owned worker did not rejoin",
         );
-        let node = kubectl(&["get", "node", &self.name]);
+        let node = node_observation(&self.name);
         if self.cold {
             assert!(
                 node["metadata"]["uid"] != self.uid,
@@ -419,7 +418,7 @@ fn registered_model_recovers_after_fenced_worker_death() {
                 .starts_with("k3d-spacesuit-wp026-impl-server-"),
             "system components must start on the fixture server"
         );
-        let nodes = kubectl(&["get", "nodes"]);
+        let nodes = node_observations(&[]);
         let nodes = nodes["items"].as_array().unwrap();
         let workers = nodes
             .iter()
@@ -551,7 +550,7 @@ fn registered_model_recovers_after_fenced_worker_death() {
         fault.block();
         let first = fault.heartbeat();
         wait_for(
-            || !node_ready(&kubectl(&["get", "node", &fault.name])),
+            || !node_ready(&node_observation(&fault.name)),
             150,
             "worker control partition was not observed",
         );
