@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-13'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, HLR-PLATFORM-011, UC-KUBERNETES-HOSTING-001]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -47,3 +47,13 @@ and [installed image replacement case](../../../../../crates/spacesuit-runtime/s
 exercise their stated public-command, file-change, thread-continuation and original-operation replay assertions.
 Their bounded results and blockers are recorded in the installation report;
 none substitutes for the required real-client journeys or a complete-case verdict.
+
+The [selected external Kubernetes case](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/external_kubernetes.rs)
+uses one separate bounded target cluster and distinct synthetic write/read-only
+credentials. Real Codex work changes and rereads the allowed ConfigMap; independent
+API checks verify exact object identity, preserved unrelated data and Forbidden
+responses outside the selected authority. Both selections must remain unable to
+reach the independently healthy hosting API or obtain its mounted credentials.
+The fixture verifies projected credential scope and removes only recorded owned
+resources after public hosting-runtime removal. Its live result belongs in the
+installation report; source presence alone does not qualify K28.

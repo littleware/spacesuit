@@ -4,6 +4,7 @@
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
 mod controller_loss;
+mod external_kubernetes;
 mod image_replacement;
 mod strong;
 mod strong_tamper;
@@ -114,6 +115,16 @@ pub(super) fn register_model_project(
     network: &str,
     attribution: Option<&str>,
 ) -> crate::PreparedProject {
+    register_model_project_with_kubeconfig(fixture, project, network, attribution, None)
+}
+
+fn register_model_project_with_kubeconfig(
+    fixture: &InstalledFixture,
+    project: &Id,
+    network: &str,
+    attribution: Option<&str>,
+    kubeconfig: Option<&Path>,
+) -> crate::PreparedProject {
     let auth_file = setting("SPACESUIT_K8S_CODEX_AUTH_FILE");
     let mut configuration = json!({
         "schema_version":"1", "project":{"name":project}, "runtime":fixture.runtime.name,
@@ -123,6 +134,13 @@ pub(super) fn register_model_project(
     });
     if let Some(attribution) = attribution {
         configuration["agents"]["codex"]["commit_attribution"] = json!(attribution);
+    }
+    if let Some(source) = kubeconfig {
+        configuration["kubeconfig"] = json!({
+            "context":"k28-selected",
+            "seed":{"enabled":true,"mode":"config","source":source},
+            "rewrite_loopback":{"enabled":true,"host":"host.docker.internal","tls_server_name":"127.0.0.1"}
+        });
     }
     let configuration =
         ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())

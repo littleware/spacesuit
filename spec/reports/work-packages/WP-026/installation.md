@@ -323,6 +323,23 @@ Runtime all-target/all-feature Clippy passed in 29.85 s after a style correction
 Compilation included the pending test-only external-kubeconfig registration helper.
 No OOM live verdict or full-storage qualification is claimed.
 
+The K28 selected external-access fixture is implemented with one separate
+temporary k3d server, capped at 2 GiB during startup and two CPUs immediately
+after creation before product/model work. Initial startup CPU is unqualified.
+It reuses the hosting cell's cached immutable K3s image on a separate network,
+projects only the selected target's scoped service-account token and CA, and
+exercises distinct writer/read-only selections through actual Codex work.
+Independent API checks cover exact object identity and data, denied unrelated,
+cross-namespace and cluster-scoped access, read-only writes and hosting API
+reachability. Public hosting-runtime uninstall precedes exact owned target
+cleanup, with original hosting inventory, profiles and private runtime/project
+records independently checked. It adds one test module and a narrow registration
+helper, without production changes, new dependencies or retained evidence stores.
+Source review corrected per-object kubectl JSON parsing and removed an invalid
+assumption that Kubernetes omits its service-address environment variables.
+Compilation passed in 39.27 s and Runtime all-target/all-feature Clippy passed
+in 28.54 s. Live K28 behavior remains unqualified.
+
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 172 CLI tests. The suites explicitly ignored 13 provider, 12 Runtime and four
