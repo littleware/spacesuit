@@ -5,7 +5,10 @@ use super::*;
 use crate::KubernetesControllerAdministration as Administration;
 use serde_json::{Value, json};
 use spacesuit_core::{
+    backend::{DevContainerAttachIdentity, RuntimeDiscovery},
+    configuration::{CompilationInputs, OperationalSelector, compile_resolved_plan},
     environment::EnvironmentInstanceId,
+    projections::{compile_projection_manifest, prepare_projection_set, projection_target_claims},
     runtime_control::{FreshOutcome, FreshReceipt, RuntimeControllerErrorCode as ErrorCode},
 };
 use std::{sync::Barrier, time::Instant};

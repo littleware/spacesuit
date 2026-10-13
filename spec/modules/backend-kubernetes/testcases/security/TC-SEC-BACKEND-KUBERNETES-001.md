@@ -12,7 +12,7 @@ level: security
 verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work, crates/spacesuit-core/src/projections/compile.rs::live_source_preparation_enforces_missing_sources_and_target_boundaries, crates/spacesuit-core/src/projections/compile.rs::live_source_capture_refuses_disappeared_changed_or_linked_sources, crates/spacesuit-provider-kubernetes/src/network/live_tests/inputs.rs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers]
+automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work, crates/spacesuit-core/src/projections/compile.rs::live_source_preparation_enforces_missing_sources_and_target_boundaries, crates/spacesuit-core/src/projections/compile.rs::live_source_capture_refuses_disappeared_changed_or_linked_sources, crates/spacesuit-provider-kubernetes/src/network/live_tests/inputs.rs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers, crates/spacesuit-runtime/src/installation/live_tests.rs::public_removal_retains_exact_bindings_and_resumes_complete_uninstall]
 ---
 
 # Deny credential peer and runtime boundary violations
@@ -109,3 +109,12 @@ incompatible directory, aborting real publication after the first child is writt
 Require visible uncertainty, preserved directory identity and the partial first
 write, no implicit replay from newer host bytes, an unchanged independent source,
 and removal of every transient helper.
+
+The installed private-Git case uses shared native preparation and source
+publication with selected synthetic SSH inputs. Only image lookup receives an
+already imported immutable private candidate. Registration must create no
+environment workload or disk. Public launch and exec verify the cloned branch,
+origin, commit and file content, plus runtime-user and default-sudo denial of
+authorized-key writes. Retained reinstall and restart must preserve dirty work
+with the Git server offline; full removal must preserve the source originals and
+foreign canary while deleting only owned cluster and native resources.

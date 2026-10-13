@@ -7,15 +7,12 @@ mod performance;
 mod quota;
 use crate::{ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration};
 use spacesuit_core::{
-    backend::{ContainerImage, DevContainerAttachIdentity, RuntimeDiscovery, RuntimeTarget},
-    configuration::{
-        CompilationInputs, ConfigurationDocument, OperationalSelector, compile_resolved_plan,
-    },
+    backend::{ContainerImage, RuntimeTarget},
+    configuration::ConfigurationDocument,
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
     },
-    projections::{compile_projection_manifest, prepare_projection_set, projection_target_claims},
 };
 use std::{path::Path, time::Duration};
 
@@ -627,6 +624,7 @@ fn installed_fixture_with_quota(
 
 #[test]
 #[ignore = "requires an idle explicit k3d fixture, imported image pins and the built public CLI"]
+// Implements TC-SEC-BACKEND-KUBERNETES-001's private Git source boundary.
 fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
     let store = OperationsStore::for_current_user().unwrap();
     let name = Id::new("wp026-removal-command").unwrap();
@@ -701,66 +699,19 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
         }))
         .unwrap(),
     )
-    .unwrap()
-    .with_kubernetes_backend(&deployment.backend_configuration().unwrap())
     .unwrap();
-    let discovery = client.discover_runtime(&deployment).unwrap();
-    let sources = client.prepare_source_bindings(&deployment, &[]).unwrap();
-    let binding = discovery.plan_binding(&deployment, &sources).unwrap();
-    let now = jiff::Timestamp::now();
-    let observed_at = now.to_string();
-    let backend = discovery
-        .capabilities(
-            &configuration,
-            &observed_at,
-            &(now + std::time::Duration::from_secs(300)).to_string(),
-        )
-        .unwrap();
-    let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-    let target_claims = projection_target_claims(&configuration).unwrap();
-    let plan = compile_resolved_plan(
-        &configuration,
-        &CompilationInputs {
-            selector: &selector,
-            backend: &backend,
-            provider_binding: Some(&binding),
-            target_claims: &target_claims,
-            reserved_target_claims: &[],
-            observed_now: &observed_at,
-            git_context_resolutions: &[],
-            owner_command_bindings: &[],
-            owner_command_consents: &[],
-        },
-    )
-    .unwrap();
-    // Only synthetic prepared inputs cross this fixture's owner-admin boundary.
-    // No native credentials or checkout contents are captured.
-    let prepared = crate::PreparedProject {
-        runtime_id: runtime.runtime_id.clone(),
-        target_fingerprint: runtime.target.fingerprint().clone(),
-        workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
-        projections: prepare_projection_set(
-            compile_projection_manifest(&configuration, &plan).unwrap(),
+    // Only registry lookup uses the imported private image; native preparation
+    // captures this fixture's selected SSH inputs and remote-workspace intent.
+    let (prepared, administration) =
+        crate::native_kubernetes::prepare_project_with_image_resolver::<Box<dyn std::error::Error>>(
             &remote.root,
+            configuration,
+            &runtime,
+            false,
+            |reference| ImagePin::new(reference).map_err(Into::into),
         )
-        .unwrap(),
-        configuration,
-        plan_fingerprint: plan.fingerprint().clone(),
-        plan,
-        image: ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap(),
-        codex_image_refresh_allowed: false,
-        authentication: None,
-        codex_egress: None,
-        dev_container_attach: DevContainerAttachIdentity::for_project_root(
-            &std::env::current_dir().unwrap(),
-        )
-        .unwrap(),
-        project_quota: deployment.quotas,
-    };
-    prepared
-        .validate(&runtime.runtime_id, &runtime.target)
         .unwrap();
-    let administration = crate::KubernetesControllerAdministration::for_runtime(&runtime).unwrap();
+    crate::native_kubernetes::publish_sources(&administration, &prepared, false).unwrap();
     assert!(matches!(
         administration
             .controller_admin(&ControllerAdminRequest::RegisterProject {

@@ -25,6 +25,12 @@ impl GitRemote {
             port: 0,
             container: String::new(),
         };
+        let compose = remote.root.join(".devcontainer");
+        fs::create_dir(&compose).unwrap();
+        crate::project::write(
+            &compose.join("spacesuit.compose.yaml"),
+            &serde_json::json!({"services":{"spacesuit":{"image":setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")}}}),
+        ).unwrap();
         for name in ["identity", "host"] {
             command(
                 "ssh-keygen",
@@ -191,6 +197,8 @@ impl Drop for GitRemote {
         ] {
             let _ = fs::remove_file(self.root.join(name));
         }
+        let _ = fs::remove_file(self.root.join(".devcontainer/spacesuit.compose.yaml"));
+        let _ = fs::remove_dir(self.root.join(".devcontainer"));
         let _ = fs::remove_dir(&self.root);
     }
 }

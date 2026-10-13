@@ -530,8 +530,8 @@ independent clean hosting baseline passed again. An initial refactor attempt fai
 in 476.98 s because Cargo's crate working directory had no Compose input; normal
 cleanup passed. The fixture now uses its manifest-derived repository root rather
 than the process working directory. The six-turn K16 result above retains its
-original prepared-registration scope. Complete directory/invalid-input and
-private-Git K16 qualification remains open; source-failure evidence follows below.
+original prepared-registration scope. Directory, invalid-input, private-Git and
+source-failure results are reconciled in the K16 summary below.
 Anonymous-registry CLI registration follows the public-image delivery deferral.
 
 The shared source-boundary checks passed at `19041d4` with the focused test
@@ -589,7 +589,41 @@ processes or temporary source directories. Provider all-target/all-feature Clipp
 with warnings denied passed in 8.54 s; formatting, schema and traces passed.
 The test uses existing private images, SDK transport and fixture helpers, with no
 production changes, dependencies, persistent services or retained raw evidence.
-It does not close full K16 or T004.
+That fault case supplies only its stated portion of K16; T004 remains open.
+
+The existing private-Git removal case now also uses shared native preparation and
+source publication. Its small temporary Compose file supplies the imported private
+image pin; the selected SSH key and known-hosts inputs remain synthetic. This
+removes the duplicated plan/projection assembly. The same test retains its clone,
+protected-key, offline-workspace, retained-reinstall and full-removal assertions.
+No production code, dependency, new test case or fixture service was added.
+
+At `22aecdf` with these amendments, the exact public-removal command recorded
+under T003 passed in 880.27 s, after separate test compilation in 40.94 s.
+Registration created no environment workload or disk. Public commands verified
+the private clone's branch, origin, commit and contents, protected-key write
+denials, offline dirty-work recovery and preserved identities during reinstall
+and running reconciliation. Interrupted full removal and native cleanup retry
+passed. Independent inspection found the original three schedulable nodes, four
+baseline namespaces and no PVs, node profiles, API residue, native fixture
+processes, Git fixture container or temporary source directory. Two unrelated
+long-running containers sharing image ancestry were preserved; ancestry alone
+was not treated as fixture ownership.
+
+Runtime all-target/all-feature Clippy with warnings denied passed in 31.73 s.
+Formatting, schema, traces and source review passed. The initial compilation
+identified imports still used by the quota fixture; those imports now reside in
+that module. The focused validators used their existing non-isolated invocation;
+an isolated invocation lacked its Python dependencies and did not validate.
+
+K16's implementation coverage is complete across the existing 624.40 s installed
+file/directory and RO/RW/copy result, the 2,344.34 s live-authentication and private
+work result, the shared invalid-source and Windows link tests, the 543.04 s
+interrupted-publication result, and this native-preparation/private-Git result.
+These checks cover distinct boundaries without repeating every case through
+every entry point. Anonymous image lookup remains deferred with public image
+delivery. T004's remaining default/native assertions and T008's complete frozen
+candidate acceptance are still open.
 
 The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
 were removed: they did not test Spacesuit durable writes. Full environment,
