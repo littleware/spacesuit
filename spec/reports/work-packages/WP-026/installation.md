@@ -7,6 +7,12 @@ complete public-command and real-client acceptance and G12 remain open.
 
 ## Candidate checkpoint checks
 
+The owner-approved K25 amendment passed full trusted specification validation at
+`228075061f0b1e50c65dc1ef91637a019dac2927`: validator exit 0, 425,814 ms,
+with the same base and enforcement root recorded below. Actual Codex-client and
+SSH-shell attachment are separate measured series. Latency targets are advisory;
+required measurement, useful work, CPU/RSS bounds and security remain unchanged.
+
 On 2026-10-12, `cargo fmt --all -- --check` and
 `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
 passed. `cargo test --locked --workspace --all-features --quiet` passed 1,310 tests;
@@ -109,8 +115,9 @@ not startup-latency measurements.
 Public uninstall removed runtime/project bindings. Independent checks found only
 the four base namespaces, no PersistentVolumes, no owned seccomp profile on any
 of the three nodes, and no selected-project SSH or Desktop setup declarations.
-This qualifies the fixture's assertions; modified-package refusal, other strong
-security cases, public delivery and complete K23/K33/G12 remain separate.
+This qualifies the fixture's assertions. Modified-package refusal is recorded
+separately below; other strong security cases, public delivery and complete
+K23/K33/G12 remain separate.
 
 Earlier failures below explain the corrections included in that passing run.
 
@@ -232,15 +239,29 @@ disconnection or malformed output. Native provider units passed 85 cases with
 13 live tests ignored, and provider/Runtime/CLI all-target/all-feature Clippy
 passed. The passing installed continuation run above includes this correction.
 
-The separate modified-package fixture is implemented and passes native
-all-target/all-feature Clippy. It binds the exact Pod, environment claim and
-runtime-owned node storage before reading the active package's symlink and
-hashes with node tools. After admitted UID 1000 changes the staged archive,
-it requires a replacement boot, an activation-specific supervisor refusal,
-closed inspection without a child, unchanged active package and claims, and
-public uninstall. Its fixed refusal diagnostic changes the protected supervisor
-in the existing shared base image. This fixture is not live-qualified; it needs
-a rebuilt base and positive/negative runs against that same pin.
+The separate modified-package fixture passed in 876.70 s, including public
+uninstall, with the same Controller and engine pins above and rebuilt base index
+`sha256:0d915946e123aeb4c5be188f25ab7d5a5187564d6e71665530cea85d46007f1b`
+(amd64 manifest `sha256:70776f98c4d3ba612e8e06e7e2c2212d615fa837da315982da3b184ac3e01c8b`).
+The full shared-base build preserved the canonical pipeline and notices; its
+protected supervisor adds a fixed activation-refusal diagnostic. The command was:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::strong_tamper::registered_strong_corrupted_package_is_refused_before_opening -- --ignored --exact --nocapture
+```
+
+The fixture bound the exact Pod, environment claim and runtime-owned node storage
+before reading the active package's symlink and hashes with node tools. Initial
+admission passed. After admitted UID 1000 modified the verified staged 0.162.1
+archive, the replacement boot emitted the activation-specific refusal and stayed
+closed, with no app-server child and no container restart. Active package hashes,
+the corrupted archive and exact claims remained unchanged. Public uninstall
+removed runtime/project bindings. Independent checks found only the four base
+namespaces, no PersistentVolumes or owned node profiles, and no selected-project
+native SSH or Desktop setup declarations. Native all-target/all-feature Clippy
+also passed. Successful update activation on this rebuilt base remains separate
+from the earlier positive journey's base pin; no complete candidate verdict is
+claimed.
 
 ## Native client cleanup
 

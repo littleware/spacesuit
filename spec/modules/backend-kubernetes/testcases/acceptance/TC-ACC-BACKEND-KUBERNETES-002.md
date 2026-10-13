@@ -28,8 +28,9 @@ No user work or real credentials belong in fixtures or reports.
 Verify automatic setup/TLS, in-place default Codex updates with preserved tools,
 strong deferred updates, compatible upgrade/rollback,
 complete runtime uninstall, explicitly retained reinstall and exact environment
-removal. K27 defines the complete cleanup and retention checks. Measure the common performance
-limits and warm-start goal with separately reported infrastructure costs. Review
+removal. K27 defines the complete cleanup and retention checks. Measure the advisory
+latency targets and warm-start goal, and verify the required CPU/RSS bounds, with
+separately reported infrastructure costs. Review
 one shared implementation and real Docker conformance. Verify signed artifacts,
 dependencies and trusted full validation before a G12 claim.
 
