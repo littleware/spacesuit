@@ -23,8 +23,48 @@ protection mismatch still triggers normal stop. Shared Controller inspection
 persists the observation before acting and carries it to public status and
 diagnostics. A confirmed stop remains stopped even without admission history,
 and Controller recovery reconciles a retained stop after reopening. No public
-schema, service, store or dependency was added. Full quiescence/cutoff proof
-mapping and installed public-status qualification remain open.
+schema, service, store or dependency was added. The following local changes also
+map revocation and cutoff/halt evidence into the existing quiescence record and
+persist exact stop progress before a possibly lost provider reply. Installed
+public-status and complete quiescence qualification remain open.
+
+Current observation-loss changes refuse boot effects when no namespace engine
+can be observed, retain hard evidence errors across later transport failures,
+and distinguish HTTP exec denial from unavailable API transport. Policy control
+uses an empty, dedicated exit status only for recognized local socket loss;
+malformed input, malformed replies and generic command failures remain errors.
+Admitted work retains its historical proof and reports policy unavailability,
+while authority-changing callers still refuse the unavailable service.
+
+The six Linux policy socket tests passed with no ignored cases (3.31 s):
+`cargo test --locked --release -p spacesuit-provider-kubernetes --lib network::policy::process::tests:: -- --test-threads=1`.
+They ran through the production Controller Dockerfile's build stage plus a
+temporary test stage containing the existing shared plan fixture, using
+`docker buildx build --builder desktop-linux --platform linux/amd64 --progress plain --target policy-socket-tests --no-cache-filter policy-socket-tests --output type=cacheonly --file target/wp026-policy-socket-tests.Dockerfile .`.
+Both task-owned temporary build files were removed afterward. The first test
+stage attempt failed because the shared fixture was absent; no tests ran in that
+attempt. This result covers socket behavior, not a production image export or
+installed outage qualification.
+
+Initial SSH readiness now reuses its own fresh admission inspection for process
+lifetime validation, removing a duplicate immediate inspection. The final fresh
+lifetime check remains. The timing benefit has not yet been measured. With this
+change, Kubernetes checks passed 98 unit tests and 30 contract tests. After the
+cleanup halt-proof regression was added, the combined provider/Runtime library
+and binary run passed 99 provider, 108 Runtime and five Controller tests; 13
+provider and 16 Runtime live cases were explicitly ignored. The native CLI suite
+passed 172 unit and 10 additional tests, with four live cases ignored. The eight
+focused core admission tests also passed. Four-package all-target/all-feature
+Clippy passed in 42.82 s, and formatting and whitespace checks passed.
+
+The initial Runtime run exposed a fixture error: its noncanonical environment ID
+was rejected before the intended stop checkpoint. Both new checkpoint tests now
+use the existing canonical Fresh fixture; no production validation was relaxed.
+The successful rerun proves the stop effect, durable checkpoint, Controller
+reopen, eventual settlement and idempotent receipt, together with unrelated
+effect/ownership refusal. Cleanup observation additionally proves exact halt
+before recording a revoked environment as stopped and retains that proof through
+partial resource deletion.
 
 At `e48664d`, focused checks passed: six core admission tests, 87 Kubernetes unit
 tests and 30 contract tests, 106 Runtime library and five Controller tests, and
@@ -32,6 +72,61 @@ tests and 30 contract tests, 106 Runtime library and five Controller tests, and
 CLI live cases. Four-package all-target/all-feature Clippy passed in 29.23 s;
 formatting and whitespace checks passed. These results do not qualify the
 previously built installed candidates against the new status behavior.
+
+The native CLI was rebuilt from clean `c3e6637f43878ac00721ad3241f47557b48ae2e3`
+in 55.34 s. Its executable SHA-256 is
+`3ed0345f202f2efd0fa17fe77da2610c2118d46d985614ccf708c1caa49af7cb`.
+The complete Controller Dockerfile also built successfully from that source:
+`docker --context desktop-linux build --platform linux/amd64 --tag spacesuit-runtime-controller:wp026-admission-c3e6637 --file images/runtime-controller/Dockerfile .`.
+Its index is `sha256:ff9e5ed8a52cad45b3be4a8ba8c1709a911fc2dd14ac8f088b0c15fb9617da06`
+and amd64 manifest is
+`sha256:beff2887bc60a4122cd72c04b8814ccc34289b8f7fb567b4159195de8c458387`.
+Direct k3d import and exact digest verification/aliasing passed on all three nodes.
+The existing engine, Hub and base pins are unchanged. Build and import success
+do not establish installed status or resource qualification.
+
+Full trusted specification validation passed at
+`72c5bcba7649ecebf1002cf47eb0d95c08a010dc`: validator exit 0, 387,563 ms,
+with the same pinned base and enforcement root recorded below. The first attempt
+at `c3e6637` failed because the package's modified-artifact list omitted the
+Controller-loss integration testcase. Adding that existing testcase ID fixed
+the front-door check; workflow policy and the complete rerun then passed.
+
+The next K25 invocation used that frozen native CLI, Controller and unchanged
+engine/Hub/base pins:
+`target/debug/deps/spacesuit_runtime-639f0590ce7b68a0.exe installation::live_tests::performance::cached_strong_launch_clients_and_resource_measurements --ignored --exact --nocapture`.
+The test executable SHA-256 was
+`610239c9b7f29c2bc7d91e48c68b5a3f9d0b885b0a0f33a995b167d4293b3adf`.
+All 20 measured cached strong starts completed public launch and the independent
+public-exec file check. Their p50/p95/max were 94,072.319/101,209.137/103,230.916 ms;
+the advisory 15,000 ms p95 target was missed. Launch-ready receipts alone measured
+49,153.744/53,127.054/56,410.052 ms. Public exec activates the registered project
+again, so the complete file-proof boundary includes a second shared launch path.
+Recorded phase scopes overlap or nest and their percentiles must not be summed
+or subtracted to infer residual time.
+
+The actual native-client warmup and 13 measured attachments passed exact-thread,
+fresh-status and editable-composer checks, with graceful exit and no forced
+cleanup. The next attachment exited before readiness. The adapter reported
+`client-exited` at `attach`, with no configured thread or status card; that code
+identifies the Spacesuit launcher exit, not its underlying cause. Its numeric
+child exit status was not retained. This aborts the required client series:
+no complete Codex/SSH/status distribution or idle/active CPU/RSS result is
+claimed. First cached launch was 106,667.424 ms; PVC creation to observed Bound
+was an upper-bound 3,712.453 ms, and the comparable bare-Pod readiness plus file
+check was 1,915.556 ms for one sample. API round-trip maximum was 6.889 ms.
+Public first pull, default-mode latency distribution and node/host overhead
+remain unmeasured. Later source fixes were absent from this frozen candidate.
+The invocation finished FAILED in 5,964.84 s. Its public uninstall completed;
+independent cleanup found the four base namespaces, zero PersistentVolumes,
+three fixture nodes without owned profiles, and zero fixture native processes.
+The native installation/runtime and both project bindings were also absent.
+The adapter now retains only the launched Spacesuit process's signed exit code,
+elapsed time when natural exit is observed, and a finite classification of exact
+known diagnostics from a final console read. Failed reads preserve the original
+failure and cleanup; unknown text remains unclassified. Parsing and five direct
+fixed/unknown/multiple-message classification checks passed without retaining
+terminal text. The original failed attachment's cause remains unknown.
 
 The current namespace-engine packet fixture passed in 166.21 s with engine index
 `sha256:548ba08a1c812d25d69d15af0b5b2c339668df412617e8c84ccea1753bf275c9`,
@@ -1500,12 +1595,17 @@ do not close their complete acceptance cases. Current gaps follow the canonical
   before effects because full Node objects exceeded the fixture's output bound;
   inventory now reads only kind, name and UID. This pass does not establish the
   later admission-status changes, new-authority refusal under unavailable observation, other
-  fault domains or native-client acceptance. Fixture setup before its first saved
+  fault domains or native-client acceptance. Separate API-loss, engine-exec-loss,
+  Controller-owned drift recovery, and joint resolver/gateway-outage fixtures are
+  authored and compiled. They await execution against the current implementation;
+  the policy case claims local admitted work and reachable retained control during
+  the outage, with model work after recovery. Fixture setup before its first saved
   installation record retains an inherited cleanup limitation: inventory detects
   any leftover resource, but unrecorded ownership is not inferred for deletion.
-  K25 full measurement series have not run. Six CPU/resource fixture unit checks
-  passed; allocation preflight and harness checks do not establish live CPU/RSS
-  bounds. Measurement is required, while latency targets remain advisory.
+  The K25 attempt above completed all 20 start samples but failed during the
+  native-client series before resource sampling. Six CPU/resource fixture unit
+  checks passed; allocation preflight and harness checks do not establish live
+  CPU/RSS bounds. Measurement is required, while latency targets remain advisory.
 - **T008 — Release acceptance.** Freeze the final candidate and reference-cell
   versions, run every required automated k3d case and Docker regression, complete
   signed/public artifact and native-platform qualification, rerun trusted full
