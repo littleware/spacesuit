@@ -33,10 +33,11 @@ fn command_with_input(
     let action = if program == "kubectl" {
         "kubectl"
     } else {
-        match arguments.first().copied() {
-            Some(action @ ("launch" | "exec" | "stop" | "codex" | "remove")) => action,
-            _ => "command",
-        }
+        arguments
+            .first()
+            .copied()
+            .filter(|action| matches!(*action, "launch" | "exec" | "stop" | "codex" | "remove"))
+            .unwrap_or("command")
     };
     // Full uninstall performs several separately bounded graceful shutdowns,
     // including maintenance, node-file cleanup and namespace reclamation.
