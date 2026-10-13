@@ -17,15 +17,19 @@ use spacesuit_core::{
         image::{CodexPackageManifest, CodexRuntimeContract, ImageContract},
     },
     host_control::{
-        AdmissionGateState, AdmissionObservation, AdmissionSnapshot, CurrentAdmissionContext,
-        InstallerDisposition, NetworkNamespaceAdmissionBinding, ObservationLoss,
-        WorkloadNetworkAuthority,
+        AdmissionGateState, AdmissionObservation, AdmissionQuiescence, AdmissionSnapshot,
+        CurrentAdmissionContext, InstallerDisposition, NetworkNamespaceAdmissionBinding,
+        ObservationLoss, WorkloadNetworkAuthority,
     },
     network_control::{
         BaselineContainment, BaselineEgress, BaselineIsolationPlan, BaselineObservationFailure,
-        GovernedOrigin, IpAddress, KubernetesNetworkObservation, KubernetesNetworkRealization,
-        KubernetesNetworkRole, KubernetesNetworkTarget, KubernetesPolicyServices,
-        KubernetesProgramState, NetworkId, NetworkPlan, NetworkProvider, OriginClass,
+        GovernedOrigin, IpAddress, KernelNetworkProgram, KubernetesNetworkObservation,
+        KubernetesNetworkRealization, KubernetesNetworkRole, KubernetesNetworkTarget,
+        KubernetesPolicyServices, KubernetesProgramDisposition, KubernetesProgramState, NetworkId,
+        NetworkPlan, NetworkProvider, OriginClass, OriginQuiesceProof,
+        ProvenOriginQuiesceObservation, ProvenQuiesceState, QuiesceAction, QuiesceProof,
+        QuiesceProofKind, QuiesceReason, QuiesceRequest, UnverifiedOriginQuiesceObservation,
+        UnverifiedQuiesceState,
     },
     operations::TargetArchitecture,
 };
@@ -192,6 +196,103 @@ fn admission_observed(
         snapshot.observed_at = timestamp()?.as_str().to_owned();
     }
     resources.clone().with_admission(Some(snapshot))
+}
+
+/// The caller supplies halt evidence only after exact Pod absence and zero
+/// compute replicas were independently observed. A process exit is insufficient.
+pub(super) fn record_quiescence(
+    resources: &KubernetesResourceSet,
+    halt_evidence: Option<Digest>,
+) -> Result<KubernetesResourceSet, KubernetesError> {
+    if !resources.protection_requires_stop() {
+        return Ok(resources.clone());
+    }
+    let resources = admission_observed(resources, AdmissionObservation::Revoked)?;
+    let Some(mut snapshot) = resources.admission_snapshot().cloned() else {
+        return Ok(resources);
+    };
+    let now = timestamp()?;
+    let request = match &snapshot.quiescence {
+        Some(previous) => previous.request.clone(),
+        None => QuiesceRequest {
+            request_id: NetworkId::new(format!(
+                "quiesce-{}",
+                &snapshot.binding.admission_nonce_digest.as_str()[7..39]
+            ))
+            .map_err(|_| admission())?,
+            policy_id: resources
+                .physical()
+                .and_then(|physical| physical.network.binding.bindings.policy.as_ref())
+                .map(|policy| policy.policy_id.clone())
+                .unwrap_or(
+                    NetworkId::new(resources.environment_id().as_str()).map_err(|_| admission())?,
+                ),
+            reason: QuiesceReason::RealizationMismatch,
+            origins: resources.admission_origins(),
+            requested_at: now.clone(),
+        },
+    };
+    let cutoff = KernelNetworkProgram::drop_all().map_err(|_| admission())?;
+    let cutoff_program_digest = snapshot
+        .quiescence
+        .as_ref()
+        .and_then(|previous| previous.cutoff_program_digest.clone())
+        .or_else(|| {
+            resources
+                .physical()
+                .filter(|physical| {
+                    let network = &physical.network;
+                    network.binding.target.role == KubernetesNetworkRole::Environment
+                        && network.binding.target.network_namespace_identity_digest
+                            == snapshot.binding.network_namespace_identity_digest
+                        && primary_identity(physical).is_ok_and(|identity| {
+                            identity == snapshot.context.primary_container_identity_digest
+                        })
+                        && network.program_state == KubernetesProgramState::Mismatched
+                        && network.program_disposition == KubernetesProgramDisposition::DropAll
+                        && network.program_digest.as_ref() == Some(cutoff.digest())
+                })
+                .map(|_| cutoff.digest().clone())
+        });
+    let proof = if halt_evidence.is_none()
+        && let Some(previous) = &snapshot.quiescence
+    {
+        previous.proof.clone()
+    } else {
+        let proofs = request
+            .origins
+            .iter()
+            .map(|origin| {
+                Ok(match &halt_evidence {
+                    Some(evidence) => OriginQuiesceProof::Proven(ProvenOriginQuiesceObservation {
+                        origin_id: origin.origin_id.clone(),
+                        origin_class: origin.class,
+                        requested_action: QuiesceAction::Stop,
+                        observed_state: ProvenQuiesceState::Stopped,
+                        proof_kind: QuiesceProofKind::ProviderInspection,
+                        evidence_id: NetworkId::new(format!("halt-{}", &evidence.as_str()[7..39]))
+                            .map_err(|_| admission())?,
+                        observed_at: now.clone(),
+                    }),
+                    None => OriginQuiesceProof::Unverified(UnverifiedOriginQuiesceObservation {
+                        origin_id: origin.origin_id.clone(),
+                        origin_class: origin.class,
+                        requested_action: QuiesceAction::Stop,
+                        observed_state: UnverifiedQuiesceState::Unverified,
+                        observed_at: now.clone(),
+                    }),
+                })
+            })
+            .collect::<Result<Vec<_>, KubernetesError>>()?;
+        QuiesceProof::from_observations(&request, proofs, now).map_err(|_| admission())?
+    };
+    snapshot.observed_at = proof.completed_at.as_str().into();
+    snapshot.quiescence = Some(AdmissionQuiescence {
+        request,
+        proof,
+        cutoff_program_digest,
+    });
+    resources.with_admission(Some(snapshot))
 }
 
 fn capabilities(bits: u64) -> Result<Vec<String>, KubernetesError> {
@@ -1286,8 +1387,11 @@ impl KubernetesRuntimeProvider {
 }
 
 #[cfg(test)]
-mod admission_tests {
+pub(super) mod admission_tests {
     use super::*;
+    use spacesuit_core::{
+        backend::ContainerImage, environment::EnvironmentInstanceId, host_control::EnforcementState,
+    };
 
     const ADMITTED: &str = "2026-10-10T12:00:01Z";
     const RESTORED: &str = "2026-10-10T12:00:10Z";
@@ -1315,6 +1419,166 @@ mod admission_tests {
             ADMITTED.into(),
         )
         .unwrap()
+    }
+
+    pub(in crate::runtime) fn admitted_resources() -> KubernetesResourceSet {
+        let mut response = crate::test_support::physical_response();
+        let instance = EnvironmentInstanceId::new("session-1").unwrap();
+        let environment =
+            spacesuit_core::environment::derive_environment_id("retained-storage", &instance)
+                .unwrap();
+        response["physical"]["network"]["binding"]["target"]["environmentId"] =
+            serde_json::json!(environment);
+        response["resources"][0]["owner"]["projectId"] = serde_json::json!("retained-storage");
+        response["resources"][0]["owner"]["environmentId"] = serde_json::json!(environment);
+        for (kind, scope, name, uid) in [
+            ("Pod", "compute", "environment-0", 5),
+            ("StatefulSet", "compute", "environment", 20),
+            ("Service", "session-service", "environment-ssh", 21),
+        ] {
+            let mut handle = response["resources"][0].clone();
+            handle["kind"] = serde_json::json!(kind);
+            handle["apiGroup"] = serde_json::json!(if kind == "StatefulSet" { "apps" } else { "" });
+            handle["scope"] = serde_json::json!(scope);
+            handle["name"] = serde_json::json!(name);
+            handle["uid"] = serde_json::json!(format!("00000000-0000-0000-0000-{uid:012}"));
+            response["resources"].as_array_mut().unwrap().push(handle);
+        }
+        let installation = serde_json::from_value(crate::test_support::deployment()).unwrap();
+        let resources = KubernetesResourceSet::from_observation(
+            KubernetesTarget::new(&installation, None).unwrap(),
+            instance,
+            Id::new("workspace").unwrap(),
+            Id::new("creation").unwrap(),
+            ContainerImage::new(response["physical"]["imageDigest"].as_str().unwrap()).unwrap(),
+            Id::new("developer").unwrap(),
+            PrivilegeMode::Default,
+            serde_json::from_value(response).unwrap(),
+            None,
+        )
+        .unwrap();
+        let admission = snapshot(resources.physical().unwrap());
+        resources.with_admission(Some(admission)).unwrap()
+    }
+
+    pub(in crate::runtime) fn drifted_resources() -> KubernetesResourceSet {
+        let resources = admitted_resources();
+        let mut network = resources.physical().unwrap().network.clone();
+        network.program_state = KubernetesProgramState::Mismatched;
+        network.program_disposition = KubernetesProgramDisposition::DropAll;
+        network.program_digest = Some(KernelNetworkProgram::drop_all().unwrap().digest().clone());
+        resources.with_network_observation(network).unwrap()
+    }
+
+    fn phase(resources: &KubernetesResourceSet) -> serde_json::Value {
+        serde_json::to_value(
+            EnforcementState::from_admission(
+                resources.admission_snapshot().unwrap(),
+                spacesuit_core::configuration::ProviderKind::Kubernetes,
+                resources.environment_id(),
+                &resources.admission_origins(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn drift_stop_retains_independent_cutoff_and_halt_facts() {
+        for cutoff in ["verified", "desired-digest", "unverified"] {
+            let mut resources = drifted_resources();
+            let original = resources.admission_snapshot().unwrap().clone();
+            let mut network = resources.physical().unwrap().network.clone();
+            if cutoff == "desired-digest" {
+                network.program_digest = Some(original.binding.kernel_program_digest.clone());
+            } else if cutoff == "unverified" {
+                network.program_digest = None;
+                network.program_disposition = KubernetesProgramDisposition::Unknown;
+            }
+            resources = resources.with_network_observation(network).unwrap();
+            let pending = record_quiescence(&resources, None).unwrap();
+            assert_eq!(phase(&pending)["state"], "critical-uncontained");
+            assert_eq!(
+                phase(&pending)["origins"][0],
+                serde_json::json!({"state":"unverified","originId":pending.environment_id()})
+            );
+            let mut halted = record_quiescence(
+                &pending,
+                Some(Digest::of_text("exact-pod-absent-zero-replicas")),
+            )
+            .unwrap();
+            halted.record_stopped();
+            let encoded = serde_json::to_value(&halted).unwrap();
+            let retained: KubernetesResourceSet = serde_json::from_value(encoded.clone()).unwrap();
+            let observed = retained.admission_snapshot().unwrap();
+            assert_eq!(observed.binding, original.binding);
+            assert_eq!(observed.verified_at, original.verified_at);
+            assert_eq!(observed.observation, AdmissionObservation::Revoked);
+            assert_eq!(
+                observed.quiescence.as_ref().unwrap().proof.state,
+                spacesuit_core::network_control::QuiesceState::Stopped
+            );
+            assert_eq!(
+                phase(&retained)["state"],
+                if cutoff == "verified" {
+                    "quiesced"
+                } else {
+                    "critical-uncontained"
+                }
+            );
+            assert_eq!(phase(&retained)["origins"][0]["state"], "stopped");
+            if cutoff != "verified" {
+                assert_eq!(
+                    phase(&retained)["criticalReason"],
+                    "traffic-cutoff-unverified"
+                );
+            }
+            assert_eq!(record_quiescence(&retained, None).unwrap(), retained);
+            for pointer in [
+                "/admission/quiescence/request/origins/0/originId",
+                "/admission/quiescence/proof/requestId",
+            ] {
+                let mut invalid = encoded.clone();
+                *invalid.pointer_mut(pointer).unwrap() = serde_json::json!("different");
+                if pointer.ends_with("originId") {
+                    invalid["admission"]["quiescence"]["proof"]["originProofs"][0]["originId"] =
+                        serde_json::json!("different");
+                }
+                assert!(serde_json::from_value::<KubernetesResourceSet>(invalid).is_err());
+            }
+            let mut invalid = serde_json::to_value(pending).unwrap();
+            invalid["termination"] = serde_json::json!("confirmed");
+            invalid.as_object_mut().unwrap().remove("physical");
+            assert!(serde_json::from_value::<KubernetesResourceSet>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn ordinary_stop_does_not_manufacture_drift_or_admission_history() {
+        for observation in [
+            AdmissionObservation::Healthy,
+            AdmissionObservation::Degraded(ObservationLoss::ApiUnavailable),
+        ] {
+            let resources = admission_observed(&admitted_resources(), observation).unwrap();
+            let mut stopped = record_quiescence(&resources, None).unwrap();
+            assert_eq!(stopped, resources);
+            stopped.record_stopped();
+            assert_eq!(
+                stopped.admission_snapshot().unwrap().observation,
+                AdmissionObservation::Stopped
+            );
+            assert!(stopped.admission_snapshot().unwrap().quiescence.is_none());
+            assert!(phase(&stopped).is_null());
+            serde_json::from_value::<KubernetesResourceSet>(serde_json::to_value(stopped).unwrap())
+                .unwrap();
+        }
+        let resources = drifted_resources().with_admission(None).unwrap();
+        assert!(
+            record_quiescence(&resources, None)
+                .unwrap()
+                .admission_snapshot()
+                .is_none()
+        );
     }
 
     #[test]

@@ -937,7 +937,7 @@ impl KubernetesRuntimeProvider {
         self.client
             .set_compute_running(&self.deployment, &owned, false)?;
         self.wait_resource_absent(&first)?;
-        self.wait_compute_stopped(&owned)?;
+        let _ = self.wait_compute_stopped(&owned)?;
         let workloads: Api<StatefulSet> = Api::namespaced(
             self.client.api.clone(),
             self.deployment.workload_namespace.name.as_str(),
@@ -1075,26 +1075,55 @@ impl KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
     ) -> Result<KubernetesResourceSet, KubernetesError> {
         self.effect_request(effect, resources, ProviderOperation::Stop, None)?;
-        self.check(resources)?;
-        let workload = handle(resources, ResourceKind::StatefulSet, ResourceScope::Compute)?;
-        self.client
-            .set_compute_running(&self.deployment, workload, false)?;
-        (|| {
-            let pod = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
-            self.wait_resource_absent(pod)?;
-            self.wait_compute_stopped(workload)?;
-            self.retire_network(resources, pod)?;
-            if resources.mode() == PrivilegeMode::Strong {
-                let policy = handle(resources, ResourceKind::Pod, ResourceScope::PolicyPod)?;
-                self.client.delete_resource(&self.deployment, policy)?;
-                self.wait_resource_absent(policy)?;
-                self.retire_network(resources, policy)?;
+        let protection_stop = resources.protection_requires_stop();
+        let mut observed = super::boot::record_quiescence(resources, None)?;
+        self.record_progress(effect, &observed)?;
+        let result = (|| {
+            self.check(&observed)?;
+            let workload =
+                handle(&observed, ResourceKind::StatefulSet, ResourceScope::Compute)?.clone();
+            let pod = handle(&observed, ResourceKind::Pod, ResourceScope::Compute)?.clone();
+            let workload = self
+                .client
+                .set_compute_running(&self.deployment, &workload, false)?;
+            (|| {
+                self.wait_resource_absent(&pod)?;
+                let stopped = self.wait_compute_stopped(&workload)?;
+                if protection_stop && stopped.is_none() {
+                    return Err(failure(
+                        KubernetesReason::FencingRequired,
+                        "compute halt requires exact zero-replica workload observation",
+                    ));
+                }
+                let halt = Digest::of_json(&json!({
+                    "absentPod": pod, "zeroReplicaWorkload": stopped,
+                    "admittedBoot": observed.compute_instance_id(),
+                }))
+                .map_err(|_| conflict())?;
+                observed = super::boot::record_quiescence(&observed, Some(halt))?;
+                self.record_progress(effect, &observed)?;
+                self.retire_network(&observed, &pod)?;
+                if observed.mode() == PrivilegeMode::Strong {
+                    let policy = handle(&observed, ResourceKind::Pod, ResourceScope::PolicyPod)?;
+                    self.client.delete_resource(&self.deployment, policy)?;
+                    self.wait_resource_absent(policy)?;
+                    self.retire_network(&observed, policy)?;
+                }
+                observed.record_stopped();
+                self.record_progress(effect, &observed)?;
+                Ok(observed)
+            })()
+            .map_err(after_mutation)
+        })();
+        // Revocation and its attempted halt are already retained. Keep the
+        // admitted stop retryable even when observation failed before scaling.
+        result.map_err(|error| {
+            if protection_stop {
+                after_mutation(error)
+            } else {
+                error
             }
-            let mut stopped = resources.clone();
-            stopped.record_stopped();
-            Ok(stopped)
-        })()
-        .map_err(after_mutation)
+        })
     }
 
     pub fn realize_environment(
@@ -1481,7 +1510,7 @@ impl KubernetesRuntimeProvider {
     pub(super) fn wait_compute_stopped(
         &self,
         workload: &ResourceHandle,
-    ) -> Result<(), KubernetesError> {
+    ) -> Result<Option<ResourceHandle>, KubernetesError> {
         let api: Api<StatefulSet> = Api::namespaced(
             self.client.api.clone(),
             self.deployment.workload_namespace.name.as_str(),
@@ -1495,14 +1524,14 @@ impl KubernetesRuntimeProvider {
                 api.get_opt(workload.name.as_str()),
             )?
             else {
-                return Ok(());
+                return Ok(None);
             };
             let observed = workload.observe(&self.deployment, &current.metadata)?;
             if current.spec.as_ref().and_then(|spec| spec.replicas) != Some(0) {
                 return Err(conflict());
             }
             if compute_stopped(&current) {
-                return Ok(());
+                return Ok(Some(observed));
             }
             if std::time::Instant::now() >= deadline {
                 return Err(failure(

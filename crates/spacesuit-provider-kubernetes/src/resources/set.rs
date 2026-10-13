@@ -11,7 +11,10 @@ use spacesuit_core::{
     },
     environment::{EnvironmentInstanceId, derive_environment_id},
     host_control::{AdmissionObservation, AdmissionSnapshot, HostControlError, OwnershipProof},
-    network_control::PrivateControlIngress,
+    network_control::{
+        GovernedOrigin, NetworkId, NetworkProvider, OriginClass, PrivateControlIngress,
+        QuiesceState,
+    },
     operations::{
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
         ResourceActivity, ResourceObservation,
@@ -281,6 +284,18 @@ impl KubernetesResourceSet {
         }
         if let Some(admission) = &record.admission {
             admission.validate().map_err(|_| invalid())?;
+            if let Some(quiescence) = &admission.quiescence {
+                quiescence
+                    .proof
+                    .validate_for(&quiescence.request)
+                    .map_err(|_| invalid())?;
+                if admission.observation != AdmissionObservation::Revoked
+                    || quiescence.request.origins
+                        != admission_origins(&primary.owner.environment_id)
+                {
+                    return Err(invalid());
+                }
+            }
             if admission.observation != AdmissionObservation::Revoked
                 && record.physical.as_ref().is_some_and(|physical| {
                     admission.binding.admission_nonce_digest
@@ -296,6 +311,14 @@ impl KubernetesResourceSet {
                 })
                 || record.physical.is_none()
                     && admission.observation != AdmissionObservation::Stopped
+                    && !(admission.observation == AdmissionObservation::Revoked
+                        && matches!(
+                            record.termination,
+                            TerminationState::Confirmed | TerminationState::Fenced
+                        )
+                        && admission.quiescence.as_ref().is_some_and(|quiescence| {
+                            quiescence.proof.state == QuiesceState::Stopped
+                        }))
             {
                 return Err(invalid());
             }
@@ -591,18 +614,7 @@ impl RuntimeResources for KubernetesResourceSet {
                 })
     }
     fn admission_origins(&self) -> Vec<spacesuit_core::network_control::GovernedOrigin> {
-        use spacesuit_core::network_control::{
-            GovernedOrigin, NetworkId, NetworkProvider, OriginClass,
-        };
-        let origin = NetworkId::new(self.environment_id().as_str())
-            .expect("validated environment identity is a network identity");
-        vec![GovernedOrigin {
-            origin_id: origin.clone(),
-            class: OriginClass::PrimaryRuntime,
-            provider: NetworkProvider::KubernetesHosting,
-            ownership_id: origin.clone(),
-            control_handle: origin,
-        }]
+        admission_origins(self.environment_id())
     }
     fn target_fingerprint(&self) -> &Digest {
         self.target().fingerprint()
@@ -694,7 +706,9 @@ impl RuntimeResources for KubernetesResourceSet {
 
     /// Called only after the provider proves ordinary termination or fencing.
     fn record_stopped(&mut self) {
-        if let Some(admission) = &mut self.record.admission {
+        if let Some(admission) = &mut self.record.admission
+            && admission.observation != AdmissionObservation::Revoked
+        {
             admission.observation = AdmissionObservation::Stopped;
             admission.observed_at = spacesuit_core::operations::current_timestamp();
         }
@@ -939,4 +953,16 @@ impl RuntimeResources for KubernetesResourceSet {
             })
             .collect()
     }
+}
+
+fn admission_origins(environment: &Id) -> Vec<GovernedOrigin> {
+    let origin = NetworkId::new(environment.as_str())
+        .expect("validated environment identity is a network identity");
+    vec![GovernedOrigin {
+        origin_id: origin.clone(),
+        class: OriginClass::PrimaryRuntime,
+        provider: NetworkProvider::KubernetesHosting,
+        ownership_id: origin.clone(),
+        control_handle: origin,
+    }]
 }

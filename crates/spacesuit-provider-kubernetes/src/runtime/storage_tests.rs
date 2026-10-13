@@ -336,6 +336,139 @@ fn stopped_objects(
 }
 
 #[test]
+fn revoked_stop_observation_retains_independent_halt_and_cutoff_proof() {
+    let (fixture, _) = provider(None);
+    let original = boot::admission_tests::drifted_resources();
+    let pending = boot::record_quiescence(&original, None).unwrap();
+    let (provider, writes) = provider_objects(stopped_objects(&fixture, &pending));
+    let stopped = provider.observe_environment(&pending).unwrap();
+    let admission = stopped.admission_snapshot().unwrap();
+    assert!(stopped.compute_stopped());
+    assert_eq!(
+        admission.observation,
+        spacesuit_core::host_control::AdmissionObservation::Revoked
+    );
+    assert_eq!(
+        admission.binding,
+        original.admission_snapshot().unwrap().binding
+    );
+    let quiescence = admission.quiescence.as_ref().unwrap();
+    assert_eq!(
+        quiescence.proof.state,
+        spacesuit_core::network_control::QuiesceState::Stopped
+    );
+    assert_eq!(
+        quiescence.cutoff_program_digest,
+        pending
+            .admission_snapshot()
+            .unwrap()
+            .quiescence
+            .as_ref()
+            .unwrap()
+            .cutoff_program_digest
+    );
+    serde_json::from_value::<KubernetesResourceSet>(serde_json::to_value(stopped).unwrap())
+        .unwrap();
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
+
+    let workload = handle(&pending, ResourceKind::StatefulSet, ResourceScope::Compute).unwrap();
+    let (missing, _) = provider_objects(Vec::new());
+    assert!(missing.wait_compute_stopped(workload).unwrap().is_none());
+    assert!(missing.observe_environment(&pending).is_err());
+}
+
+#[test]
+fn revoked_cleanup_observation_requires_halt_proof_and_preserves_checkpoint() {
+    let (fixture, _) = provider(None);
+    let pending =
+        boot::record_quiescence(&boot::admission_tests::drifted_resources(), None).unwrap();
+    let objects = stopped_objects(&fixture, &pending);
+    let (present, writes) = provider_objects(objects.clone());
+    let stopped = present.observe_cleanup_resources(&pending).unwrap();
+    let stopped: KubernetesResourceSet =
+        serde_json::from_value(serde_json::to_value(stopped).unwrap()).unwrap();
+    assert!(stopped.compute_stopped());
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
+
+    let (missing, writes) = provider_objects(
+        objects
+            .into_iter()
+            .filter(|object| object["kind"] != "StatefulSet")
+            .collect(),
+    );
+    assert!(missing.observe_cleanup_resources(&pending).is_err());
+    // A durable halt checkpoint can precede physical-state retirement.
+    let checkpoint = pending
+        .with_admission(stopped.admission_snapshot().cloned())
+        .unwrap();
+    assert!(!checkpoint.compute_stopped());
+    let replayed = missing.observe_cleanup_resources(&checkpoint).unwrap();
+    assert!(replayed.compute_stopped());
+    assert_eq!(
+        replayed.admission_snapshot(),
+        checkpoint.admission_snapshot()
+    );
+    serde_json::from_value::<KubernetesResourceSet>(serde_json::to_value(replayed).unwrap())
+        .unwrap();
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn revoked_stop_checkpoints_halt_before_network_cleanup_failure() {
+    let (fixture, _) = provider(None);
+    let original = boot::admission_tests::drifted_resources();
+    let (plan, _) = request(&fixture.deployment, "container", "container");
+    let operation = Id::new("revoked-stop").unwrap();
+    let effect = RuntimeEffect::new(&operation, "stop", &plan).unwrap();
+    let mut objects = stopped_objects(&fixture, &original);
+    let workload = objects
+        .iter_mut()
+        .find(|object| object["kind"] == "StatefulSet")
+        .unwrap();
+    workload["spec"]["persistentVolumeClaimRetentionPolicy"] =
+        json!({"whenDeleted":"Delete","whenScaled":"Retain"});
+    workload["spec"]["updateStrategy"] = json!({"type":"OnDelete"});
+    let (mut provider, writes) = provider_objects(objects);
+    let checkpoints = Arc::new(Mutex::new(Vec::new()));
+    let observed = checkpoints.clone();
+    provider.set_progress_recorder(Some(Arc::new(move |_, resources| {
+        observed.lock().unwrap().push(resources.clone());
+        Ok(())
+    })));
+    let error = provider.stop_environment(&effect, &original).unwrap_err();
+    assert!(error.may_have_mutated);
+    let checkpoints = checkpoints.lock().unwrap();
+    assert_eq!(checkpoints.len(), 2);
+    let before = checkpoints[0]
+        .admission_snapshot()
+        .unwrap()
+        .quiescence
+        .as_ref()
+        .unwrap();
+    let after = checkpoints[1]
+        .admission_snapshot()
+        .unwrap()
+        .quiescence
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        before.proof.state,
+        spacesuit_core::network_control::QuiesceState::CriticalUncontained
+    );
+    assert_eq!(
+        after.proof.state,
+        spacesuit_core::network_control::QuiesceState::Stopped
+    );
+    assert!(after.cutoff_program_digest.is_some());
+    assert_eq!(after.cutoff_program_digest, before.cutoff_program_digest);
+    assert_eq!(after.request, before.request);
+    let reopened: KubernetesResourceSet =
+        serde_json::from_value(serde_json::to_value(&checkpoints[1]).unwrap()).unwrap();
+    assert_eq!(reopened, checkpoints[1]);
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn environment_removal_waits_for_owned_deletion_and_replays_without_mutation() {
     // TC-ACC-BACKEND-KUBERNETES-002 / K27: ordinary Kubernetes GC can follow
     // DELETE acceptance; completion requires the exact selected objects gone.

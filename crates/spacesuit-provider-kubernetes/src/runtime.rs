@@ -226,7 +226,7 @@ impl KubernetesRuntimeProvider {
             false,
             workloads.get(workload.name.as_str()),
         )?;
-        workload.observe(&self.deployment, &current.metadata)?;
+        let observed_workload = workload.observe(&self.deployment, &current.metadata)?;
         let primary = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
         let pod = self.client.inspect_resource(&self.deployment, primary)?;
         if pod.is_none() {
@@ -268,7 +268,17 @@ impl KubernetesRuntimeProvider {
                     ));
                 }
             }
-            let mut stopped = resources.clone();
+            let halt = Digest::of_json(&serde_json::json!({
+                "absentPod": primary, "zeroReplicaWorkload": observed_workload,
+                "admittedBoot": resources.compute_instance_id(),
+            }))
+            .map_err(|_| {
+                failure(
+                    KubernetesReason::StateIncompatible,
+                    "halt evidence is invalid",
+                )
+            })?;
+            let mut stopped = boot::record_quiescence(resources, Some(halt))?;
             stopped.record_stopped();
             return Ok(stopped);
         }

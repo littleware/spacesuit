@@ -155,7 +155,7 @@ impl KubernetesRuntimeProvider {
                 self.client
                     .set_compute_running(&self.deployment, workload, false)?;
                 changed = true;
-                self.wait_compute_stopped(workload)?;
+                let _ = self.wait_compute_stopped(workload)?;
             }
             // Include any Pod created while the old StatefulSet generation
             // was still reconciling. Zero observed replicas fences that start.
@@ -252,19 +252,22 @@ impl KubernetesRuntimeProvider {
             self.client.api.clone(),
             self.deployment.workload_namespace.name.as_str(),
         );
-        if let Some(current) = self.client.call(
+        let observed_workload = if let Some(current) = self.client.call(
             "observe cleanup compute intent",
             false,
             api.get_opt(workload.name.as_str()),
         )? {
-            workload.observe(&self.deployment, &current.metadata)?;
+            let observed = workload.observe(&self.deployment, &current.metadata)?;
             if !objects::compute_stopped(&current) {
                 return Err(failure(
                     KubernetesReason::FencingRequired,
                     "compute stop has not reconciled to zero replicas",
                 ));
             }
-        }
+            Some(observed)
+        } else {
+            None
+        };
         for resource in resources.owned_handles() {
             let observed = self.client.inspect_resource(&self.deployment, resource)?;
             if resource.kind == ResourceKind::Pod && observed.is_some() {
@@ -274,7 +277,28 @@ impl KubernetesRuntimeProvider {
                 ));
             }
         }
-        let mut stopped = resources.clone();
+        let halted = resources
+            .admission_snapshot()
+            .and_then(|admission| admission.quiescence.as_ref())
+            .is_some_and(|quiescence| {
+                quiescence.proof.state == spacesuit_core::network_control::QuiesceState::Stopped
+            });
+        let mut stopped = if resources.protection_requires_stop() && !halted {
+            let workload = observed_workload.ok_or_else(|| {
+                failure(
+                    KubernetesReason::FencingRequired,
+                    "compute halt requires exact zero-replica workload observation",
+                )
+            })?;
+            let halt = Digest::of_json(&serde_json::json!({
+                "absentPod": pod, "zeroReplicaWorkload": workload,
+                "admittedBoot": resources.compute_instance_id(),
+            }))
+            .map_err(|_| conflict())?;
+            boot::record_quiescence(resources, Some(halt))?
+        } else {
+            resources.clone()
+        };
         stopped.record_stopped();
         Ok(stopped)
     }

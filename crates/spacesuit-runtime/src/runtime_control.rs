@@ -964,6 +964,7 @@ struct SharedRuntimeBackend<R: RuntimeResources = DockerResourceSet> {
 impl<R: RuntimeResources> SharedRuntimeBackend<R> {
     fn with_physical_progress<T, E>(
         &mut self,
+        retained_stop: Option<PhysicalEffectProgress<R>>,
         run: impl FnOnce(&mut dyn RuntimeProvider<ResourceSet = R>) -> Result<T, E>,
     ) -> Result<Result<T, E>, HostControlError> {
         let checkpoint = std::sync::Arc::new(std::sync::Mutex::new(self.state.clone()));
@@ -975,6 +976,33 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                     .lock()
                     .map_err(|_| HostControlError::partial_state())?;
                 let mut next = current.clone();
+                if let Some(stop) = &retained_stop {
+                    let environment = next
+                        .environments
+                        .get_mut(stop.resources.environment_id())
+                        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+                    if effect.operation_id != stop.operation_id
+                        || effect.idempotency_key != stop.idempotency_key
+                        || !retained_resource_lineage_matches(&stop.resources, resources)
+                        || !retained_resource_lineage_matches(
+                            &environment.resources,
+                            &stop.resources,
+                        )
+                        || resources.primary_ownership() != stop.resources.primary_ownership()
+                        || environment.resources.primary_ownership()
+                            != stop.resources.primary_ownership()
+                    {
+                        return Err(HostControlError::provider_contract_mismatch());
+                    }
+                    let realization = next
+                        .realizations
+                        .get(&environment.realization_digest)
+                        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+                    if effect.plan.fingerprint() != &realization.plan_fingerprint {
+                        return Err(HostControlError::provider_contract_mismatch());
+                    }
+                    environment.resources = resources.clone();
+                }
                 next.physical_effect = Some(PhysicalEffectProgress {
                     operation_id: effect.operation_id.clone(),
                     idempotency_key: effect.idempotency_key.clone(),
@@ -1626,8 +1654,15 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         let effect = RuntimeEffect::new(&request.idempotency_key, "stop", &plan)
             .map_err(|_| definitive_failure())?;
         let response = self
-            .provider
-            .stop_compute(&effect, resources.clone())
+            .with_physical_progress(
+                Some(PhysicalEffectProgress {
+                    operation_id: effect.operation_id.clone(),
+                    idempotency_key: effect.idempotency_key.clone(),
+                    resources: resources.clone(),
+                }),
+                |provider| provider.stop_compute(&effect, resources.clone()),
+            )
+            .map_err(|_| uncertain_failure())?
             .map_err(runtime_effect_failure)?;
         let resources = accept_resource_effect(
             &effect,
@@ -1901,7 +1936,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             effect.staged_runtime = staged.as_ref();
         }
         let response = self
-            .with_physical_progress(|provider| provider.start_compute(&effect, resources.clone()))
+            .with_physical_progress(None, |provider| {
+                provider.start_compute(&effect, resources.clone())
+            })
             .map_err(|_| uncertain_failure())?
             .map_err(runtime_effect_failure)?;
         let resources = accept_resource_effect(
@@ -2893,10 +2930,11 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
         {
             return Err(definitive_failure());
         }
-        let protection_stop = request
-            .idempotency_key
-            .as_str()
-            .starts_with(PROTECTION_STOP_PREFIX);
+        let protection_stop = environment.resources.protection_requires_stop()
+            || request
+                .idempotency_key
+                .as_str()
+                .starts_with(PROTECTION_STOP_PREFIX);
         if !protection_stop && environment.readiness.radio_authorized_public_key.is_some() {
             fence_hub_environment(
                 self.provider.as_mut(),
@@ -6366,7 +6404,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .map(|snapshot| snapshot.source_version().clone())
             .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
         timing.next("runtime.launch-effects");
-        let (launched, key) = self.backend.with_physical_progress(|provider| {
+        let (launched, key) = self.backend.with_physical_progress(None, |provider| {
             launch_environment(
                 provider,
                 project,
@@ -7965,6 +8003,7 @@ mod tests {
     struct FakeDockerState {
         progress: Option<spacesuit_core::backend::RuntimeProgressRecorder<DockerResourceSet>>,
         record_start_progress: bool,
+        record_stop_progress: bool,
         collaboration: CollaborationFake,
         hub_attachment_missing: bool,
         calls: Vec<&'static str>,
@@ -7976,6 +8015,7 @@ mod tests {
         ssh_failures_remaining: usize,
         uncertain_before_next_start: bool,
         uncertain_after_next_start: bool,
+        fail_stop_reply: bool,
         fresh_absence_error: bool,
         fresh_partial_resources: BTreeSet<&'static str>,
         fresh_absence_requests: Vec<(Id, Id)>,
@@ -9157,7 +9197,39 @@ mod tests {
             resources: DockerResourceSet,
         ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
         {
-            self.resource_effect(effect, DockerFoundationRequest::Stop(resources))
+            let recorder = {
+                let state = self.state.lock().unwrap();
+                state
+                    .record_stop_progress
+                    .then(|| state.progress.clone())
+                    .flatten()
+            };
+            if let Some(record) = &recorder {
+                record(effect, &resources).map_err(|_| ProviderFailure {
+                    diagnostic: None,
+                    retryable: false,
+                    may_have_mutated: false,
+                })?;
+            }
+            let response =
+                self.resource_effect(effect, DockerFoundationRequest::Stop(resources))?;
+            if let Some(record) = recorder {
+                record(effect, response.payload.as_ref().unwrap()).map_err(|_| {
+                    ProviderFailure {
+                        diagnostic: None,
+                        retryable: false,
+                        may_have_mutated: true,
+                    }
+                })?;
+            }
+            if self.state.lock().unwrap().fail_stop_reply {
+                return Err(ProviderFailure {
+                    diagnostic: None,
+                    retryable: false,
+                    may_have_mutated: true,
+                });
+            }
+            Ok(response)
         }
         fn inspect_runtime(
             &mut self,
@@ -10002,7 +10074,7 @@ mod tests {
             let error = fixture
                 .service
                 .backend
-                .with_physical_progress(|provider| {
+                .with_physical_progress(None, |provider| {
                     provider.start_compute(&effect, resources.clone())
                 })
                 .unwrap()
@@ -10033,6 +10105,139 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stopped_checkpoint_survives_failed_stop_reply_and_controller_reopen() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let mut request = request(
+            RuntimeControllerOperation::StopEnvironment,
+            "stop-with-lost-reply",
+            Some(import.environment_generation),
+        );
+        request.environment_id = import.resources.environment_id.clone();
+        request.profile_generation = Some(import.profile.generation);
+        fixture.finish(import).unwrap();
+        {
+            let mut state = fixture.fake.lock().unwrap();
+            state.record_stop_progress = true;
+            state.fail_stop_reply = true;
+            // Reconciliation must use the saved checkpoint, without an
+            // independent successful inspect repairing stale backend state.
+            state.fail_next_inspect = true;
+        }
+        let uncertain = fixture.service.handle(request.clone()).unwrap();
+        assert_eq!(
+            uncertain.outcome,
+            RuntimeControllerOutcome::Uncertain,
+            "{uncertain:?}"
+        );
+        assert_eq!(
+            uncertain.error_code,
+            Some(RuntimeControllerErrorCode::Uncertain)
+        );
+        assert_eq!(uncertain.retryable, Some(true));
+        assert_eq!(fixture.service.controller.pending_stop(), Some(&request));
+        assert!(
+            !fixture.service.backend.state.environments[&request.environment_id]
+                .resources
+                .running
+        );
+        {
+            let state = fixture.fake.lock().unwrap();
+            assert!(state.calls.contains(&"stop"));
+            assert!(!state.environments[&request.environment_id].running);
+            assert!(state.progress.is_none());
+        }
+
+        fixture.reopen();
+        assert_eq!(fixture.service.controller.pending_stop(), Some(&request));
+        let retained =
+            &fixture.service.backend.state.environments[&request.environment_id].resources;
+        assert!(!retained.running);
+        assert_eq!(
+            fixture
+                .service
+                .backend
+                .state
+                .physical_effect
+                .as_ref()
+                .unwrap()
+                .resources,
+            *retained
+        );
+        let ControllerAdminResponse::EnvironmentInspection { state, .. } = fixture
+            .service
+            .inspect_environment(
+                request.project_id.as_ref().unwrap(),
+                &request.environment_id,
+            )
+            .unwrap()
+        else {
+            panic!("environment inspection required")
+        };
+        assert_eq!(
+            state.lifecycle,
+            spacesuit_core::operations::LifecycleState::Stopped
+        );
+        fixture.fake.lock().unwrap().fail_stop_reply = false;
+        let stopped = fixture.service.handle(request.clone()).unwrap();
+        assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
+        assert_eq!(stopped.running, Some(false));
+        assert_eq!(stopped.retained_workspace, Some(true));
+        assert_eq!(stopped.retained_codex_home, Some(true));
+        assert!(fixture.service.controller.pending_stop().is_none());
+        assert!(fixture.service.backend.state.physical_effect.is_none());
+        let calls = fixture.fake.lock().unwrap().calls.len();
+        assert_eq!(fixture.service.handle(request).unwrap(), stopped);
+        assert_eq!(fixture.fake.lock().unwrap().calls.len(), calls);
+    }
+
+    #[test]
+    fn stop_checkpoint_rejects_an_unrelated_effect_or_compute_owner() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let environment_id = import.resources.environment_id.clone();
+        fixture.finish(import).unwrap();
+        let prior = fixture.service.backend.state.environments[&environment_id]
+            .resources
+            .clone();
+        let plan = fixture.service.backend.environment_plan(&prior).unwrap();
+        let key = Id::new("bound-stop-checkpoint").unwrap();
+        for foreign_owner in [false, true] {
+            let expected = RuntimeEffect::new(&key, "stop", &plan).unwrap();
+            let mut effect = RuntimeEffect::new(&key, "stop", &plan).unwrap();
+            let mut checkpoint = prior.clone();
+            if foreign_owner {
+                checkpoint.container_ownership.resource_id = Id::new("foreign-compute").unwrap();
+            } else {
+                effect.operation_id = Id::new("foreign-stop-effect").unwrap();
+            }
+            let result = fixture.service.backend.with_physical_progress(
+                Some(PhysicalEffectProgress {
+                    operation_id: expected.operation_id,
+                    idempotency_key: expected.idempotency_key,
+                    resources: prior.clone(),
+                }),
+                |_| {
+                    let record = fixture.fake.lock().unwrap().progress.clone().unwrap();
+                    record(&effect, &checkpoint)
+                },
+            );
+            assert!(result.unwrap().is_err());
+            assert!(fixture.service.backend.state.physical_effect.is_none());
+            assert_eq!(
+                fixture.service.backend.state.environments[&environment_id].resources,
+                prior
+            );
+        }
+        fixture.reopen();
+        assert!(fixture.service.backend.state.physical_effect.is_none());
+        assert_eq!(
+            fixture.service.backend.state.environments[&environment_id].resources,
+            prior
+        );
     }
 
     // TC-CON-HOST-CONTROL-002: native callers supply facts, not profile counters.
