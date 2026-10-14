@@ -438,6 +438,34 @@ impl KubernetesRuntimeProvider {
                 Err(error)
             };
         }
+        if resources.physical().is_some() {
+            let recorded = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
+            let pods: Api<Pod> = Api::namespaced(
+                self.client.api.clone(),
+                self.deployment.workload_namespace.name.as_str(),
+            );
+            // Teardown can remove an old namespace's interfaces. Only positive
+            // Pod absence/replacement distinguishes that from current-boot drift.
+            let retired = match self.client.call(
+                "observe admitted Pod identity",
+                false,
+                pods.get_opt(recorded.name.as_str()),
+            ) {
+                Ok(None) => true,
+                Ok(Some(current)) => current
+                    .metadata
+                    .uid
+                    .as_deref()
+                    .is_some_and(|uid| uid != recorded.uid.as_str()),
+                Err(_) => false,
+            };
+            if retired {
+                return Err(failure(
+                    KubernetesReason::TargetMismatch,
+                    "admitted Pod is absent or replaced",
+                ));
+            }
+        }
         let unknown = match observed_programs(
             resources
                 .physical()
@@ -1518,6 +1546,121 @@ pub(super) mod admission_tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn retired_pod_observation_precedes_old_network_drift_without_inventing_absence() {
+        use std::{
+            convert::Infallible,
+            sync::{Arc, Mutex},
+        };
+        let resources = admitted_resources();
+        let recorded = handle(&resources, ResourceKind::Pod, ResourceScope::Compute).unwrap();
+        let replacement = "00000000-0000-0000-0000-000000000099";
+        for (status, uid, retired) in [
+            (200, Some(replacement), true),
+            (404, None, true),
+            (200, Some(recorded.uid.as_str()), false),
+            (200, None, false),
+            (403, None, false),
+            (503, None, false),
+        ] {
+            let deployment: Deployment =
+                serde_json::from_value(crate::test_support::deployment()).unwrap();
+            let namespaces = [
+                deployment.system_namespace.clone(),
+                deployment.workload_namespace.clone(),
+                deployment.network_engine.namespace.clone(),
+            ];
+            let pod_path = format!(
+                "/api/v1/namespaces/{}/pods/{}",
+                deployment.workload_namespace.name.as_str(),
+                recorded.name.as_str()
+            );
+            let engine_path = format!(
+                "/api/v1/namespaces/{}/pods",
+                deployment.network_engine.namespace.name.as_str()
+            );
+            let pod = serde_json::json!({"apiVersion":"v1", "kind":"Pod",
+                "metadata":{"name":recorded.name, "namespace":deployment.workload_namespace.name,"uid":uid}});
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let observed = requests.clone();
+            let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+                observed
+                    .lock()
+                    .unwrap()
+                    .push((request.method().clone(), request.uri().path().to_owned()));
+                let namespace = namespaces.iter().find(|namespace| {
+                    request.uri().path()
+                        == format!("/api/v1/namespaces/{}", namespace.name.as_str())
+                });
+                let (code, body) = if let Some(namespace) = namespace {
+                    (
+                        200,
+                        serde_json::json!({"apiVersion":"v1", "kind":"Namespace",
+                        "metadata":{"name":namespace.name,"uid":namespace.uid}}),
+                    )
+                } else if request.uri().path() == pod_path && status == 200 {
+                    (200, pod.clone())
+                } else {
+                    let code = if request.uri().path() == pod_path {
+                        status
+                    } else {
+                        503
+                    };
+                    let reason = match code {
+                        404 => "NotFound",
+                        403 => "Forbidden",
+                        _ => "ServiceUnavailable",
+                    };
+                    (
+                        code,
+                        serde_json::json!({"apiVersion":"v1", "kind":"Status",
+                        "status":"Failure", "reason":reason, "code":code}),
+                    )
+                };
+                let response = http::Response::builder()
+                    .status(code)
+                    .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap();
+                async move { Ok::<_, Infallible>(response) }
+            });
+            let _entered = crate::client::executor().unwrap().enter();
+            let client = KubernetesClient {
+                api: kube::Client::new(service, "unused"),
+                runtime_id: deployment.runtime_id.clone(),
+            };
+            let provider = KubernetesRuntimeProvider::new(client, deployment).unwrap();
+            let result = provider.observe_protection(&resources);
+            if retired {
+                assert!(
+                    result.is_err(),
+                    "Pod response {status}/{uid:?} did not classify retirement; requests: {:?}",
+                    requests.lock().unwrap()
+                );
+                let error = result.unwrap_err();
+                assert_eq!(error.reason, KubernetesReason::TargetMismatch);
+                assert!(!error.may_have_mutated);
+            }
+            let observed = requests.lock().unwrap();
+            assert_eq!(
+                observed.iter().any(|(_, path)| path == &engine_path),
+                !retired
+            );
+            assert!(
+                observed
+                    .iter()
+                    .all(|(method, _)| method == http::Method::GET)
+            );
+            drop(observed);
+            if uid == Some(replacement) {
+                requests.lock().unwrap().clear();
+                let revoked =
+                    admission_observed(&resources, AdmissionObservation::Revoked).unwrap();
+                assert_eq!(provider.observe_protection(&revoked).unwrap(), revoked);
+                assert!(requests.lock().unwrap().is_empty());
+            }
+        }
     }
 
     #[test]
