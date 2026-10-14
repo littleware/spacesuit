@@ -911,3 +911,18 @@ the pull request. Aggregate G8R/G10 and unobserved desktop push remain unclaimed
      `cargo test -p spacesuit-radio`.
 - Definition of done:
   - The question form names no harness and the radio crate's tests pass.
+
+### T021 - Harness-neutral Slack approval and steer form titles
+- Depends on: [T020]
+- Impacts:
+  - Requirements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-008-MISSION-CONTROL]
+  - Specs: [SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: []
+  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003]
+- Steps:
+  1. Title the approval review form `Review request` and the steer form opened
+     from a task thread or App Home `Steer agent`.
+  2. Assert the titles in the approval, thread steer and App Home steer form
+     tests and run `cargo test -p spacesuit-radio`.
+- Definition of done:
+  - No Slack form title names a harness and the radio crate's tests pass.

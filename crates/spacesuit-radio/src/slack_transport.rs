@@ -7553,7 +7553,7 @@ fn render_approval_modal_request(
             "type": "modal",
             "callback_id": APPROVAL_MODAL_CALLBACK_ID,
             "private_metadata": metadata,
-            "title": {"type": "plain_text", "text": "Review Codex request", "emoji": false},
+            "title": {"type": "plain_text", "text": "Review request", "emoji": false},
             "submit": {"type": "plain_text", "text": "Submit", "emoji": false},
             "close": {"type": "plain_text", "text": "Cancel", "emoji": false},
             "blocks": blocks,
@@ -7908,7 +7908,7 @@ fn render_steer_modal_request(
             "type": "modal",
             "callback_id": STEER_MODAL_CALLBACK_ID,
             "private_metadata": metadata,
-            "title": {"type": "plain_text", "text": "Steer Codex", "emoji": false},
+            "title": {"type": "plain_text", "text": "Steer agent", "emoji": false},
             "submit": {"type": "plain_text", "text": "Steer", "emoji": false},
             "close": {"type": "plain_text", "text": "Cancel", "emoji": false},
             "blocks": [{
@@ -7951,7 +7951,7 @@ fn render_mission_control_steer_modal_request(
             "type": "modal",
             "callback_id": MISSION_CONTROL_STEER_MODAL_CALLBACK_ID,
             "private_metadata": metadata,
-            "title": {"type": "plain_text", "text": "Steer Codex", "emoji": false},
+            "title": {"type": "plain_text", "text": "Steer agent", "emoji": false},
             "submit": {"type": "plain_text", "text": "Steer", "emoji": false},
             "close": {"type": "plain_text", "text": "Cancel", "emoji": false},
             "blocks": [{
@@ -10282,6 +10282,7 @@ mod tests {
             interaction_correlation_ref,
         )
         .unwrap();
+        assert_eq!(modal["view"]["title"]["text"], "Steer agent");
         let private_metadata = modal["view"]["private_metadata"]
             .as_str()
             .unwrap()
@@ -13730,6 +13731,7 @@ mod tests {
             &binding.provider_thread_id,
         )
         .unwrap();
+        assert_eq!(modal["view"]["title"]["text"], "Review request");
         let blocks = modal["view"]["blocks"].as_array().unwrap();
         assert!(blocks.len() <= 100);
         let body = blocks
@@ -14139,6 +14141,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(modal["view"]["callback_id"], "spacesuit_radio_steer_modal");
+        assert_eq!(modal["view"]["title"]["text"], "Steer agent");
         let private_metadata = modal["view"]["private_metadata"]
             .as_str()
             .unwrap()
