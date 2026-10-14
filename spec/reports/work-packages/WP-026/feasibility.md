@@ -63,3 +63,37 @@ or thread ran. Scripts and raw output are not retained.
 | Shared live file | One ReadWriteMany claim. A non-root helper with no capabilities seeded one file through a sub-path. Three Pods on three nodes bound that file: an in-place write on one node was read on another, the read-only binding refused writes, replacement by rename was refused, and neighbouring sources were not visible |
 | Node loss | A stopped worker was reported not ready after 42 s. Kubernetes then left its Pod in place. Once the node object was removed, a replacement Pod ran on another node 50 s later, closed, with the same disk content. The rejoining worker carried no stale container |
 | Template change | With the rolling update strategy a template change replaces a running Pod; with the on-delete strategy it does not |
+
+## Bounded full-storage mechanism, 2026-10-13
+
+The owner approved a task-owned loop-filesystem probe capped at 4 GiB for K11.
+At `f0cf1a9`, a disposable 157-line PowerShell helper used **64 MiB** on one
+existing worker of the three-node implementation cell. It added no production
+code, package, image build, service or retained evidence corpus. Invocation used
+`pwsh -NoLogo -NoProfile -File` with the disposable probe path and the existing
+model-fixture settings resolved from the repository root. An initial invocation
+from another directory could not resolve the test kubeconfig and stopped before
+creating any resource.
+
+**PASS for the mechanism only.** BusyBox `mke2fs` created its ext2-format image;
+the observed mount used the kernel's ext4 driver. Two sequential Pods, each with
+`hostUsers: false`, UID/GID 1000, no capabilities and a read-only root, used one
+static PVC pinned to that worker. Each verified a non-identity UID map and that
+its mounted filesystem had the allocated loop device's exact major/minor number
+and ext4 driver. The first Pod wrote, fsynced, renamed and reread a marker; the
+second verified its bytes and ownership after the first Pod and container task
+were gone.
+
+Cleanup used recorded API UIDs, node/container identity, directory and image
+inodes, loop backing-file identity and mount ID. Ordinary unmount and device
+detach succeeded after the exact Pods and tasks disappeared. Independent checks
+found the original three schedulable nodes, four baseline namespaces, no PVs,
+profiles, API residue or native fixture processes, and no probe directory or
+associated loop device. The image and mount were removed; the helper remains
+disposable and outside version control while the actual fault test is prepared.
+
+This does not qualify cross-node mount propagation, Spacesuit seed-write failure,
+ENOSPC handling, acknowledged-state recovery, any K11 assertion or G12. The
+installed full-storage test must still observe the selected environment on its
+capped filesystem, fail a real durable write without starting project code,
+sshd or Codex, and recover through the original operation after space is freed.
