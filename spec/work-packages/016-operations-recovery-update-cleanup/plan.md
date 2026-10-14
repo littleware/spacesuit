@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-14'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -102,7 +102,8 @@ run do not call this helper. Already absent compute uses the same full cleanup.
 Reuse `foundation/desktop_project.rs`, `foundation/desktop_ssh.rs`, their module
 export and `extensions/operations/{mod,project}.rs`, with adjacent regression tests and
 the existing recovery guide/result. Expected footprint is about 100-180
-production Rust lines plus focused tests. Retain reusable SSH key material.
+production Rust lines plus focused tests. Remove the environment's own SSH key
+pair and pinned host key with its registration.
 No private Desktop-state mutation or additional process/store is involved.
 The installed importer is additive. Automatic removal of imported Desktop
 connections/projects remains deferred under the owner's known-issue decision;

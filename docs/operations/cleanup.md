@@ -113,8 +113,9 @@ projects is deferred until a suitable programmatic operation is available.
 Manual removal is the accepted workaround for this release. Automatic
 registration remains enabled.
 
-Full environment removal retires the generated SSH alias and any Desktop setup
-declaration that Spacesuit owns. When a container was deleted outside
+Full environment removal retires the generated SSH alias, the environment's SSH
+key pair and pinned host key, and any Desktop setup declaration that Spacesuit
+owns. When a container was deleted outside
 Spacesuit, the next native activation or SSH reconnect can retire these after
 confirming the recorded container is absent. Ordinary stop retains them.
 

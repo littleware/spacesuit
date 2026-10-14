@@ -458,7 +458,17 @@ fn unregister_at(
             remove_owned_file(path)?;
         }
     }
-    Ok(changed || previous.is_some() || previous_endpoint.is_some())
+    // The key pair and pinned host key belong to this environment alone; a
+    // later launch of the same environment creates new ones.
+    let mut removed_keys = false;
+    for suffix in ["known_hosts", "key.pub", "key"] {
+        let key_path = directory.join(format!("{key_id}.{suffix}"));
+        if optional_metadata(&key_path)?.is_some() {
+            remove_owned_file(&key_path)?;
+            removed_keys = true;
+        }
+    }
+    Ok(changed || previous.is_some() || previous_endpoint.is_some() || removed_keys)
 }
 
 fn identity_names(
@@ -1113,29 +1123,39 @@ mod tests {
     }
 
     // TC-ACC-HOST-CONTROL-001: cleanup uses retained ownership, not a live SSH
-    // connection, and preserves other sessions and reusable key material.
+    // connection, removes the environment's own key pair and pinned host key,
+    // and preserves other sessions.
     #[test]
-    fn cleanup_preserves_other_sessions_and_keys_and_repeats_without_files() {
+    fn cleanup_removes_the_environment_keys_preserves_other_sessions_and_repeats() {
         let fixture = Fixture::new();
         let default = fixture.selector(EnvironmentInstanceId::default());
         let other = fixture.selector(EnvironmentInstanceId::new("review").unwrap());
         let other_path = fixture.declare(&other);
         let selected_path = fixture.declare(&default);
-        let key = fixture.0.join("ssh/project-a.key");
-        fs::write(&key, b"reusable test identity").unwrap();
+        let key_files = |path: &Path| {
+            ["key", "key.pub", "known_hosts"].map(|suffix| path.with_extension(suffix))
+        };
+        for path in key_files(&selected_path)
+            .into_iter()
+            .chain(key_files(&other_path))
+        {
+            fs::write(path, b"test identity").unwrap();
+        }
         assert!(fixture.remove(&default).unwrap());
         assert!(!selected_path.exists());
         assert!(!selected_path.with_extension("endpoint").exists());
+        assert!(key_files(&selected_path).iter().all(|path| !path.exists()));
         assert!(other_path.with_extension("endpoint").exists());
         assert_eq!(
             fs::read_to_string(&other_path).unwrap(),
             registration_text(&other)
         );
-        assert_eq!(fs::read(&key).unwrap(), b"reusable test identity");
+        assert!(key_files(&other_path).iter().all(|path| path.exists()));
         assert!(!fixture.remove(&default).unwrap());
         assert!(fixture.remove(&other).unwrap());
         assert!(!other_path.exists());
         assert!(!other_path.with_extension("endpoint").exists());
+        assert!(key_files(&other_path).iter().all(|path| !path.exists()));
     }
 
     #[test]

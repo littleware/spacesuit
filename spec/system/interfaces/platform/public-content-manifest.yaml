@@ -1,15 +1,15 @@
-contractVersion: "2.0.0"
-contentRevision: "sha256:f817910e65b764112dbb36c000c9b5c217d05226a2cd5d9542aca1e24c6e6233"
+contractVersion: "3.0.0"
+contentRevision: "sha256:d13e84e03b9cc2a8322c8ea8c35ea88a57225a540dc702adc988b8479f2d0a72"
 productName: "Spacesuit"
-valueProposition: "A fully equipped development environment for coding agents, with you in control."
-shortPromise: "Everything your agent needs. Exactly the access you allow."
+headline: "Equip your agents. Set the rules. Pick up anywhere."
+subline: "Change your interface, not your workspace."
 pages:
   - pageId: "PAGE-ROOT-README"
     path: "README.md"
     kind: "readme"
-    purpose: "Concise final-product overview of benefits, core mechanism, first-session route, and focused documentation."
+    purpose: "Concise final-product overview: the headline, benefits led by picking up the same work anywhere, what carries across interfaces, the core mechanism, the first-session route, and focused documentation."
     ownerWorkPackage: "WP-000"
-    claimIds: ["CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-EXPLICIT-AUTHORITY", "CLAIM-MANAGED-WORKSPACE", "CLAIM-NATIVE-MACOS", "CLAIM-NATIVE-WINDOWS", "CLAIM-OFFICIAL-CODEX-BOUNDARY", "CLAIM-OPERATIONS-RECOVERY", "CLAIM-PRODUCT-PROMISE", "CLAIM-PRODUCT-WORKSTATION", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-DOCS-INDEX"
     path: "docs/README.md"
     kind: "readme"
@@ -173,7 +173,7 @@ pages:
     purpose: "Set up the owner-created Slack app, pair and bind Radio, communicate, control work, and understand limits."
     ownerWorkPackage: "WP-020"
     parentPageId: "PAGE-DOCS-INDEX"
-    claimIds: ["CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
+    claimIds: ["CLAIM-AGENT-COLLABORATION", "CLAIM-SLACK-PRIVACY-BOUNDARY", "CLAIM-SLACK-RADIO"]
   - pageId: "PAGE-GUIDE-WORKSPACES"
     path: "docs/guides/workspaces.md"
     kind: "guide"
@@ -297,6 +297,18 @@ pages:
     ownerWorkPackage: "WP-017"
     parentPageId: "PAGE-DOCS-INDEX"
 claims:
+  - claimId: "CLAIM-AGENT-COLLABORATION"
+    ownerWorkPackage: "WP-022"
+    sourcePageId: "PAGE-GUIDE-RADIO-SLACK"
+    sourceAnchor: "optional-agent-collaboration"
+    basis: "ratified-target-contract"
+    requirementRefs: ["HLR-PLATFORM-009", "FR-RADIO-012-COLLABORATION"]
+    evidenceBindings:
+      - gate: "G9"
+        reportPattern: "spec/reports/gates/G9/*"
+      - gate: "G11"
+        reportPattern: "spec/reports/gates/G11/*"
+    securityOrAvailabilityClaim: true
   - claimId: "CLAIM-DOCKER-ENGINES"
     ownerWorkPackage: "WP-011"
     sourcePageId: "PAGE-GUIDE-DOCKER-REGISTRY"
@@ -497,6 +509,57 @@ claims:
         reportPattern: "spec/reports/gates/G9/*"
     securityOrAvailabilityClaim: true
 assets:
+  - assetId: "ASSET-BADGE-CLI-RUST"
+    purpose: "README badge stating that the Spacesuit command-line tool is written in Rust, in colors that follow the browser's light or dark theme."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/badges/cli-rust.svg"
+    sourceDigest: "sha256:6fed9adc46d2e22762d4f532f3fb9d339deccd013b58049836fbf3b519d45890"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "CLI: Rust"
+    exports:
+      - path: "docs/assets/badges/cli-rust.svg"
+        format: "svg"
+        width: 59
+        height: 18
+        digest: "sha256:6fed9adc46d2e22762d4f532f3fb9d339deccd013b58049836fbf3b519d45890"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "SVG paths and text written in code; text widths measured from Segoe UI at 11 px and fixed with textLength, with a system sans-serif font stack. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-BADGE-LICENSE"
+    purpose: "README badge stating the Apache-2.0 license, in colors that follow the browser's light or dark theme."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/badges/license-apache-2.0.svg"
+    sourceDigest: "sha256:148d967b7c696e4fa73a3761a79ec9e417b577aa374f31aa5a27cd7d5edebfd4"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "License: Apache-2.0"
+    exports:
+      - path: "docs/assets/badges/license-apache-2.0.svg"
+        format: "svg"
+        width: 116
+        height: 18
+        digest: "sha256:148d967b7c696e4fa73a3761a79ec9e417b577aa374f31aa5a27cd7d5edebfd4"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "SVG paths and text written in code; text widths measured from Segoe UI at 11 px and fixed with textLength, with a system sans-serif font stack. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
+  - assetId: "ASSET-BADGE-PLATFORMS"
+    purpose: "README badge stating the supported native hosts, macOS and Windows, in colors that follow the browser's light or dark theme."
+    ownerWorkPackage: "WP-000"
+    sourcePath: "docs/assets/badges/runs-on-macos-windows.svg"
+    sourceDigest: "sha256:c0cd54434f47315641f034578401f137944a8d9b3eb2aa734fcd5ef81bb5ad6a"
+    license: "Apache-2.0"
+    accessibility:
+      role: "meaningful"
+      altText: "Runs on macOS and Windows"
+    exports:
+      - path: "docs/assets/badges/runs-on-macos-windows.svg"
+        format: "svg"
+        width: 152
+        height: 18
+        digest: "sha256:c0cd54434f47315641f034578401f137944a8d9b3eb2aa734fcd5ef81bb5ad6a"
+    renderContexts: ["light", "dark"]
+    toolMetadata: "SVG paths and text written in code; text widths measured from Segoe UI at 11 px and fixed with textLength, with a system sans-serif font stack. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-APP-ICON-MACOS"
     purpose: "macOS application and disk-image icon on the macOS grid, with its icon set and icns container."
     ownerWorkPackage: "WP-000"

@@ -7,12 +7,12 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-03'
-version: 2.0.0
+updated: '2026-10-13'
+version: 3.0.0
 provided_by:
   module: platform
   spec: SPEC-PLATFORM-002-DOCUMENTATION
-breaking_change_from: '1.x'
+breaking_change_from: '2.x'
 deprecation_date: null
 ---
 
@@ -22,7 +22,7 @@ deprecation_date: null
 
 - `schema.json` defines the closed `PublicContentManifest`, `PageRecord`,
   `ClaimRecord`, `AssetRecord`, and `EvidenceBinding` records.
-- `public-content-manifest.yaml` is the canonical version 2.0.0 instance for
+- `public-content-manifest.yaml` is the canonical version 3.0.0 instance for
   the current public repository surface.
 
 ## Contract definition
@@ -40,17 +40,18 @@ record exists.
 - INV-1: Every public page, claim, and asset has one stable ID and one owning
   work package. Paths, IDs, anchors, and asset export targets are unique.
 - INV-2: The README is the concise benefit-level front door to the complete
-  final-product documentation. It uses the required five-part sequence, routes
-  specialized capability detail to focused pages, and presents Slack as a
-  concise anywhere-access benefit without expanding into Radio mechanics or
-  advertising Matrix as v1 behavior. It contains no project-maturity note,
-  capability-status badge, or maturity legend. Internal claim-basis and gate
-  bindings remain machine-readable and are not rendered as public maturity
-  annotations.
-- INV-2a: The product name, one-sentence value proposition, and optional short
-  promise equal the three closed identity strings in `PublicContentManifest`
-  wherever each is used. Public surfaces may change composition, not wording,
-  without a contract revision.
+  final-product documentation. It uses the required six-part sequence, routes
+  specialized capability detail to focused pages, and leads with picking up
+  the same work anywhere, including Slack, without expanding into Radio
+  mechanics or advertising Matrix as v1 behavior. It contains no
+  project-maturity note, capability-status badge, or maturity legend; its only
+  badges are repository-local images stating the license, the CLI's
+  implementation language, and the supported platforms. Internal claim-basis
+  and gate bindings remain machine-readable and are not rendered as public
+  maturity annotations.
+- INV-2a: The product name, headline, and subline equal the three closed
+  identity strings in `PublicContentManifest` wherever each is used. Public
+  surfaces may change composition, not wording, without a contract revision.
 - INV-3: Every claim references at least one active requirement and every
   security, availability, compatibility, or platform claim names the gate
   evidence required before a release may publish it as verified behavior.
@@ -145,12 +146,13 @@ identity is breaking.
 
 ## Migration guidance
 
-Version 2.0.0 replaces the five-value export `format` list with an open
-lowercase format name and admits `@` in a path. The validator classifies the
-removal of a closed list as breaking, so this is a major version. Every 1.x
-page, claim, and asset record is valid unchanged and keeps its stable ID; an
-instance changes only its `contractVersion` to `2.0.0`. A consumer that
-switched on the five 1.x format values must accept any lowercase format name.
+Version 3.0.0 replaces the `valueProposition` and `shortPromise` identity
+strings with `headline` and `subline`. Changing a closed constant and renaming
+a required property are breaking, so this is a major version. Every 2.x page,
+claim, and asset record is valid unchanged and keeps its stable ID; an
+instance changes its `contractVersion` to `3.0.0` and replaces the two
+identity properties. A consumer that read `valueProposition` or `shortPromise`
+reads `headline` and `subline` instead.
 A future major version must provide an explicit mapping
 for stable page, claim, and asset IDs and must reject orphaned evidence rather
 than silently dropping it.
