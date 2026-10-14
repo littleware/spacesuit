@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1530" role="img" aria-labelledby="title desc">
   <title id="title">Vertical Mission Control view of one governed Spacesuit environment</title>
-  <desc id="desc">The owner uses clients that belong to one agent harness, or Slack Radio, the only client that works with any harness. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and standard input and output with no listener for Radio. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
+  <desc id="desc">The owner uses clients that belong to one agent harness, or optional Slack Radio, the only client that works with any harness. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and, when Radio is enabled, the installation-scoped Radio Hub, which reaches the environment through a private authenticated session. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
 
   <style>
     .lane{font:700 20px system-ui,sans-serif;letter-spacing:2.5px;fill:#98A3B3}
@@ -24,16 +24,17 @@
     <text class="lane" x="40" y="54">MISSION CONTROL</text>
     <rect x="40" y="78" width="560" height="380" rx="28" fill="#151D29" stroke="#98A3B3" stroke-width="4"/>
 
-    <text class="caption planned-caption" x="64" y="126">PLANNED · DIRECT CLIENTS</text>
+    <text class="caption planned-caption" x="64" y="112">PLANNED · DIRECT CLIENTS</text>
 
-    <rect class="planned" x="64" y="146" width="272" height="84" rx="18"/>
-    <text class="label" x="84" y="180">Claude Code</text>
-    <text class="small" x="84" y="210">Claude Desktop</text>
+    <rect class="planned" x="64" y="132" width="272" height="84" rx="18"/>
+    <text class="label" x="84" y="166">Claude Code</text>
+    <text class="small" x="84" y="196">Claude Desktop</text>
 
-    <rect class="planned" x="348" y="146" width="228" height="84" rx="18"/>
-    <text class="label" x="368" y="196">Pi clients</text>
+    <rect class="planned" x="348" y="132" width="228" height="84" rx="18"/>
+    <text class="label" x="368" y="182">Pi clients</text>
 
     <text class="caption" x="64" y="274">CODEX · DIRECT CLIENTS</text>
+    <text class="caption" x="576" y="248" text-anchor="end">OPTIONAL</text>
     <text class="caption" x="576" y="274" text-anchor="end">ANY HARNESS</text>
 
     <rect class="client" x="64" y="294" width="92" height="124" rx="18"/>
@@ -65,6 +66,7 @@
 
     <rect x="40" y="512" width="560" height="182" rx="28" fill="#151D29" stroke="#98A3B3" stroke-width="4"/>
     <text class="lane" x="70" y="558">TRUSTED HOST</text>
+    <text class="caption" x="576" y="558" text-anchor="end">OPTIONAL</text>
 
     <rect class="card" x="64" y="578" width="150" height="92" rx="17"/>
     <circle cx="88" cy="608" r="8" fill="#FFC72C"/>
@@ -82,9 +84,9 @@
     <text class="small" x="366" y="650">tunnel</text>
 
     <rect class="card" x="466" y="578" width="110" height="92" rx="17"/>
-    <path d="M482 598h20v20h-20zM487 592h10" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="508" y="615">Radio</text>
-    <text class="small" x="486" y="650">stdio</text>
+    <path d="M478 600h16v16h-16zM482 594h8" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
+    <text class="label" x="502" y="615">Radio</text>
+    <text class="small" x="486" y="650">Hub</text>
 
     <path d="M139 694v64M280 694v64M400 694v64M521 694v64" class="tether"/>
     <rect x="121" y="736" width="36" height="40" rx="10" class="gate"/>
