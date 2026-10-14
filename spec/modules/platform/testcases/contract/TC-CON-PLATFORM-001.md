@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-14'
+updated: '2026-10-13'
 level: contract
 verifies: [FR-CONFIGURATION-POLICY-005-CHANGE, FR-PLATFORM-003-RELEASE, IFC-PLATFORM-PUBLIC-CONTENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-PLATFORM-001-RELEASE, SPEC-PLATFORM-002-DOCUMENTATION]
@@ -35,7 +35,7 @@ automated_by: []
    manifests through every consumer; reject duplicate page, claim, path,
    anchor, and asset export identities, orphaned references, missing owners,
    unversioned runnable examples, missing evidence bindings, and incomplete
-   asset provenance. Verify the exact closed value proposition and reject a
+   asset provenance. Verify the exact closed headline and subline and reject a
    manifest-declared public surface containing Unicode `U+2014`, `&mdash;`,
    `&#8212;`, or `&#x2014;`.
 

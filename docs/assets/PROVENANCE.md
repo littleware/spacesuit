@@ -88,6 +88,17 @@ diagram at its native width were produced only for visual review. No image
 generator, traced artwork, embedded raster payload, or external design asset
 was used.
 
+## Badges
+
+| Asset | Purpose | Method | Fonts | License | Accessibility |
+| --- | --- | --- | --- | --- | --- |
+| `badges/` | README header badges for the license, the CLI's implementation language, and the supported platforms | SVG paths and text written in code; text widths measured from Segoe UI at 11 px and fixed with `textLength`; one style block switches the colors with the browser theme | System sans-serif fallback | Apache-2.0 with the repository | Embedded title; meaningful README alt text; white text at least 4.5:1 on every part |
+
+The badges follow the README header mockup in `logo/mockups/`. The light
+platform value is GitHub's current accessible green instead of the mockup's
+lighter green, which gave white text a contrast below 4.5:1. The badge files
+contain no line breaks, so their hashes are the same in every checkout.
+
 ## Canonical sources
 
 | Canonical source | SHA-256 |
@@ -98,6 +109,9 @@ was used.
 | `spacesuit-hero-vertical.svg` | `e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff` |
 | `spacesuit-radio.svg` | `d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a` |
 | `spacesuit-radio-vertical.svg` | `d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4` |
+| `badges/cli-rust.svg` | `6fed9adc46d2e22762d4f532f3fb9d339deccd013b58049836fbf3b519d45890` |
+| `badges/license-apache-2.0.svg` | `148d967b7c696e4fa73a3761a79ec9e417b577aa374f31aa5a27cd7d5edebfd4` |
+| `badges/runs-on-macos-windows.svg` | `c0cd54434f47315641f034578401f137944a8d9b3eb2aa734fcd5ef81bb5ad6a` |
 | `logo/svg/spacesuit-lockup-horizontal-color-reversed.svg` | `c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d` |
 | `logo/svg/spacesuit-lockup-horizontal-color.svg` | `ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7` |
 | `logo/svg/spacesuit-lockup-horizontal-grayscale.svg` | `5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc` |
@@ -136,9 +150,9 @@ public content manifest.
 - Titles, descriptions, and Markdown alt text are meaningful. Every SVG master
   has the title `Spacesuit`.
 - SVGs contain no external resource, script, raster payload, or font link. The
-  SVG masters contain only flat-filled paths. The one style block is in
-  `logo/favicon/favicon-adaptive.svg`, where it switches the mark's colors with
-  the browser theme.
+  SVG masters contain only flat-filled paths. Style blocks appear only in
+  `logo/favicon/favicon-adaptive.svg` and the three badges, where they switch
+  colors with the browser theme.
 - SVGs use flat fields and strokes with no gradient, filter, glow, shadow, or
   animation dependency.
 - Shape, label, and line style preserve meaning without relying on color. The

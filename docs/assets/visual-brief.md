@@ -86,6 +86,7 @@ their standard web names so they can be dropped into a site unchanged.
 | Profile avatars | `logo/social/spacesuit-avatar-400x400.png` (safe inside a circular crop) |
 | Repository social preview, Open Graph | `logo/social/` |
 | Command-line banner | `logo/terminal/` |
+| README badges | `badges/` |
 
 ### Folders
 
@@ -188,6 +189,26 @@ Shapes, labels, and line styles carry meaning in addition to color.
 
 The logo files contain outlines only, so no font is needed to use them. No
 asset links to a font, and only the guidelines PDF embeds font subsets.
+
+## Badges
+
+The README header carries three badges in `badges/`: the license, the CLI's
+implementation language, and the supported platforms. They state facts, never
+maturity or status. Each is a flat SVG, 18 px tall with 3 px corners, with a
+label on the left and a value on the right in white 11 px text from the
+system sans-serif stack, with fixed text widths. One style block switches the
+colors with the browser theme.
+
+| Part | Light | Dark |
+| --- | --- | --- |
+| Label | `#555555` | `#3D444D` |
+| License value | `#0E75B6` | `#0E75B6` |
+| CLI value | `#B7410E` | `#B7410E` |
+| Platform value | `#1F883D` | `#238636` |
+
+White text has a contrast of at least 4.5:1 on every part. A new badge states
+a fact that the documentation records, links to that page or file, and is
+declared in the public content manifest like any other asset.
 
 ## Tone
 

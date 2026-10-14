@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-03'
+updated: '2026-10-13'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -230,3 +230,18 @@ base-image build failure; neither full specification tooling nor release accepta
 - Definition of done:
   - One brand reference, one provenance index, and one asset location describe exactly the files present.
   - Every public asset is declared in the manifest with a matching digest, and the diagrams, guidelines, and cards agree with the visual brief and the closed identity strings.
+
+### T011 - Lead the README with the launch positioning
+- Depends on: ["T010"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-001", "HLR-PLATFORM-007", "HLR-PLATFORM-009", "NFR-PLATFORM-OPS-003", "FR-PLATFORM-003-RELEASE"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002", "TC-CON-PLATFORM-001"]
+- Steps:
+  1. Rebuild the README header from the README mockup with the full logo, headline, subline, badges, interface paragraph, and a real launch transcript.
+  2. Lead the benefits with picking up the same work anywhere and add what carries across interfaces.
+  3. Amend the README rules and testcases, revise the public content interface to 3.0.0, declare the badges and the collaboration claim, and recompute `contentRevision`.
+  4. Run full validation and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - The README follows its six-part contract, its transcript is real launch output, and every published claim and README image is declared in the manifest.
