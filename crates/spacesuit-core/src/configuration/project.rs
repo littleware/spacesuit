@@ -37,6 +37,7 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
 
     let codex_configuration = expand_codex_configuration(value)?;
     let mut codex = json!({
+        "personalInstructions": optional_bool(value, "/agents/codex/personal_instructions").unwrap_or(true),
         "autoUpdate": optional_bool(value, "/agents/codex/auto_update").unwrap_or(true),
         "updateIntervalHours": value.pointer("/agents/codex/update_interval_hours").and_then(Value::as_u64).unwrap_or(24),
         "updateIdleSeconds": value.pointer("/agents/codex/update_idle_seconds").and_then(Value::as_u64).unwrap_or(60),
@@ -1256,6 +1257,23 @@ radio:
     app_token: env://SPACESUIT_SLACK_APP_TOKEN
     bot_token: op://Private/Spacesuit/bot-token
 "#;
+
+    #[test]
+    fn personal_instructions() {
+        // TC-ACC-PROJECTIONS-001: public default and opt-out reach exact copy claims.
+        for setting in [None, Some(true), Some(false)] {
+            let mut value: serde_json::Value = serde_yaml_ng::from_str(MINIMAL_PROJECT).unwrap();
+            if let Some(setting) = setting {
+                value["agents"]["codex"]["personal_instructions"] = setting.into();
+            }
+            let document =
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
+                    .unwrap();
+            let mut claims = crate::projections::projection_target_claims(&document).unwrap();
+            claims.retain(|claim| claim.normalized_target.contains("/.codex/AGENTS"));
+            assert_eq!(claims.len(), if setting == Some(false) { 0 } else { 2 });
+        }
+    }
 
     #[test]
     fn checked_project_example_stays_schema_valid() {

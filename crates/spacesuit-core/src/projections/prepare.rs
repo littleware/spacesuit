@@ -379,6 +379,24 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             ProjectionDeclaration::CodexConfiguration(value) => {
                 prepare_codex_configuration(&value, &runtime_user, &descriptors, &mut files)?
             }
+            ProjectionDeclaration::PersonalCodexInstructions => {
+                let codex_home = super::compile::official_codex_home()?;
+                for (id, filename) in super::PERSONAL_CODEX_INSTRUCTION_FILES {
+                    let content = match read_stable_allow_empty(&codex_home.join(filename)) {
+                        Ok(content) => content,
+                        Err(AuthenticationWarning::Missing) => continue,
+                        Err(warning) => return Err(map_source_warning(warning)),
+                    };
+                    push_file(
+                        id,
+                        descriptor_claim(&descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
+                        format!("/home/{runtime_user}/.codex/{filename}"),
+                        0o600,
+                        content,
+                        &mut files,
+                    )?;
+                }
+            }
             ProjectionDeclaration::SpacesuitContext(value) => {
                 prepare_spacesuit_context(&value, &project_root, &mut context_injection)?
             }

@@ -6,7 +6,7 @@ backend:
   target:
     product: docker-desktop
     context: desktop-linux
-codex: {}
+codex: {personalInstructions: false}
 workspace:
   mode: local-only
 environment:

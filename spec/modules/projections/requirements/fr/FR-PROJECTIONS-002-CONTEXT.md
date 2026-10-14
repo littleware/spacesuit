@@ -107,6 +107,15 @@ And direct commits with a visible different or empty trailer are denied while ma
 And removing the setting removes only an unchanged Spacesuit-owned requirements file
 ```
 
+### AC-10: Personal Codex instructions
+
+At local launch/reconnect, `agents.codex.personal_instructions` (default true)
+SHALL copy only local `AGENTS.md` and `AGENTS.override.md` from `CODEX_HOME` or
+native `~/.codex`, preserving bytes, filenames, and upstream repository layering.
+Missing is a no-op; false skips source access. Refresh, deletion, and opt-out
+SHALL preserve unowned/drifted destinations and remove only unchanged owned copies.
+Remote controllers SHALL use the captured snapshot, never their own home.
+
 ## Data requirements
 
 - Inputs: Explicit selected Git identity and per-host HTTPS credential handles,

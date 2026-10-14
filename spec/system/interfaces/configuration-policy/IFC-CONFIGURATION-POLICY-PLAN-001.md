@@ -8,11 +8,11 @@ module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-03'
-version: 9.0.0
+version: 10.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '7.x'
+breaking_change_from: '9.x'
 deprecation_date: null
 ---
 
@@ -407,6 +407,11 @@ fields remain errors.
 - `SPEC-RADIO-004-AGENT-COLLABORATION`
 
 ## Migration guidance
+
+Version 10 adds public `agents.codex.personal_instructions` (private
+`codex.personalInstructions`), default true. Update strict configuration consumers
+together; set false to retain no personal copies. Refresh from the requesting
+machine. Projection transport is unchanged. See FR-PROJECTIONS-002-CONTEXT AC-10.
 
 For WP-022, native preparation, configuration-policy, Hub and Controller consumers
 move together to the v9 optional communication grant. Documents omitting it

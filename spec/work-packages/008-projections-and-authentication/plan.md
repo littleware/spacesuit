@@ -21,7 +21,7 @@ requirements_impacted:
 - NFR-PLATFORM-REL-001
 - NFR-PLATFORM-SEC-001
 - NFR-PLATFORM-SEC-002
-interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-PROJECTIONS-MATERIALIZATION-001]
+interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001]
 risk_level: high
 rollout_strategy: staged
 ---
@@ -50,7 +50,7 @@ rollout_strategy: staged
    `spacesuit_context.injection.files`, and injected skills. For every context
    source, independently generate a cryptographically random suffixed target,
    verify it against the full workspace namespace and Git index, reserve it
-   atomically, and place one exact `@<generated-name>` line in configured order
+   atomically, and place one exact `@`-prefixed filename line in configured order
    at the beginning of the effective root `AGENTS.md`. Preserve authored
    content, keep the generated view clean to ordinary Git operations, reuse it
    idempotently for the workspace lifetime, and clean only ownership-proven
