@@ -40,79 +40,6 @@ RUN CARGO_PROFILE_RELEASE_PANIC=abort \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --locked --release --package spacesuit-agent-session
 
-FROM agent-session-builder AS upstream-notice-builder
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git jq xz-utils \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY release/codex-about.toml release/ripgrep-about.toml \
-     release/upstream-notices.hbs release/upstream-notice-sources.json /upstream/config/
-
-ARG TARGETARCH
-
-RUN set -eu; \
-    config=/upstream/config/upstream-notice-sources.json; \
-    notices=/notices/codex/upstream; \
-    export RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d' ' -f1)"; \
-    export CARGO_HOME=/upstream/cargo CARGO_NET_GIT_FETCH_WITH_CLI=true RAYON_NUM_THREADS=2; \
-    install -d -m 0755 "$notices" /upstream/src; \
-    for component in codex ripgrep; do \
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
-            "$(jq -er --arg component "$component" '.[$component].archive' "$config")" \
-            -o /upstream/source.tar.gz; \
-        printf '%s  %s\n' "$(jq -er --arg component "$component" '.[$component].sha256' "$config")" \
-            /upstream/source.tar.gz | sha256sum --check --strict; \
-        tar -xzf /upstream/source.tar.gz -C /upstream/src --no-same-owner; \
-    done; \
-    cd "/upstream/src/$(jq -er '.codex.sourceRoot' "$config")"; \
-    printf '%s  Cargo.lock\n' "$(jq -er '.codex.originalLockSha256' "$config")" | sha256sum --check --strict; \
-    cargo update --workspace; \
-    printf '%s  Cargo.lock\n' "$(jq -er '.codex.normalizedLockSha256' "$config")" | sha256sum --check --strict; \
-    for component in cli code-mode-host voice-host; do \
-        cargo about generate --manifest-path "$component/Cargo.toml" --locked --fail \
-            --config /upstream/config/codex-about.toml \
-            --output-file "$notices/${component}.txt" /upstream/config/upstream-notices.hbs; \
-    done; \
-    cd "/upstream/src/$(jq -er '.ripgrep.sourceRoot' "$config")"; \
-    cargo about generate --manifest-path Cargo.toml --all-features --locked --fail \
-        --config /upstream/config/ripgrep-about.toml \
-        --output-file "$notices/ripgrep.txt" /upstream/config/upstream-notices.hbs; \
-    ! grep -Fq '<copyright holders>' "$notices"/*.txt; \
-    jq -c '.files[]' "$config" | while IFS= read -r entry; do \
-        destination="$notices/$(printf '%s' "$entry" | jq -er '.path')"; \
-        install -d -m 0755 "$(dirname "$destination")"; \
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
-            "$(printf '%s' "$entry" | jq -er '.url')" -o /upstream/notice; \
-        if test "$(printf '%s' "$entry" | jq -r '.encoding // "raw"')" = base64; then \
-            base64 --decode /upstream/notice > "$destination"; \
-        else cp /upstream/notice "$destination"; fi; \
-        printf '%s  %s\n' "$(printf '%s' "$entry" | jq -er '.sha256')" "$destination" \
-            | sha256sum --check --strict; \
-    done; \
-    jq -c --arg arch "$TARGETARCH" '.archives[] | select(.architecture == null or .architecture == $arch)' \
-        "$config" | while IFS= read -r entry; do \
-        destination="$notices/$(printf '%s' "$entry" | jq -er '.path')"; \
-        install -d -m 0755 "$(dirname "$destination")"; \
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
-            "$(printf '%s' "$entry" | jq -er '.url')" -o /upstream/notice.tar.xz; \
-        printf '%s  %s\n' "$(printf '%s' "$entry" | jq -er '.sha256')" /upstream/notice.tar.xz \
-            | sha256sum --check --strict; \
-        tar -xJOf /upstream/notice.tar.xz "$(printf '%s' "$entry" | jq -er '.member')" > "$destination"; \
-        printf '%s  %s\n' "$(printf '%s' "$entry" | jq -er '.noticeSha256')" "$destination" \
-            | sha256sum --check --strict; \
-    done; \
-    find "$notices" -type f -exec gzip -n '{}' +; \
-    cp "$config" "$notices/SOURCE.json"; \
-    printf '%s\n' 'Use gzip -cd <file.gz> to read the original or generated notice text.' \
-        'SOURCE.json records the selected suppliers and checksums of decompressed notices.' \
-        > "$notices/README.txt"; \
-    find /notices -type d -exec chmod 0755 '{}' +; \
-    find /notices -type f -exec chmod 0444 '{}' +; \
-    test "$(find /notices -type f -printf '%s\n' | awk '{sum += $1} END {print sum}')" -lt 5242880; \
-    cd /; \
-    rm -rf /upstream
-
 FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d AS runtime
 
 ARG TARGETARCH
@@ -207,7 +134,7 @@ RUN set -eux; \
         chmod 0444 "$destination"; \
     done; \
     jq -n --arg release "$codex_tag" --arg source "$codex_source" --arg package_digest "$package_digest" \
-        '{release: $release, sourceCommit: $source, packageDigest: $package_digest, source: ("https://github.com/openai/codex/tree/" + $source), scope: "Original project, Bubblewrap and vendored WezTerm notices. Rust and native dependency attributions are in upstream; voice notices remain in codex-resources/voice. OS packages are separately inventoried."}' \
+        '{release: $release, sourceCommit: $source, packageDigest: $package_digest, source: ("https://github.com/openai/codex/tree/" + $source), scope: "The project, Bubblewrap and vendored WezTerm notices that OpenAI publishes with this release. Voice notices remain in codex-resources/voice. OS packages are separately inventoried."}' \
         > /usr/share/licenses/codex/SOURCE.json; \
     chmod 0444 /usr/share/licenses/codex/SOURCE.json; \
     curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
@@ -320,14 +247,9 @@ COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/loc
 COPY --from=helper-builder --chmod=0555 /spacesuit-context-injector /usr/local/bin/spacesuit-context-injector
 COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook /usr/local/bin/spacesuit-codex-commit-attribution-hook
 COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session
-COPY --from=upstream-notice-builder /notices/ /usr/share/licenses/
+COPY --from=agent-session-builder /notices/ /usr/share/licenses/
 
-# Check the actual bundled package, not a second mutable release-API response.
-RUN (jq -e --slurpfile bundled /usr/share/licenses/codex/SOURCE.json \
-        '.codex as $c | $bundled[0].release == ("rust-v" + $c.version) and $bundled[0].sourceCommit == $c.sourceCommit' \
-        /usr/share/licenses/codex/upstream/SOURCE.json \
-        || { echo 'The bundled Codex release needs reviewed upstream notice inputs.' >&2; exit 1; }) \
-    && ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
+RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
     && ln -s /opt/spacesuit/codex-package/codex-path/rg /usr/local/bin/rg \
     && git config --system credential.https://github.com.helper '!/usr/bin/gh auth git-credential' \
     && test -x /usr/local/bin/codex \
@@ -344,7 +266,7 @@ USER developer
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/spacesuit-admission-supervisor"]
 
-FROM upstream-notice-builder AS os-notice-builder
+FROM agent-session-builder AS os-notice-builder
 
 COPY --from=runtime /lib/apk/db/installed /os/installed
 COPY release/os-notice-sources.json /os/config.json
