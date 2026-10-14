@@ -255,6 +255,6 @@ base-image build failure; neither full specification tooling nor release accepta
   - Tests: []
 - Steps:
   1. Set one repository-wide rule that stores and checks out every text file with LF line endings on Windows, macOS and Linux, keeping the specification tooling tooling byte for byte.
-  2. Confirm the rule changes no stored file content and that the images build directly from a Windows checkout.
+  2. Confirm the rule changes no stored file content, that the images build directly from a Windows checkout, and that `./bin/spec-tools validate` passes.
 - Definition of done:
   - Scripts, Dockerfiles and configuration behave the same in a checkout on any supported host.
