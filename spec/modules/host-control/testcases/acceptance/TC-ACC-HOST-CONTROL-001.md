@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-14'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -246,9 +246,10 @@ automated_by: []
     and acknowledged workspace/history throughout. Missing Desktop leaves a
     usable SSH alias and a declaration available for later import.
     Stop, component-only removal and dry run must preserve registrations.
-    Full removal, including after external container deletion, removes only
-    the selected generated SSH config and its Desktop setup connection while
-    preserving other aliases, sessions, global options and reusable keys.
+    Full removal, including after external container deletion, removes the
+    selected generated SSH config, the environment's own key pair and pinned
+    host key, and its Desktop setup connection while preserving other aliases,
+    sessions, their keys and global options.
     Repeat cleanup and inject a failure between declaration and SSH removal;
     retained ownership evidence permits the same removal to complete. Reject
     mismatched selectors/Host entries and unsafe or unsupported configuration
