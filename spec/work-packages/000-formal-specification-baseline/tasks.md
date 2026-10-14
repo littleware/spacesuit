@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-13'
+updated: '2026-10-14'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -245,3 +245,16 @@ base-image build failure; neither full specification tooling nor release accepta
   4. Run full validation and the manifest schema, digest, and revision checks.
 - Definition of done:
   - The README follows its six-part contract, its transcript is real launch output, and every published claim and README image is declared in the manifest.
+
+### T012 - Use LF line endings in every checkout
+- Depends on: ["T009"]
+- Impacts:
+  - Requirements: ["FR-PLATFORM-002-PLATFORM"]
+  - Specs: []
+  - Interfaces: []
+  - Tests: []
+- Steps:
+  1. Set one repository-wide rule that stores and checks out every text file with LF line endings on Windows, macOS and Linux, keeping the specification tooling tooling byte for byte.
+  2. Confirm the rule changes no stored file content, that the images build directly from a Windows checkout, and that `./bin/spec-tools validate` passes.
+- Definition of done:
+  - Scripts, Dockerfiles and configuration behave the same in a checkout on any supported host.
