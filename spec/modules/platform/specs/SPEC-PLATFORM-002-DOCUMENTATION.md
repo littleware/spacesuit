@@ -85,8 +85,8 @@ The README uses this order and purpose:
    dark versions, the exact headline and subline, the license, CLI language,
    and supported-platform badges, one short benefit-led paragraph that says
    "coding agents", names the official Codex clients, Slack, and VS Code, and
-   links to the documentation index, and one launch transcript captured from a
-   real `spacesuit` run.
+   links to the documentation index and the project site, `spacesuit.dev`, and
+   one launch transcript captured from a real `spacesuit launch` run.
 2. **What Spacesuit does:** concise user benefits, led by picking up the same
    work anywhere: the official Codex clients, the owner's phone through Codex
    Remote, and Slack, which notifies the owner when an agent needs an answer or

@@ -41,7 +41,7 @@ automated_by: []
    workstation Linux in the root introduction, and contains no
    project-maturity note, status badge, or maturity legend; its only badges
    are repository-local license, CLI language, and supported-platform images.
-   Verify its launch transcript matches a real `spacesuit` run. Verify it leads
+   Verify its launch transcript matches a real `spacesuit launch` run. Verify it leads
    with picking up the same work from the official Codex clients, a phone
    through Codex Remote, or Slack on a phone, tablet, computer, or web client
    without a public endpoint, VPN, port forwarding, or Spacesuit cloud

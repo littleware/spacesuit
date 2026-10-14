@@ -12,22 +12,23 @@
 <p align="center">
   <a href="LICENSE"><img src="docs/assets/badges/license-apache-2.0.svg" alt="License: Apache-2.0"></a>
   <a href="crates/spacesuit-cli"><img src="docs/assets/badges/cli-rust.svg" alt="CLI: Rust"></a>
-  <a href="docs/reference/platform-matrix.md"><img src="docs/assets/badges/runs-on-macos-windows-10.svg" alt="Runs on macOS and Windows 10"></a>
+  <a href="docs/reference/platform-matrix.md"><img src="docs/assets/badges/runs-on-macos-windows.svg" alt="Runs on macOS and Windows"></a>
 </p>
 
 Spacesuit gives your coding agents a complete, reproducible workstation for a
 real project, with exactly the access you allow. It works alongside the
 official Codex apps: start a task in Codex Desktop, pick it up in the Codex
 CLI, on your phone with Codex Remote, or in Slack, and open the same workspace
-in VS Code. [Read the docs](docs/README.md)
+in VS Code. [Read the docs](docs/README.md) or visit
+[spacesuit.dev](https://spacesuit.dev).
 
 ```text
-$ spacesuit
+$ spacesuit launch
 Spacesuit environment is ready.
   Project: demo-app
   Session: default
   Container: spacesuit-demo-app-default
-  Codex: 0.153.2
+  Codex: 0.162.1
   Desktop/Remote SSH: spacesuit-demo-app
   Slack Radio: ready
   Remote lifecycle: ready
@@ -94,7 +95,7 @@ explains how to restrict it and how the network rules are enforced.
 Install a signed Spacesuit artifact from a configured, verified release
 channel and one supported local runtime. Follow the setup guide for
 [macOS](docs/getting-started/macos.md) or
-[Windows 10](docs/getting-started/windows.md).
+[Windows](docs/getting-started/windows.md).
 
 Then initialize a project, review what its environment can access, and start
 it:

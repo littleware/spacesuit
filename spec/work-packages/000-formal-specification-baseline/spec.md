@@ -155,8 +155,8 @@ anywhere.` and the subline `Change your interface, not your workspace.` Its
 header follows the README mockup in `docs/assets/logo/mockups/` with true
 content: the full logo in its light and dark versions, license, CLI language,
 and supported-platform badges in `docs/assets/badges/`, a paragraph that names
-the official Codex clients, Slack, and VS Code, and the output of a real
-`spacesuit` launch. Its benefits lead with picking up the same work anywhere,
+the official Codex clients, Slack, and VS Code and links to the documentation
+and `spacesuit.dev`, and the output of a real `spacesuit launch`. Its benefits lead with picking up the same work anywhere,
 and a section states what carries across interfaces.
 `SPEC-PLATFORM-002-DOCUMENTATION` defines the six-part README, and
 `IFC-PLATFORM-PUBLIC-CONTENT-001` version 3.0.0 makes the headline and subline
@@ -168,7 +168,7 @@ Acceptance for this amendment:
   uses the closed headline and subline, and publishes only the claims that
   specification lists.
 - The launch transcript is the unchanged standard output of a real
-  `spacesuit` run.
+  `spacesuit launch` run on the latest stable Codex release.
 - The badges are declared in the public content manifest and the provenance
   index, and `contentRevision` reproduces from the declared paths.
 

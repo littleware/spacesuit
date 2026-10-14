@@ -230,8 +230,8 @@ anywhere.` and the subline `Change your interface, not your workspace.` Its
 header follows the README mockup in `docs/assets/logo/mockups/` with true
 content: the full logo in its light and dark versions, license, CLI language,
 and supported-platform badges in `docs/assets/badges/`, a paragraph that names
-the official Codex clients, Slack, and VS Code, and the output of a real
-`spacesuit` launch. Its benefits lead with picking up the same work anywhere,
+the official Codex clients, Slack, and VS Code and links to the documentation
+and `spacesuit.dev`, and the output of a real `spacesuit launch`. Its benefits lead with picking up the same work anywhere,
 and a section states what carries across interfaces.
 `SPEC-PLATFORM-002-DOCUMENTATION` defines the six-part README, and
 `IFC-PLATFORM-PUBLIC-CONTENT-001` version 3.0.0 makes the headline and subline
@@ -242,7 +242,8 @@ the closed identity strings.
 1. Rebuild the README header from the README mockup: the full logo, the
    headline and subline, three repository-local badges, a paragraph that names
    the official Codex clients, Slack, and VS Code, and the output of a real
-   `spacesuit` launch of a throwaway project with Slack enabled.
+   `spacesuit launch` of a throwaway project with Slack enabled, after
+   `spacesuit codex update` moved it to the latest stable Codex release.
 2. Lead the benefits with picking up the same work anywhere and add the
    section on what carries across interfaces.
 3. Amend the README rules in `SPEC-PLATFORM-002-DOCUMENTATION` and its

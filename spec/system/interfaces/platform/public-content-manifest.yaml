@@ -1,5 +1,5 @@
 contractVersion: "3.0.0"
-contentRevision: "sha256:56071cba897c43cfd1f3e4c7c2040891fb1973f720a635387571a81404b7b35e"
+contentRevision: "sha256:e547a0445f96171b674b084f087a474e8991e26133c18c637a8dbe28f91b1bc6"
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -544,20 +544,20 @@ assets:
     renderContexts: ["light", "dark"]
     toolMetadata: "SVG paths and text written in code; text widths measured from Segoe UI at 11 px and fixed with textLength, with a system sans-serif font stack. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-BADGE-PLATFORMS"
-    purpose: "README badge stating the supported native hosts, macOS and Windows 10, in colors that follow the browser's light or dark theme."
+    purpose: "README badge stating the supported native hosts, macOS and Windows, in colors that follow the browser's light or dark theme."
     ownerWorkPackage: "WP-000"
-    sourcePath: "docs/assets/badges/runs-on-macos-windows-10.svg"
-    sourceDigest: "sha256:957f73025577b430110524b94803750cb4b808163a9095bc75be4c28d0971929"
+    sourcePath: "docs/assets/badges/runs-on-macos-windows.svg"
+    sourceDigest: "sha256:c0cd54434f47315641f034578401f137944a8d9b3eb2aa734fcd5ef81bb5ad6a"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Runs on macOS and Windows 10"
+      altText: "Runs on macOS and Windows"
     exports:
-      - path: "docs/assets/badges/runs-on-macos-windows-10.svg"
+      - path: "docs/assets/badges/runs-on-macos-windows.svg"
         format: "svg"
-        width: 166
+        width: 152
         height: 18
-        digest: "sha256:957f73025577b430110524b94803750cb4b808163a9095bc75be4c28d0971929"
+        digest: "sha256:c0cd54434f47315641f034578401f137944a8d9b3eb2aa734fcd5ef81bb5ad6a"
     renderContexts: ["light", "dark"]
     toolMetadata: "SVG paths and text written in code; text widths measured from Segoe UI at 11 px and fixed with textLength, with a system sans-serif font stack. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-APP-ICON-MACOS"
