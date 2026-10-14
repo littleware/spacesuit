@@ -244,6 +244,9 @@ fn register_model_configuration(
 #[test]
 #[ignore = "requires idle local k3d, imported pins, public CLI and an explicitly selected signed-in Codex authentication file"]
 fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
+    use spacesuit_provider_kubernetes::{KubernetesRuntimeProvider, ResourceKind, ResourceScope};
+    use std::time::Instant;
+
     let fixture = installed_fixture("wp026-model-command", false);
     let project = fixture
         .runtime
@@ -257,7 +260,7 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
     );
     fixture.store.write_project_runtime(&project).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        register_model_project(&fixture, &project.project_id, "default-allow", None);
+        let prepared = register_model_project(&fixture, &project.project_id, "default-allow", None);
         let launch: Value = serde_json::from_slice(&command(
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[
@@ -276,6 +279,16 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
         exec(
             &project.project_id,
             &["sudo", "apk", "add", "--no-cache", "python3"],
+            true,
+        );
+        exec(
+            &project.project_id,
+            &[
+                "sudo",
+                "python3",
+                "-c",
+                "import errno, os\ntry:\n    os.mkdir('/spacesuit-k07-root')\nexcept OSError as error:\n    assert error.errno == errno.EROFS\nelse:\n    raise AssertionError('top-level directory creation succeeded')",
+            ],
             true,
         );
         exec(
@@ -323,15 +336,69 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
             true,
         );
         let before_claims = claims(&fixture.deployment);
+        let environment = Id::new(
+            spacesuit_core::environment::derive_environment_id(
+                project.project_id.as_str(),
+                &Default::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let administration =
+            crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+        let current = update::connection(&administration, &project.project_id, &environment);
+        let mut provider =
+            KubernetesRuntimeProvider::new(fixture.client.clone(), fixture.deployment.clone())
+                .unwrap();
+        let identity = controller_loss::identity(&mut provider, &current);
+        let resumed = update::rpc(
+            &mut provider,
+            &current,
+            "thread/resume",
+            json!({"threadId":thread,"cwd":"/workspace","approvalPolicy":"never","sandbox":"danger-full-access"}),
+        );
+        assert!(resumed.pointer("/thread/id").and_then(Value::as_str) == Some(thread.as_str()));
+        let warm: Value = serde_json::from_slice(&command(
+            &setting("SPACESUIT_K8S_TEST_CLI"),
+            &[
+                "launch",
+                "--registered-project",
+                project.project_id.as_str(),
+                "--format",
+                "json",
+            ],
+            true,
+        ))
+        .unwrap();
+        assert!(warm["state"] == "ready" && warm["environmentId"] == environment.as_str());
+        let reused = update::connection(&administration, &project.project_id, &environment);
+        assert!(controller_loss::identity(&mut provider, &reused) == identity);
+        let history = update::rpc(
+            &mut provider,
+            &reused,
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":false}),
+        );
+        assert!(history.pointer("/thread/id").and_then(Value::as_str) == Some(thread.as_str()));
+        assert_eq!(claims(&fixture.deployment), before_claims);
         let before = kubectl(&[
             "get",
             "pods",
             "-n",
             fixture.deployment.workload_namespace.name.as_str(),
         ]);
+        assert_eq!(before["items"].as_array().unwrap().len(), 1);
         let pod_uid = before["items"][0]["metadata"]["uid"].clone();
+        let workload = reused
+            .resources
+            .handles()
+            .iter()
+            .find(|handle| {
+                handle.kind == ResourceKind::StatefulSet && handle.scope == ResourceScope::Compute
+            })
+            .unwrap();
         eprintln!(
-            "model check: public headless Codex with forced bypass changed the fixture and independent tests passed"
+            "model check: first verified edit and read-only root passed; warm public launch preserved the single environment, managed process lifetime and upstream thread"
         );
         command(
             &setting("SPACESUIT_K8S_TEST_CLI"),
@@ -345,6 +412,47 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
                 "json",
             ],
             true,
+        );
+        let stopped = || {
+            let namespace = fixture.deployment.workload_namespace.name.as_str();
+            let observed = kubectl(&[
+                "get",
+                "statefulset",
+                workload.name.as_str(),
+                "-n",
+                namespace,
+            ]);
+            assert!(
+                observed["metadata"]["uid"] == workload.uid.as_str()
+                    && observed["spec"]["replicas"] == 0
+            );
+            assert!(
+                kubectl(&["get", "pods", "-n", namespace])["items"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(claims(&fixture.deployment), before_claims);
+        };
+        stopped();
+        fixture.client.stop_controller(&fixture.deployment).unwrap();
+        fixture
+            .client
+            .start_controller(&fixture.deployment)
+            .unwrap();
+        wait_ready(&fixture.client, &fixture.deployment).unwrap();
+        let interval = Duration::from_secs(prepared.configuration.codex_update_idle_seconds() + 1);
+        let deadline = Instant::now() + interval;
+        loop {
+            stopped();
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        eprintln!(
+            "model check: stopped environment and exact claims survived Controller restart and {} seconds with zero replicas and no environment Pod",
+            interval.as_secs()
         );
         command(
             &setting("SPACESUIT_K8S_TEST_CLI"),

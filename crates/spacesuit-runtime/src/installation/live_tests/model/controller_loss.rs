@@ -199,7 +199,7 @@ fn inventory(namespace: Option<&str>) -> Vec<[String; 3]> {
     object_identities(&args)
 }
 
-fn identity(provider: &mut KubernetesRuntimeProvider, current: &Connection) -> Value {
+pub(super) fn identity(provider: &mut KubernetesRuntimeProvider, current: &Connection) -> Value {
     let resources = provider
         .observe_cleanup_resources(&current.resources)
         .unwrap();

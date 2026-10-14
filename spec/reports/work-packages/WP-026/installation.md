@@ -648,6 +648,26 @@ PowerShell parsing, formatting, schema, traces and source review passed. This
 closes the native-terminal resize assertion; remaining T004 assertions and the
 complete frozen-candidate verdict remain open.
 
+At `76ac250` with the lifecycle assertions, the same command passed again in
+**1809.02 s**. After the first independently tested model edit, a public warm
+launch preserved the physical boot, managed process generation and lifetime,
+runtime/environment generation, upstream thread, single Pod and exact claims.
+The existing installed Python also observed `EROFS` when sudo attempted to
+create a new top-level root directory. After public stop, the original
+StatefulSet remained at zero replicas with no environment Pod and the exact
+claims preserved through a Controller restart and the configured 60-second
+idle threshold plus one second. That interval used read-only observations.
+The following public launch continued the same thread with the second tested
+edit; busy update staging, idle activation, the third tested edit and native
+terminal resizing also passed. No additional model turn or production code
+was needed. Public retained/full removal passed; independent cleanup found
+three schedulable original nodes, four baseline namespaces and no PVs, profiles,
+API residue, native fixture processes or temporary terminal-result directories.
+Test compilation passed in 38.15 s and all-target/all-feature Runtime Clippy
+with warnings denied passed in 28.27 s. Formatting, schema, traces and independent
+source review passed. Broader K11 and the other remaining T004 assertions are
+still open.
+
 The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
 were removed: they did not test Spacesuit durable writes. Full environment,
 Controller and Hub storage durability remain unproven. The separate native-client

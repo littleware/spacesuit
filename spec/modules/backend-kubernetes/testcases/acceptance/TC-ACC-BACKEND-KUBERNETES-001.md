@@ -55,6 +55,14 @@ resize, with the same shell identity. Require successful natural client exit and
 exact temporary-result cleanup; retain no terminal transcript. This assertion
 does not add a model turn or change the non-TTY owner-exec contract.
 
+The same journey repeats public launch after the first verified edit and compares
+the environment, boot, managed process lifetime and actual upstream thread, with
+exactly one environment Pod. After public stop, restart only the Controller and
+observe the exact StatefulSet at zero replicas, no environment Pod and unchanged
+claims beyond the configured idle interval. Resume through the saved selection
+and retain the existing package and second-edit checks. A sudo top-level directory
+creation attempt must fail specifically because the root is read-only.
+
 The [selected external Kubernetes case](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/external_kubernetes.rs)
 uses one separate bounded target cluster and distinct synthetic write/read-only
 credentials. Real Codex work changes and rereads the allowed ConfigMap; independent

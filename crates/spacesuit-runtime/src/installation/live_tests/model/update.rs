@@ -25,7 +25,7 @@ pub(super) fn connection(
     }
 }
 
-fn rpc(
+pub(super) fn rpc(
     provider: &mut KubernetesRuntimeProvider,
     connection: &Connection,
     method: &str,
