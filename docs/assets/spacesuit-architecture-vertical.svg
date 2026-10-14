@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 2080" role="img" aria-labelledby="title desc">
   <title id="title">Vertical Spacesuit Mission Control and policy architecture</title>
-  <desc id="desc">A mobile layout groups Mission Control clients by the agent harness they work with. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, and the Codex CLI uses an authenticated host-loopback opaque tunnel. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each environment runs one harness. Slack Radio is the only client that works with any harness, and it uses standard input and output with no listener. VS Code attaches to the workspace. The policy lane shows the project configuration compiled into a typed redacted plan and applied by backends and resource adapters through explicit authority gates.</desc>
+  <desc id="desc">A mobile layout groups Mission Control clients by the agent harness they work with. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, and the Codex CLI uses an authenticated host-loopback opaque tunnel. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each environment runs one harness. Radio is optional. When the owner enables it, Slack Radio is the only client that works with any harness, and the installation-scoped Radio Hub on the trusted host reaches the environment through a private authenticated session. VS Code attaches to the workspace. The policy lane shows the project configuration compiled into a typed redacted plan and applied by backends and resource adapters through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="6" markerHeight="6" orient="auto">
@@ -50,16 +50,17 @@
     <text class="label" x="426" y="126">VS Code</text>
     <text class="small" x="426" y="156">attach</text>
 
-    <text class="caption planned-caption" x="70" y="212">PLANNED · DIRECT CLIENTS</text>
+    <text class="caption planned-caption" x="70" y="198">PLANNED · DIRECT CLIENTS</text>
 
-    <rect class="planned" x="70" y="228" width="270" height="80" rx="15"/>
-    <text class="label" x="90" y="262">Claude Code</text>
-    <text class="small" x="90" y="292">Claude Desktop</text>
+    <rect class="planned" x="70" y="214" width="270" height="80" rx="15"/>
+    <text class="label" x="90" y="248">Claude Code</text>
+    <text class="small" x="90" y="278">Claude Desktop</text>
 
-    <rect class="planned" x="352" y="228" width="218" height="80" rx="15"/>
-    <text class="label" x="372" y="276">Pi clients</text>
+    <rect class="planned" x="352" y="214" width="218" height="80" rx="15"/>
+    <text class="label" x="372" y="262">Pi clients</text>
 
     <text class="caption" x="70" y="352">CODEX · DIRECT CLIENTS</text>
+    <text class="caption" x="570" y="326" text-anchor="end">OPTIONAL</text>
     <text class="caption" x="570" y="352" text-anchor="end">ANY HARNESS</text>
 
     <rect class="focus" x="70" y="368" width="100" height="88" rx="15"/>
@@ -112,6 +113,7 @@
     <rect x="40" y="696" width="560" height="284" rx="28" fill="#1A2331" stroke="#98A3B3" stroke-width="4"/>
     <text x="70" y="741" font-family="system-ui,sans-serif" font-size="28" font-weight="700" fill="#F5F6F6">Trusted host</text>
     <text x="70" y="773" font-family="system-ui,sans-serif" font-size="22" fill="#98A3B3">native ownership + secrets</text>
+    <text x="568" y="773" text-anchor="end" font-family="system-ui,sans-serif" font-size="20" font-weight="700" letter-spacing="1.2" fill="#98A3B3">OPTIONAL</text>
 
     <rect class="host-card" x="70" y="798" width="128" height="92" rx="16"/>
     <circle cx="92" cy="826" r="8" fill="#FFC72C"/>
@@ -129,9 +131,9 @@
     <text class="host-small" x="352" y="868">loopback</text>
 
     <rect class="host-card" x="456" y="798" width="112" height="92" rx="16"/>
-    <path d="M471 816h20v20h-20zM476 810h10" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
-    <text class="host-label" x="497" y="834">Radio</text>
-    <text class="host-small" x="474" y="868">stdio</text>
+    <path d="M468 818h16v16h-16zM472 812h8" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
+    <text class="host-label" x="492" y="834">Radio</text>
+    <text class="host-small" x="474" y="868">Hub</text>
 
     <rect x="70" y="906" width="500" height="50" rx="14" fill="#F5F6F6" stroke="#7C8796" stroke-width="3"/>
     <text class="label" x="100" y="939">Native Rust Spacesuit controller</text>
@@ -146,7 +148,7 @@
     <text class="note" x="146" y="1010">EGRESS</text>
     <text class="note" x="278" y="1010">SSH</text>
     <text class="note" x="402" y="1010">TUNNEL</text>
-    <text class="note" x="524" y="1010">STDIO</text>
+    <text class="note" x="524" y="1010">SESSION</text>
 
     <rect x="40" y="1048" width="560" height="570" rx="34" fill="#EFF3FF" stroke="#586ABD" stroke-width="5"/>
     <text class="heading" x="74" y="1095">Primary project environment</text>

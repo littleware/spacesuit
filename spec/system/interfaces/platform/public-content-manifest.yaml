@@ -1,5 +1,5 @@
 contractVersion: "3.0.0"
-contentRevision: "sha256:bd47837bf1beaa34d0f738d2250520e3db6acf570098b072a63ccced0ae045b1"
+contentRevision: "sha256:84bd21f703b8aaa93c1770e100bf8bdbd7e0ed44266533bac83fc840cd050b9b"
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -2575,104 +2575,104 @@ assets:
     renderContexts: ["light", "dark"]
     toolMetadata: "Block-character text art generated in code from a rendering of the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-VERTICAL"
-    purpose: "Narrow architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, Radio as the one client for any harness, and policy compilation and authority gates."
+    purpose: "Narrow architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, optional Radio and its Radio Hub as the one client for any harness, and policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture-vertical.svg"
-    sourceDigest: "sha256:20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07"
+    sourceDigest: "sha256:62f18ff6330e86a36fa2405ecdc6a4de409e59a125df068827042d346a1f8ef4"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles spacesuit.yaml into a plan enforced by explicit authority gates"
+      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and optional Slack Radio works with any harness. The controller compiles spacesuit.yaml into a plan enforced by authority gates"
     exports:
       - path: "docs/assets/spacesuit-architecture-vertical.svg"
         format: "svg"
         width: 640
         height: 2080
-        digest: "sha256:20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07"
+        digest: "sha256:62f18ff6330e86a36fa2405ecdc6a4de409e59a125df068827042d346a1f8ef4"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-WIDE"
-    purpose: "Wide architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, Radio as the one client for any harness, and policy compilation and authority gates."
+    purpose: "Wide architecture showing Codex Desktop, the Codex CLI, and a phone paired through Codex Remote reaching the environment's Codex app-server through the trusted host or the OpenAI relay, planned Claude Agent SDK and Pi harnesses with their own direct clients, optional Radio and its Radio Hub as the one client for any harness, and policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture.svg"
-    sourceDigest: "sha256:50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff"
+    sourceDigest: "sha256:e677d751c1cff56eb7e1b03f1f08c35c12528775d76f537d1d39473d441e6e1d"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and Slack Radio works with any harness. The Rust controller compiles spacesuit.yaml into a plan enforced by explicit authority gates"
+      altText: "Spacesuit architecture: each agent harness has its own direct clients. The official Codex app-server serves Codex Desktop over SSH or Codex Remote, the Codex CLI over a host-loopback tunnel, and a paired phone via an OpenAI relay the environment dials out to. A planned Claude Agent SDK harness serves Claude Code and Claude Desktop, a planned Pi harness serves Pi clients, and optional Slack Radio works with any harness. The controller compiles spacesuit.yaml into a plan enforced by authority gates"
     exports:
       - path: "docs/assets/spacesuit-architecture.svg"
         format: "svg"
         width: 1280
         height: 938
-        digest: "sha256:50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff"
+        digest: "sha256:e677d751c1cff56eb7e1b03f1f08c35c12528775d76f537d1d39473d441e6e1d"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-VERTICAL"
-    purpose: "Narrow Mission Control illustration showing the Codex direct clients, Slack Radio as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
+    purpose: "Narrow Mission Control illustration showing the Codex direct clients, optional Slack Radio and its Radio Hub as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero-vertical.svg"
-    sourceDigest: "sha256:e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff"
+    sourceDigest: "sha256:c2541c98a130f5527c0adbdfee4131536832bb826d91b629f6538a126819436d"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
+      altText: "Spacesuit gives the owner the direct clients of one agent harness, or optional Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
     exports:
       - path: "docs/assets/spacesuit-hero-vertical.svg"
         format: "svg"
         width: 640
         height: 1530
-        digest: "sha256:e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff"
+        digest: "sha256:c2541c98a130f5527c0adbdfee4131536832bb826d91b629f6538a126819436d"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-WIDE"
-    purpose: "Wide Mission Control illustration showing the Codex direct clients, Slack Radio as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
+    purpose: "Wide Mission Control illustration showing the Codex direct clients, optional Slack Radio and its Radio Hub as the one client for any harness, planned Claude and Pi direct clients, the trusted host and relay paths, the environment's agent harness group with the Codex app-server today and planned Claude Agent SDK and Pi harnesses, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero.svg"
-    sourceDigest: "sha256:c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf"
+    sourceDigest: "sha256:50af9ffb95975e5957c70ab6d4e1a9223eeb85206f98ac5f9a66b6cb0fd00a35"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit gives the owner the direct clients of one agent harness, or Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
+      altText: "Spacesuit gives the owner the direct clients of one agent harness, or optional Slack Radio for any harness. Today the Codex CLI, Codex Desktop, and a phone paired through Codex Remote control the official Codex app-server inside one primary environment with explicit authority gates. A Claude Agent SDK harness for Claude Code and Claude Desktop and a Pi harness for Pi clients are planned"
     exports:
       - path: "docs/assets/spacesuit-hero.svg"
         format: "svg"
         width: 1280
         height: 760
-        digest: "sha256:c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf"
+        digest: "sha256:50af9ffb95975e5957c70ab6d4e1a9223eeb85206f98ac5f9a66b6cb0fd00a35"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-VERTICAL"
-    purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
+    purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the optional installation-scoped Radio Hub and the official environment app-server over a private authenticated session, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio-vertical.svg"
-    sourceDigest: "sha256:d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4"
+    sourceDigest: "sha256:1442aba07759c8179d3664fd458c1817f866b9d1c48cb2003d8f10aa744424cc"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener. Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms"
+      altText: "Spacesuit Radio topology: when Radio is enabled, the optional installation-scoped Radio Hub on the trusted host opens outbound WSS and HTTPS connections to Slack cloud and reaches the one official Codex app-server inside the project environment through a private authenticated session. Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms"
     exports:
       - path: "docs/assets/spacesuit-radio-vertical.svg"
         format: "svg"
         width: 640
         height: 1988
-        digest: "sha256:d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4"
+        digest: "sha256:1442aba07759c8179d3664fd458c1817f866b9d1c48cb2003d8f10aa744424cc"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-WIDE"
-    purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
+    purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the optional installation-scoped Radio Hub and the official environment app-server over a private authenticated session, with Discord, Matrix, Telegram, and Teams shown as separate planned providers with their own connections and encryption facts."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio.svg"
-    sourceDigest: "sha256:d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a"
+    sourceDigest: "sha256:01510f629f75a48eb57111e805df5e4f34cc263cd915d52d642a4bdefe3d9be0"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener. Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms"
+      altText: "Spacesuit Radio topology: when Radio is enabled, the optional installation-scoped Radio Hub on the trusted host opens outbound WSS and HTTPS connections to Slack cloud and reaches the one official Codex app-server inside the project environment through a private authenticated session. Discord, Matrix, Telegram, and Teams are planned as separate providers with their own connections, and of these only Matrix offers end-to-end encrypted rooms"
     exports:
       - path: "docs/assets/spacesuit-radio.svg"
         format: "svg"
         width: 1200
         height: 724
-        digest: "sha256:d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a"
+        digest: "sha256:01510f629f75a48eb57111e805df5e4f34cc263cd915d52d642a4bdefe3d9be0"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Original hand-authored plain-text SVG geometry in the visual brief's diagram palette; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."

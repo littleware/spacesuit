@@ -258,3 +258,17 @@ base-image build failure; neither full specification tooling nor release accepta
   2. Confirm the rule changes no stored file content, that the images build directly from a Windows checkout, and that `./bin/spec-tools validate` passes.
 - Definition of done:
   - Scripts, Dockerfiles and configuration behave the same in a checkout on any supported host.
+
+### T013 - Mark Radio and its Hub as optional in the diagrams
+- Depends on: ["T010"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-OPS-003"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002"]
+- Steps:
+  1. Name the installation-scoped Radio Hub on the trusted host in all six diagrams, mark it and the Slack Radio client with an `OPTIONAL` caption, and label the Hub's line into the environment as the private authenticated session.
+  2. Add the optional caption to the visual brief and update the concept-page alt text, the manifest records, the provenance index, and `contentRevision`.
+  3. Run `./bin/spec-tools validate` and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - All six diagrams show Radio and its Hub as optional, and their digests, alt text, and records match the files.

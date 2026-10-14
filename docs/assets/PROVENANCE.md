@@ -103,12 +103,12 @@ contain no line breaks, so their hashes are the same in every checkout.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `50ad3e466b20a9b0917184e2025a4b877ef8c0678f72143014b00b699af67aff` |
-| `spacesuit-architecture-vertical.svg` | `20c003e3ebef1c68db5b5256668ba9d184f13a74c40c8cedc6e4eb0bb94c6d07` |
-| `spacesuit-hero.svg` | `c0727fb1d72c2f72ea15a924c7559a92478a401866fd23e1766340242414bcaf` |
-| `spacesuit-hero-vertical.svg` | `e04a820e4598cf7f5499ba6cf34d9dcb50e4d74b689a2c0a72dca651165f52ff` |
-| `spacesuit-radio.svg` | `d55d4442957bf481e646073c1016bc2e6cc86eccd1aae842a0d4b1b82a58cd6a` |
-| `spacesuit-radio-vertical.svg` | `d6d63ed5fb407e26027185ed2024714ca7a0d5aca94cb9c467d437ad81d358f4` |
+| `spacesuit-architecture.svg` | `e677d751c1cff56eb7e1b03f1f08c35c12528775d76f537d1d39473d441e6e1d` |
+| `spacesuit-architecture-vertical.svg` | `62f18ff6330e86a36fa2405ecdc6a4de409e59a125df068827042d346a1f8ef4` |
+| `spacesuit-hero.svg` | `50af9ffb95975e5957c70ab6d4e1a9223eeb85206f98ac5f9a66b6cb0fd00a35` |
+| `spacesuit-hero-vertical.svg` | `c2541c98a130f5527c0adbdfee4131536832bb826d91b629f6538a126819436d` |
+| `spacesuit-radio.svg` | `01510f629f75a48eb57111e805df5e4f34cc263cd915d52d642a4bdefe3d9be0` |
+| `spacesuit-radio-vertical.svg` | `1442aba07759c8179d3664fd458c1817f866b9d1c48cb2003d8f10aa744424cc` |
 | `badges/cli-rust.svg` | `6fed9adc46d2e22762d4f532f3fb9d339deccd013b58049836fbf3b519d45890` |
 | `badges/license-apache-2.0.svg` | `148d967b7c696e4fa73a3761a79ec9e417b577aa374f31aa5a27cd7d5edebfd4` |
 | `badges/runs-on-macos-windows.svg` | `c0cd54434f47315641f034578401f137944a8d9b3eb2aa734fcd5ef81bb5ad6a` |

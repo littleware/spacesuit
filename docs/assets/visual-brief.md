@@ -292,6 +292,7 @@ Sizes are given for wide diagrams, then narrow ones.
 | Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
 | Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
 | Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in the theme's deep shade on light fields and its bright shade on dark fields. It has a `PLANNED` caption in the same color, a primary-color title, secondary-color detail, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
+| Optional element | A current element that works only after the owner enables it, such as Radio and its Hub. It keeps its normal card, ready light, and connections, and adds an `OPTIONAL` caption in the field's secondary color: on the card's caption line when there is room, otherwise directly above the card or in its group caption, such as `OPTIONAL · ANY HARNESS`. Never draw it dashed, because dashes mean planned work, provider boundaries, and policy steps |
 | Harness group | A panel with no fill and a 2 to 3 px solid outline, Deep slate outline on light fields and Slate on dark fields, with an `AGENT HARNESS` caption. It holds the current harness card and the planned harness cards; a line from a client that works with any harness lands on the group, not on one card |
 | Warning label | Warning coral text on dark fields, Deep coral text on light fields |
 | Container icon | An outlined square with a short lid line above it, in the connection color |
@@ -342,7 +343,8 @@ Contrast is WCAG 2. The targets are 3:1 for lines, outlines, and gates and
    Use plain punctuation with no em dashes.
 5. Show meaning with shape, line style, and labels as well as color: arrowheads
    for direction, gates for openings, dashes for policy steps, provider
-   boundaries, and planned elements.
+   boundaries, and planned elements, and an `OPTIONAL` caption for optional
+   elements.
 6. Render at native width and check that no label touches a line or card edge.
 7. Record the SHA-256 of each changed file in `PROVENANCE.md` and in the public
    content manifest, then recompute `contentRevision` with the algorithm in
@@ -355,23 +357,25 @@ connection geometry, and boundary shapes carry the identity instead.
 
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
   the Codex direct clients and their CLI, Desktop, and Codex Remote paths,
-  Slack-first Radio as the one client for any harness, planned Claude and Pi
-  direct clients, and the equipped Spacesuit environment with its agent
-  harness group.
+  optional Slack-first Radio and its Hub as the one client for any harness,
+  planned Claude and Pi direct clients, and the equipped Spacesuit environment
+  with its agent harness group.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
   diagram for native interfaces grouped by harness (a phone on Codex Remote,
   Codex Desktop, and the Codex CLI for Codex; planned Claude Code, Claude
-  Desktop, and Pi clients; Slack for any harness; and VS Code), the OpenAI
-  relay and Slack cloud provider boundaries, the agent harness group,
-  environment-side work, policy compilation, runtime enforcement,
-  external-target adapters, and explicit access.
-- `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
-  Slack clients reach a trusted host over outbound Slack connections, then a
-  native Rust controller drives the official app-server inside the selected
-  environment. A Planned providers lane below the Slack path shows Discord,
-  Matrix, Telegram, and Teams. The Radio-only path uses backend exec/attach and
-  standard input and output with no listener; the optional Codex CLI path
-  (`codex --remote`)
+  Desktop, and Pi clients; optional Slack Radio and its Hub for any harness;
+  and VS Code), the OpenAI relay and Slack cloud provider boundaries, the agent
+  harness group, environment-side work, policy compilation, runtime
+  enforcement, external-target adapters, and explicit access.
+- `spacesuit-radio-vertical.svg`: narrow Radio explanation: when the owner
+  enables Radio, ordinary Slack clients reach the optional installation-scoped
+  Radio Hub on the trusted host over outbound Slack connections, and the Hub
+  drives the official app-server inside the selected environment through that
+  environment's private authenticated session. A Planned providers lane below
+  the Slack path shows Discord, Matrix, Telegram, and Teams. The Radio path
+  never uses backend exec/attach, and the session carries only app-server
+  frames and bounded attachment operations, not a general listener or
+  forwarding path; the optional Codex CLI path (`codex --remote`)
   uses an authenticated controller-owned backend raw tunnel to expose the
   WebSocket only on host loopback, with no container port publication or
   general forwarding path, and continues the same app-server thread.
@@ -407,6 +411,11 @@ any harness, because Spacesuit does not maintain harness-specific clients that
 would have to follow every harness release. Group the client side by harness,
 with each planned harness card naming its direct clients, and label the Slack
 client and its landing point as any harness.
+
+Radio is optional, and its installation-scoped Hub runs on the trusted host
+only for owners who enable it. Every diagram that shows Radio marks the Slack
+client and the Radio Hub as optional elements, names the Hub, and labels the
+Hub's line into the environment as the private session.
 
 Radio reaches the owner through a chat provider. Slack is the current provider
 and the only one the Mission Control and architecture diagrams show. Discord,
