@@ -272,7 +272,9 @@ fn supervise_io(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                let _ = child.abort();
+                if child.abort().is_err() {
+                    return Err(unknown_completion());
+                }
                 return Err(HostControlError::io("supervised child inspection", &error));
             }
         }
@@ -294,9 +296,7 @@ fn supervise_io(
             controller_termination = Some(SupervisedTermination::TimedOut);
         }
         if controller_termination.is_some() || worker_error.is_some() {
-            break child
-                .abort()
-                .map_err(|error| HostControlError::io("supervised child wait", &error))?;
+            break child.abort().map_err(|_| unknown_completion())?;
         }
         thread::sleep(SUPERVISION_POLL_INTERVAL);
     };
@@ -333,6 +333,12 @@ fn supervise_io(
         buffer_high_water_bytes: capture.high_water_bytes as u64,
         retained_bytes: capture.retained_bytes as u64,
     })
+}
+
+fn unknown_completion() -> HostControlError {
+    HostControlError::backend_rejected(
+        "process completion is unknown; the command was not replayed",
+    )
 }
 
 fn spawn_reader<R: Read + Send + 'static>(
@@ -418,16 +424,23 @@ fn process_termination(status: ExitStatus) -> NativeProcessTermination {
 mod tests {
     use std::{
         ffi::OsString,
-        io::{Read as _, Write as _},
+        io::{self, Read, Write},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
         thread,
         time::Duration,
     };
 
     use super::{
-        CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedTermination,
-        SupervisionLimits,
+        CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedIo,
+        SupervisedProcessOutcome, SupervisedTermination, SupervisionLimits, supervise_process,
     };
-    use crate::process::NativeCommand;
+    use crate::{
+        host_control::{ErrorCategory, HostControlError, HostControlErrorCode},
+        process::NativeCommand,
+    };
 
     const FIXTURE_ENV: &str = "SPACESUIT_SUPERVISED_PROCESS_FIXTURE";
 
@@ -462,6 +475,141 @@ mod tests {
 
     fn limits(bytes: u64, timeout: Duration) -> SupervisionLimits {
         SupervisionLimits::new(bytes, bytes, timeout).unwrap()
+    }
+
+    const PRIVATE_ERROR: &str = "private-supervision-error-canary";
+
+    struct ExitFixture {
+        observation: Result<Option<NativeProcessTermination>, io::ErrorKind>,
+        termination: Result<NativeProcessTermination, io::ErrorKind>,
+        aborts: Arc<AtomicUsize>,
+        output_fails: bool,
+    }
+
+    impl SupervisedIo for ExitFixture {
+        fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+            Some(Box::new(io::sink()))
+        }
+        fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+            Some(if self.output_fails {
+                Box::new(FailedRead)
+            } else {
+                Box::new(io::empty())
+            })
+        }
+        fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+            Some(Box::new(io::empty()))
+        }
+        fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>> {
+            self.observation
+                .clone()
+                .map_err(|kind| io::Error::new(kind, PRIVATE_ERROR))
+        }
+        fn abort(&mut self) -> io::Result<NativeProcessTermination> {
+            self.aborts.fetch_add(1, Ordering::SeqCst);
+            self.termination
+                .clone()
+                .map_err(|kind| io::Error::new(kind, PRIVATE_ERROR))
+        }
+    }
+
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other(PRIVATE_ERROR))
+        }
+    }
+
+    fn observed_exit(
+        observation: Result<Option<NativeProcessTermination>, io::ErrorKind>,
+        termination: Result<NativeProcessTermination, io::ErrorKind>,
+        cancel: bool,
+        output_fails: bool,
+    ) -> (Result<SupervisedProcessOutcome, HostControlError>, usize) {
+        let aborts = Arc::new(AtomicUsize::new(0));
+        let cancellation = CancellationToken::default();
+        if cancel {
+            cancellation.cancel();
+        }
+        let process = ExitFixture {
+            observation,
+            termination,
+            aborts: aborts.clone(),
+            output_fails,
+        };
+        let result = supervise_process(
+            process,
+            None,
+            limits(1024, Duration::from_secs(1)),
+            cancellation,
+        );
+        (result, aborts.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn unconfirmed_observation_and_abort_report_unknown_without_private_errors() {
+        for (observation, cancel) in [(Err(io::ErrorKind::Interrupted), false), (Ok(None), true)] {
+            let (result, aborts) =
+                observed_exit(observation, Err(io::ErrorKind::Interrupted), cancel, false);
+            let error = result.unwrap_err();
+            assert_eq!(error.code, HostControlErrorCode::BackendFailure);
+            assert_eq!(error.category, ErrorCategory::Backend);
+            assert_eq!(
+                error.message,
+                "process completion is unknown; the command was not replayed"
+            );
+            assert!(!error.retryable);
+            assert!(!error.to_string().contains(PRIVATE_ERROR));
+            assert_eq!(aborts, 1);
+        }
+    }
+
+    #[test]
+    fn confirmed_abort_preserves_inspection_and_cancellation_results() {
+        let exit = NativeProcessTermination::Exit { exit_code: 7 };
+        let (result, aborts) = observed_exit(
+            Err(io::ErrorKind::BrokenPipe),
+            Ok(exit.clone()),
+            false,
+            false,
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Internal);
+        assert_eq!(
+            error.message,
+            "supervised child inspection failed (BrokenPipe)"
+        );
+        assert!(!error.to_string().contains(PRIVATE_ERROR));
+        assert_eq!(aborts, 1);
+        let (result, aborts) = observed_exit(Ok(None), Ok(exit.clone()), true, false);
+        let result = result.unwrap();
+        assert_eq!(result.termination, SupervisedTermination::Cancelled);
+        assert_eq!(result.process, exit);
+        assert_eq!(aborts, 1);
+    }
+
+    #[test]
+    fn confirmed_exit_preserves_success_and_ordinary_output_failure() {
+        let exit = NativeProcessTermination::Exit { exit_code: 0 };
+        for output_fails in [false, true] {
+            let (result, aborts) = observed_exit(
+                Ok(Some(exit.clone())),
+                Err(io::ErrorKind::Other),
+                false,
+                output_fails,
+            );
+            assert_eq!(aborts, 0);
+            if output_fails {
+                let error = result.unwrap_err();
+                assert_eq!(error.category, ErrorCategory::Internal);
+                assert_eq!(error.message, "supervised child output read failed (Other)");
+                assert!(!error.to_string().contains(PRIVATE_ERROR));
+            } else {
+                let result = result.unwrap();
+                assert_eq!(result.termination, SupervisedTermination::Natural);
+                assert_eq!(result.process, exit);
+            }
+        }
     }
 
     #[test]
