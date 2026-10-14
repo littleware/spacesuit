@@ -16,21 +16,22 @@ punitive, toy-like, militarized, or falsely invulnerable.
 
 ## Metaphor
 
-**Clipped in.** The one piece of gear that lets you work somewhere hard, and
-its gate only opens on your say.
+**Suited up and clipped in.** The gear that lets you work somewhere hard, with
+one opening that only opens on your say.
 
-The logo is a carabiner, the tether, whose gate is drawn as a gleam of light,
-so on dark backgrounds the same loop also reads as a helmet.
+The logo is a spacesuit helmet. The loop is the shell, and the gleam across it
+is light on the visor. The same loop is also a carabiner whose gate is that
+gleam: the tether that keeps the wearer attached. The helmet is the first and
+stronger reading; the carabiner is the second.
 
-- **Equipped.** A carabiner is the most basic, most trusted piece of equipment
-  for working where you otherwise could not. Climbers, riggers, and
-  spacewalkers are all clipped in. Equip your agents.
-- **Control.** The gate is the deliberate opening: one strong closed loop with
-  exactly one way through, which opens only when you open it. Set the rules.
-- **Contact.** A carabiner exists to keep you attached. Spacewalkers stay
-  tethered to the station; your agent stays clipped to you over Radio.
-- **Continuity.** The tether moves with you. Wherever you pick up, you are
-  still connected to the same work.
+- **Equipped.** A spacesuit is a complete work system for a place you could
+  not otherwise work: air, power, tools, and protection. Equip your agents.
+- **Control.** The helmet seals the wearer in, and the gate is the one
+  deliberate opening, which opens only when you open it. Set the rules.
+- **Contact.** Spacewalkers stay tethered to the station; your agent stays
+  clipped to you over Radio.
+- **Continuity.** The suit and its tether move with you. Wherever you pick up,
+  you are still connected to the same work.
 
 Larger diagrams extend that language with authenticated connections and visible
 gates for host, network, engine, and external-target resources. The suit is a
@@ -50,14 +51,15 @@ life-support work system rather than an astronaut mascot or security shield.
 
 ## Logo
 
-The symbol is one carabiner set at -30 degrees. Its body is a closed loop with
-a single gap, and the gate that fills the gap is a flat gleam shape. The
+The symbol is a helmet that is also a carabiner, set at -30 degrees. Its body
+is a closed loop with a single gap, and the gate that fills the gap is a flat
+gleam shape. The
 wordmark is SPACESUIT in capitals. The symbol reads as the same shape in one
 color, so no part of its meaning depends on color.
 
 | Layout | Use |
 | --- | --- |
-| `symbol` | Carabiner with the gleam gate. `color` and `grayscale` put it on the Graphite visor tag; the other colorways are the bare mark. |
+| `symbol` | Helmet and carabiner with the gleam gate. `color` and `grayscale` put it on the Graphite visor tag; the other colorways are the bare mark. |
 | `symbol-small` | Small cut for 16 to 24 px: heavier body, blunter gleam, wider gaps. |
 | `wordmark` | SPACESUIT in Big Shoulders Bold capitals, outlined. |
 | `lockup-horizontal` | Primary logo for a README or site header. |
@@ -455,8 +457,6 @@ the gate snaps shut and catches the light.
 
 ## Trademark and license
 
-- A formal trademark clearance search is still required before registration,
-  in every market where Spacesuit will be used.
 - The logo uses no elements, colors, or lettering associated with other brands
   or with any space agency, and implies no affiliation or endorsement.
 - These files are licensed with the repository under Apache-2.0. Apache-2.0
