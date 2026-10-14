@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-07'
+updated: '2026-10-14'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -896,3 +896,18 @@ confirmed the physical-phone answer and Slack push. The
 records source/artifacts, commands, retained-state compatibility and distinct
 publication/mention/push observations. Final trusted review is recorded with
 the pull request. Aggregate G8R/G10 and unobserved desktop push remain unclaimed.
+
+### T020 - Harness-neutral Slack question form title
+- Depends on: [T019]
+- Impacts:
+  - Requirements: [FR-RADIO-002-SLACK-SOCKET]
+  - Specs: [SPEC-RADIO-002-SLACK]
+  - Interfaces: []
+  - Tests: [TC-CON-RADIO-001]
+- Steps:
+  1. Title the question form opened from a task thread or App Home
+     `Answer questions`, the same as the thread button.
+  2. Assert the title in the question-form test and run
+     `cargo test -p spacesuit-radio`.
+- Definition of done:
+  - The question form names no harness and the radio crate's tests pass.

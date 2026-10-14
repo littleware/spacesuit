@@ -7445,7 +7445,7 @@ fn render_question_modal_request(
             "type": "modal",
             "callback_id": QUESTION_MODAL_CALLBACK_ID,
             "private_metadata": metadata,
-            "title": {"type": "plain_text", "text": "Answer Codex", "emoji": false},
+            "title": {"type": "plain_text", "text": "Answer questions", "emoji": false},
             "submit": {"type": "plain_text", "text": "Submit", "emoji": false},
             "close": {"type": "plain_text", "text": "Cancel", "emoji": false},
             "blocks": blocks,
@@ -13134,6 +13134,7 @@ mod tests {
             modal["view"]["callback_id"],
             "spacesuit_radio_question_modal"
         );
+        assert_eq!(modal["view"]["title"]["text"], "Answer questions");
         assert_eq!(
             modal["view"]["blocks"][0]["element"]["type"],
             "plain_text_input"
