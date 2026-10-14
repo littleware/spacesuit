@@ -574,6 +574,11 @@ implementation before the applicable gates pass.
 - IFC-PLATFORM-PUBLIC-CONTENT-001 version 3.0.0: the closed identity strings
   are the headline and subline, an asset export's format is an open lowercase
   name, and a path may contain `@`.
+- SPEC-PLATFORM-002-DOCUMENTATION: the six-part README with the headline,
+  subline, badges, and launch transcript, and the claims the README publishes.
+- TC-ACC-PLATFORM-002: verifies the six-part README, its badges, and its real
+  launch transcript.
+- TC-CON-PLATFORM-001: verifies the closed headline and subline.
 
 ## REMOVED
 
