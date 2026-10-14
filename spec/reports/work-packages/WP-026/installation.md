@@ -625,6 +625,29 @@ every entry point. Anonymous image lookup remains deferred with public image
 delivery. T004's remaining default/native assertions and T008's complete frozen
 candidate acceptance are still open.
 
+At `48b91c0` with the native-terminal amendment, the default model journey passed
+in **1524.39 s**:
+
+```powershell
+cargo test --locked -p spacesuit-runtime --lib installation::live_tests::model::registered_model_work_preserves_thread_through_restart_and_idle_update -- --ignored --exact --nocapture --test-threads=1
+```
+
+Native Windows SSH used the saved alias and observed 120 columns by 30 rows,
+then 112 by 27 after resizing the local console. The same remote shell reported
+both exact sizes; SSH exited naturally with status zero, without forced cleanup.
+The bounded adapter retained only its temporary compact result, which the test
+removed. It adds no model turn, dependency, production code or persistent service.
+The existing three independently tested edits, same-thread Pod replacement,
+installed Python, exact claims, busy update staging and same-Pod idle activation
+also passed through shared native preparation. Public retained/full removal and
+saved-binding cleanup passed. Independent checks found the original three
+schedulable nodes, four baseline namespaces and no PVs, node profiles, API
+residue, native fixture processes or temporary terminal-result directories.
+Test compilation, runtime all-target/all-feature Clippy with warnings denied,
+PowerShell parsing, formatting, schema, traces and source review passed. This
+closes the native-terminal resize assertion; remaining T004 assertions and the
+complete frozen-candidate verdict remain open.
+
 The unused synthetic-filesystem preflight and its Runtime `tar` dev dependency
 were removed: they did not test Spacesuit durable writes. Full environment,
 Controller and Hub storage durability remain unproven. The separate native-client

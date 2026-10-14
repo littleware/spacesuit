@@ -48,6 +48,13 @@ exercise their stated public-command, file-change, thread-continuation and origi
 Their bounded results and blockers are recorded in the installation report;
 none substitutes for the required real-client journeys or a complete-case verdict.
 
+On the Windows reference client, the default model journey also opens native SSH
+with a terminal through the saved alias. One running remote command must report
+the exact initial dimensions, then the requested dimensions after a local console
+resize, with the same shell identity. Require successful natural client exit and
+exact temporary-result cleanup; retain no terminal transcript. This assertion
+does not add a model turn or change the non-TTY owner-exec contract.
+
 The [selected external Kubernetes case](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/external_kubernetes.rs)
 uses one separate bounded target cluster and distinct synthetic write/read-only
 credentials. Real Codex work changes and rereads the allowed ConfigMap; independent

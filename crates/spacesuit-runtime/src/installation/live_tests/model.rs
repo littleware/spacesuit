@@ -16,6 +16,55 @@ use serde_json::{Value, json};
 const MODEL_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const TEST_SOURCE: &str = "import unittest\nfrom total import total\n\nclass TotalTests(unittest.TestCase):\n    def test_sum(self):\n        self.assertEqual(total([2, 3]), 5)\n        self.assertEqual(total([]), 0)\n        self.assertEqual(total([-4, 7, 1]), 4)\n\nif __name__ == '__main__':\n    unittest.main()\n";
 
+#[cfg(windows)]
+fn verify_terminal_resize(alias: &str) {
+    use base64::Engine;
+    let working = std::env::temp_dir().join(unique_id("spacesuit-tty").unwrap().as_str());
+    std::fs::create_dir(&working).unwrap();
+    let result_path = working.join("result.json");
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/installation/live_tests/clients/ssh-resize.ps1");
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let inner = format!(
+        "& {} -SshAlias {} -ResultPath {}; exit $LASTEXITCODE",
+        quote(adapter.to_str().unwrap()),
+        quote(alias),
+        quote(result_path.to_str().unwrap())
+    );
+    let encoded = base64::engine::general_purpose::STANDARD.encode(
+        inner
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let wrapper = format!(
+        "$ErrorActionPreference='Stop'; $child=$null; try {{ $child=Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoLogo','-NoProfile','-EncodedCommand','{encoded}') -WorkingDirectory {} -WindowStyle Hidden -PassThru; if (-not $child.WaitForExit(105000)) {{ throw 'Terminal adapter deadline expired' }}; exit $child.ExitCode }} finally {{ if ($child -and -not $child.HasExited) {{ $child.Kill($true); $null=$child.WaitForExit(5000) }}; if ($child) {{ $child.Dispose() }} }}",
+        quote(working.to_str().unwrap())
+    );
+    let outcome = fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", &wrapper])
+        .run_supervised_secret(
+            zeroize::Zeroizing::default(),
+            SupervisionLimits::new(65536, 65536, Duration::from_secs(120)).unwrap(),
+            CancellationToken::default(),
+        )
+        .unwrap();
+    let bytes = std::fs::read(&result_path);
+    if bytes.is_ok() {
+        std::fs::remove_file(&result_path).unwrap();
+    }
+    std::fs::remove_dir(&working).expect("owned terminal result cleanup failed");
+    let result: Value = serde_json::from_slice(&bytes.expect("terminal result missing")).unwrap();
+    eprintln!("K05 native SSH terminal: {result}");
+    assert_eq!(outcome.termination, SupervisedTermination::Natural);
+    assert_eq!(
+        outcome.process,
+        NativeProcessTermination::Exit { exit_code: 0 }
+    );
+    assert_eq!(result["passed"], true);
+    assert_eq!(result["sameShell"], true);
+    assert_eq!(result["forcedCleanup"], false);
+}
+
 pub(super) fn model_command(project: &Id, thread: Option<&str>, prompt: &str) -> String {
     let cli = setting("SPACESUIT_K8S_TEST_CLI");
     let output_limit = MODEL_OUTPUT_BYTES.to_string();
@@ -209,7 +258,7 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
     fixture.store.write_project_runtime(&project).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         register_model_project(&fixture, &project.project_id, "default-allow", None);
-        command(
+        let launch: Value = serde_json::from_slice(&command(
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[
                 "launch",
@@ -219,7 +268,11 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
                 "json",
             ],
             true,
-        );
+        ))
+        .unwrap();
+        assert_eq!(launch["state"], "ready");
+        #[cfg(windows)]
+        verify_terminal_resize(launch["desktopSshHost"].as_str().unwrap());
         exec(
             &project.project_id,
             &["sudo", "apk", "add", "--no-cache", "python3"],
