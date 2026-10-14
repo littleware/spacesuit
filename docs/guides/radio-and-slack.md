@@ -307,7 +307,7 @@ controls in that task's conversation. The model menu initially shows the
 selection returned with the catalog when that option fits in Slack's menu.
 
 For a pending question, **Answer** opens its native form. **Review** shows the
-approval request text supplied by Codex and requires an explicit Approve or
+approval request text supplied by the agent and requires an explicit Approve or
 Deny choice before submission. That text may contain a reason or command;
 it is not a complete change preview. Opening or closing a form leaves the
 request pending. When several requests need you, **Review requests** opens

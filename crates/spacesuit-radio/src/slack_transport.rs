@@ -7532,7 +7532,7 @@ fn render_approval_modal_request(
         .collect::<Vec<_>>();
     blocks.push(json!({
         "type": "context",
-        "elements": [{"type": "plain_text", "text": "Request text supplied by Codex. Review it, then choose Approve or Deny. Closing this view leaves the request pending.", "emoji": false}],
+        "elements": [{"type": "plain_text", "text": "Request text supplied by the agent. Review it, then choose Approve or Deny. Closing this view leaves the request pending.", "emoji": false}],
     }));
     blocks.push(json!({
         "type": "input",
@@ -13734,6 +13734,16 @@ mod tests {
         assert_eq!(modal["view"]["title"]["text"], "Review request");
         let blocks = modal["view"]["blocks"].as_array().unwrap();
         assert!(blocks.len() <= 100);
+        let guidance = blocks
+            .iter()
+            .find(|block| block["type"] == "context")
+            .unwrap();
+        assert!(
+            guidance["elements"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Request text supplied by the agent.")
+        );
         let body = blocks
             .iter()
             .filter(|block| block["type"] == "section")
