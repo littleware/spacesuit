@@ -5,7 +5,6 @@
 !release/
 !release/about.toml
 !release/third-party-notices.hbs
-!release/os-notice-sources.json
 !crates/
 !crates/**
 !schemas/
