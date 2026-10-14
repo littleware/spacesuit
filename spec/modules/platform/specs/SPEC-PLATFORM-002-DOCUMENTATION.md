@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-15'
+updated: '2026-10-13'
 implements:
 - FR-PLATFORM-001-SCOPE
 - FR-PLATFORM-002-PLATFORM
@@ -40,12 +40,17 @@ page. It contains no project-maturity note or maturity legend. The
 public-content manifest keeps claims, ownership, evidence, examples, and visual
 assets coherent across the README, documentation, and any future website.
 
+Spacesuit is positioned as the workspace coding agents work in, not another
+interface to work in: it equips the agent for the project, applies the access
+the owner sets, and keeps the same work reachable as the owner changes
+interface. It complements the official Codex clients rather than replacing
+them.
+
 The canonical identity copy is exact:
 
 - Product name: `Spacesuit`.
-- One-sentence value proposition: `A fully equipped development environment
-  for coding agents, with you in control.`
-- Short promise: `Everything your agent needs. Exactly the access you allow.`
+- Headline: `Equip your agents. Set the rules. Pick up anywhere.`
+- Subline: `Change your interface, not your workspace.`
 
 The canonical relationship vocabulary is also fixed:
 
@@ -55,9 +60,10 @@ The canonical relationship vocabulary is also fixed:
 - **Radio** is the optional communication medium that extends that relationship
   through a provider. Slack is the first transport.
 - Mission Control is not a component, daemon, protocol, security principal,
-  hosted control plane, or renamed Radio module. Radio does not broaden its
-  closed remote action set into configuration, grant, approval, secret, or
-  environment-lifecycle authority.
+  hosted control plane, or renamed Radio module. Radio itself holds no
+  configuration, grant, approval, secret, or environment-lifecycle authority.
+  Remote launch and lifecycle controls use the optional, locally enabled
+  Runtime Controller under `FR-RADIO-003-AUTHORITY`.
 - This vocabulary belongs in focused documentation and other contexts where it
   improves understanding. The root README need not introduce or feature it.
 
@@ -75,49 +81,61 @@ versioned public-content contract change.
 
 The README uses this order and purpose:
 
-1. **Quick introduction:** the large primary mark, project name, exact
-   one-sentence value proposition, one short benefit-led paragraph, and direct
-   links to getting started, architecture, security, and the documentation
-   index.
-2. **What Spacesuit does:** concise user benefits covering a fully equipped
-   project workstation, one shared agent/developer workspace, reproducible
-   durable work, user-controlled outside access, and the ability to continue
-   through Slack from another device without a public endpoint, VPN, port
-   forwarding, or Spacesuit cloud service. One concrete workflow may show the
-   benefit without becoming a feature inventory.
-3. **How Spacesuit works:** three short steps covering `spacesuit.yaml`,
+1. **Quick introduction:** the full logo (symbol and wordmark) in its light and
+   dark versions, the exact headline and subline, the license, CLI language,
+   and supported-platform badges, one short benefit-led paragraph that says
+   "coding agents", names the official Codex clients, Slack, and VS Code, and
+   links to the documentation index, and one launch transcript captured from a
+   real `spacesuit` run.
+2. **What Spacesuit does:** concise user benefits, led by picking up the same
+   work anywhere: the official Codex clients, the owner's phone through Codex
+   Remote, and Slack, which notifies the owner when an agent needs an answer or
+   an approval, without a public endpoint, VPN, port forwarding, or Spacesuit
+   cloud service. The other benefits are a workstation built for the project,
+   owner-set outside access, one workspace shared by the agent and the
+   developer through VS Code, cleanup by removing the environment, and optional
+   agent collaboration over Slack.
+3. **What carries across interfaces:** the same workspace; the same Codex
+   thread, never rebuilt from Slack history or replayed prompts and without a
+   promise of simultaneous connections; and the requirement that the computer
+   running the environment stays reachable.
+4. **How Spacesuit works:** three short steps covering `spacesuit.yaml`,
    creation and verification of the environment, and the official Codex, VS
-   Code, or Slack entry paths. It preserves the exact official-Codex and no-
-   host-fallback boundary and links to the full architecture documentation.
-4. **Get started:** channel-neutral verified installation guidance, the
+   Code, phone, or Slack entry paths. It preserves the exact official-Codex and
+   no-host-fallback boundary, states that the starter configuration's
+   container-engine access is broad, and links to the full architecture
+   documentation.
+5. **Get started:** channel-neutral verified installation guidance, the
    canonical `doctor inspect`, `init`, `policy`, and bare `spacesuit` path, and
-   links to the complete first-project and configuration guides.
-5. **Documentation:** a curated set of core destinations plus the complete
+   links to the complete first-project, Slack, and configuration guides.
+6. **Documentation:** a curated set of core destinations plus the complete
    task-oriented documentation index. Specialized mechanics, including
    Docker, Kubernetes targets, headless work, operations, Mission Control, and
    Radio, remain in focused pages rather than expanding the root narrative.
 
-The README presents Slack as the familiar anywhere-access benefit and links to
-the focused Radio and Slack guide. It does not advertise Matrix as v1 behavior
-or expand the root narrative into provider, protocol, setup, or security
-mechanics.
+The README routes Slack setup to the focused Radio and Slack guide. It does not
+advertise Matrix or another provider as v1 behavior or expand the root
+narrative into provider, protocol, setup, or security mechanics.
 
 Public writing uses plain English and ordinary punctuation. Manifest-declared
 public prose and text-bearing graphics contain no Unicode em dash (`U+2014`)
 or encoded HTML equivalent.
 
-The license footer follows these five sections. The mark is the only required
-README artwork. At most one neutral responsive product or architecture visual
-may be added when it materially clarifies the core story; a visual that makes
-Mission Control, Radio, a provider, or another specialized capability the
-dominant message belongs in focused documentation instead.
+The license footer follows these six sections. The full logo and the three
+badges are the only header images, and the badges are repository-local images
+that load nothing from an external service. At most one other neutral
+responsive product or architecture visual may be added when it materially
+clarifies the core story; a visual that makes Mission Control, Radio, a
+provider, or another specialized capability the dominant message belongs in
+focused documentation instead.
 
 The README never presents named capability profiles, product-managed internal
 Kubernetes clusters, Kubernetes-hosted Spacesuit environments, or recursive
 managed Spacesuit nesting as v1 outcomes. It does not use a maturity callout,
-capability badge, or status legend. Before G9 it remains a ratified target-state
-contract; G9 must prove every release claim rather than adding public maturity
-annotations.
+status badge, or status legend; the license, CLI language, and
+supported-platform badges state facts, not maturity. Before G9 it remains a
+ratified target-state contract; G9 must prove every release claim rather than
+adding public maturity annotations.
 
 ## Documentation information architecture and ownership
 
@@ -164,7 +182,7 @@ at release-candidate freeze; the two are never simultaneous owners.
 
 | Claim ID | Meaning | Owner | Required evidence |
 | --- | --- | --- | --- |
-| `CLAIM-PRODUCT-PROMISE` | `Spacesuit` and `A fully equipped development environment for coding agents, with you in control.`; `Everything your agent needs. Exactly the access you allow.` remains fixed optional supporting copy | WP-000 | G0, G9 |
+| `CLAIM-PRODUCT-PROMISE` | `Spacesuit`, the headline `Equip your agents. Set the rules. Pick up anywhere.`, and the subline `Change your interface, not your workspace.` | WP-000 | G0, G9 |
 | `CLAIM-MISSION-CONTROL` | The owner defines the mission and outer authority and can observe, direct, steer, interrupt, and stop Codex through applicable local or Radio surfaces without making Mission Control a hosted service or expanding Radio authority | WP-000 | G0, G1R, G9 |
 | `CLAIM-PRODUCT-WORKSTATION` | A fully equipped, reproducible development workstation | WP-004 | G2, G3, G9 |
 | `CLAIM-OFFICIAL-CODEX-BOUNDARY` | Official native Codex with matching environment-side harness and no private protocol | WP-006 | G1, G2, G3, G9 |
@@ -179,26 +197,32 @@ at release-candidate freeze; the two are never simultaneous owners.
 | `CLAIM-SLACK-RADIO` | Slack-first message turns, final-response questions with reply-as-resume, native steer/interrupt, exact-job cancellation, attachments, notification, and recovery | WP-020 | G1R, G2, G3, G4, G8R, G9 |
 | `CLAIM-SLACK-PRIVACY-BOUNDARY` | Host-only tokens and explicit Slack provider/non-E2EE limitations | WP-020 | G4, G8R, G9 |
 | `CLAIM-OPEN-LOCAL-CORE` | Complete Spacesuit-owned v1 behavior in the open local core without a Spacesuit cloud service | WP-017 | G9 |
+| `CLAIM-AGENT-COLLABORATION` | Optional same-project agent discovery and owner-visible agent discussions through the Slack provider | WP-022 | G11, G9 |
 
 Each claim record names its requirement references and immutable evidence
 patterns in `IFC-PLATFORM-PUBLIC-CONTENT-001`. The table defines editorial
 ownership; it does not relabel work-package contributions to a gate.
 
-The root README publishes only `CLAIM-PRODUCT-PROMISE`,
-`CLAIM-PRODUCT-WORKSTATION`, `CLAIM-OFFICIAL-CODEX-BOUNDARY`,
-`CLAIM-EXPLICIT-AUTHORITY`, `CLAIM-MANAGED-WORKSPACE`, and
-`CLAIM-SLACK-RADIO`. The root gives Slack only the concise anywhere-access
-benefit and routes its mechanics to focused documentation. Every other claim
-is sourced from its focused page and is reachable through the documentation
-index; completeness does not require duplicating those details in the README.
+The root README publishes only `CLAIM-AGENT-COLLABORATION`,
+`CLAIM-EXPLICIT-AUTHORITY`, `CLAIM-MANAGED-WORKSPACE`, `CLAIM-NATIVE-MACOS`,
+`CLAIM-NATIVE-WINDOWS`, `CLAIM-OFFICIAL-CODEX-BOUNDARY`,
+`CLAIM-OPERATIONS-RECOVERY`, `CLAIM-PRODUCT-PROMISE`,
+`CLAIM-PRODUCT-WORKSTATION`, and `CLAIM-SLACK-RADIO`. The supported-platform
+badge carries the two platform claims, and the cleanup benefit carries only
+the removal part of `CLAIM-OPERATIONS-RECOVERY`. The root gives Slack and
+collaboration concise benefits and routes their mechanics to focused
+documentation. Every other claim is sourced from its focused page and is
+reachable through the documentation index; completeness does not require
+duplicating those details in the README.
 
 ## Visual asset family
 
 The required family contains a primary mark with scalable source, optional
 wordmark treatment, focused Mission Control and architecture graphics with
 narrow responsive exports, a focused Radio flow graphic, a GitHub/social
-preview, favicon-ready exports, and tested terminal captures when a real
-workflow exists. A comparison graphic is used only when it conveys more than a
+preview, favicon-ready exports, the README's license, CLI language, and
+supported-platform badges, and tested terminal captures when a real workflow
+exists. A comparison graphic is used only when it conveys more than a
 short table. Specialized graphics live with their corresponding documentation
 unless a neutral visual materially improves the concise README story.
 

@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-03'
+updated: '2026-10-13'
 spec_ref: spec/work-packages/000-formal-specification-baseline/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -154,10 +154,8 @@ every logo file with its digest.
   was exported again from that source with the `docs/assets/logo/` location and
   plain punctuation, together with the owner's revised gleam, and its editable
   HTML source now ships with the delivered logo package.
-- Owner decision, 2026-10-03: the taglines on the social cards and the terminal
-  banner stay as delivered for now. They are not the closed identity strings of
-  INV-2a; the owner will revise those strings with the coming README and
-  documentation changes.
+- The social cards carry the closed headline and subline, and the terminal
+  banner carries the headline's first two sentences.
 - Owner decision, 2026-10-07: the nine mockups of the logo in use from the
   delivered package also ship, in `docs/assets/logo/mockups/`. The visual
   brief, the provenance index, and the manifest describe them, and
@@ -223,6 +221,43 @@ every logo file with its digest.
   Teams chat is not end-to-end encrypted. The visual brief adds the provider
   rule, and the Radio page alt text, manifest records, provenance index, and
   `contentRevision` are updated.
+
+
+## README launch positioning amendment
+
+The README leads with the headline `Equip your agents. Set the rules. Pick up
+anywhere.` and the subline `Change your interface, not your workspace.` Its
+header follows the README mockup in `docs/assets/logo/mockups/` with true
+content: the full logo in its light and dark versions, license, CLI language,
+and supported-platform badges in `docs/assets/badges/`, a paragraph that names
+the official Codex clients, Slack, and VS Code, and the output of a real
+`spacesuit` launch. Its benefits lead with picking up the same work anywhere,
+and a section states what carries across interfaces.
+`SPEC-PLATFORM-002-DOCUMENTATION` defines the six-part README, and
+`IFC-PLATFORM-PUBLIC-CONTENT-001` version 3.0.0 makes the headline and subline
+the closed identity strings.
+
+### Approach
+
+1. Rebuild the README header from the README mockup: the full logo, the
+   headline and subline, three repository-local badges, a paragraph that names
+   the official Codex clients, Slack, and VS Code, and the output of a real
+   `spacesuit` launch of a throwaway project with Slack enabled.
+2. Lead the benefits with picking up the same work anywhere and add the
+   section on what carries across interfaces.
+3. Amend the README rules in `SPEC-PLATFORM-002-DOCUMENTATION` and its
+   testcases, revise `IFC-PLATFORM-PUBLIC-CONTENT-001` to 3.0.0 with the
+   headline and subline as identity strings, declare the badges and the
+   collaboration claim, and recompute `contentRevision`.
+
+### Verification
+
+- The manifest validates against the 3.0.0 schema, every declared digest
+  matches, every file under `docs/assets/` is declared, and
+  `contentRevision` reproduces from the declared paths.
+- The README renders through GitHub's Markdown renderer in light and dark
+  themes, and its transcript equals the captured output.
+- `./bin/spec-tools validate` passes.
 
 
 ## Summary of approach

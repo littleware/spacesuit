@@ -1,87 +1,93 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/svg/spacesuit-symbol-color-reversed.svg">
-    <img src="docs/assets/logo/svg/spacesuit-symbol-color.svg" width="200" alt="">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/svg/spacesuit-lockup-horizontal-color-reversed.svg">
+    <img src="docs/assets/logo/svg/spacesuit-lockup-horizontal-color.svg" width="360" alt="Spacesuit">
   </picture>
 </p>
 
-<h1 align="center">Spacesuit</h1>
+<h1 align="center">Equip your agents. Set the rules. Pick up anywhere.</h1>
+
+<p align="center">Change your interface, not your workspace.</p>
 
 <p align="center">
-  <strong>A fully equipped development environment for coding agents, with you in control.</strong>
+  <a href="LICENSE"><img src="docs/assets/badges/license-apache-2.0.svg" alt="License: Apache-2.0"></a>
+  <a href="crates/spacesuit-cli"><img src="docs/assets/badges/cli-rust.svg" alt="CLI: Rust"></a>
+  <a href="docs/reference/platform-matrix.md"><img src="docs/assets/badges/runs-on-macos-windows-10.svg" alt="Runs on macOS and Windows 10"></a>
 </p>
 
-<p align="center">
-  Spacesuit gives Codex a complete, reproducible workstation with the
-  repository, tools, services, and state a project needs. You decide what it
-  can access, and you can stay connected from anywhere through Slack without
-  opening ports, hosting an endpoint, or setting up a VPN.
-</p>
+Spacesuit gives your coding agents a complete, reproducible workstation for a
+real project, with exactly the access you allow. It works alongside the
+official Codex apps: start a task in Codex Desktop, pick it up in the Codex
+CLI, on your phone with Codex Remote, or in Slack, and open the same workspace
+in VS Code. [Read the docs](docs/README.md)
 
-<p align="center">
-  <a href="docs/getting-started/first-project.md">Get started</a>
-  &middot;
-  <a href="docs/concepts/how-it-works.md">How it works</a>
-  &middot;
-  <a href="docs/security/model.md">Security</a>
-  &middot;
-  <a href="docs/README.md">Documentation</a>
-</p>
+```text
+$ spacesuit
+Spacesuit environment is ready.
+  Project: demo-app
+  Session: default
+  Container: spacesuit-demo-app-default
+  Codex: 0.153.2
+  Desktop/Remote SSH: spacesuit-demo-app
+  Slack Radio: ready
+  Remote lifecycle: ready
+```
 
 ## What Spacesuit does
 
-Spacesuit turns each project into a self-contained development environment
-built for real engineering work, not just code generation.
+- **Pick up anywhere.** Keep working with the same agent from Codex Desktop,
+  the Codex CLI, Codex Remote on your phone, or Slack on any device. Slack
+  notifies you when an agent needs an answer or an approval, so you do not
+  have to keep checking. Your computer opens every connection, so you need no
+  public endpoint, VPN, port forwarding, or Spacesuit cloud service.
+- **Built for your project.** Give the agent the repository, compilers,
+  language servers, browsers, databases, services, tests, instructions,
+  skills, and MCP servers the project needs. The environment is defined with
+  the project, so every new one starts the same way.
+- **You set the rules.** Host files, credentials, network routes, ports,
+  container engines, devices, and external targets are available only when
+  you allow them, and `spacesuit policy` shows exactly what the environment
+  can reach.
+- **One workspace for you and the agent.** Attach VS Code to the same files,
+  Git state, processes, and services, with nothing to copy between
+  workspaces.
+- **Done? Delete it.** Everything the agent installs, downloads, caches, and
+  writes inside the environment goes away with `spacesuit remove`. There are
+  no stray files to hunt down on your computer.
+- **Agents that talk to each other.** Turn on collaboration and the agents on
+  a project can ask each other questions in a Slack discussion that you can
+  read and join.
 
-- **Ready for the whole job.** Give Codex the repository, compilers, language
-  servers, debuggers, browsers, databases, build tools, services, tests,
-  instructions, skills, and MCP servers the project requires.
-- **One workspace for agent and developer.** Use the official Codex interface
-  or attach VS Code against the same files, Git state, processes, and services.
-- **Reach your agent from anywhere.** Continue the same work from Slack on
-  your phone, tablet, computer, or the web. Because the connection starts from
-  your computer, you do not need a public endpoint, VPN, port forwarding, or a
-  Spacesuit cloud service.
-- **Reproducible and durable.** Define the environment with the project,
-  preserve the state that matters, and keep independent work from colliding.
-- **You choose what the project can reach.** Host files, credentials, network
-  routes, ports, engines, devices, and external development targets are
-  available only when you allow them.
+## What carries across interfaces
 
-That means Codex can reproduce a failure with the real application and
-database, drive a browser, inspect logs, change the code, and run the actual
-test suite. You can inspect or take over the same work without copying it out
-of a separate agent workspace.
-
-**Native Codex. Complete workspace. You stay in control.**
+- **The same workspace.** The repository, uncommitted changes, tools,
+  services, and saved state stay in one environment. Nothing is copied or
+  synchronized when you switch.
+- **The same conversation.** Codex Desktop, the Codex CLI, Codex Remote, and
+  Slack resume the same Codex thread. Slack does not rebuild it from chat
+  history, and no client replays your prompts. Clients can take turns, but
+  they are not guaranteed to stay connected at the same time.
+- **A reachable environment.** The computer that runs the environment must
+  stay on and online while you work from somewhere else.
 
 ## How Spacesuit works
 
 1. **Describe the project.** `.devcontainer/spacesuit.yaml` defines the
-   workspace and outside authority; the project Dockerfile and Dev Containers
+   workspace and outside access; the project Dockerfile and Dev Containers
    files define its tools and editor environment.
 2. **Let Spacesuit build it.** Spacesuit creates the environment, checks that
    it matches the project settings, and keeps credentials and access within
    the limits you chose.
-3. **Use the interface that fits.** Open Codex, attach VS Code, or continue
-   through Slack from another device. Each works with the same project
-   environment.
+3. **Use the interface that fits.** Open Codex Desktop, the Codex CLI, or VS
+   Code, continue from your phone with Codex Remote, or use Slack. Each works
+   with the same project environment.
 
-The official Codex interface stays on your computer, while the tools started
-by the agent run inside the project environment. Spacesuit does not replace
-Codex or silently run those tools directly on your computer.
-
-For a restricted project, Spacesuit installs the network guard in the backend
-kernel before Codex starts, verifies it, and removes the temporary setup
-helper. Codex cannot change that guard from inside the environment. The normal
-setup keeps one persistent project container and needs no firewall sidecar.
-The starter configuration favors convenience by allowing the project to use
-your container engine, so Spacesuit reports broader authority and makes no
-containment claim. Turn that access off when you want Spacesuit to verify the
-restricted boundary.
-
-Read [how Spacesuit works](docs/concepts/how-it-works.md) for the full
-architecture, lifecycle, and trust-boundary diagrams.
+The official Codex apps stay on your devices, while the tools started by the
+agent run inside the project environment. Spacesuit does not replace Codex or
+silently run those tools directly on your computer. The starter configuration
+lets the project use your container engine for convenience, which Spacesuit
+reports as broad access; [how Spacesuit works](docs/concepts/how-it-works.md)
+explains how to restrict it and how the network rules are enforced.
 
 ## Get started
 
@@ -90,8 +96,8 @@ channel and one supported local runtime. Follow the setup guide for
 [macOS](docs/getting-started/macos.md) or
 [Windows 10](docs/getting-started/windows.md).
 
-Then initialize a project, review what its environment can access, and open
-the official Codex experience:
+Then initialize a project, review what its environment can access, and start
+it:
 
 ```console
 cd path/to/project
@@ -104,11 +110,13 @@ spacesuit
 `spacesuit init` writes the project settings without starting an environment.
 `spacesuit policy` shows exactly what the environment can access without
 exposing secrets. Bare `spacesuit` is equivalent to `spacesuit launch`: it
-starts or reuses the environment and returns when it is ready. Add `-c` or
-`--connect` to open the official native Codex interface in the same command.
+starts or reuses the environment, offers it to Codex Desktop, and returns when
+it is ready. Add `-c` or `--connect` to open the official Codex CLI in the same
+command, or `--pair` to pair your phone with Codex Remote.
 
-Continue with [your first project](docs/getting-started/first-project.md) and
-the [configuration reference](docs/reference/configuration.md).
+Continue with [your first project](docs/getting-started/first-project.md),
+[Slack](docs/guides/radio-and-slack.md), and the
+[configuration reference](docs/reference/configuration.md).
 
 ## Documentation
 
@@ -117,6 +125,7 @@ the [configuration reference](docs/reference/configuration.md).
 - [Capabilities and authority](docs/concepts/capabilities-and-authority.md)
 - [Work from anywhere with Slack](docs/guides/radio-and-slack.md)
 - [Configuration reference](docs/reference/configuration.md)
+- [Cleanup](docs/operations/cleanup.md)
 - [Security model](docs/security/model.md) and
   [known limitations](docs/security/limitations.md)
 

@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-03'
+updated: '2026-10-13'
 modules_touched:
 - platform
 - configuration-policy
@@ -147,6 +147,30 @@ Acceptance for this amendment:
 - The six diagrams follow the diagram treatment in the visual brief.
 - Manifest-declared prose and text-bearing vector assets use plain punctuation
   and name the current file locations.
+
+## README launch positioning amendment
+
+The README leads with the headline `Equip your agents. Set the rules. Pick up
+anywhere.` and the subline `Change your interface, not your workspace.` Its
+header follows the README mockup in `docs/assets/logo/mockups/` with true
+content: the full logo in its light and dark versions, license, CLI language,
+and supported-platform badges in `docs/assets/badges/`, a paragraph that names
+the official Codex clients, Slack, and VS Code, and the output of a real
+`spacesuit` launch. Its benefits lead with picking up the same work anywhere,
+and a section states what carries across interfaces.
+`SPEC-PLATFORM-002-DOCUMENTATION` defines the six-part README, and
+`IFC-PLATFORM-PUBLIC-CONTENT-001` version 3.0.0 makes the headline and subline
+the closed identity strings.
+
+Acceptance for this amendment:
+
+- The README follows the six-part order in `SPEC-PLATFORM-002-DOCUMENTATION`,
+  uses the closed headline and subline, and publishes only the claims that
+  specification lists.
+- The launch transcript is the unchanged standard output of a real
+  `spacesuit` run.
+- The badges are declared in the public content manifest and the provenance
+  index, and `contentRevision` reproduces from the declared paths.
 
 
 ## Context and problem statement
@@ -547,9 +571,9 @@ implementation before the applicable gates pass.
 ## MODIFIED
 
 - None in the first canonical baseline.
-- IFC-PLATFORM-PUBLIC-CONTENT-001 version 2.0.0 (brand identity amendment,
-  2026-10-03): an asset export's format is an open lowercase name, and a path
-  may contain `@`.
+- IFC-PLATFORM-PUBLIC-CONTENT-001 version 3.0.0: the closed identity strings
+  are the headline and subline, an asset export's format is an open lowercase
+  name, and a path may contain `@`.
 
 ## REMOVED
 
