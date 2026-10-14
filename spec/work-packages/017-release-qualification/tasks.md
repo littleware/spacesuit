@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-26'
+updated: '2026-10-14'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -186,10 +186,10 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   3. Generate native notices with the standard pinned packaging tool, include Rust library attributions, and bind both files into each existing native release manifest.
   4. Verify Windows and both hosted Mac package contents and existing installation/uninstall behavior, missing-notice rejection, package acceptance and trusted specification validation.
   5. Record native evidence and any remaining image notice/source obligations separately; complete those against the final selected image inputs before accepting H.
-  6. Reuse the native Rust notice assembly in the three existing image build stages, retain original upstream notices/source identities, and inspect the actual local image payloads. Keep build tools/source caches out of runtime images and keep unresolved vendor attribution visible.
+  6. Reuse the native Rust notice assembly for Spacesuit's own code in the three existing image build stages. Ship each bundled upstream binary with the license and notice files its vendor publishes for that exact release, as the vendor distributes it, and let each image's package database record its OS packages' names, versions, licenses and sources. Images always take the latest official Codex release and current OS packages and are never pinned to reviewed notice inputs. Inspect the actual local image payloads and keep build tools/source caches out of runtime images.
 - Definition of done:
   - Each claimed artifact has its dependency inventory and applicable license/notices/source disposition; incomplete image or distribution evidence remains visible and does not accept G9.
-- Evidence: [Native package notices and Windows/both hosted Mac checks](../../reports/work-packages/WP-017/result.md#native-dependency-notices--2026-09-24), [local image notices, original-source byte checks and image smoke](../../reports/work-packages/WP-017/image-notices-2026-09-25.md), [Codex/ripgrep dependency and original supplier notices](../../reports/work-packages/WP-017/upstream-notices-2026-09-25.md), and [OS source/notice review with all three final local image audits and existing smoke](../../reports/work-packages/WP-017/os-notices-2026-09-25.md) pass for their recorded inputs. T008/H is complete for those inputs. Final-cohort verification remains J and public source/attestation delivery remains M; neither is claimed complete by local notice checks.
+- Evidence: [Native package notices and Windows/both hosted Mac checks](../../reports/work-packages/WP-017/result.md#native-dependency-notices--2026-09-24) and [local image notices, original-source byte checks and image smoke](../../reports/work-packages/WP-017/image-notices-2026-09-25.md) pass for their recorded inputs. T008/H is complete for those inputs. Final-cohort verification remains J and public source/attestation delivery remains M; neither is claimed complete by local notice checks.
 
 ### T009 - Complete manual release publication and the Homebrew tap
 - Depends on: ["T007", "T008"]
