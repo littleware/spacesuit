@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-14'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -372,14 +372,16 @@ exits before the connection persists. Ordinary runtime operation and server-side
 recovery do not require Codex Desktop or a native Spacesuit client; the accepted
 native strong-network controller lifetime is unchanged.
 
-Full environment removal retires the selected generated native SSH alias and
-that alias's Desktop setup declaration before finalizing its ownership record.
+Full environment removal retires the selected generated native SSH alias,
+that alias's Desktop setup declaration, and the environment's own SSH key pair
+and pinned host key before finalizing its ownership record.
 Use the recorded project/environment/session and verify any saved selector and
 Host entry; refuse unsafe or mismatched input. Serialize configuration removal
 with registration, preserve other aliases/options, and make absent entries
 idempotent. A failure retains cleanup evidence for the same remove command.
 Already externally deleted compute follows this path; stop, component-only
-removal and dry run retain registrations. Reusable SSH keys remain available.
+removal and dry run retain registrations and keys. A later launch of the same
+environment creates a new key pair.
 Automatic Desktop registration remains required. On 2026-09-25 the owner
 deferred automatic saved connection/project cleanup until a suitable
 programmatic operation is available. The additive importer does not remove
