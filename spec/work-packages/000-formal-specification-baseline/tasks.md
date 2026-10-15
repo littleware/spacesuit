@@ -272,3 +272,17 @@ base-image build failure; neither full specification tooling nor release accepta
   3. Run `./bin/spec-tools validate` and the manifest schema, digest, and revision checks.
 - Definition of done:
   - All six diagrams show Radio and its Hub as optional, and their digests, alt text, and records match the files.
+
+### T014 - Lead the brand metaphor with the helmet
+- Depends on: ["T013"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-OPS-003"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002"]
+- Steps:
+  1. Rewrite the visual brief's metaphor so the symbol reads first as a spacesuit helmet and second as a carabiner, and remove the open trademark-search note from the public brief.
+  2. Describe the symbol the same way in the manifest's logo asset records and the terminal banner's alt text, and update `contentRevision`.
+  3. Run `./bin/spec-tools validate` and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - The public brief and the manifest describe the symbol as a helmet that is also a carabiner, and no public page carries an open legal note.

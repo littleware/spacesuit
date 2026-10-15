@@ -1,5 +1,5 @@
 contractVersion: "3.0.0"
-contentRevision: "sha256:747d3eeb2ac5ee544d6e51afd396455c0306ad9dd52e7377e69ae29fbf59bfcb"
+contentRevision: "sha256:3b37ae7cf9479609cc730df0db07814a30610ab22f8c521d2a4694c64e3686e8"
 productName: "Spacesuit"
 headline: "Equip your agents. Set the rules. Pick up anywhere."
 subline: "Change your interface, not your workspace."
@@ -1563,7 +1563,7 @@ assets:
     toolMetadata: "Vector geometry constructed in code; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
   - assetId: "ASSET-LOGO-SYMBOL-COLOR-REVERSED"
-    purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in full color for dark backgrounds, with its PDF, print, and PNG exports."
+    purpose: "Spacesuit logo symbol, the helmet and carabiner with the gleam gate, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-color-reversed.svg"
     sourceDigest: "sha256:8eeb45d2539c62893a3d5ad95a7e95bef388a593ea8a5735124310fc0c764ed2"
@@ -1634,7 +1634,7 @@ assets:
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-COLOR"
-    purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in full color for light backgrounds, with its PDF, print, and PNG exports."
+    purpose: "Spacesuit logo symbol, the helmet and carabiner with the gleam gate, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-color.svg"
     sourceDigest: "sha256:8d25a15a30a9b73b38208989e2c5ac65baac4719c0614cd115040e02e8a4b555"
@@ -1708,7 +1708,7 @@ assets:
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-GRAYSCALE"
-    purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
+    purpose: "Spacesuit logo symbol, the helmet and carabiner with the gleam gate, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-grayscale.svg"
     sourceDigest: "sha256:5783a12976afdc595770487d5c14bd7270bd7d1ee656ac40f01a6ab985438de6"
@@ -1779,7 +1779,7 @@ assets:
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-MONO-DARK"
-    purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in one color for light backgrounds, with its PDF, print, and PNG exports."
+    purpose: "Spacesuit logo symbol, the helmet and carabiner with the gleam gate, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-mono-dark.svg"
     sourceDigest: "sha256:c4643151541c57ad982dce4340be1aafc2f2fdf5fec7d6290fb978515f5ac434"
@@ -1850,7 +1850,7 @@ assets:
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-MONO-LIGHT"
-    purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
+    purpose: "Spacesuit logo symbol, the helmet and carabiner with the gleam gate, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-mono-light.svg"
     sourceDigest: "sha256:0db51f059c011b0d1c99040a828e09b323f1059ada1f88c07ca358a88e68d5d7"
@@ -2564,7 +2564,7 @@ assets:
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
-      altText: "The Spacesuit carabiner symbol in block characters beside the name and the line Equip your agents. Set the rules."
+      altText: "The Spacesuit helmet and carabiner symbol in block characters beside the name and the line Equip your agents. Set the rules."
     exports:
       - path: "docs/assets/logo/terminal/banner.ansi"
         format: "ansi"
