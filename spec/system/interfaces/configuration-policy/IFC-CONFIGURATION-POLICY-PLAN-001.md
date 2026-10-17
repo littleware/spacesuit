@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-16'
-version: 10.0.0
+updated: '2026-10-17'
+version: 11.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '9.x'
+breaking_change_from: '10.x'
 deprecation_date: null
 ---
 
