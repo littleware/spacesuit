@@ -6,10 +6,10 @@ use std::{future::Future, sync::atomic::AtomicUsize, time::Duration};
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
-fn incomplete() -> KubernetesError {
+fn incomplete(detail: &'static str) -> KubernetesError {
     KubernetesError {
         reason: KubernetesReason::ApiUnavailable,
-        detail: "captured exec did not complete within its time and output bounds",
+        detail,
         may_have_mutated: true,
     }
 }
@@ -19,11 +19,14 @@ fn incomplete() -> KubernetesError {
 async fn read_output(
     mut stream: impl AsyncRead + Unpin,
     remaining: Arc<AtomicUsize>,
-) -> io::Result<Vec<u8>> {
+) -> Result<Vec<u8>, KubernetesError> {
     let mut bytes = Vec::new();
     let mut buffer = [0; 8192];
     loop {
-        let read = stream.read(&mut buffer).await?;
+        let read = stream
+            .read(&mut buffer)
+            .await
+            .map_err(|_| incomplete("captured exec output I/O failed"))?;
         if read == 0 {
             return Ok(bytes);
         }
@@ -31,9 +34,7 @@ async fn read_output(
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
                 left.checked_sub(read)
             })
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "exec output exceeds its bound")
-            })?;
+            .map_err(|_| incomplete("captured exec output exceeded its bound"))?;
         bytes.extend_from_slice(&buffer[..read]);
     }
 }
@@ -45,17 +46,24 @@ enum Completed {
     Status(RuntimeExit),
 }
 
-fn live(deadline: Instant, cancellation: &CancellationToken) -> io::Result<()> {
+#[derive(Default)]
+struct CaptureProgress {
+    entered: Option<Instant>,
+    input: bool,
+    stdout: bool,
+    stderr: bool,
+    status: bool,
+}
+
+fn live(
+    deadline: Instant,
+    cancellation: &CancellationToken,
+    deadline_detail: &'static str,
+) -> Result<(), KubernetesError> {
     if cancellation.is_cancelled() {
-        Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "exec was cancelled",
-        ))
+        Err(incomplete("captured exec was cancelled"))
     } else if Instant::now() >= deadline {
-        Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "exec deadline expired",
-        ))
+        Err(incomplete(deadline_detail))
     } else {
         Ok(())
     }
@@ -71,13 +79,25 @@ async fn capture(
     maximum: usize,
     deadline: Instant,
     cancellation: CancellationToken,
-) -> io::Result<CapturedExecResult> {
-    live(deadline, &cancellation)?;
+    progress: &mut CaptureProgress,
+) -> Result<CapturedExecResult, KubernetesError> {
+    progress.entered = Some(Instant::now());
+    live(
+        deadline,
+        &cancellation,
+        "captured exec deadline expired before capture began",
+    )?;
     let remaining = Arc::new(AtomicUsize::new(maximum));
     let mut jobs = JoinSet::new();
     jobs.spawn(async move {
-        input.write_all(&bytes).await?;
-        input.shutdown().await?;
+        input
+            .write_all(&bytes)
+            .await
+            .map_err(|_| incomplete("captured exec input I/O failed"))?;
+        input
+            .shutdown()
+            .await
+            .map_err(|_| incomplete("captured exec input I/O failed"))?;
         Ok(Completed::Input)
     });
     let allowance = remaining.clone();
@@ -87,39 +107,60 @@ async fn capture(
     let cancellation_watch = cancellation.clone();
     jobs.spawn(async move {
         loop {
-            live(deadline, &cancellation_watch)?;
+            live(
+                deadline,
+                &cancellation_watch,
+                "captured exec deadline expired during capture",
+            )?;
             tokio::time::sleep(
                 Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
             )
             .await;
         }
     });
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut exit_code = None;
-    for _ in 0..4 {
-        match jobs
-            .join_next()
-            .await
-            .ok_or_else(|| io::Error::other("exec reader is unavailable"))?
-            .map_err(|_| io::Error::other("exec reader failed"))??
-        {
-            Completed::Input => {}
-            Completed::Output(bytes) => stdout = bytes,
-            Completed::Error(bytes) => stderr = bytes,
-            Completed::Status(exit) => exit_code = exit.exit_code,
+    let result = async {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code = None;
+        for _ in 0..4 {
+            match jobs
+                .join_next()
+                .await
+                .ok_or_else(|| incomplete("captured exec worker is unavailable"))?
+                .map_err(|_| incomplete("captured exec worker failed"))??
+            {
+                Completed::Input => progress.input = true,
+                Completed::Output(bytes) => {
+                    progress.stdout = true;
+                    stdout = bytes;
+                }
+                Completed::Error(bytes) => {
+                    progress.stderr = true;
+                    stderr = bytes;
+                }
+                Completed::Status(exit) => {
+                    progress.status = true;
+                    exit_code = exit.exit_code;
+                }
+            }
         }
+        live(
+            deadline,
+            &cancellation,
+            "captured exec deadline expired during capture",
+        )?;
+        Ok(CapturedExecResult {
+            exit_code,
+            stdout_digest: Digest::of_bytes(&stdout),
+            stderr_digest: Digest::of_bytes(&stderr),
+            stdout,
+            stderr,
+        })
     }
-    jobs.abort_all();
-    while jobs.join_next().await.is_some() {}
-    live(deadline, &cancellation)?;
-    Ok(CapturedExecResult {
-        exit_code,
-        stdout_digest: Digest::of_bytes(&stdout),
-        stderr_digest: Digest::of_bytes(&stderr),
-        stdout,
-        stderr,
-    })
+    .await;
+    // Completion and every failure close and join all owned stream tasks.
+    jobs.shutdown().await;
+    result
 }
 
 impl KubernetesClient {
@@ -142,26 +183,47 @@ impl KubernetesClient {
                 "exec requires a live request with positive bounds",
             ));
         }
-        let deadline = Instant::now().checked_add(timeout).ok_or_else(|| {
+        let started = Instant::now();
+        let deadline = started.checked_add(timeout).ok_or_else(|| {
             KubernetesError::new(
                 KubernetesReason::UnsupportedCapability,
                 "exec deadline is invalid",
             )
         })?;
         let mut process = self.open_exec(deployment, selected, argv, true, false)?;
-        let result = executor()?
-            .block_on(capture(
-                process.stdin().expect("captured exec has stdin"),
-                process.stdout().expect("captured exec has stdout"),
-                process.stderr().expect("captured exec has stderr"),
-                process.take_status().expect("captured exec has status"),
-                input,
-                maximum_output,
-                deadline,
-                cancellation,
-            ))
-            .map_err(|_| incomplete());
+        let mut progress = CaptureProgress::default();
+        let result = executor()?.block_on(capture(
+            process.stdin().expect("captured exec has stdin"),
+            process.stdout().expect("captured exec has stdout"),
+            process.stderr().expect("captured exec has stderr"),
+            process.take_status().expect("captured exec has status"),
+            input,
+            maximum_output,
+            deadline,
+            cancellation,
+            &mut progress,
+        ));
+        let finished = Instant::now();
         process.abort();
+        if let Err(error) = &result {
+            let entered = progress.entered.expect("capture recorded its entry");
+            let _ = writeln!(
+                io::stderr(),
+                "spacesuit-diagnostic scope=captured-exec budget_ms={} setup_ms={} remaining_ms={} capture_ms={} input_observed={} stdout_observed={} stderr_observed={} status_observed={} reason={} uncertain={} pod={} container={}",
+                timeout.as_millis(),
+                entered.duration_since(started).as_millis(),
+                deadline.saturating_duration_since(entered).as_millis(),
+                finished.duration_since(entered).as_millis(),
+                progress.input,
+                progress.stdout,
+                progress.stderr,
+                progress.status,
+                error.reason.as_str(),
+                error.may_have_mutated,
+                Digest::of_text(selected.uid.as_str()),
+                Digest::of_text(&selected.container_id),
+            );
+        }
         let result = result?;
         self.check_pod(deployment, selected).map_err(|mut error| {
             error.may_have_mutated = true;
@@ -174,6 +236,10 @@ impl KubernetesClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
 
     #[test]
     fn binary_capture_delivers_stdin_eof_while_reading_both_outputs() {
@@ -193,11 +259,53 @@ mod tests {
                 stdin.read_to_end(&mut received).await.unwrap();
                 assert_eq!(received, expected);
             });
-            let output = capture(input, output, error, async { Some(serde_json::from_value(serde_json::json!({"status":"Failure", "details":{"causes":[{"reason":"ExitCode", "message":"7"}]}})).unwrap()) }, Zeroizing::new(sent.clone()), 4352, Instant::now() + Duration::from_secs(2), CancellationToken::default()).await.unwrap();
+            let mut progress = CaptureProgress::default();
+            let output = capture(input, output, error, async { Some(serde_json::from_value(serde_json::json!({"status":"Failure", "details":{"causes":[{"reason":"ExitCode", "message":"7"}]}})).unwrap()) }, Zeroizing::new(sent.clone()), 4352, Instant::now() + Duration::from_secs(2), CancellationToken::default(), &mut progress).await.unwrap();
             peer.await.unwrap();
+            assert!(progress.input && progress.stdout && progress.stderr && progress.status);
             assert_eq!(output.exit_code, Some(7));
             assert_eq!(output.stdout, sent);
             assert_eq!(output.stderr, vec![255; 256]);
+        });
+    }
+
+    #[test]
+    fn status_completion_is_observed_without_inventing_an_exit_code() {
+        executor().unwrap().block_on(async {
+            for status_ready in [true, false] {
+                let mut progress = CaptureProgress::default();
+                let result = capture(
+                    tokio::io::sink(),
+                    tokio::io::empty(),
+                    tokio::io::empty(),
+                    async move {
+                        if status_ready {
+                            None
+                        } else {
+                            std::future::pending().await
+                        }
+                    },
+                    Zeroizing::new(Vec::new()),
+                    16,
+                    Instant::now() + Duration::from_secs(2),
+                    CancellationToken::default(),
+                    &mut progress,
+                )
+                .await;
+                assert!(progress.input && progress.stdout && progress.stderr);
+                assert_eq!(progress.status, status_ready);
+                if status_ready {
+                    assert_eq!(result.unwrap().exit_code, None);
+                } else {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.reason, KubernetesReason::ApiUnavailable);
+                    assert!(error.may_have_mutated);
+                    assert_eq!(
+                        error.detail,
+                        "captured exec deadline expired during capture"
+                    );
+                }
+            }
         });
     }
 
@@ -209,7 +317,12 @@ mod tests {
                 read_output(&b"1234"[..], remaining.clone()).await.unwrap(),
                 b"1234"
             );
-            assert!(read_output(&b"5678"[..], remaining.clone()).await.is_err());
+            let error = read_output(&b"5678"[..], remaining.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(error.detail, "captured exec output exceeded its bound");
+            assert_eq!(error.reason, KubernetesReason::ApiUnavailable);
+            assert!(error.may_have_mutated);
             assert_eq!(remaining.load(Ordering::Acquire), 3);
         });
     }
@@ -217,7 +330,19 @@ mod tests {
     #[test]
     fn deadline_and_cancellation_close_all_pending_pipes() {
         executor().unwrap().block_on(async {
-            for cancelled in [false, true] {
+            for (cancelled, timeout, detail) in [
+                (
+                    false,
+                    Duration::ZERO,
+                    "captured exec deadline expired before capture began",
+                ),
+                (
+                    false,
+                    Duration::from_millis(25),
+                    "captured exec deadline expired during capture",
+                ),
+                (true, Duration::ZERO, "captured exec was cancelled"),
+            ] {
                 let (input, mut stdin) = tokio::io::duplex(8);
                 let (mut stdout, output) = tokio::io::duplex(8);
                 let (mut stderr, error) = tokio::io::duplex(8);
@@ -232,21 +357,16 @@ mod tests {
                     std::future::pending(),
                     Zeroizing::new(vec![0; 32]),
                     16,
-                    Instant::now() + Duration::from_millis(25),
+                    Instant::now() + timeout,
                     cancellation,
+                    &mut CaptureProgress::default(),
                 )
                 .await
                 .unwrap_err();
-                assert_eq!(
-                    error.kind(),
-                    if cancelled {
-                        io::ErrorKind::Interrupted
-                    } else {
-                        io::ErrorKind::TimedOut
-                    }
-                );
-                // JoinSet aborts pending tasks on error; wait for their drops.
-                tokio::task::yield_now().await;
+                assert_eq!(error.detail, detail);
+                assert_eq!(error.reason, KubernetesReason::ApiUnavailable);
+                assert!(error.may_have_mutated);
+                // Returning from capture already closed every pending stream.
                 let mut bytes = Vec::new();
                 tokio::time::timeout(Duration::from_secs(1), stdin.read_to_end(&mut bytes))
                     .await
@@ -256,5 +376,62 @@ mod tests {
                 assert!(stderr.write_all(b"closed reader").await.is_err());
             }
         });
+    }
+
+    #[test]
+    fn output_io_failure_is_redacted_and_distinct_from_output_overflow() {
+        struct FailingOutput;
+
+        impl AsyncRead for FailingOutput {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _context: &mut Context<'_>,
+                _buffer: &mut tokio::io::ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "private stream detail",
+                )))
+            }
+        }
+
+        let error = executor()
+            .unwrap()
+            .block_on(capture(
+                tokio::io::sink(),
+                FailingOutput,
+                tokio::io::empty(),
+                async { None },
+                Zeroizing::new(Vec::new()),
+                16,
+                Instant::now() + Duration::from_secs(2),
+                CancellationToken::default(),
+                &mut CaptureProgress::default(),
+            ))
+            .unwrap_err();
+        assert_eq!(error.detail, "captured exec output I/O failed");
+        assert_eq!(error.reason, KubernetesReason::ApiUnavailable);
+        assert!(error.may_have_mutated);
+    }
+
+    #[test]
+    fn worker_failure_retains_only_authored_diagnostic() {
+        let error = executor()
+            .unwrap()
+            .block_on(capture(
+                tokio::io::sink(),
+                tokio::io::empty(),
+                tokio::io::empty(),
+                async { panic!("private worker detail") },
+                Zeroizing::new(Vec::new()),
+                16,
+                Instant::now() + Duration::from_secs(2),
+                CancellationToken::default(),
+                &mut CaptureProgress::default(),
+            ))
+            .unwrap_err();
+        assert_eq!(error.detail, "captured exec worker failed");
+        assert_eq!(error.reason, KubernetesReason::ApiUnavailable);
+        assert!(error.may_have_mutated);
     }
 }
