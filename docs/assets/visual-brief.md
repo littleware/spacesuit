@@ -16,21 +16,22 @@ punitive, toy-like, militarized, or falsely invulnerable.
 
 ## Metaphor
 
-**Clipped in.** The one piece of gear that lets you work somewhere hard, and
-its gate only opens on your say.
+**Suited up and clipped in.** The gear that lets you work somewhere hard, with
+one opening that only opens on your say.
 
-The logo is a carabiner, the tether, whose gate is drawn as a gleam of light,
-so on dark backgrounds the same loop also reads as a helmet.
+The logo is a spacesuit helmet. The loop is the shell, and the gleam across it
+is light on the visor. The same loop is also a carabiner whose gate is that
+gleam: the tether that keeps the wearer attached. The helmet is the first and
+stronger reading; the carabiner is the second.
 
-- **Equipped.** A carabiner is the most basic, most trusted piece of equipment
-  for working where you otherwise could not. Climbers, riggers, and
-  spacewalkers are all clipped in. Equip your agents.
-- **Control.** The gate is the deliberate opening: one strong closed loop with
-  exactly one way through, which opens only when you open it. Set the rules.
-- **Contact.** A carabiner exists to keep you attached. Spacewalkers stay
-  tethered to the station; your agent stays clipped to you over Radio.
-- **Continuity.** The tether moves with you. Wherever you pick up, you are
-  still connected to the same work.
+- **Equipped.** A spacesuit is a complete work system for a place you could
+  not otherwise work: air, power, tools, and protection. Equip your agents.
+- **Control.** The helmet seals the wearer in, and the gate is the one
+  deliberate opening, which opens only when you open it. Set the rules.
+- **Contact.** Spacewalkers stay tethered to the station; your agent stays
+  clipped to you over Radio.
+- **Continuity.** The suit and its tether move with you. Wherever you pick up,
+  you are still connected to the same work.
 
 Larger diagrams extend that language with authenticated connections and visible
 gates for host, network, engine, and external-target resources. The suit is a
@@ -50,14 +51,15 @@ life-support work system rather than an astronaut mascot or security shield.
 
 ## Logo
 
-The symbol is one carabiner set at -30 degrees. Its body is a closed loop with
-a single gap, and the gate that fills the gap is a flat gleam shape. The
+The symbol is a helmet that is also a carabiner, set at -30 degrees. Its body
+is a closed loop with a single gap, and the gate that fills the gap is a flat
+gleam shape. The
 wordmark is SPACESUIT in capitals. The symbol reads as the same shape in one
 color, so no part of its meaning depends on color.
 
 | Layout | Use |
 | --- | --- |
-| `symbol` | Carabiner with the gleam gate. `color` and `grayscale` put it on the Graphite visor tag; the other colorways are the bare mark. |
+| `symbol` | Helmet and carabiner with the gleam gate. `color` and `grayscale` put it on the Graphite visor tag; the other colorways are the bare mark. |
 | `symbol-small` | Small cut for 16 to 24 px: heavier body, blunter gleam, wider gaps. |
 | `wordmark` | SPACESUIT in Big Shoulders Bold capitals, outlined. |
 | `lockup-horizontal` | Primary logo for a README or site header. |
@@ -86,6 +88,7 @@ their standard web names so they can be dropped into a site unchanged.
 | Profile avatars | `logo/social/spacesuit-avatar-400x400.png` (safe inside a circular crop) |
 | Repository social preview, Open Graph | `logo/social/` |
 | Command-line banner | `logo/terminal/` |
+| README badges | `badges/` |
 
 ### Folders
 
@@ -189,6 +192,26 @@ Shapes, labels, and line styles carry meaning in addition to color.
 The logo files contain outlines only, so no font is needed to use them. No
 asset links to a font, and only the guidelines PDF embeds font subsets.
 
+## Badges
+
+The README header carries three badges in `badges/`: the license, the CLI's
+implementation language, and the supported platforms. They state facts, never
+maturity or status. Each is a flat SVG, 18 px tall with 3 px corners, with a
+label on the left and a value on the right in white 11 px text from the
+system sans-serif stack, with fixed text widths. One style block switches the
+colors with the browser theme.
+
+| Part | Light | Dark |
+| --- | --- | --- |
+| Label | `#555555` | `#3D444D` |
+| License value | `#0E75B6` | `#0E75B6` |
+| CLI value | `#B7410E` | `#B7410E` |
+| Platform value | `#1F883D` | `#238636` |
+
+White text has a contrast of at least 4.5:1 on every part. A new badge states
+a fact that the documentation records, links to that page or file, and is
+declared in the public content manifest like any other asset.
+
 ## Tone
 
 Precise, optimistic, and workmanlike: a real tool developers already trust with
@@ -271,6 +294,7 @@ Sizes are given for wide diagrams, then narrow ones.
 | Yellow line on a light field | A Tether Yellow line over a Deep space line 3 px wider, with the `arrow-accent` marker: a yellow arrowhead outlined in Deep space |
 | Provider boundary | White panel with a dashed Deep slate outline, `7 6` to `9 8` |
 | Planned element | A card with no fill and a dashed outline, `7 6` to `8 7`, in the theme's deep shade on light fields and its bright shade on dark fields. It has a `PLANNED` caption in the same color, a primary-color title, secondary-color detail, no ready light, and no connection. Use it only for owner-approved future support that the current contract does not include |
+| Optional element | A current element that works only after the owner enables it, such as Radio and its Hub. It keeps its normal card, ready light, and connections, and adds an `OPTIONAL` caption in the field's secondary color: on the card's caption line when there is room, otherwise directly above the card or in its group caption, such as `OPTIONAL · ANY HARNESS`. Never draw it dashed, because dashes mean planned work, provider boundaries, and policy steps |
 | Harness group | A panel with no fill and a 2 to 3 px solid outline, Deep slate outline on light fields and Slate on dark fields, with an `AGENT HARNESS` caption. It holds the current harness card and the planned harness cards; a line from a client that works with any harness lands on the group, not on one card |
 | Warning label | Warning coral text on dark fields, Deep coral text on light fields |
 | Container icon | An outlined square with a short lid line above it, in the connection color |
@@ -321,7 +345,8 @@ Contrast is WCAG 2. The targets are 3:1 for lines, outlines, and gates and
    Use plain punctuation with no em dashes.
 5. Show meaning with shape, line style, and labels as well as color: arrowheads
    for direction, gates for openings, dashes for policy steps, provider
-   boundaries, and planned elements.
+   boundaries, and planned elements, and an `OPTIONAL` caption for optional
+   elements.
 6. Render at native width and check that no label touches a line or card edge.
 7. Record the SHA-256 of each changed file in `PROVENANCE.md` and in the public
    content manifest, then recompute `contentRevision` with the algorithm in
@@ -334,23 +359,25 @@ connection geometry, and boundary shapes carry the identity instead.
 
 - `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control:
   the Codex direct clients and their CLI, Desktop, and Codex Remote paths,
-  Slack-first Radio as the one client for any harness, planned Claude and Pi
-  direct clients, and the equipped Spacesuit environment with its agent
-  harness group.
+  optional Slack-first Radio and its Hub as the one client for any harness,
+  planned Claude and Pi direct clients, and the equipped Spacesuit environment
+  with its agent harness group.
 - `spacesuit-architecture-vertical.svg`: narrow architecture and control
   diagram for native interfaces grouped by harness (a phone on Codex Remote,
   Codex Desktop, and the Codex CLI for Codex; planned Claude Code, Claude
-  Desktop, and Pi clients; Slack for any harness; and VS Code), the OpenAI
-  relay and Slack cloud provider boundaries, the agent harness group,
-  environment-side work, policy compilation, runtime enforcement,
-  external-target adapters, and explicit access.
-- `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
-  Slack clients reach a trusted host over outbound Slack connections, then a
-  native Rust controller drives the official app-server inside the selected
-  environment. A Planned providers lane below the Slack path shows Discord,
-  Matrix, Telegram, and Teams. The Radio-only path uses backend exec/attach and
-  standard input and output with no listener; the optional Codex CLI path
-  (`codex --remote`)
+  Desktop, and Pi clients; optional Slack Radio and its Hub for any harness;
+  and VS Code), the OpenAI relay and Slack cloud provider boundaries, the agent
+  harness group, environment-side work, policy compilation, runtime
+  enforcement, external-target adapters, and explicit access.
+- `spacesuit-radio-vertical.svg`: narrow Radio explanation: when the owner
+  enables Radio, ordinary Slack clients reach the optional installation-scoped
+  Radio Hub on the trusted host over outbound Slack connections, and the Hub
+  drives the official app-server inside the selected environment through that
+  environment's private authenticated session. A Planned providers lane below
+  the Slack path shows Discord, Matrix, Telegram, and Teams. The Radio path
+  never uses backend exec/attach, and the session carries only app-server
+  frames and bounded attachment operations, not a general listener or
+  forwarding path; the optional Codex CLI path (`codex --remote`)
   uses an authenticated controller-owned backend raw tunnel to expose the
   WebSocket only on host loopback, with no container port publication or
   general forwarding path, and continues the same app-server thread.
@@ -386,6 +413,11 @@ any harness, because Spacesuit does not maintain harness-specific clients that
 would have to follow every harness release. Group the client side by harness,
 with each planned harness card naming its direct clients, and label the Slack
 client and its landing point as any harness.
+
+Radio is optional, and its installation-scoped Hub runs on the trusted host
+only for owners who enable it. Every diagram that shows Radio marks the Slack
+client and the Radio Hub as optional elements, names the Hub, and labels the
+Hub's line into the environment as the private session.
 
 Radio reaches the owner through a chat provider. Slack is the current provider
 and the only one the Mission Control and architecture diagrams show. Discord,
@@ -425,8 +457,6 @@ the gate snaps shut and catches the light.
 
 ## Trademark and license
 
-- A formal trademark clearance search is still required before registration,
-  in every market where Spacesuit will be used.
 - The logo uses no elements, colors, or lettering associated with other brands
   or with any space agency, and implies no affiliation or endorsement.
 - These files are licensed with the repository under Apache-2.0. Apache-2.0

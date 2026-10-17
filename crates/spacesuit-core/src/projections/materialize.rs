@@ -3,8 +3,8 @@
 //! Callers bind exact ownership and current admission before invoking effects.
 //! Content travels only in the protected input stream, never argv.
 use super::{
-    ContextInjectionFile, MaterializationReceipt, OpaqueHandle, ProjectionFile,
-    ProjectionFileRecord, SecretBytes,
+    ContextInjectionFile, MaterializationReceipt, OpaqueHandle, PERSONAL_CODEX_INSTRUCTION_FILES,
+    ProjectionFile, ProjectionFileRecord, SecretBytes,
 };
 use crate::{
     backend::{CapturedExecResult, ProviderFailure},
@@ -235,11 +235,30 @@ pub fn publish_files(
 
 pub fn reconcile_files(
     ownership: &OwnershipProof,
+    runtime_user: &str,
     prior: &[ProjectionFileRecord],
     files: Vec<ProjectionFile>,
     execute: &mut Execute<'_>,
 ) -> Result<Vec<ProjectionFileRecord>, ProviderFailure> {
     let current: Vec<_> = files.iter().map(ProjectionFileRecord::from).collect();
+    if files.iter().any(|file| {
+        PERSONAL_CODEX_INSTRUCTION_FILES
+            .iter()
+            .any(|(id, _)| *id == file.projection_id().as_str())
+    }) {
+        let mut owned = Vec::new();
+        let mut absent = Vec::new();
+        // Check both names so an unowned override cannot shadow personal guidance.
+        for (_, filename) in PERSONAL_CODEX_INSTRUCTION_FILES {
+            let target = format!("/home/{runtime_user}/.codex/{filename}");
+            if let Some(record) = prior.iter().find(|record| record.target_path == target) {
+                owned.push(record.clone());
+            } else {
+                absent.push(target);
+            }
+        }
+        check_targets(&owned, true, false, None, &absent, execute)?;
+    }
     let removed: Vec<_> = prior
         .iter()
         .filter(|prior| {
@@ -250,12 +269,12 @@ pub fn reconcile_files(
         .cloned()
         .collect();
     if !removed.is_empty() {
-        check_targets(&removed, true, false, None, execute)?;
+        check_targets(&removed, true, false, None, &[], execute)?;
     }
     let published = !files.is_empty();
     publish_files(ownership, files, execute)?;
     if !removed.is_empty() {
-        check_targets(&removed, true, true, None, execute)
+        check_targets(&removed, true, true, None, &[], execute)
             .map_err(|error| after_publication(error, published))?;
     }
     Ok(current)
@@ -266,16 +285,23 @@ pub fn check_targets(
     allow_missing: bool,
     remove: bool,
     mutable_content_target: Option<&str>,
+    require_absent: &[String],
     execute: &mut Execute<'_>,
 ) -> Result<bool, ProviderFailure> {
-    if files.is_empty() {
+    if files.is_empty() && require_absent.is_empty() {
         return Ok(true);
     }
     let script = r#"set -eu
 allow_missing=$1
 remove=$2
 mutable_content_target=$3
-shift 3
+absent_count=$4
+shift 4
+while test "$absent_count" -gt 0; do
+    test ! -e "$1" && test ! -L "$1" || exit 2
+    shift
+    absent_count=$((absent_count - 1))
+done
 while test "$#" -gt 0; do
 target=$1
 expected=$2
@@ -310,6 +336,8 @@ done
         if remove { "yes" } else { "no" },
         mutable_content_target.unwrap_or(""),
     ]);
+    arguments.push(require_absent.len().to_string());
+    arguments.extend_from_slice(require_absent);
     for file in files {
         if !safe_absolute_container_path(&file.target_path) || file.permissions > 0o777 {
             return Err(provider_contract());
@@ -873,6 +901,7 @@ mod tests {
             let mut calls = Vec::new();
             let observed = reconcile_files(
                 &ownership(),
+                "developer",
                 std::slice::from_ref(&previous),
                 vec![file(1, vec![2])],
                 &mut |gate, argv, input| {

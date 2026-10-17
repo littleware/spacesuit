@@ -102,7 +102,8 @@ reported without overwriting it. Existing projectless tasks keep their original
 checkouts and client grouping; registration does not relocate or reassign them.
 
 Full `spacesuit remove --project NAME` also removes that environment's generated
-SSH alias and the Desktop setup declarations Spacesuit created. Reused manual
+SSH alias, its SSH key pair and pinned host key, and the Desktop setup
+declarations Spacesuit created. Reused manual
 connections, other projects on the same connection and older declarations with
 unrecorded ownership are preserved. It works after the container has
 already been deleted through Docker; repeat the same command if registration

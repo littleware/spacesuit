@@ -81,6 +81,11 @@ session wire stays v3; file trust is a backend observation, not a new wire grant
 
 ## Detailed behavior
 
+Personal instructions (FR-PROJECTIONS-002-CONTEXT AC-10) reuse bounded stable reads,
+private copy transport, exact exclusive claims, and mode `0600` publication at
+`/home/<runtime-user>/.codex`. Before publishing either file, check both names
+against prior ownership or absence. Only new Codex sessions load refreshed files.
+
 1. Validate every declared source and exact source-to-mechanism pair before
    reading host files, resolving credentials, or contacting a backend.
    `host-path` permits only copy, live-read-only, or live-read-write; generated and inline

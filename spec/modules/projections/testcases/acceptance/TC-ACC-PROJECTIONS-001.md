@@ -12,7 +12,7 @@ level: acceptance
 verifies: [FR-PROJECTIONS-001-INPUTS, FR-PROJECTIONS-002-CONTEXT, FR-PROJECTIONS-003-KUBECONFIG, FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-005-REFRESH, NFR-PLATFORM-PRIV-001]
 spec_refs: [SPEC-PROJECTIONS-001-MATERIALIZATION]
 use_case_refs: [UC-KUBERNETES-001, UC-OPEN-001, UC-RECOVERY-001]
-automated_by: []
+automated_by: [crates/spacesuit-core/src/configuration/project.rs::tests::personal_instructions]
 ---
 
 # TC-ACC-PROJECTIONS-001: Materialize explicit inputs credentials and context with safe refresh
@@ -138,3 +138,8 @@ automated_by: []
   private receipts, consent/command-binding private execution receipts,
   evidence-scoped keyed pseudonyms and result classes, refresh fault traces,
   auth-source warnings, and zero leakage or reverse-write findings.
+
+For issue 185, replay FR-PROJECTIONS-002-CONTEXT AC-10 with synthetic personal,
+repository, and nested guidance, including a conflicting rule. Inspect actual
+fresh-session context for override fallback/layering; exercise edits, removal,
+opt-out, private transfer, and destination conflicts. Record commands/outcomes only.

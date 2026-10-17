@@ -17,6 +17,16 @@ Installing a container client does not grant a host or private engine.
 Installing a cloud or Kubernetes client does not grant identity, kubeconfig,
 or network access. Those are separate project settings.
 
+## Personal Codex instructions
+
+`agents.codex.personal_instructions` defaults to true. At local launch/reconnect,
+Spacesuit privately copies only `AGENTS.md` and `AGENTS.override.md` from local
+`CODEX_HOME` (otherwise native `~/.codex`) into the environment's Codex home.
+Missing files are skipped. Codex retains override and repository precedence.
+Edits/deletion apply to new sessions after reconnect, including remote environments.
+Set false to skip source access and remove unchanged managed copies. Conflicting
+or modified destinations are preserved and reported; files use mode `0600`.
+
 ## Project instructions
 
 Repository files already under `/workspace` follow the official Codex

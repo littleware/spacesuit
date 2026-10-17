@@ -7,6 +7,12 @@ pub mod materialize;
 mod prepare;
 mod source;
 
+/// Exact optional personal instruction copies; upstream Codex owns precedence.
+pub const PERSONAL_CODEX_INSTRUCTION_FILES: [(&str, &str); 2] = [
+    ("codex-personal-agents", "AGENTS.md"),
+    ("codex-personal-override", "AGENTS.override.md"),
+];
+
 pub use compile::{
     compile_projection_manifest, compile_recorded_projection_manifest,
     configured_authentication_delivery, configured_authentication_intent, prepare_live_mounts,

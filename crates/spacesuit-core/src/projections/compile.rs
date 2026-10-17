@@ -187,6 +187,10 @@ pub fn validate_prepared_projections(
                         .target_path
                         .starts_with(&format!("{}/", expected.normalized_target))))
             || file.permissions > 0o777
+            || (super::PERSONAL_CODEX_INSTRUCTION_FILES
+                .iter()
+                .any(|(id, _)| *id == file.projection_id.as_str())
+                && file.permissions != 0o600)
             || file.content.expose(Digest::of_bytes) != file.integrity_digest
         {
             return Err(ProjectionError::target(
@@ -447,6 +451,28 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
     }
     derive_kubeconfig(value, &mut derived)?;
     derive_codex_configuration(value, &mut derived)?;
+    if value.pointer("/codex/personalInstructions") != Some(&Value::Bool(false)) {
+        for (id, filename) in super::PERSONAL_CODEX_INSTRUCTION_FILES {
+            let claim = claim_id(ProjectionTargetMechanism::Copy, id, None);
+            push_claim(
+                &mut derived,
+                claim.clone(),
+                TargetKind::Path,
+                format!("/home/{}/.codex/{filename}", runtime_user(value)?),
+                TargetAccess::Exclusive,
+            );
+            push_descriptor(
+                &mut derived,
+                id,
+                ProjectionSourceKind::HostPath,
+                ProjectionTargetMechanism::Copy,
+                vec![claim],
+            );
+        }
+        derived
+            .declarations
+            .push(ProjectionDeclaration::PersonalCodexInstructions);
+    }
     collect_declarations(value, &mut derived)?;
     Ok(derived)
 }
@@ -951,7 +977,7 @@ fn authentication_source_path(source: &AuthenticationSource) -> Result<PathBuf, 
 /// Mirrors pinned Codex v0.150.0: a nonempty Unicode CODEX_HOME must exist,
 /// be a directory, and canonicalize; otherwise the native home plus `.codex`
 /// is used without enumerating that directory.
-fn official_codex_home() -> Result<PathBuf, ProjectionError> {
+pub(super) fn official_codex_home() -> Result<PathBuf, ProjectionError> {
     match env::var("CODEX_HOME")
         .ok()
         .filter(|value| !value.is_empty())

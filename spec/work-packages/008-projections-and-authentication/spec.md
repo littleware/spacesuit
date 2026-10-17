@@ -7,7 +7,7 @@ owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-08-28'
 modules_touched: [projections, codex, backend-docker]
-interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-PROJECTIONS-MATERIALIZATION-001]
+interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001]
 requirements_impacted:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -206,3 +206,17 @@ raw command output.
 - Added runtime dependency: `dirs` 6 for native host-home resolution matching
   the pinned upstream Codex implementation. `zeroize` was already a workspace
   dependency and is reused for bounded secret buffers.
+
+## ADDED
+
+None.
+
+## MODIFIED
+
+- Issue 185: FR-PROJECTIONS-002-CONTEXT AC-10, SPEC-PROJECTIONS-001-MATERIALIZATION,
+  TC-ACC-PROJECTIONS-001, and IFC-CONFIGURATION-POLICY-PLAN-001. Owner-authorized
+  implementation reuses accepted G1/dependencies and owns configuration/schema/docs.
+
+## REMOVED
+
+None.

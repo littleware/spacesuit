@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-14'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -251,7 +251,7 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   - Tests: ["TC-ACC-HOST-CONTROL-001"]
 - Steps:
   1. Validate this bounded owner-requested correction against accepted prerequisites before implementation.
-  2. Retire the exact native SSH alias and Desktop setup declaration in the existing full-removal finalization, preserving retry ownership evidence until both steps succeed.
+  2. Retire the exact native SSH alias, its Desktop setup declaration, and the environment's own SSH key pair and pinned host key in the existing full-removal finalization, preserving retry ownership evidence until the steps succeed.
   3. Verify default/named isolation, already absent compute, repeated/interrupted cleanup, other aliases and options, unsafe/mismatched input, and retention during stop/component removal/dry run.
   4. Complete package checks and document the owner-deferred known issue and manual workaround for saved Desktop connections/projects. Live tests that import entries must verify manual removal separately or report leftovers; manual cleanup is not automatic cleanup acceptance.
 - Definition of done:

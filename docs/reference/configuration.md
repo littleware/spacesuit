@@ -166,6 +166,8 @@ These are defaults for the container's Codex runtime. Existing threads retain
 their own permission choices, and the outer environment remains the authority
 boundary.
 
+`agents.codex.personal_instructions` defaults to true; see [personal instructions](../guides/files-environment-and-skills.md#personal-codex-instructions).
+
 `agents.codex.auto_update` defaults to true. An explicit false, including one
 written by an older initializer, stays false. Enabled projects share the
 Controller's background preparation of the latest verified official stable

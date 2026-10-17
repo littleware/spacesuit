@@ -458,8 +458,8 @@ mod tests {
         let first = prepare_workspace(&first_configuration, &first_resolved).unwrap();
 
         let changed = MINIMAL.replace(
-            "codex: {}",
-            "codex:\n  configuration:\n    model_reasoning_effort: high",
+            "codex: {personalInstructions: false}",
+            "codex:\n  personalInstructions: false\n  configuration:\n    model_reasoning_effort: high",
         );
         let second_configuration = configuration(&changed);
         let second_resolved = compile_test_plan(&second_configuration);

@@ -2722,6 +2722,7 @@ impl DockerFoundationProvider {
         }
         materialize::reconcile_files(
             &recorded.container_ownership,
+            &recorded.runtime_user,
             prior,
             files,
             &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
@@ -2743,6 +2744,7 @@ impl DockerFoundationProvider {
             false,
             false,
             Some(&codex_config),
+            &[],
             &mut |gate, argv, input| self.projection_command(recorded, gate, argv, input),
         )
     }

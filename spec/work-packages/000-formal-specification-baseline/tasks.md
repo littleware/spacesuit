@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-03'
+updated: '2026-10-14'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -230,3 +230,59 @@ base-image build failure; neither full specification tooling nor release accepta
 - Definition of done:
   - One brand reference, one provenance index, and one asset location describe exactly the files present.
   - Every public asset is declared in the manifest with a matching digest, and the diagrams, guidelines, and cards agree with the visual brief and the closed identity strings.
+
+### T011 - Lead the README with the launch positioning
+- Depends on: ["T010"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-001", "HLR-PLATFORM-007", "HLR-PLATFORM-009", "NFR-PLATFORM-OPS-003", "FR-PLATFORM-003-RELEASE"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002", "TC-CON-PLATFORM-001"]
+- Steps:
+  1. Rebuild the README header from the README mockup with the full logo, headline, subline, badges, interface paragraph, and a real launch transcript.
+  2. Lead the benefits with picking up the same work anywhere and add what carries across interfaces.
+  3. Amend the README rules and testcases, revise the public content interface to 3.0.0, declare the badges and the collaboration claim, and recompute `contentRevision`.
+  4. Run full validation and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - The README follows its six-part contract, its transcript is real launch output, and every published claim and README image is declared in the manifest.
+
+### T012 - Use LF line endings in every checkout
+- Depends on: ["T009"]
+- Impacts:
+  - Requirements: ["FR-PLATFORM-002-PLATFORM"]
+  - Specs: []
+  - Interfaces: []
+  - Tests: []
+- Steps:
+  1. Set one repository-wide rule that stores and checks out every text file with LF line endings on Windows, macOS and Linux, keeping the specification tooling tooling byte for byte.
+  2. Confirm the rule changes no stored file content, that the images build directly from a Windows checkout, and that `./bin/spec-tools validate` passes.
+- Definition of done:
+  - Scripts, Dockerfiles and configuration behave the same in a checkout on any supported host.
+
+### T013 - Mark Radio and its Hub as optional in the diagrams
+- Depends on: ["T010"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-OPS-003"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002"]
+- Steps:
+  1. Name the installation-scoped Radio Hub on the trusted host in all six diagrams, mark it and the Slack Radio client with an `OPTIONAL` caption, and label the Hub's line into the environment as the private authenticated session.
+  2. Add the optional caption to the visual brief and update the concept-page alt text, the manifest records, the provenance index, and `contentRevision`.
+  3. Run `./bin/spec-tools validate` and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - All six diagrams show Radio and its Hub as optional, and their digests, alt text, and records match the files.
+
+### T014 - Lead the brand metaphor with the helmet
+- Depends on: ["T013"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-OPS-003"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002"]
+- Steps:
+  1. Rewrite the visual brief's metaphor so the symbol reads first as a spacesuit helmet and second as a carabiner, and remove the open trademark-search note from the public brief.
+  2. Describe the symbol the same way in the manifest's logo asset records and the terminal banner's alt text, and update `contentRevision`.
+  3. Run `./bin/spec-tools validate` and the manifest schema, digest, and revision checks.
+- Definition of done:
+  - The public brief and the manifest describe the symbol as a helmet that is also a carabiner, and no public page carries an open legal note.

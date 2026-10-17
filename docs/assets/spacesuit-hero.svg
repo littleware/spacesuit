@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" role="img" aria-labelledby="title desc">
   <title id="title">Mission Control connects to one governed Spacesuit environment</title>
-  <desc id="desc">The owner works through clients that belong to one agent harness, or through Slack Radio, the only client that works with any harness. The official Codex app-server runs today, and its direct clients are the Codex CLI, Codex Desktop, and a phone paired through Codex Remote. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and standard input and output with no listener for Radio. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
+  <desc id="desc">The owner works through clients that belong to one agent harness, or through optional Slack Radio, the only client that works with any harness. The official Codex app-server runs today, and its direct clients are the Codex CLI, Codex Desktop, and a phone paired through Codex Remote. The trusted host carries an authenticated host-loopback opaque tunnel for the CLI, key-authenticated SSH for Desktop, and, when Radio is enabled, the installation-scoped Radio Hub, which reaches the environment through a private authenticated session. Codex Remote clients, the phone and Desktop in remote mode, reach the environment through OpenAI's relay, which the environment dials out to through the host's egress allowlist. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each primary project environment runs one harness behind explicit authority gates.</desc>
 
   <style>
     .lane{font:700 15px system-ui,sans-serif;letter-spacing:2.4px;fill:#98A3B3}
@@ -38,7 +38,7 @@
 
     <rect class="panel" x="54" y="424" width="310" height="112" rx="22"/>
     <path d="M54 466h310" class="rule"/>
-    <text class="tiny" x="82" y="451">ANY HARNESS</text>
+    <text class="tiny" x="82" y="451">OPTIONAL · ANY HARNESS</text>
     <text class="label" x="82" y="496">Slack · Radio</text>
     <text class="small" x="82" y="520">one client for every harness</text>
 
@@ -77,10 +77,11 @@
     <text class="small" x="444" y="366">via OpenAI</text>
     <text class="small" x="444" y="388">outbound 443</text>
 
+    <text class="tiny" x="420" y="448">OPTIONAL</text>
     <rect class="card" x="420" y="460" width="136" height="68" rx="16"/>
     <path d="M442 477h20v20h-20zM447 471h10" fill="none" stroke="#A1B8FF" stroke-width="3" stroke-linejoin="round"/>
     <text class="label" x="474" y="493">Radio</text>
-    <text class="small" x="444" y="518">Rust · stdio</text>
+    <text class="small" x="444" y="518">Hub · session</text>
 
     <path d="M556 158h58M556 228h58M556 339h58M556 494h58" class="tether"/>
     <rect x="594" y="141" width="28" height="34" rx="8" class="gate"/>

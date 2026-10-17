@@ -24,8 +24,7 @@ The rollback package has source
 `42f20e8f6bdd25d3ad87bc5408a55641e648c6fed61ce84f189306004999014f`.
 Its complete manifest file hashes were also verified before use.
 
-The selected local Linux AMD64 image IDs are unchanged from the
-[H notice and source audit](os-notices-2026-09-25.md):
+The selected local Linux AMD64 image IDs are:
 
 | Image | Exact local ID |
 |---|---|

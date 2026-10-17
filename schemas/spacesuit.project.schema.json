@@ -170,6 +170,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "personal_instructions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Copy the requesting user's local Codex AGENTS.md and AGENTS.override.md into the environment at launch or reconnect."
+        },
         "auto_update": {
           "type": "boolean",
           "default": true,

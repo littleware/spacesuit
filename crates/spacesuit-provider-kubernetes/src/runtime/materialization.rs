@@ -226,6 +226,7 @@ impl KubernetesRuntimeProvider {
     ) -> Result<Vec<ProjectionFileRecord>, ProviderFailure> {
         materialize::reconcile_files(
             resources.primary_ownership(),
+            resources.runtime_user(),
             previous,
             files,
             &mut |gate, argv, input| self.materialization_command(resources, gate, argv, input),

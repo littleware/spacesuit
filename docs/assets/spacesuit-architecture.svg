@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 938" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Mission Control, trusted host, environment, and policy architecture</title>
-  <desc id="desc">Mission Control groups owner clients by the agent harness they work with. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, and the Codex CLI uses an authenticated host-loopback opaque tunnel. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each environment runs one harness. Slack Radio is the only client that works with any harness, and it uses standard input and output with no listener. VS Code attaches to the workspace. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
+  <desc id="desc">Mission Control groups owner clients by the agent harness they work with. The official Codex app-server runs today, and its direct clients are a phone paired through Codex Remote, Codex Desktop, and the Codex CLI. The phone and Codex Desktop in remote mode connect to the Codex Remote relay in OpenAI's cloud, which the app-server reaches by dialing out through the trusted host's egress allowlist, so nothing listens for them on the host. Through the trusted host, Codex Desktop can also use key-authenticated SSH, and the Codex CLI uses an authenticated host-loopback opaque tunnel. Planned harnesses are a Claude harness built on the Claude Agent SDK, whose direct clients are Claude Code and Claude Desktop, and a Pi harness with its own Pi clients. Each environment runs one harness. Radio is optional. When the owner enables it, Slack Radio is the only client that works with any harness, and the installation-scoped Radio Hub on the trusted host reaches the environment through a private authenticated session. VS Code attaches to the workspace. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-flow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
@@ -66,7 +66,7 @@
     <text class="label" x="120" y="366">Codex CLI</text>
     <text class="small" x="102" y="389">native TUI · host loopback</text>
 
-    <text class="tiny" x="78" y="438">ANY HARNESS</text>
+    <text class="tiny" x="78" y="438">OPTIONAL · ANY HARNESS</text>
 
     <rect class="focus" x="78" y="448" width="254" height="60" rx="14"/>
     <circle class="light" cx="102" cy="468" r="7"/>
@@ -121,9 +121,10 @@
     <circle cx="598" cy="370" r="7" fill="#FFC72C"/>
     <text class="host-label" x="616" y="376">CLI · loopback</text>
 
+    <text x="572" y="437" font-family="system-ui,sans-serif" font-size="12" font-weight="700" letter-spacing="1.1" fill="#98A3B3">OPTIONAL</text>
     <rect class="host-card" x="572" y="449" width="212" height="58" rx="14"/>
     <path d="M596 469h20v20h-20zM601 463h10" fill="none" stroke="#A1B8FF" stroke-width="2.5" stroke-linejoin="round"/>
-    <text class="host-label" x="630" y="484">Radio · stdio</text>
+    <text class="host-label" x="630" y="484">Radio Hub</text>
 
     <rect x="572" y="557" width="212" height="58" rx="14" fill="#F5F6F6" stroke="#7C8796" stroke-width="2.5"/>
     <text class="label" x="596" y="592">Native Rust controller</text>
@@ -168,7 +169,7 @@
     <text class="tiny planned-caption" x="1178" y="341" text-anchor="end">PLANNED</text>
     <text class="small" x="941" y="365">for Pi clients</text>
 
-    <text class="tiny" x="916" y="405">RADIO · ANY HARNESS</text>
+    <text class="tiny" x="916" y="405">PRIVATE SESSION · ANY HARNESS</text>
 
     <rect class="card" x="900" y="430" width="310" height="72" rx="14"/>
     <path d="M926 453h25v23h-25zM931 447h13" fill="none" stroke="#586ABD" stroke-width="2.5" stroke-linejoin="round"/>

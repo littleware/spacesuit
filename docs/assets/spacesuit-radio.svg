@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 724" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Radio through Slack without an inbound endpoint</title>
-  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. The host native Rust controller opens outbound Socket Mode and Web API connections over TCP port 443, then controls the one official Codex app-server and thread inside the project environment through standard input and output with no listener. Spacesuit requires no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client for Slack. Discord, Matrix, Telegram, and Teams are planned as separate providers, each with its own app, credentials, and connection, and none of them uses Slack: a Discord bot uses the Gateway WebSocket and HTTP API, and Discord text is not end-to-end encrypted; a Matrix bot uses the Client-Server API with a chosen homeserver, and Matrix supports end-to-end encrypted rooms where the server sees only metadata; a Telegram bot uses the Bot API with long polling or a webhook, and bot chats are not end-to-end encrypted; a Teams bot uses the Bot Framework, which requires a public HTTPS endpoint, and Teams chat is not end-to-end encrypted.</desc>
+  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. Radio is optional. When the owner enables it, the installation-scoped Radio Hub on the trusted host opens outbound Socket Mode and Web API connections over TCP port 443, then drives the one official Codex app-server and thread inside the project environment through the environment's private authenticated session. Spacesuit requires no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client for Slack. Discord, Matrix, Telegram, and Teams are planned as separate providers, each with its own app, credentials, and connection, and none of them uses Slack: a Discord bot uses the Gateway WebSocket and HTTP API, and Discord text is not end-to-end encrypted; a Matrix bot uses the Client-Server API with a chosen homeserver, and Matrix supports end-to-end encrypted rooms where the server sees only metadata; a Telegram bot uses the Bot API with long polling or a webhook, and bot chats are not end-to-end encrypted; a Teams bot uses the Bot Framework, which requires a public HTTPS endpoint, and Teams chat is not end-to-end encrypted.</desc>
 
   <defs>
     <marker id="arrow-connection" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -49,15 +49,16 @@
 
   <path class="duplex" d="M262 203h60"/>
 
-  <g aria-label="Host-owned native Rust Radio controller">
+  <g aria-label="Optional installation-scoped Radio Hub on the trusted host">
     <rect x="638" y="82" width="228" height="242" rx="24" fill="#1A2331" stroke="#98A3B3" stroke-width="3"/>
     <text x="666" y="120" font-family="system-ui,sans-serif" font-size="19" font-weight="700" fill="#F5F6F6">Trusted host</text>
     <text x="666" y="146" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">secrets stay local</text>
+    <text x="666" y="168" font-family="system-ui,sans-serif" font-size="12" font-weight="700" letter-spacing="1.1" fill="#98A3B3">OPTIONAL</text>
 
-    <rect x="666" y="174" width="172" height="78" rx="15" fill="#0C111A" stroke="#A1B8FF" stroke-width="2.5"/>
-    <path d="M691 192h22v22h-22zM696 186h12" fill="none" stroke="#A1B8FF" stroke-width="2.5" stroke-linejoin="round"/>
-    <text x="721" y="208" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#F5F6F6">Rust controller</text>
-    <text x="691" y="236" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">stdio · no listener</text>
+    <rect x="666" y="180" width="172" height="72" rx="15" fill="#0C111A" stroke="#A1B8FF" stroke-width="2.5"/>
+    <path d="M691 208h22v22h-22zM696 202h12" fill="none" stroke="#A1B8FF" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="721" y="209" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#F5F6F6">Radio Hub</text>
+    <text x="721" y="230" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">private session</text>
 
     <text x="666" y="280" font-family="system-ui,sans-serif" font-size="12" font-weight="700" letter-spacing="1.1" fill="#98A3B3">FROM AGENT</text>
     <text x="666" y="306" font-family="system-ui,sans-serif" font-size="14" fill="#98A3B3">receipts · results</text>
