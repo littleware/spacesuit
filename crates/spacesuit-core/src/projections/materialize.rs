@@ -938,6 +938,56 @@ mod tests {
     }
 
     #[test]
+    fn personal_instruction_refresh_checks_both_owned_and_unowned_names_before_publication() {
+        for (owned, refuse) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut instruction = file(0, b"personal guidance".to_vec());
+            instruction.projection_id = Id::new("codex-personal-agents").unwrap();
+            instruction.target_path = "/home/developer/.codex/AGENTS.md".to_owned();
+            let prior = if owned {
+                vec![ProjectionFileRecord::from(&instruction)]
+            } else {
+                Vec::new()
+            };
+            let mut calls = 0;
+            let observed = reconcile_files(
+                &ownership(),
+                "developer",
+                &prior,
+                vec![instruction],
+                &mut |_, argv, input| {
+                    calls += 1;
+                    if calls == 1 {
+                        assert!(input.is_none());
+                        let absent = if owned {
+                            vec!["/home/developer/.codex/AGENTS.override.md"]
+                        } else {
+                            vec![
+                                "/home/developer/.codex/AGENTS.md",
+                                "/home/developer/.codex/AGENTS.override.md",
+                            ]
+                        };
+                        assert_eq!(argv[7], absent.len().to_string());
+                        assert_eq!(argv[8..8 + absent.len()], absent);
+                        if owned {
+                            assert_eq!(argv[9], prior[0].target_path);
+                            assert_eq!(argv[10], &prior[0].integrity_digest.as_str()[7..]);
+                        }
+                        return Ok(result(Some(if refuse { 2 } else { 0 }), b""));
+                    }
+                    assert!(input.is_some());
+                    Ok(result(Some(0), b""))
+                },
+            );
+            assert_eq!(calls, if refuse { 1 } else { 2 });
+            if refuse {
+                assert!(!observed.unwrap_err().may_have_mutated);
+            } else {
+                assert_eq!(observed.unwrap().len(), 1);
+            }
+        }
+    }
+
+    #[test]
     fn later_batch_refusal_retains_the_successful_first_publication() {
         let mut files: Vec<_> = (0..=MAX_PROJECTION_BATCH_FILES)
             .map(|index| file(index, vec![1]))
