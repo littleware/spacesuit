@@ -76,6 +76,10 @@ completed operation into replacement work.
 
 ## Version and status records
 
+For Kubernetes, status reports that container-engine access is unavailable and
+default-mode engine requests are ineffective. Human output includes this note;
+JSON writes it to stderr without changing the compatibility report.
+
 `spacesuit --version --format json` returns the closed
 `spacesuit.version/v1` report: product version, build identity, source revision,
 build target, and supported configuration/state/journal/machine/host-control
@@ -124,6 +128,11 @@ archives.
 Headless runs declare positive timeout, buffer, retained-byte, retention-time,
 and consumer-stall limits before launch. Natural exit, cancellation, timeout,
 backpressure, signal, and launch failure remain distinct typed terminations.
+Kubernetes preserves the original execution's numeric exit code without inferring
+a signal from it. A cancelled terminal record requires that code and confirmed
+command-process exit. Missing exit confirmation reports non-retryable unknown
+completion; a confirmed stop without its numeric result also fails without a
+fabricated terminal event.
 
 ## Errors and exits
 

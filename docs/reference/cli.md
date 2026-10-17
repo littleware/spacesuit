@@ -268,6 +268,18 @@ final results, and backpressure remain typed and bounded. V1 has no separate
 durable asynchronous run registry or `follow`, `wait`, or `cancel` command
 family. Radio owns its own queued-job controls.
 
+For foreground Kubernetes `codex` and `exec`, press Ctrl+C to cancel that
+invocation. Spacesuit force-stops the exact command process with SIGKILL, even
+when input or output is blocked. A cancelled result requires confirmed exit and
+the original execution's numeric exit code. Spacesuit does not infer a signal
+from values such as 137 or 130. Missing exit confirmation is a non-retryable
+unknown-completion failure. A confirmed stop without its numeric result also
+fails without a fabricated terminal record. This stop does not guarantee that an
+interrupted headless Codex thread can resume; ordinary interactive interruption
+is unchanged. Closing a connection, reaching the native wait deadline, or
+exhausting output capacity does not request cancellation and may leave the
+admitted command running. Uncertain work is never replayed automatically.
+
 Reusable worker pools and their command family are deferred. Concurrent work
 uses independent top-level environments.
 

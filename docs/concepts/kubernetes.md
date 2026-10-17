@@ -34,7 +34,9 @@ using the same disk. Workspace files, Codex state and separately retained volume
 survive; packages installed in the old operating system must be installed again.
 An interrupted refresh resumes before the environment can start. Default-mode Codex
 updates activate inside the existing Pod at idle and preserve installed tools and
-your thread. Live inputs can be shared explicitly between environments; a host
+your interactive conversation. Fresh headless tasks remain supported after an
+automatic update, but resuming an earlier headless task may fail. Live inputs can
+be shared explicitly between environments; a host
 refresh is deliberate and does not run simply because you reconnect.
 
 ## Strong mode
