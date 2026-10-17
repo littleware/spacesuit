@@ -5642,13 +5642,6 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .backend
             .inspect(&request, resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
-            && !resources.running()
-        {
-            return Err(HostControlError::invalid(
-                "Kubernetes workspace export requires a running environment",
-            ));
-        }
         Ok(ControllerAdminResponse::ExportSource {
             target: self.backend.state.target.clone(),
             resources: Box::new(resources),
