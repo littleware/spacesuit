@@ -9691,6 +9691,50 @@ mod tests {
     }
 
     #[test]
+    fn project_preparation_requires_captured_endpoint_for_strong_kubernetes() {
+        // TC-SEC-BACKEND-KUBERNETES-001 / K17: omission cannot defer a mandatory
+        // registration refusal until after provider effects.
+        use spacesuit_core::{
+            backend::ProviderKind::{Docker, Kubernetes},
+            configuration::ConfigurationDocument,
+        };
+        for (provider, strong, captured, accepted) in [
+            (Docker, false, false, true),
+            (Docker, true, false, true),
+            (Kubernetes, false, false, true),
+            (Kubernetes, true, false, false),
+            (Kubernetes, true, true, true),
+        ] {
+            let mode = if strong {
+                "default-deny"
+            } else {
+                "default-allow"
+            };
+            let configuration = ConfigurationDocument::from_yaml_bytes(
+                format!("schema_version: '1'\nproject: {{name: preparation}}\nworkspace: {{mode: local-only}}\nnetwork: {{mode: {mode}}}\n").as_bytes(),
+            ).unwrap();
+            let egress = captured.then(|| {
+                spacesuit_core::network_control::resolve_active_codex_egress(
+                    &configuration,
+                    spacesuit_core::projections::CodexAuthenticationMode::ApiKey,
+                )
+                .unwrap()
+            });
+            let result =
+                crate::project::validate_codex_egress(&configuration, provider, egress.as_ref());
+            assert_eq!(result.is_ok(), accepted, "{provider:?}, strong={strong}");
+            if !accepted {
+                let error = result.unwrap_err();
+                assert_eq!(error.code.as_str(), "OPS_INVALID_REQUEST");
+                assert_eq!(
+                    error.message,
+                    "strong network registration is missing its captured Codex endpoint"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn project_preparation_checks_the_image_before_provisioning() {
         // TC-CON-CONFIGURATION-POLICY-001 / TC-SEC-BACKEND-KUBERNETES-001:
         // incompatible inputs and unavailable images have no provisioning effects.

@@ -76,19 +76,11 @@ impl PreparedProject {
         Id::new(self.configuration.project_id())?;
         ContainerImage::new(self.image.as_str())?;
         self.project_quota.validate()?;
-        if let Some(egress) = &self.codex_egress {
-            egress
-                .validate()
-                .map_err(|_| HostControlError::invalid("captured Codex endpoint is invalid"))?;
-        }
-        if target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
-            && self.configuration.network_control_enabled()
-            && self.codex_egress.is_none()
-        {
-            return Err(HostControlError::invalid(
-                "strong network registration is missing its captured Codex endpoint",
-            ));
-        }
+        validate_codex_egress(
+            &self.configuration,
+            target.provider(),
+            self.codex_egress.as_ref(),
+        )?;
         self.workspace
             .validate_for(&self.configuration)
             .map_err(|_| {
@@ -197,6 +189,27 @@ impl PreparedProject {
                 .cloned(),
         })
     }
+}
+
+pub(crate) fn validate_codex_egress(
+    configuration: &ConfigurationDocument,
+    provider: spacesuit_core::backend::ProviderKind,
+    egress: Option<&spacesuit_core::network_control::CodexEgressRequirement>,
+) -> Result<(), HostControlError> {
+    if let Some(egress) = egress {
+        egress
+            .validate()
+            .map_err(|_| HostControlError::invalid("captured Codex endpoint is invalid"))?;
+    }
+    if provider == spacesuit_core::backend::ProviderKind::Kubernetes
+        && configuration.network_control_enabled()
+        && egress.is_none()
+    {
+        return Err(HostControlError::invalid(
+            "strong network registration is missing its captured Codex endpoint",
+        ));
+    }
+    Ok(())
 }
 
 /// One private launch input. It is staged only for the admitted operation and

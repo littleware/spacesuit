@@ -138,6 +138,11 @@ where
     });
     let (authentication, codex_egress) =
         capture_project_authentication(&configuration, &mut projections)?;
+    crate::project::validate_codex_egress(
+        &configuration,
+        runtime.target.provider(),
+        codex_egress.as_ref(),
+    )?;
     let (image, codex_image_refresh_allowed) = prepare_image(discovery.architecture())?;
     let (project_quota, connection) = connect()?;
     let project = PreparedProject {
