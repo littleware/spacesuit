@@ -26,10 +26,18 @@ retain the mechanism results and qualification evidence; [tasks](tasks.md) own
 delivery status. Qualification storage follows the
 [fixture and evidence rules](acceptance.md#fixture-and-evidence-rules).
 
-The owner approved a code and PR handoff within the remaining four-to-six-hour
-budget on 2026-10-17. Complete the product changes, focused checks and commits;
-do not repeat the long installed journeys for this handoff. T008 and G12 remain
-pending until the unchanged automatic and owner-manual requirements are met.
+The owner-authorized merge scope is implementation integration. Review changed
+behavior against the relevant passing evidence and reuse that evidence where
+the exercised behavior and dependencies are unchanged. A changed commit identity
+alone does not require a repeated journey. New tests must address a concrete
+uncovered change or suspected defect; do not repeat the complete installed matrix
+or retry a failed journey merely to obtain a pass. Run current-head trusted full
+specification validation and merge when the review identifies no concrete blocker.
+
+T005, T006, T007, T008 and G12 remain open until their unchanged automatic and
+owner-manual requirements are met. The merge expands no support or qualification
+claim. Disclose unexplained earlier failures in the local qualification record
+and pull request; a later passing run alone does not establish their root cause.
 
 ## Footprint and ownership
 

@@ -27,9 +27,10 @@ so a new directory directly under `/` cannot be created, and `/tmp` and `/run` a
 not kept. Explicit environment removal deletes its disk;
 separately selected volume scopes retain their configured lifetime.
 
-Official images are public. Customized images are built on your computer through
-the separate build workflow; nothing is built in the cluster. Selecting a new
-base image refreshes the environment's operating-system files while it is stopped,
+Current qualification uses private, unsigned candidate images; public image
+distribution and release signing remain deferred. Customized images are built on
+your computer through the separate build workflow; nothing is built in the cluster.
+Selecting a new base image refreshes the environment's operating-system files while it is stopped,
 using the same disk. Workspace files, Codex state and separately retained volumes
 survive; packages installed in the old operating system must be installed again.
 An interrupted refresh resumes before the environment can start. Default-mode Codex
@@ -79,5 +80,6 @@ clusters remove a dead node by themselves; where nothing does, the environment
 waits until the node returns or is removed. Interrupted turns are visible and
 never replayed automatically.
 
-A hosting support claim requires the complete acceptance suite of
+G12 qualification remains open; integrating the implementation does not establish
+a hosting support claim. That claim requires the complete acceptance suite of
 [WP-026](../../spec/work-packages/026-kubernetes-hosting/spec.md).
