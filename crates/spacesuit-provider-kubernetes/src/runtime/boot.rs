@@ -1377,25 +1377,18 @@ impl KubernetesRuntimeProvider {
             }
         }
         timing.next("kubernetes.app-server-child-ready");
-        let deadline = std::time::Instant::now() + Duration::from_secs(8);
-        let primary = loop {
-            let current = self.supervisor(&selected)?;
-            if current.admission_nonce_digest != primary.admission_nonce_digest
-                || current.supervisor_identity_digest != primary.supervisor_identity_digest
-            {
-                return Err(admission());
-            }
-            if current.complete
-                && current.state == AdmissionState::Open
-                && current.app_server_processes.len() == 1
-            {
-                break current;
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(admission());
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        };
+        // Open acknowledges only after recording the child identity. An incomplete
+        // inspection is uncertainty, not an outstanding initialization step.
+        let current = self.supervisor(&selected)?;
+        if current.admission_nonce_digest != primary.admission_nonce_digest
+            || current.supervisor_identity_digest != primary.supervisor_identity_digest
+            || !current.complete
+            || current.state != AdmissionState::Open
+            || current.app_server_processes.len() != 1
+        {
+            return Err(admission());
+        }
+        let primary = current;
         timing.next("kubernetes.boot-directories");
         // /run is per-boot tmpfs. The image's Radio transfer directories must
         // exist again before shared runtime inspection and session setup.
