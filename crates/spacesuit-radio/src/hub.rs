@@ -19223,6 +19223,90 @@ mod tests {
 
     struct PostCommitErrorStore(HubStateStore);
 
+    struct DirectorySyncErrorStore(HubStateStore);
+
+    impl HubStateAccess for DirectorySyncErrorStore {
+        fn root(&self) -> &Path {
+            self.0.root()
+        }
+
+        fn read(&self) -> Result<Option<HubState>, RadioError> {
+            self.0.read_with_directory_sync(|_| {
+                Err(radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "injected directory sync failure",
+                ))
+            })
+        }
+
+        fn write(&self, state: &HubState) -> Result<(), RadioError> {
+            self.0.write_with_directory_sync(state, |_| {
+                Err(radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "injected directory sync failure",
+                ))
+            })
+        }
+    }
+
+    #[test]
+    fn live_state_stops_when_published_commit_cannot_be_made_durable() {
+        // TC-ACC-BACKEND-KUBERNETES-002 / K20: a failed commit barrier cannot
+        // publish authoritative state for reads, dispatch or duplicate requests.
+        let test_name = "live-state-directory-sync-failure";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let previous = runtime.state.clone();
+        let previous_bytes = fs::read(config.state_root.join("hub-state.json")).unwrap();
+        let mut candidate = previous.clone();
+        candidate.local_enable();
+        assert_ne!(candidate, previous);
+        runtime.store = Box::new(DirectorySyncErrorStore(
+            HubStateStore::open(&config.state_root).unwrap(),
+        ));
+        let revision = AtomicU64::new(11);
+        let stopping = AtomicBool::new(false);
+        for _ in 0..2 {
+            let (response, result) = mpsc::sync_channel(1);
+            apply_live_state_request(
+                HubStateRequest::Commit {
+                    expected: Box::new(previous.clone()),
+                    next: Box::new(candidate.clone()),
+                    response,
+                },
+                &mut runtime,
+                &revision,
+                &stopping,
+            );
+            assert_eq!(
+                result.recv().unwrap().unwrap_err().code,
+                RadioErrorCode::Storage
+            );
+            assert_eq!(runtime.state, previous);
+            assert_eq!(revision.load(Ordering::SeqCst), 11);
+            assert!(stopping.load(Ordering::SeqCst));
+        }
+        assert_ne!(
+            fs::read(config.state_root.join("hub-state.json")).unwrap(),
+            previous_bytes
+        );
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Read { response },
+            &mut runtime,
+            &revision,
+            &stopping,
+        );
+        assert!(result.recv().unwrap().is_err());
+        drop(runtime);
+        let restarted = HubRuntime::open(&config).unwrap();
+        assert_eq!(restarted.state, candidate);
+        drop(restarted);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
     impl HubStateAccess for PostCommitErrorStore {
         fn root(&self) -> &Path {
             self.0.root()
