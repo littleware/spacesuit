@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:projections-materialization:3.0.0",
+  "$id": "urn:spacesuit:interface:projections-materialization:4.0.0",
   "title": "Spacesuit projection and secret materialization bundle",
   "oneOf": [
     { "$ref": "#/$defs/ProjectionPlan" },
@@ -599,10 +599,18 @@
         "contentDigest": { "$ref": "#/$defs/Digest" },
         "byteLength": { "type": "integer", "minimum": 0, "maximum": 104857600 },
         "targetPath": { "$ref": "#/$defs/AbsoluteEnvironmentPath" },
-        "readOnly": { "const": true },
+        "readOnly": { "type": "boolean" },
         "expiresAt": { "$ref": "#/$defs/Timestamp" },
-        "planFingerprint": { "$ref": "#/$defs/Digest" }
+        "planFingerprint": { "$ref": "#/$defs/Digest" },
+        "fileTrust": { "enum": ["protected-publisher", "runtime-user-untrusted"] }
       },
+      "allOf": [
+        {
+          "if": { "required": ["fileTrust"], "properties": { "fileTrust": { "enum": ["runtime-user-untrusted"] } } },
+          "then": { "properties": { "readOnly": { "const": false } } },
+          "else": { "properties": { "readOnly": { "const": true } } }
+        }
+      ],
       "x-spacesuit-semantic-validator": "radio-owned-staging-and-controlled-target-v1"
     },
     "RadioResultDropPlan": {
@@ -636,7 +644,8 @@
         "maxFileBytes": { "const": 104857600 },
         "maxAggregateBytes": { "const": 262144000 },
         "expiresAt": { "$ref": "#/$defs/Timestamp" },
-        "planFingerprint": { "$ref": "#/$defs/Digest" }
+        "planFingerprint": { "$ref": "#/$defs/Digest" },
+        "fileTrust": { "enum": ["protected-publisher", "runtime-user-untrusted"] }
       },
       "x-spacesuit-semantic-validator": "radio-fixed-job-result-root-v1"
     },
@@ -671,10 +680,17 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 255 },
         "displayNameUntrusted": { "const": true },
         "validatedAt": { "$ref": "#/$defs/Timestamp" },
-        "planFingerprint": { "$ref": "#/$defs/Digest" }
+        "planFingerprint": { "$ref": "#/$defs/Digest" },
+        "fileTrust": { "enum": ["protected-publisher", "runtime-user-untrusted"] }
       }
     },
     "ProjectionSource": {
+      "oneOf": [
+        { "$ref": "#/$defs/LocalProjectionSource" },
+        { "$ref": "#/$defs/ClusterProjectionSource" }
+      ]
+    },
+    "LocalProjectionSource": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -704,6 +720,28 @@
           "default": true
         }
       }
+    },
+    "ClusterProjectionSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sourceId", "runtimeId", "binding"],
+      "properties": {
+        "kind": { "enum": ["cluster-pvc", "cluster-authentication-live"] },
+        "sourceId": { "$ref": "#/$defs/Id" },
+        "required": { "type": "boolean", "default": true },
+        "runtimeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$" },
+        "binding": { "$ref": "urn:spacesuit:interface:backend-kubernetes-provider:1.0.0#/$defs/ClusterInputBinding" }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["kind"], "properties": { "kind": { "enum": ["cluster-authentication-live"] } } },
+          "then": {
+            "properties": {
+              "binding": { "properties": { "entryType": { "const": "file" }, "access": { "const": "read-write" } } }
+            }
+          }
+        }
+      ]
     },
     "FileProjectionTarget": {
       "type": "object",
@@ -1042,6 +1080,28 @@
               ]
             }
           }
+        },
+        {
+          "properties": {
+            "source": { "properties": { "kind": { "const": "cluster-pvc" } }, "required": ["kind"] },
+            "target": {
+              "allOf": [
+                { "$ref": "#/$defs/FileProjectionTarget" },
+                { "properties": { "materialization": { "enum": ["live-read-only", "live-read-write"] } } }
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "source": { "properties": { "kind": { "const": "cluster-authentication-live" } }, "required": ["kind"] },
+            "target": {
+              "allOf": [
+                { "$ref": "#/$defs/CodexAuthenticationTarget" },
+                { "properties": { "mode": { "const": "live" } } }
+              ]
+            }
+          }
         }
       ],
       "allOf": [
@@ -1067,7 +1127,7 @@
                   "source": {
                     "properties": {
                       "kind": {
-                        "const": "authentication-live"
+                        "enum": ["authentication-live", "cluster-authentication-live"]
                       }
                     },
                     "required": [

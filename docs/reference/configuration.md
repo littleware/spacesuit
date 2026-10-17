@@ -71,6 +71,25 @@ alphabetically. Changing the setting renames the verified owned channel while
 preserving ID/history; a foreign name collision fails. Names never replace
 immutable ownership and authorization checks.
 
+## Runtime
+
+`runtime` names where the project's environments run. Omitting it selects the
+local Docker runtime:
+
+```yaml
+runtime: docker
+```
+
+Any other name is an installation this machine has added with `spacesuit runtime
+add`. `spacesuit project
+register` resolves the name through the machine's own connection settings,
+checks that the selected image is available, and saves the binding. On Docker it
+first builds the project image when `container.compose_build` is set and that
+image is missing, or on `--rebuild`; nothing is built in a cluster. Later
+commands use the saved runtime and take no runtime option. Cluster connection,
+namespace, and storage details are never project settings. See
+[Kubernetes hosting](../concepts/kubernetes.md).
+
 ## Storage
 
 Both managed directories use the container filesystem by default:
@@ -90,6 +109,8 @@ Either setting can independently select `volume`. A volume survives deletion
 of the project container and reattaches on the next launch. A directory using
 `container` is removed when its container is deleted, so the next launch creates
 a fresh checkout or Codex home. Ordinary stop/start preserves both directories.
+On a Kubernetes runtime, `container` storage lasts as long as the environment,
+including Pod and node replacement, and is deleted with it.
 
 Changing storage or a Docker setting that requires replacement transfers the
 existing directories while keeping the same environment identity and name.

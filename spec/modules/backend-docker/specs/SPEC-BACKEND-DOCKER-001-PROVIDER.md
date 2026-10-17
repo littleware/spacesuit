@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-09'
 implements:
 - FR-BACKEND-DOCKER-001-REALIZE
 - FR-BACKEND-DOCKER-002-ENGINE
@@ -122,17 +122,21 @@ readiness. Every namespace replacement retains fresh restricted admission.
    restart disabled. Start no project code and release no credential until a
    pinned short-lived helper has joined the final network namespace, installed
    the atomic kernel program, exited, been removed, and complete final-state
-   inspection and external probes have passed. Every new namespace identity,
-   checkpoint restore, provider restart, or late attachment closes admission
-   and repeats the complete proof. There are zero persistent Spacesuit
+   inspection/read-back matches the expected program and current boot binding.
+   A new boot or namespace, checkpoint restore, or changed governed attachment
+   requires fresh admission. A provider observation outage alone preserves only
+   the same independently protected admitted boot under ADR-013. There are zero persistent Spacesuit
    firewall, controller, DNS, gateway, or mediation sidecar containers.
-   Use the existing direct Docker creation path for the restricted primary so
-   interactive stdin closes when the controlling attachment disconnects;
-   retain exact supervisor and stdin validation. Compose remains the image
+   Use the existing direct Docker creation path and exact supervisor identity
+   for the restricted primary. Its admitted lifetime does not depend on a
+   Controller attachment or heartbeat; explicit stop and observed protection
+   drift close it under ADR-013. Compose remains the image
    authority. Existing project/service discovery metadata and environment
    selection make Dev Containers reuse that same running primary.
 10. Apply network primitives to every governed origin, inspect effective state,
-   pause or stop origins on enforcement loss, and return proof. Report the
+   cut traffic and halt origins on observed protection drift, and return proof.
+   Observation loss uses ADR-013 same-boot continuation; a live-dependent denial
+   without independent protection must quiesce its governed origins. Report the
    exact shared-network-namespace setup, namespace inspection, nftables,
    IPv4/IPv6, provider-settings, event-monitoring, supervisor, setup-instance-removal,
    restart, restore, and exec/attach-tunnel capabilities. A missing or false

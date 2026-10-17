@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-08-14'
+updated: '2026-10-08'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007]
 depends_on: [FR-PROJECTIONS-001-INPUTS, FR-PROJECTIONS-005-REFRESH]
 applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
@@ -20,9 +20,10 @@ applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
 ## Requirement statement
 
 The projections module SHALL materialize an authorized Radio attachment only
-from a completed controller-owned staging handle into an owned, read-only,
-job-scoped environment target bound to the exact attachment ID and digest;
-SHALL create exactly one system-owned writable result-drop root at the fixed
+from a completed controller-owned staging handle into an owned,
+job-scoped environment target bound to the exact attachment ID and digest and
+the provider's explicit file-trust contract; SHALL create exactly one owned
+writable result-drop root at the fixed
 controlled location for that job; and SHALL never project a provider
 credential, bearer URL, untrusted source path, arbitrary destination,
 executable grant, or attachment/result root from another binding, job,
@@ -35,14 +36,15 @@ project, or expired TTL.
 ```gherkin
 Given host control supplies a complete owned staging handle and descriptor for the exact Radio job
 When projections validates its digest size target and binding
-Then it materializes the bytes read-only at the controlled job attachment root
+Then it materializes the bytes at the controlled job attachment root under the declared file-trust contract
 And returns a secret-free receipt bound to the exact IDs and digest
+And Docker retains protected read-only publication while Kubernetes explicitly reports runtime-user-untrusted snapshot bytes
 ```
 
 ### AC-2: Escaping or stale attachment
 
 ```gherkin
-Given a descriptor is expired mismatched incomplete writable cross-job cross-project or names an arbitrary path URL or credential
+Given a descriptor is expired mismatched incomplete violates its declared file-trust contract crosses job or project boundaries or names an arbitrary path URL or credential
 When projection validation runs
 Then no environment target is created and only proven-owned partial output is removed
 ```
@@ -68,9 +70,9 @@ And only the environment may write it while the controller retains an opaque own
 
 - Inputs: projection/job/binding/attachment IDs, opaque owned staging handle,
   content digest, byte length, controlled absolute environment target,
-  read-only constant, result-root identity, frozen result limits, expiry, and
+  file-trust/read-only binding, result-root identity, frozen result limits, expiry, and
   plan fingerprint.
-- Outputs: materialization receipt and owned read-only input target with an optional
+- Outputs: materialization receipt and owned input target with an optional
   sanitized inert display label marked untrusted; no raw original filename,
   provider URL/token, host path, or message body; plus an owned result-root
   receipt and controller-validated result artifact receipts.
@@ -78,6 +80,13 @@ And only the environment may write it while the controller retains an opaque own
   identity/digest/size, active TTL/binding/plan, regular bytes, no
   link/reparse/device semantics, direct result children only, and frozen
   count/per-file/aggregate result limits.
+
+`protected-publisher` (the default for existing Docker plans) requires read-only
+publication. Kubernetes declares `runtime-user-untrusted`: the non-root session
+endpoint returns a bounded inspected snapshot or visible race/failure, without
+promising that the agent cannot edit its own input/output between operations.
+Such bytes carry no authentication, routing, permission or lifecycle authority.
+The session wire remains v3; shared authorization and exact cleanup remain.
 
 ## Error handling
 
@@ -95,7 +104,7 @@ And only the environment may write it while the controller retains an opaque own
 
 ## Observability evidence
 
-- Ownership and read-only inspection, source/target identity digests, byte
+- Ownership, declared file-trust and access inspection, source/target identity digests, byte
   counts, receipts, cross-binding negative matrix, and provider-token scans.
 
 ## Open questions

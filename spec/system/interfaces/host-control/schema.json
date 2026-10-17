@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:host-control-operations:5.0.0",
+  "$id": "urn:spacesuit:interface:host-control-operations:7.0.0",
   "title": "Spacesuit operations, lifecycle, ownership, and machine output bundle",
   "oneOf": [
     { "$ref": "#/$defs/VersionReport" },
@@ -18,7 +18,8 @@
     { "$ref": "#/$defs/LeaseRecord" },
     { "$ref": "#/$defs/EnforcementState" },
     { "$ref": "#/$defs/ProviderRequestEnvelope" },
-    { "$ref": "#/$defs/ProviderResponseEnvelope" }
+    { "$ref": "#/$defs/ProviderResponseEnvelope" },
+    {"$ref": "#/$defs/ListReport"}
   ],
   "$defs": {
     "Id": {
@@ -856,7 +857,7 @@
         "verdict"
       ],
       "properties": {
-        "provider": { "const": "docker" },
+        "provider": { "enum": ["docker", "kubernetes"] },
         "runtimeName": { "$ref": "#/$defs/Id" },
         "runtimeVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
         "targetFingerprint": { "$ref": "#/$defs/Digest" },
@@ -1096,7 +1097,8 @@
           ]
         },
         "verdict": { "$ref": "#/$defs/CompatibilityVerdict" },
-        "evaluatedAt": { "$ref": "#/$defs/Timestamp" }
+        "evaluatedAt": { "$ref": "#/$defs/Timestamp" },
+        "providerObservation": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:1.0.0#/$defs/PhysicalObservation"}
       },
       "allOf": [
         {
@@ -1118,6 +1120,14 @@
             "properties": { "verdict": { "const": "compatible" } }
           },
           "then": { "$ref": "#/$defs/CompleteCompatibleEnvironmentEvidence" }
+        },
+        {
+          "if": {
+            "properties": {
+              "backend": {"type": "object", "required": ["provider"], "properties": {"provider": {"const": "docker"}}}
+            }
+          },
+          "then": {"not": {"anyOf": [{"required": ["providerObservation"]}]}}
         }
       ]
     },
@@ -2003,7 +2013,7 @@
         "proof": {
           "allOf": [
             { "$ref": "#/$defs/EnforcementProof" },
-            { "properties": { "kind": { "const": "negative-probe" } } }
+            { "properties": { "kind": { "const": "provider-inspection" } } }
           ]
         }
       }
@@ -2058,33 +2068,6 @@
         }
       ]
     },
-    "FullNegativeProbeCheck": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "coverage", "status"],
-          "properties": {
-            "kind": { "const": "full-negative-probe-suite" },
-            "coverage": { "const": "full-required-suite" },
-            "status": { "const": "pending" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "coverage", "status", "evidenceId", "factsDigest", "observedAt"],
-          "properties": {
-            "kind": { "const": "full-negative-probe-suite" },
-            "coverage": { "const": "full-required-suite" },
-            "status": { "type": "string", "enum": ["passed", "failed"] },
-            "evidenceId": { "$ref": "#/$defs/Id" },
-            "factsDigest": { "$ref": "#/$defs/Digest" },
-            "observedAt": { "$ref": "#/$defs/Timestamp" }
-          }
-        }
-      ]
-    },
     "RecoveryVerificationAggregate": {
       "type": "object",
       "additionalProperties": false,
@@ -2094,7 +2077,6 @@
         "unchangedPlan",
         "stabilizedHealth",
         "realizedStateInspection",
-        "fullNegativeProbes",
         "verdict"
       ],
       "properties": {
@@ -2103,7 +2085,6 @@
         "unchangedPlan": { "const": true },
         "stabilizedHealth": { "$ref": "#/$defs/StabilizedHealthCheck" },
         "realizedStateInspection": { "$ref": "#/$defs/RealizedStateInspectionCheck" },
-        "fullNegativeProbes": { "$ref": "#/$defs/FullNegativeProbeCheck" },
         "verdict": { "type": "string", "enum": ["in-progress", "passed", "failed"] },
         "completedAt": { "$ref": "#/$defs/Timestamp" }
       },
@@ -2113,8 +2094,7 @@
           "properties": {
             "verdict": { "const": "passed" },
             "stabilizedHealth": { "properties": { "status": { "const": "passed" } }, "required": ["status"] },
-            "realizedStateInspection": { "properties": { "status": { "const": "passed" } }, "required": ["status"] },
-            "fullNegativeProbes": { "properties": { "status": { "const": "passed" } }, "required": ["status"] }
+            "realizedStateInspection": { "properties": { "status": { "const": "passed" } }, "required": ["status"] }
           }
         },
         {
@@ -2122,22 +2102,19 @@
           "properties": { "verdict": { "const": "failed" } },
           "anyOf": [
             { "properties": { "stabilizedHealth": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } } },
-            { "properties": { "realizedStateInspection": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } } },
-            { "properties": { "fullNegativeProbes": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } } }
+            { "properties": { "realizedStateInspection": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } } }
           ]
         },
         {
           "properties": {
             "verdict": { "const": "in-progress" },
             "stabilizedHealth": { "not": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } },
-            "realizedStateInspection": { "not": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } },
-            "fullNegativeProbes": { "not": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } }
+            "realizedStateInspection": { "not": { "properties": { "status": { "const": "failed" } }, "required": ["status"] } }
           },
           "not": { "required": ["completedAt"] },
           "anyOf": [
             { "properties": { "stabilizedHealth": { "properties": { "status": { "const": "pending" } }, "required": ["status"] } } },
-            { "properties": { "realizedStateInspection": { "properties": { "status": { "const": "pending" } }, "required": ["status"] } } },
-            { "properties": { "fullNegativeProbes": { "properties": { "status": { "const": "pending" } }, "required": ["status"] } } }
+            { "properties": { "realizedStateInspection": { "properties": { "status": { "const": "pending" } }, "required": ["status"] } } }
           ]
         }
       ]
@@ -2194,20 +2171,34 @@
     "CriticalUncontainedEnforcementState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["state", "planFingerprint", "observedAt", "gates", "origins"],
+      "required": ["state", "planFingerprint", "observedAt", "gates", "origins", "criticalReason"],
       "properties": {
         "state": { "const": "critical-uncontained" },
+        "criticalReason": {
+          "type": "string",
+          "enum": ["traffic-cutoff-unverified", "origin-halt-unverified"]
+        },
         "planFingerprint": { "$ref": "#/$defs/Digest" },
         "observedAt": { "$ref": "#/$defs/Timestamp" },
         "gates": { "$ref": "#/$defs/ClosedAdmissionGates" },
         "origins": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/OriginEnforcementObservation" },
-          "contains": {
-            "type": "object",
-            "required": ["state"],
-            "properties": { "state": { "enum": ["running", "unverified"] } }
+          "items": { "$ref": "#/$defs/OriginEnforcementObservation" }
+        }
+      },
+      "if": {
+        "properties": { "criticalReason": { "const": "origin-halt-unverified" } },
+        "required": ["criticalReason"]
+      },
+      "then": {
+        "properties": {
+          "origins": {
+            "contains": {
+              "type": "object",
+              "required": ["state"],
+              "properties": { "state": { "enum": ["running", "unverified"] } }
+            }
           }
         }
       }
@@ -2261,11 +2252,12 @@
         { "$ref": "#/$defs/QuiescingEnforcementState" },
         { "$ref": "#/$defs/CriticalUncontainedEnforcementState" },
         { "$ref": "#/$defs/QuiescedEnforcementState" },
-        { "$ref": "#/$defs/RecoveryVerificationEnforcementState" }
+        { "$ref": "#/$defs/RecoveryVerificationEnforcementState" },
+        {"$ref": "#/$defs/DegradedEnforcementState"}
       ]
     },
     "ProviderEnvelopeConformanceFingerprint": {
-      "const": "sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0"
+      "const": "sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4"
     },
     "ProviderComponentPlanBinding": {
       "type": "object",
@@ -2348,8 +2340,8 @@
         "componentPlans"
       ],
       "properties": {
-        "schema": { "const": "spacesuit.provider-request/v1" },
-        "contractVersion": { "const": "1.0.0" },
+        "schema": { "const": "spacesuit.provider-request/v2" },
+        "contractVersion": { "const": "2.0.0" },
         "conformanceFingerprint": {
           "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
         },
@@ -2359,7 +2351,7 @@
         "environmentId": { "$ref": "#/$defs/Id" },
         "provider": {
           "type": "string",
-          "enum": ["docker"]
+          "enum": ["docker", "kubernetes"]
         },
         "providerContractVersion": { "$ref": "#/$defs/Semver" },
         "kind": {
@@ -2459,8 +2451,8 @@
         "observedAt"
       ],
       "properties": {
-        "schema": { "const": "spacesuit.provider-response/v1" },
-        "contractVersion": { "const": "1.0.0" },
+        "schema": { "const": "spacesuit.provider-response/v2" },
+        "contractVersion": { "const": "2.0.0" },
         "conformanceFingerprint": {
           "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
         },
@@ -2470,7 +2462,7 @@
         "environmentId": { "$ref": "#/$defs/Id" },
         "provider": {
           "type": "string",
-          "enum": ["docker"]
+          "enum": ["docker", "kubernetes"]
         },
         "providerContractVersion": { "$ref": "#/$defs/Semver" },
         "kind": {
@@ -2562,6 +2554,77 @@
           }
         }
       ]
+    },
+    "UnfinishedEnvironmentSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["launch", "environmentInstance", "removal"],
+      "properties": {
+        "launch": {"$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/freshReceipt"},
+        "environmentInstance": {"$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/environmentInstanceId"},
+        "removal": {"anyOf": [{"$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/request"}, {"type": "null"}]}
+      }
+    },
+    "EnvironmentSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["planFingerprint", "authenticationSourceVersion", "environment", "environmentInstance"],
+      "properties": {
+        "planFingerprint": { "$ref": "#/$defs/Digest" },
+        "authenticationSourceVersion": { "anyOf": [{"type": "string", "pattern": "^auth-source-[0-9a-fA-F]{32}$"}, {"type": "null"}] },
+        "environment": { "$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/environmentCapability" },
+        "environmentInstance": { "$ref": "urn:spacesuit:runtime-controller:5.0.0#/$defs/environmentInstanceId" },
+        "providerObservation": { "anyOf": [{"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:1.0.0#/$defs/PhysicalObservation"}, {"type": "null"}] }
+      }
+    },
+    "ListedProject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "environments"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/Id" },
+        "environments": { "type": "array", "items": {"$ref": "#/$defs/EnvironmentSummary"}, "minItems": 0, "maxItems": 4096, "uniqueItems": true },
+        "unfinishedEnvironment": { "$ref": "#/$defs/UnfinishedEnvironmentSummary" }
+      }
+    },
+    "ListReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "scope", "projects"],
+      "properties": {
+        "schema": { "const": "spacesuit.list/v3" },
+        "scope": { "enum": ["project", "global"] },
+        "projects": { "type": "array", "items": {"$ref": "#/$defs/ListedProject"}, "minItems": 0, "maxItems": 64, "uniqueItems": true }
+      }
+    },
+    "ContinuationAdmissionGates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["starts", "attachments", "credentials"],
+      "properties": { "starts": {"const": "closed"}, "attachments": {"const": "same-admitted-boot"}, "credentials": {"const": "closed"} }
+    },
+    "DegradedEnforcementState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "provider", "planFingerprint", "observedAt", "gates", "cause", "continuationBasis", "origins", "environmentId", "lastVerifiedAdmission"],
+      "properties": {
+        "state": { "const": "degraded" },
+        "provider": { "enum": ["docker", "kubernetes"] },
+        "planFingerprint": { "$ref": "#/$defs/Digest" },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "gates": { "$ref": "#/$defs/ContinuationAdmissionGates" },
+        "cause": { "enum": ["controller-unavailable", "api-unavailable", "engine-unavailable", "policy-services-unavailable"] },
+        "continuationBasis": { "const": "previously-admitted-kernel-policy" },
+        "origins": { "type": "array", "items": {"$ref": "#/$defs/OriginEnforcementObservation"}, "minItems": 1, "maxItems": 64, "uniqueItems": true },
+        "environmentId": { "$ref": "#/$defs/Id" },
+        "lastVerifiedAdmission": {
+          "allOf": [
+            { "$ref": "urn:spacesuit:interface:network-control-enforcement:5.0.0#/$defs/NetworkNamespaceAdmissionBinding" },
+            { "properties": {"gateState": {"const": "open"}} }
+          ]
+        }
+      },
+      "x-spacesuit-semantic-validator": "same-admitted-boot-continuation-v1"
     }
   }
 }

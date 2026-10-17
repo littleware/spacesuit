@@ -1,0 +1,23 @@
+Port 2222
+ListenAddress 0.0.0.0
+HostKey /spacesuit/ssh/host_key
+PidFile /run/sshd.pid
+AuthorizedKeysFile /spacesuit/ssh/authorized_keys
+AllowUsers developer
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+PermitUserEnvironment no
+UsePAM no
+StrictModes yes
+DisableForwarding yes
+X11Forwarding no
+PermitTunnel no
+PrintMotd no
+PrintLastLog no
+UseDNS no
+LogLevel ERROR
+Subsystem sftp internal-sftp

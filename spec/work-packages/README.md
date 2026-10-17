@@ -35,7 +35,7 @@ Dev Containers, and self-host outcomes now made explicit. G3 and G4 were
 withdrawn by that amendment and are now reaccepted from the corrected package
 results. G7 and G8 are now reaccepted from their corrected package replays.
 G1 and G1R feasibility remain accepted and are not rerun.
-WP-000 through WP-025 have canonical `spec.md`,
+WP-000 through WP-026 have canonical `spec.md`,
 `plan.md`, and dependency-ordered `tasks.md` bundles. WP-018 is inactive,
 optional, and outside the required v1 graph; WP-019 and WP-020 are required
 Radio feasibility and production packages. WP-021 is owner-activated now: it
@@ -53,6 +53,15 @@ it owns remote restart with fresh admission for default-deny environments and
 is not a dependency of G9 or v1.
 
 ## Dependency and gate semantics
+
+WP-026 is the owner-requested full Kubernetes hosting specification. Its
+[specification](026-kubernetes-hosting/spec.md) links the provider design,
+closed inputs and the required acceptance procedures. Qualification uses
+local k3d only, including the shared namespace engine for both network modes. The existing
+Controller, Hub, environment, Codex and client responsibilities remain.
+The contract is ratified and G10 is accepted, so production work is open; G11 is
+required when enabled collaboration is advertised. G12 qualifies only the frozen
+hosting matrix and does not change G9.
 
 WP-025 is the owner-requested issue-167 update package, stacked on the selected
 WP-024 implementation revision without accepting WP-024's remaining journeys.
@@ -205,6 +214,7 @@ after their own complete front doors are satisfied.
 | [WP-024](024-runtime-owned-launch/spec.md): Controller-owned default-allow registration and lifecycle, thin CLI and Slack clients, native strong enforcement preserved | Existing merged implementation baseline | Owner-approved approach; T001 contract validation before implementation | Focused package acceptance; no changed release verdict | WP-024 package result |
 
 | [WP-025](025-periodic-codex-updates/spec.md): background Codex preparation, qualified activation and optional immutable image refresh | Owner-selected WP-024 implementation baseline | Canonical reconciliation and full trusted validation | Focused acceptance; no changed release verdict | WP-025 package result |
+| [WP-026](026-kubernetes-hosting/spec.md): existing components hosted on Kubernetes with remote control | G10 and qualified reused behavior; G11 for enabled collaboration | Owner ratification of ADR-027 recorded; trusted full validation | G12, independent of G9 | WP-026 package result |
 
 ### Composite TESTCASE ownership
 

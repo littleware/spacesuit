@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:10.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:11.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -484,7 +484,7 @@
         "target": { "$ref": "#/$defs/DockerBackendTargetConfiguration" }
       }
     },
-    "BackendConfiguration": { "$ref": "#/$defs/DockerBackendConfiguration" },
+    "BackendConfiguration": { "oneOf": [{"$ref": "#/$defs/DockerBackendConfiguration"}, {"$ref": "#/$defs/KubernetesBackendConfiguration"}] },
     "WorkspaceRef": {
       "type": "object",
       "additionalProperties": false,
@@ -2462,7 +2462,8 @@
         "environment",
         "capabilities",
         "lifecycle",
-        "concurrency"
+        "concurrency",
+        "runtime"
       ],
       "properties": {
         "schemaVersion": { "const": "1" },
@@ -2495,7 +2496,15 @@
         "kubeconfig": { "$ref": "#/$defs/KubeconfigConfiguration" },
         "capabilities": { "$ref": "#/$defs/CapabilitiesTree" },
         "lifecycle": { "$ref": "#/$defs/LifecycleConfiguration" },
-        "concurrency": { "$ref": "#/$defs/ConcurrencyConfiguration" }
+        "concurrency": { "$ref": "#/$defs/ConcurrencyConfiguration" },
+        "runtime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "default": "docker",
+          "description": "Named runtime resolved through trusted machine-local settings at project registration. Omission preserves the local Docker default; cluster connection and namespace details are not project settings."
+        }
       },
       "examples": [
         {
@@ -2543,7 +2552,8 @@
             "maximumEnvironments": 1,
             "maximumSessions": 1,
             "maximumRuns": 1
-          }
+          },
+          "runtime": "docker"
         },
         {
           "schemaVersion": "1",
@@ -2613,7 +2623,8 @@
             "maximumEnvironments": 4,
             "maximumSessions": 4,
             "maximumRuns": 8
-          }
+          },
+          "runtime": "docker"
         }
       ]
     },
@@ -2850,6 +2861,7 @@
             "IFC-ENVIRONMENT-DEFINITION-001",
             "IFC-NETWORK-CONTROL-ENFORCEMENT-001",
             "IFC-BACKEND-DOCKER-PROVIDER-001",
+            "IFC-BACKEND-KUBERNETES-PROVIDER-001",
             "IFC-RADIO-PROVIDER-001"
           ]
         },
@@ -2961,7 +2973,7 @@
               "properties": {
                 "component": { "const": "backend" },
                 "interfaceId": {
-                  "const": "IFC-BACKEND-DOCKER-PROVIDER-001"
+                  "enum": ["IFC-BACKEND-DOCKER-PROVIDER-001", "IFC-BACKEND-KUBERNETES-PROVIDER-001"]
                 }
               }
             }
@@ -2983,34 +2995,7 @@
       }
     },
     "ResolvedPlan": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "contractVersion",
-        "planId",
-        "fingerprint",
-        "requested",
-        "engineAuthority",
-        "targetClaims",
-        "componentPlans",
-        "redacted"
-      ],
-      "properties": {
-        "contractVersion": { "const": "1.0.0" },
-        "planId": { "$ref": "#/$defs/NonEmpty" },
-        "fingerprint": { "$ref": "#/$defs/Digest" },
-        "requested": { "$ref": "#/$defs/RedactedRequestedAuthority" },
-        "engineAuthority": {
-          "$ref": "#/$defs/ResolvedEngineAuthority"
-        },
-        "targetClaims": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/RedactedTargetClaim" },
-          "uniqueItems": true
-        },
-        "componentPlans": { "$ref": "#/$defs/ComponentPlans" },
-        "redacted": { "const": true }
-      }
+      "oneOf": [{"$ref": "#/$defs/DockerResolvedPlan"}, {"$ref": "#/$defs/KubernetesResolvedPlan"}]
     },
     "RedactedProvenanceDelta": {
       "type": "object",
@@ -3171,28 +3156,10 @@
       }
     },
     "BackendCapabilityInput": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "provider",
-        "providerContractVersion",
-        "observationSetDigest",
-        "observedAt",
-        "validUntil",
-        "observations"
-      ],
-      "properties": {
-        "provider": { "const": "docker" },
-        "providerContractVersion": { "$ref": "#/$defs/Semver" },
-        "observationSetDigest": { "$ref": "#/$defs/Digest" },
-        "observedAt": { "$ref": "#/$defs/Timestamp" },
-        "validUntil": { "$ref": "#/$defs/Timestamp" },
-        "observations": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/CapabilityObservation" },
-          "minItems": 1
-        }
-      }
+      "oneOf": [
+        {"$ref": "#/$defs/DockerBackendCapabilityInput"},
+        {"$ref": "#/$defs/KubernetesBackendCapabilityInput"}
+      ]
     },
     "ResidualAuthoritySource": {
       "oneOf": [
@@ -3371,6 +3338,145 @@
         },
         "redacted": { "const": true }
       }
+    },
+    "KubernetesBackendConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "runtimeId", "systemNamespace", "workloadNamespace", "deploymentDigest"],
+      "properties": {
+        "kind": {"const": "kubernetes"},
+        "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
+        "systemNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:1.0.0#/$defs/Namespace"},
+        "workloadNamespace": {"$ref": "urn:spacesuit:interface:backend-kubernetes-provider:1.0.0#/$defs/Namespace"},
+        "deploymentDigest": {"$ref": "#/$defs/Digest"}
+      }
+    },
+    "DockerBackendCapabilityInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "providerContractVersion",
+        "observationSetDigest",
+        "observedAt",
+        "validUntil",
+        "observations"
+      ],
+      "properties": {
+        "provider": {"const": "docker"},
+        "providerContractVersion": {"$ref": "#/$defs/Semver"},
+        "observationSetDigest": {"$ref": "#/$defs/Digest"},
+        "observedAt": {"$ref": "#/$defs/Timestamp"},
+        "validUntil": {"$ref": "#/$defs/Timestamp"},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/CapabilityObservation"}, "minItems": 1}
+      }
+    },
+    "KubernetesBackendCapabilityInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "providerContractVersion",
+        "observationSetDigest",
+        "observedAt",
+        "validUntil",
+        "observations",
+        "runtimeId",
+        "workloadNamespaceUid",
+        "qualificationDigest"
+      ],
+      "properties": {
+        "provider": {"const": "kubernetes"},
+        "providerContractVersion": {"$ref": "#/$defs/Semver"},
+        "observationSetDigest": {"$ref": "#/$defs/Digest"},
+        "observedAt": {"$ref": "#/$defs/Timestamp"},
+        "validUntil": {"$ref": "#/$defs/Timestamp"},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/CapabilityObservation"}, "minItems": 1},
+        "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
+        "workloadNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "qualificationDigest": {"$ref": "#/$defs/Digest"}
+      }
+    },
+    "DockerResolvedPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "planId",
+        "fingerprint",
+        "requested",
+        "engineAuthority",
+        "targetClaims",
+        "componentPlans",
+        "redacted"
+      ],
+      "properties": {
+        "contractVersion": {"const": "1.0.0"},
+        "planId": {"$ref": "#/$defs/NonEmpty"},
+        "fingerprint": {"$ref": "#/$defs/Digest"},
+        "requested": {"$ref": "#/$defs/RedactedRequestedAuthority"},
+        "engineAuthority": {"$ref": "#/$defs/ResolvedEngineAuthority"},
+        "targetClaims": {"type": "array", "items": {"$ref": "#/$defs/RedactedTargetClaim"}, "uniqueItems": true},
+        "componentPlans": {
+          "allOf": [
+            {"$ref": "#/$defs/ComponentPlans"},
+            {"properties": {"backend": {"properties": {"interfaceId": {"const": "IFC-BACKEND-DOCKER-PROVIDER-001"}}}}}
+          ]
+        },
+        "redacted": {"const": true}
+      }
+    },
+    "KubernetesResolvedPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "planId",
+        "fingerprint",
+        "requested",
+        "engineAuthority",
+        "targetClaims",
+        "componentPlans",
+        "redacted",
+        "providerBinding"
+      ],
+      "properties": {
+        "contractVersion": {"const": "2.0.0"},
+        "planId": {"$ref": "#/$defs/NonEmpty"},
+        "fingerprint": {"$ref": "#/$defs/Digest"},
+        "requested": {"$ref": "#/$defs/RedactedRequestedAuthority"},
+        "engineAuthority": {"$ref": "#/$defs/ResolvedEngineAuthority"},
+        "targetClaims": {"type": "array", "items": {"$ref": "#/$defs/RedactedTargetClaim"}, "uniqueItems": true},
+        "componentPlans": {
+          "allOf": [
+            {"$ref": "#/$defs/ComponentPlans"},
+            {"properties": {"backend": {"properties": {"interfaceId": {"const": "IFC-BACKEND-KUBERNETES-PROVIDER-001"}}}}}
+          ]
+        },
+        "redacted": {"const": true},
+        "providerBinding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["backend", "qualificationDigest", "sourceBindingsDigest"],
+          "properties": {
+            "backend": {"$ref": "#/$defs/KubernetesBackendConfiguration"},
+            "qualificationDigest": {"$ref": "#/$defs/Digest"},
+            "sourceBindingsDigest": {"$ref": "#/$defs/Digest"}
+          }
+        }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "engineAuthority": {
+              "properties": {
+                "host": { "properties": {"effectiveAccess": {"const": "deny"}} },
+                "private": { "properties": {"effectiveAccess": {"const": "deny"}, "effectiveDurability": {"const": "not-applicable"}} }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

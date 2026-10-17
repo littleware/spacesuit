@@ -55,7 +55,7 @@ illustrative but structurally complete. The closed payload kinds are:
 | `lifecycle` | An environment state transition bound to operation and intent identities. |
 | `error` | Stable code/category, safe message, retryability, and typed safe references. |
 | `resource-receipt` | Immutable provider observation and ownership proof. |
-| `enforcement-state` | Healthy, quiescing, critical-uncontained, quiesced, or recovery-verification state. |
+| `enforcement-state` | Healthy, degraded, quiescing, critical-uncontained, quiesced, or recovery-verification state. |
 
 Unknown fields or payload kinds are invalid. A reader checks `schema`, the
 payload discriminator, and the operation/result relationship before consuming
@@ -76,6 +76,10 @@ completed operation into replacement work.
 
 ## Version and status records
 
+For Kubernetes, status reports that container-engine access is unavailable and
+default-mode engine requests are ineffective. Human output includes this note;
+JSON writes it to stderr without changing the compatibility report.
+
 `spacesuit --version --format json` returns the closed
 `spacesuit.version/v1` report: product version, build identity, source revision,
 build target, and supported configuration/state/journal/machine/host-control
@@ -94,6 +98,13 @@ evidence references, evaluation time, and one aggregate verdict:
 
 A null session means no session is active and does not by itself change the
 aggregate verdict.
+
+For a restricted environment, status also writes an `enforcement-state` envelope
+to stderr. Its gates and origin proofs distinguish observation loss from verified
+drift shutdown. A degraded state's last verified admission is historical; it does
+not prove current health or authorize a replacement boot. Incomplete cutoff or
+halt remains `critical-uncontained`, including when compute has stopped but
+traffic cutoff could not be verified.
 
 ## Headless Codex events
 
@@ -117,6 +128,11 @@ archives.
 Headless runs declare positive timeout, buffer, retained-byte, retention-time,
 and consumer-stall limits before launch. Natural exit, cancellation, timeout,
 backpressure, signal, and launch failure remain distinct typed terminations.
+Kubernetes preserves the original execution's numeric exit code without inferring
+a signal from it. A cancelled terminal record requires that code and confirmed
+command-process exit. Missing exit confirmation reports non-retryable unknown
+completion; a confirmed stop without its numeric result also fails without a
+fabricated terminal event.
 
 ## Errors and exits
 

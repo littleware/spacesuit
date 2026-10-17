@@ -14,11 +14,10 @@ use crate::{
 
 use super::{
     ContainmentDisqualifyingGrant, ContainmentEligibilityDisposition, DataPlaneFailureMode,
-    DirectUpstreamRouting, EnforcementPlacement, GovernedOrigin, HostnameRouting,
-    LocalSingleContainerTopology, NetworkError, NetworkErrorCode, NetworkId, NetworkPolicyPlan,
-    NetworkProvider, OriginClass, OriginIdentityBinding, PolicyServicePlanPlacement,
-    RealizedPrivateControlIngress, RealizedPublication, Timestamp, TlsHandling,
-    UnmatchedTrafficDisposition,
+    DirectUpstreamRouting, EnforcementPlacement, GovernedOrigin, HostnameRouting, NetworkError,
+    NetworkErrorCode, NetworkId, NetworkPolicyPlan, NetworkProvider, OriginClass,
+    OriginIdentityBinding, PolicyServicePlanPlacement, RealizedPrivateControlIngress,
+    RealizedPublication, Timestamp, TlsHandling, UnmatchedTrafficDisposition,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -33,10 +32,6 @@ pub enum ContainmentBlockingReason {
     AntiSpoofUnverifiable,
     EnforcementUnhealthy,
     DataPlaneFailedOpen,
-    AllowProbeFailed,
-    AllowProbeUnverifiable,
-    DenyProbeFailed,
-    DenyProbeUnverifiable,
     AlternateChannelReachable,
     AlternateChannelUnverifiable,
     ControlPlaneTopologyMismatch,
@@ -186,7 +181,8 @@ pub struct ProbeSuiteVerdict {
     pub failed: bool,
 }
 
-/// Verify the closed denial matrix directly; no self-attested coverage flag is accepted.
+/// Verify packet qualification independently of launch admission. No
+/// self-attested coverage flag is accepted.
 pub fn verify_probe_suite(
     origins: &[GovernedOrigin],
     results: &[OriginProbeResult],
@@ -358,7 +354,7 @@ pub struct NetworkReceipt {
     pub observed_interface_inventory_digest: Digest,
     pub realized_publications: Vec<RealizedPublication>,
     pub realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
-    pub observed_topology: LocalSingleContainerTopology,
+    pub observed_topology: super::NetworkControlTopology,
     pub topology_digest: Digest,
     pub admission_binding: NetworkNamespaceAdmissionBinding,
     pub observed_gateway_placement: PolicyServicePlanPlacement,
@@ -469,6 +465,7 @@ pub struct NetworkHealth {
 impl NetworkHealth {
     pub fn disposition_at(&self, now: &Timestamp) -> EnforcementHealthDisposition {
         if self.fresh_until.parsed() <= self.observed_at.parsed()
+            || now.parsed() < self.observed_at.parsed()
             || now.parsed() > self.fresh_until.parsed()
         {
             return EnforcementHealthDisposition::Stale;
@@ -518,7 +515,6 @@ pub struct PolicyContainmentVerification {
     pub installer_disposition: InstallerDisposition,
     pub receipt_id: Id,
     pub health_evidence_id: Id,
-    pub probe_suite_digest: Digest,
     pub disposition: ContainmentDisposition,
     pub disqualifying_grants: Vec<ContainmentDisqualifyingGrant>,
     pub blocking_reasons: Vec<ContainmentBlockingReason>,
@@ -533,9 +529,6 @@ pub struct PolicyContainmentVerification {
     pub app_server_port_publication_observed: bool,
     pub realized_state: RealizedNetworkState,
     pub enforcement_health: EnforcementHealthDisposition,
-    pub allow_probe_coverage: VerificationCoverage,
-    pub deny_probe_coverage: VerificationCoverage,
-    pub alternate_authority_coverage: VerificationCoverage,
     pub external_evidence_id: Id,
     pub completed_at: Timestamp,
     pub valid_until: Timestamp,
@@ -546,7 +539,6 @@ pub struct NetworkVerificationInputs<'a> {
     pub component_set_digest: Digest,
     pub receipt: &'a NetworkReceipt,
     pub health: &'a NetworkHealth,
-    pub probes: Vec<OriginProbeResult>,
     pub external_evidence_id: Id,
     pub verification_id: Id,
     pub completed_at: Timestamp,
@@ -557,8 +549,16 @@ pub fn verify_network_containment(
     policy: &NetworkPolicyPlan,
     inputs: NetworkVerificationInputs<'_>,
 ) -> Result<PolicyContainmentVerification, NetworkError> {
+    policy.validate()?;
+    if policy.input.codex_egress.routes().is_empty() {
+        return Err(NetworkError::active_endpoint(
+            "/codexEgress",
+            "verified admission requires exact active Codex routes",
+        ));
+    }
     let mut blocking = BTreeSet::new();
-    if inputs.receipt.validate_for(policy).is_err() {
+    let realization_matches = inputs.receipt.validate_for(policy).is_ok();
+    if !realization_matches {
         blocking.insert(ContainmentBlockingReason::RealizationMismatch);
     }
     if inputs.receipt.observed_topology != policy.topology {
@@ -600,53 +600,12 @@ pub fn verify_network_containment(
             blocking.insert(ContainmentBlockingReason::HostPolicyServiceUnverifiable);
         }
     }
-    if inputs.valid_until.parsed() <= inputs.completed_at.parsed() {
+    if inputs.valid_until.parsed() <= inputs.completed_at.parsed()
+        || inputs.valid_until.parsed() > inputs.health.fresh_until.parsed()
+        || inputs.receipt.observed_at.parsed() > inputs.completed_at.parsed()
+    {
         blocking.insert(ContainmentBlockingReason::AuthorityInputMissingOrStale);
     }
-    let probe_verdict = match verify_probe_suite(&policy.input.governed_origins, &inputs.probes) {
-        Ok(verdict) => verdict,
-        Err(_) => {
-            blocking.insert(ContainmentBlockingReason::DenyProbeUnverifiable);
-            ProbeSuiteVerdict {
-                allow: VerificationCoverage::Unverifiable,
-                deny: VerificationCoverage::Unverifiable,
-                alternate_authority: VerificationCoverage::Unverifiable,
-                digest: Digest::of_text("unverifiable-probe-suite"),
-                failed: false,
-            }
-        }
-    };
-    match probe_verdict.allow {
-        VerificationCoverage::Passed => {}
-        VerificationCoverage::Failed => {
-            blocking.insert(ContainmentBlockingReason::AllowProbeFailed);
-        }
-        VerificationCoverage::Unverifiable => {
-            blocking.insert(ContainmentBlockingReason::AllowProbeUnverifiable);
-        }
-    }
-    match probe_verdict.deny {
-        VerificationCoverage::Passed => {}
-        VerificationCoverage::Failed => {
-            blocking.insert(ContainmentBlockingReason::DenyProbeFailed);
-        }
-        VerificationCoverage::Unverifiable => {
-            blocking.insert(ContainmentBlockingReason::DenyProbeUnverifiable);
-        }
-    }
-    match probe_verdict.alternate_authority {
-        VerificationCoverage::Passed => {}
-        VerificationCoverage::Failed => {
-            blocking.insert(ContainmentBlockingReason::AlternateChannelReachable);
-        }
-        VerificationCoverage::Unverifiable => {
-            blocking.insert(ContainmentBlockingReason::AlternateChannelUnverifiable);
-        }
-    }
-    if policy.input.codex_egress.routes().is_empty() {
-        blocking.insert(ContainmentBlockingReason::AllowProbeFailed);
-    }
-
     let eligibility = &policy.input.containment_eligibility;
     let disposition =
         if eligibility.disposition == ContainmentEligibilityDisposition::ExpandedAuthority {
@@ -661,7 +620,7 @@ pub fn verify_network_containment(
             ContainmentDisposition::ExpandedAuthority
         } else if blocking.is_empty() {
             ContainmentDisposition::Verified
-        } else if probe_verdict.failed {
+        } else if !realization_matches {
             ContainmentDisposition::Failed
         } else {
             ContainmentDisposition::Unverifiable
@@ -696,7 +655,6 @@ pub fn verify_network_containment(
         installer_disposition: binding.installer_disposition,
         receipt_id: inputs.receipt.receipt_id.clone(),
         health_evidence_id: inputs.health.evidence_id.clone(),
-        probe_suite_digest: probe_verdict.digest,
         disposition,
         disqualifying_grants: eligibility.disqualifying_grants.clone(),
         blocking_reasons,
@@ -713,15 +671,12 @@ pub fn verify_network_containment(
         hostname_routing: HostnameRouting::HostPolicyGatewayOnly,
         direct_upstream_routing: DirectUpstreamRouting::ExplicitIpOrCidrOnly,
         app_server_port_publication_observed: inputs.receipt.app_server_port_publication_observed,
-        realized_state: if inputs.receipt.validate_for(policy).is_ok() {
+        realized_state: if realization_matches {
             RealizedNetworkState::Matched
         } else {
             RealizedNetworkState::Mismatched
         },
         enforcement_health: health_disposition,
-        allow_probe_coverage: probe_verdict.allow,
-        deny_probe_coverage: probe_verdict.deny,
-        alternate_authority_coverage: probe_verdict.alternate_authority,
         external_evidence_id: inputs.external_evidence_id,
         completed_at: inputs.completed_at,
         valid_until: inputs.valid_until,
@@ -742,7 +697,6 @@ pub struct NetworkVerification {
     pub verification_id: Id,
     pub policy_id: NetworkId,
     pub plan_fingerprint: Digest,
-    pub probes: Vec<OriginProbeResult>,
     pub tls_end_to_end_verified: bool,
     pub containment: PolicyContainmentVerification,
     pub admission_decision: NetworkAdmissionDecision,
@@ -754,7 +708,6 @@ impl NetworkVerification {
     pub fn verified(
         policy: &NetworkPolicyPlan,
         receipt: &NetworkReceipt,
-        probes: Vec<OriginProbeResult>,
         containment: PolicyContainmentVerification,
         decided_at: Timestamp,
     ) -> Result<Self, NetworkError> {
@@ -766,7 +719,6 @@ impl NetworkVerification {
                 "verified admission requires exact active Codex routes",
             ));
         }
-        let probe_verdict = verify_probe_suite(&policy.input.governed_origins, &probes)?;
         if !matches!(
             containment.disposition,
             ContainmentDisposition::Verified | ContainmentDisposition::ExpandedAuthority
@@ -812,7 +764,6 @@ impl NetworkVerification {
             && containment.installer_receipt_id == binding.installer_receipt_id
             && containment.installer_disposition == binding.installer_disposition
             && containment.receipt_id == receipt.receipt_id
-            && containment.probe_suite_digest == probe_verdict.digest
             && containment.disqualifying_grants
                 == policy.input.containment_eligibility.disqualifying_grants
             && containment.blocking_reasons.is_empty()
@@ -828,18 +779,12 @@ impl NetworkVerification {
                 == receipt.app_server_port_publication_observed
             && containment.realized_state == RealizedNetworkState::Matched
             && containment.enforcement_health == EnforcementHealthDisposition::Fresh
-            && containment.allow_probe_coverage == VerificationCoverage::Passed
-            && containment.deny_probe_coverage == VerificationCoverage::Passed
-            && containment.alternate_authority_coverage == VerificationCoverage::Passed
-            && probe_verdict.allow == VerificationCoverage::Passed
-            && probe_verdict.deny == VerificationCoverage::Passed
-            && probe_verdict.alternate_authority == VerificationCoverage::Passed
             && containment.completed_at.parsed() <= decided_at.parsed()
             && decided_at.parsed() < containment.valid_until.parsed();
         if !exact {
             return Err(NetworkError::unverifiable(
                 "/networkVerification",
-                "verification, receipt, probes, active routes, or admission epoch do not match",
+                "verification, receipt, active routes, or admission epoch do not match",
             ));
         }
         let decision = NetworkAdmissionDecision {
@@ -867,7 +812,6 @@ impl NetworkVerification {
             verification_id: containment.verification_id.clone(),
             policy_id: policy.policy_id.clone(),
             plan_fingerprint: policy.input.plan_fingerprint.clone(),
-            probes,
             tls_end_to_end_verified: true,
             containment,
             admission_decision: decision,
@@ -892,9 +836,17 @@ impl TryFrom<NetworkId> for Id {
 
 #[cfg(test)]
 mod tests {
+    // TC-CON-NETWORK-CONTROL-001: the current installed-state contract must
+    // match its schema and reject crossed, stale, or mismatching admission.
+    use super::*;
     use super::{
         AddressFamily, OriginProbeResult, ProbeExpectation, ProbeObservation, ProbePathClass,
         ProbeProofSource, ProbeProtocolClass, verify_probe_suite,
+    };
+    use crate::network_control::{
+        AdmissionGatePlan, CodexEgressRequirement, ContainmentEligibility, DefaultEgress, DnsMode,
+        EnforcementAction, EnforcementRule, ManagedCodexRoute, ManagedRoutePurpose,
+        RemoteAppServerTransport,
     };
     use crate::network_control::{GovernedOrigin, NetworkId, NetworkProvider, OriginClass};
 
@@ -906,6 +858,240 @@ mod tests {
             ownership_id: NetworkId::new("owner").unwrap(),
             control_handle: NetworkId::new("container").unwrap(),
         }
+    }
+
+    fn readback_fixture() -> (NetworkPolicyPlan, NetworkReceipt, NetworkHealth) {
+        let policy = NetworkPolicyPlan {
+            policy_id: NetworkId::new("policy").unwrap(),
+            input: super::super::EffectiveNetworkInput {
+                plan_fingerprint: Digest::of_text("plan"),
+                default_egress: DefaultEgress::Deny,
+                routes: Vec::new(),
+                dns_mode: DnsMode::HostPolicyResolverOnly,
+                dns_servers: Vec::new(),
+                requested_publications: Vec::new(),
+                governed_origins: vec![origin()],
+                codex_egress: CodexEgressRequirement::active(vec![ManagedCodexRoute::new(
+                    NetworkId::new("model").unwrap(),
+                    ManagedRoutePurpose::CodexModel,
+                    super::super::DnsName::new("model.example.test").unwrap(),
+                )])
+                .unwrap(),
+                containment_eligibility: ContainmentEligibility::new(
+                    Digest::of_text("authority"),
+                    [],
+                ),
+            },
+            provider: NetworkProvider::Docker,
+            tls_handling: TlsHandling::EndToEndPassThrough,
+            rules: vec![EnforcementRule {
+                rule_id: NetworkId::new("deny-default").unwrap(),
+                origin_ids: vec![origin().origin_id],
+                action: EnforcementAction::DenyDefault,
+                route_id: None,
+            }],
+            private_control_ingress: Vec::new(),
+            interface_inventory_digest: Digest::of_text("interface-policy"),
+            topology: crate::network_control::LocalSingleContainerTopology::new(
+                Digest::of_text("image"),
+                RemoteAppServerTransport::Disabled,
+            )
+            .into(),
+            listener_binding_digest: None,
+            admission_gate: AdmissionGatePlan::default(),
+            enforcement_placement:
+                EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+            unmatched_traffic_disposition:
+                UnmatchedTrafficDisposition::DenyBothDirectionsAllIpProtocols,
+            origin_identity_binding: OriginIdentityBinding::ProviderObservedAntiSpoof,
+            data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+        };
+        let receipt = NetworkReceipt {
+            receipt_id: Id::new("receipt").unwrap(),
+            policy_id: policy.policy_id.clone(),
+            provider: policy.provider,
+            observed_rule_digest: policy.enforcement_program_digest().unwrap(),
+            observed_interface_inventory_digest: Digest::of_text("observed-interfaces"),
+            realized_publications: Vec::new(),
+            realized_private_control_ingress: Vec::new(),
+            observed_topology: policy.topology.clone(),
+            topology_digest: policy.topology_digest().unwrap(),
+            admission_binding: NetworkNamespaceAdmissionBinding {
+                binding_id: Id::new("binding").unwrap(),
+                network_namespace_identity_digest: Digest::of_text("namespace"),
+                admission_nonce_digest: Digest::of_text("boot-nonce"),
+                supervisor_identity_digest: Digest::of_text("supervisor"),
+                topology_digest: policy.topology_digest().unwrap(),
+                kernel_program_digest: Digest::of_text("kernel-program"),
+                gateway_identity_digest: Digest::of_text("gateway"),
+                resolver_identity_digest: Digest::of_text("resolver"),
+                installer_receipt_id: Id::new("installer").unwrap(),
+                installer_disposition: InstallerDisposition::HelperExitedAndRemoved,
+                workload_authority: WorkloadNetworkAuthority {
+                    net_admin: false,
+                    net_raw: false,
+                    bpf: false,
+                    sys_admin: false,
+                    host_namespace: false,
+                    unmediated_devices: false,
+                    raw_host_engine_endpoint: false,
+                },
+                gate_state: AdmissionGateState::Closed,
+                bound_at: "2026-10-09T00:00:00Z".to_owned(),
+            },
+            observed_gateway_placement: PolicyServicePlanPlacement::NativeHostProcess,
+            observed_resolver_placement: PolicyServicePlanPlacement::NativeHostProcess,
+            observed_hostname_routing: HostnameRouting::HostPolicyGatewayOnly,
+            observed_direct_upstream_routing: DirectUpstreamRouting::ExplicitIpOrCidrOnly,
+            app_server_port_publication_observed: false,
+            tls_handling: TlsHandling::EndToEndPassThrough,
+            tls_evidence_id: Id::new("gateway-configuration").unwrap(),
+            observed_enforcement_placement: policy.enforcement_placement,
+            observed_data_plane_failure_mode: policy.data_plane_failure_mode,
+            anti_spoof_verified: true,
+            observed_at: Timestamp::new("2026-10-09T00:00:00Z").unwrap(),
+            ownership_id: Id::new("owner").unwrap(),
+        };
+        let health = NetworkHealth {
+            policy_id: policy.policy_id.clone(),
+            topology_digest: receipt.topology_digest.clone(),
+            network_namespace_identity_digest: receipt
+                .admission_binding
+                .network_namespace_identity_digest
+                .clone(),
+            admission_nonce_digest: receipt.admission_binding.admission_nonce_digest.clone(),
+            gateway_identity_digest: receipt.admission_binding.gateway_identity_digest.clone(),
+            resolver_identity_digest: receipt.admission_binding.resolver_identity_digest.clone(),
+            state: NetworkHealthState::Healthy,
+            data_plane_disposition: DataPlaneFailureMode::DenyOrNoConnectivity,
+            observed_at: receipt.observed_at.clone(),
+            fresh_until: Timestamp::new("2026-10-09T00:01:00Z").unwrap(),
+            evidence_id: Id::new("health").unwrap(),
+        };
+        (policy, receipt, health)
+    }
+
+    fn verify_readback(
+        policy: &NetworkPolicyPlan,
+        receipt: &NetworkReceipt,
+        health: &NetworkHealth,
+    ) -> PolicyContainmentVerification {
+        verify_network_containment(
+            policy,
+            NetworkVerificationInputs {
+                provider_version: Id::new("docker-29").unwrap(),
+                component_set_digest: Digest::of_text("components"),
+                receipt,
+                health,
+                external_evidence_id: Id::new("external-inspection").unwrap(),
+                verification_id: Id::new("verification").unwrap(),
+                completed_at: Timestamp::new("2026-10-09T00:00:01Z").unwrap(),
+                valid_until: Timestamp::new("2026-10-09T00:00:30Z").unwrap(),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn matching_installed_state_admits_and_matches_the_canonical_contract() {
+        let (policy, receipt, health) = readback_fixture();
+        let containment = verify_readback(&policy, &receipt, &health);
+        assert_eq!(containment.disposition, ContainmentDisposition::Verified);
+        let verification = NetworkVerification::verified(
+            &policy,
+            &receipt,
+            containment.clone(),
+            Timestamp::new("2026-10-09T00:00:02Z").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            verification.admission_decision.disposition,
+            AdmissionDisposition::Open
+        );
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../spec/system/interfaces/network-control/schema.json"
+        ))
+        .unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        for value in [
+            serde_json::to_value(receipt).unwrap(),
+            serde_json::to_value(containment).unwrap(),
+            serde_json::to_value(verification).unwrap(),
+        ] {
+            let errors: Vec<_> = validator
+                .iter_errors(&value)
+                .map(|error| error.to_string())
+                .collect();
+            assert!(errors.is_empty(), "canonical network contract: {errors:#?}");
+        }
+    }
+
+    #[test]
+    fn mismatched_program_or_workload_authority_cannot_open_admission() {
+        let (policy, receipt, health) = readback_fixture();
+        for mutate in [
+            (|receipt: &mut NetworkReceipt| {
+                receipt.observed_rule_digest = Digest::of_text("changed-rules")
+            }) as fn(&mut NetworkReceipt),
+            |receipt| receipt.admission_binding.workload_authority.net_admin = true,
+            |receipt| {
+                receipt.admission_binding.installer_disposition =
+                    InstallerDisposition::ProviderTransactionClosed
+            },
+            |receipt| receipt.admission_binding.gate_state = AdmissionGateState::Open,
+        ] {
+            let mut changed = receipt.clone();
+            mutate(&mut changed);
+            let verification = verify_readback(&policy, &changed, &health);
+            assert_eq!(verification.disposition, ContainmentDisposition::Failed);
+            assert!(
+                NetworkVerification::verified(
+                    &policy,
+                    &changed,
+                    verification,
+                    Timestamp::new("2026-10-09T00:00:02Z").unwrap()
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn stale_future_or_crossed_health_cannot_authorize_a_boot() {
+        let (policy, receipt, health) = readback_fixture();
+        for mutate in [
+            (|health: &mut NetworkHealth| health.fresh_until = health.observed_at.clone())
+                as fn(&mut NetworkHealth),
+            |health| health.observed_at = Timestamp::new("2026-10-09T00:00:10Z").unwrap(),
+            |health| health.admission_nonce_digest = Digest::of_text("another-boot"),
+        ] {
+            let mut changed = health.clone();
+            mutate(&mut changed);
+            let verification = verify_readback(&policy, &receipt, &changed);
+            assert_eq!(
+                verification.disposition,
+                ContainmentDisposition::Unverifiable
+            );
+            assert!(
+                NetworkVerification::verified(
+                    &policy,
+                    &receipt,
+                    verification,
+                    Timestamp::new("2026-10-09T00:00:02Z").unwrap()
+                )
+                .is_err()
+            );
+        }
+        let verification = verify_readback(&policy, &receipt, &health);
+        assert!(
+            NetworkVerification::verified(
+                &policy,
+                &receipt,
+                verification,
+                Timestamp::new("2026-10-09T00:00:30Z").unwrap()
+            )
+            .is_err()
+        );
     }
 
     fn full_matrix() -> Vec<OriginProbeResult> {

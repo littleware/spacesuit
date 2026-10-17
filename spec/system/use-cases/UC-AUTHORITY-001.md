@@ -6,7 +6,7 @@ title: Change and verify environment authority
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-07-20'
+updated: '2026-10-09'
 modules_involved: [backend-docker, configuration-policy, host-control, kubernetes-targets, network-control, projections, workspace]
 supports: [HLR-PLATFORM-003, HLR-PLATFORM-004, HLR-PLATFORM-005]
 ---
@@ -33,7 +33,7 @@ sequenceDiagram
   P-->>O: Effective diff, action, denials, residual risk
   O->>H: Explicitly authorize the planned lifecycle action
   H->>B: Recreate or restart exact owned boundary
-  B-->>P: Realization receipts and active probes
+  B-->>P: Realization receipts and exact inspection
   P-->>O: Requested, effective, realized, and verified report
 ```
 
@@ -51,7 +51,7 @@ sequenceDiagram
    A command-line switch cannot alter the grant decision.
 5. After explicit authorization where required, realize the complete boundary
    change without a partial policy transition.
-6. Inspect resources and run negative probes to prove removed mounts, routes,
+6. Inspect resources and compare installed state to prove removed mounts, routes,
    sockets, credentials, identities, ports, and privileges are absent.
 
 Misuse cases include a repository attempting to add a grant through an unknown
@@ -65,7 +65,7 @@ Given an existing environment has an explicitly granted host resource
 When the owner disables its capability parent in spacesuit.yaml and applies the previewed recreation
 Then every descendant is effective-disabled
 And no command-line environment or backend input restores the grant
-And active probes prove the old resource is unreachable
+And exact inspection proves the old authority is absent
 And unrelated declared durable state is preserved exactly as previewed
 ```
 

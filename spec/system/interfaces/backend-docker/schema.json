@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:backend-docker-provider:4.0.0",
+  "$id": "urn:spacesuit:interface:backend-docker-provider:5.0.0",
   "title": "Spacesuit Docker backend provider bundle",
   "oneOf": [
     { "$ref": "#/$defs/DockerTarget" },
@@ -72,7 +72,7 @@
       }
     },
     "ProviderEnvelopeConformanceFingerprint": {
-      "const": "sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0"
+      "const": "sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4"
     },
     "ProviderComponentPlanBinding": {
       "type": "object",
@@ -92,7 +92,8 @@
             "codex",
             "environment",
             "network",
-            "backend"
+            "backend",
+            "radio"
           ]
         },
         "interfaceId": { "$ref": "#/$defs/Id" },
@@ -154,8 +155,8 @@
         "componentPlans"
       ],
       "properties": {
-        "schema": { "const": "spacesuit.provider-request/v1" },
-        "contractVersion": { "const": "1.0.0" },
+        "schema": { "const": "spacesuit.provider-request/v2" },
+        "contractVersion": { "const": "2.0.0" },
         "conformanceFingerprint": {
           "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
         },
@@ -165,7 +166,7 @@
         "environmentId": { "$ref": "#/$defs/Id" },
         "provider": {
           "type": "string",
-          "enum": ["docker"]
+          "enum": ["docker", "kubernetes"]
         },
         "providerContractVersion": { "$ref": "#/$defs/Semver" },
         "kind": {
@@ -265,8 +266,8 @@
         "observedAt"
       ],
       "properties": {
-        "schema": { "const": "spacesuit.provider-response/v1" },
-        "contractVersion": { "const": "1.0.0" },
+        "schema": { "const": "spacesuit.provider-response/v2" },
+        "contractVersion": { "const": "2.0.0" },
         "conformanceFingerprint": {
           "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
         },
@@ -276,7 +277,7 @@
         "environmentId": { "$ref": "#/$defs/Id" },
         "provider": {
           "type": "string",
-          "enum": ["docker"]
+          "enum": ["docker", "kubernetes"]
         },
         "providerContractVersion": { "$ref": "#/$defs/Semver" },
         "kind": {

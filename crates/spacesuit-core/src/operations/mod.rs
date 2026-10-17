@@ -6,6 +6,7 @@ mod diagnostics;
 mod export;
 mod logs;
 mod recovery;
+mod runtime;
 mod store;
 
 pub use contract::{
@@ -25,7 +26,7 @@ pub use diagnostics::{
     DiagnosticBundleResult, DiagnosticDestination, DiagnosticManifestEntry, DiagnosticPreview,
     DiagnosticRecordKind, DiagnosticSnapshot,
 };
-pub use export::{ExportExecution, ExportExecutor, ExportPreview, ExportReceipt};
+pub use export::{ExportExecution, ExportExecutor, ExportPreview, ExportReceipt, WorkspaceArchive};
 pub use logs::{
     BoundedLogStore, ENVIRONMENT_LOG_BYTES, GLOBAL_LOG_BYTES, LOG_RETENTION_SECONDS,
     LOG_SEGMENT_BYTES, LogAppendDisposition, LogAppendResult, LogLevel, LogOutcome, LogRecord,
@@ -34,4 +35,5 @@ pub use logs::{
 pub use recovery::{
     RecoveryAction, RecoveryActionKind, RecoveryApplyResult, RecoveryInspection, RecoveryReason,
 };
-pub use store::{EnvironmentSetGuard, OperationsStore};
+pub use runtime::{NamedRuntime, ProjectRuntimeBinding};
+pub use store::{EnvironmentSetGuard, MAX_CONTRACT_RECORD_BYTES, OperationsStore};

@@ -27,20 +27,39 @@ the downstream Docker/Codex process arguments.
 The supervised interface accepts exactly one supported input mode: argument,
 prompt file, or stdin. It provides a stable result correlation ID, positive
 timeout, bounded process supervision, ordered native events, identifiable
-final output, and the exact upstream exit or signal result. JSON emits one
+final output, and the observed backend process result. JSON emits one
 versioned result; JSONL emits contiguously sequenced versioned events. Machine
 stdout is payload-only and diagnostics remain on stderr.
 
-Output queues and retained streams are bounded before launch. A caller that
-stops reading receives a classified backpressure outcome with buffer and
-retained-byte accounting; Spacesuit does not consume unlimited host memory.
-Cancellation, timeout, upstream failure, operating-system signal, and
-backpressure remain distinct terminal dispositions.
+Output queues and retained streams are bounded before launch. Confirmed
+backpressure termination includes buffer and retained-byte accounting;
+Spacesuit does not consume unlimited host memory. Cancellation, timeout,
+upstream failure, operating-system signal, and backpressure remain distinct
+terminal dispositions. If remote termination cannot be confirmed, completion
+is reported as unknown instead of asserting a terminal disposition.
 
 `spacesuit codex` remains attached to the invoking process and returns its
 terminal result directly. V1 does not retain a durable asynchronous run
 registry or expose separate `follow`, `wait`, and `cancel` commands. Starting
 again creates an independent foreground run.
+
+After an automatic Codex update, start a fresh headless task. Explicit official
+resume options are still passed through, but resuming an earlier headless task
+may fail; Spacesuit reports that failure without retrying or starting a substitute
+task. Interactive clients retain the same conversation across the update.
+
+For foreground Kubernetes `codex` or `exec`, Ctrl+C explicitly cancels the
+invocation by force-stopping its command process with SIGKILL, even while input
+or output is blocked. A cancelled result requires confirmed process exit and
+the numeric exit returned by the original execution. Spacesuit preserves that
+code without inferring a signal from values such as 137 or 130. Missing exit
+confirmation reports a non-retryable unknown-completion failure; a confirmed
+stop without its numeric exit also fails without a fabricated terminal record.
+Neither failure automatically replays work.
+An interrupted headless Codex thread is not guaranteed to remain resumable;
+ordinary interactive interruption is unchanged. Connection loss, the native
+wait deadline and output-capacity failure release local supervision without
+cancelling admitted work.
 
 Radio uses the same accepted Codex session and driver contract. A bound private
 Slack thread may start or resume work, steer or interrupt the active turn, or

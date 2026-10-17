@@ -20,6 +20,13 @@ schema_version: "1"
 project:
   name: spacesuit
 
+# Optional runtime name. Omit it to use the local Docker runtime. Any other
+# name is an installation this machine added with `spacesuit runtime add`;
+# `spacesuit project register`
+# resolves it through machine-local settings. Connection, namespace, and
+# storage details are never project settings.
+# runtime: docker
+
 # Required project source. Remote mode clones the selected repository into the
 # managed /workspace directory. Local-only mode creates a Git workspace without a
 # remote acquisition step and must omit repository.

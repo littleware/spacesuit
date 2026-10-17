@@ -1,4 +1,5 @@
 schemaVersion: "1"
+runtime: docker
 project:
   id: example-local
 backend:

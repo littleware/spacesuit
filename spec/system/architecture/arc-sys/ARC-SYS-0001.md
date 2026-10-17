@@ -12,6 +12,7 @@ supports:
 - HLR-PLATFORM-005
 - HLR-PLATFORM-006
 - HLR-PLATFORM-007
+- HLR-PLATFORM-011
 - NFR-PLATFORM-OPS-001
 - NFR-PLATFORM-OPS-002
 - NFR-PLATFORM-OPS-003
@@ -28,7 +29,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-09'
 ---
 
 # Module boundaries and integration patterns
@@ -56,6 +57,33 @@ packages and activation in its existing store. The builder owns only the fixed
 immutable transformation and provenance, with no runtime-data mounts, application
 state or lifecycle API. Existing modules retain ownership. The Docker provider
 IFC defines the closed job seam; TC-ACC-HOST-CONTROL-003 verifies independence.
+
+WP-026/ADR-027 proposes hosting these same components on Kubernetes. The
+proposed backend-kubernetes adapter sits beside backend-docker behind the
+existing provider boundary; host-control retains admission, lifecycle and
+durable records. Separate Hub and Controller Pods preserve their independent
+authority and removal semantics. Private mutual TLS carries existing bounded
+control frames, while owner administration stays local to each service.
+One primary Pod per environment mounts the existing workspace and complete
+Codex-home scopes on separate claims. No operator, CRD, broker, database or
+resident workstation bridge is introduced. Native connections are transient;
+Radio/session/app-server behavior and module ownership remain unchanged.
+This deployment extension is active through WP-026 and
+qualified independently at G12. It does not alter the current local
+deployment or external Kubernetes target capability.
+
+The WP-026 boundary requires a single shared runtime
+implementation for the Controller service/executable, admin protocol,
+registration, prepared launch/Fresh completion, setup sequencing and Codex
+update orchestration. The generic Controller's existing `RuntimeBackend` port
+remains in core. Backends implement infrastructure effects and transports;
+neutral contracts remain in core and the executable selects concrete adapters.
+Common CLI commands consume the shared admin API. Hub/session behavior remains
+shared. This extraction adds no logical service or store and does not transfer
+module data ownership. The closed supervisor starts one project-image container;
+installation, current rule read-back and policy readiness precede one boot-bound
+open call. The hosting design governs its realization.
+
 ```mermaid
 flowchart LR
   User["Developer"] --> Host["host-control"]
@@ -320,8 +348,9 @@ unrepresentable target but cannot move or rewrite it silently.
   by default, or explicit one-way copy into owned secret storage.
 - Host Codex configuration, sessions, history, logs, caches, and unrelated home
   content are not imported. Only the exact selected live file permits host writes.
-- Credential delivery is independent of network grants and waits for every
-  required uncredentialed policy probe.
+- Credential delivery is independent of network grants and waits for exact
+  installed-rule read-back and comparison bound to the current admitted boot.
+  Packet qualification belongs to setup and acceptance, not launch admission.
 - Secret bytes never appear in command arguments, portable configuration,
   resolved plans, ordinary logs, dry runs, diagnostics, generated project
   files, build contexts, image layers, exports, or archives.
@@ -438,13 +467,13 @@ unrepresentable target but cannot move or rewrite it silently.
 5. The selected Docker backend creates the primary environment behind its
    closed admission supervisor. For a restricted plan, the pinned helper
    installs and proves the namespace-scoped kernel program and is removed;
-   host-native policy DNS and gateway health plus independent negative probes
+   host-native policy DNS and gateway health plus exact installed-state comparison
    pass before credentials or project code are released. The selected Docker
    backend then realizes the remaining local environment requests and emits
    resource receipts and observed facts.
 6. `host-control` journals receipts. `configuration-policy` and
    `network-control` compare requested, realized, and actively verified state.
-7. Only after readiness and required negative probes pass does `projections`
+7. Only after readiness and exact installed-state comparison pass does `projections`
    deliver credentials and `codex` start the exact official app-server and
    release the workload admission gate.
 
@@ -549,11 +578,11 @@ unrepresentable target but cannot move or rewrite it silently.
   the Hub or target environment was offline; queued work is
   reconciled against identity, Radio lease, age, environment, plan fingerprint, and
   session state before any dispatch.
-- If a component that enforces a claimed denial becomes unhealthy or
-  unverifiable, block new starts, attachments, and credentials; disconnect the
-  active client; and verifiably pause every governed workload origin or stop
-  its compute. Preserve durable state and resume only after health, inspection,
-  and required negative probes pass under the unchanged plan.
+- ADR-013 governs both backends: observation loss preserves installed protection,
+  admitted work and authenticated same-boot remote control while blocking new boots,
+  credentials and authority changes. Observed protection drift cuts old and new
+  traffic and halts every origin. Preserve durable state; exact unchanged-plan
+  read-back restores healthy operation without per-launch or recovery probes.
 
 ## Deferred and optional backend candidates
 

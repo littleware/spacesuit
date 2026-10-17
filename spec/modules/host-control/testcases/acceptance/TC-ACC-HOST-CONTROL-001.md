@@ -159,12 +159,14 @@ automated_by: []
    Generate doctor, bounded logs, a previewed diagnostic bundle, an export
    receipt, and garbage-collection dry runs. Prove host-control launch performs
    no package-update lookup, download, installation, or migration.
-8. Lose an outer enforcement dependency while work is running. Verify gates
-   close before containment, every origin becomes proven paused/stopped or an
-   explicit no-proof unverified observation, and no healthy tuple can publish.
-   Restore health under the unchanged plan and prove recovery remains gated and
-   quiesced until stabilized health, realized-state inspection, and the full
-   negative probe suite form one passed aggregate and a current denial proof.
+8. Exercise ADR-013 on Docker and Kubernetes. Observation loss preserves installed
+   rules, useful agent work and real chat, steer, interrupt and authenticated same-boot
+   reconnect. New boots, credentials and authority changes remain blocked. Restored
+   matching observation returns to healthy without agent restart or uncertain replay.
+   Inject actual drift separately: drop-all cuts open streams, every origin is proven
+   paused/stopped or critical-uncontained, and recovery stays closed until unchanged
+   plan, stabilized health and exact installed-state comparison pass.
+
 9. Create a restricted environment under a fresh admission nonce and race
    project entrypoints, hooks, attach/exec, credentials, Codex, and Radio work
    against helper setup. Inject helper failure, wrong namespace, surviving
@@ -200,11 +202,10 @@ automated_by: []
     ownership, publication, app-server start, and client reconnection failures;
     include an attached official proxy disconnecting during app-server stop
     and persistent post-signal inspection failure. Verify restricted creation
-    retains exact stdin-disconnect behavior, Dev Containers reuses the same
-    primary, and controller loss closes admission and stops compute while
-    independent kernel default drop continues to deny forbidden traffic;
-    require a failed command, no false ready result, and recovery through exact
-    supported local retry/launch. Race a selected lifecycle change against
+    starts closed, Dev Containers reuses the same primary, and Controller
+    observation loss preserves admitted work and authenticated same-boot control
+    while independent kernel default drop continues to deny forbidden traffic.
+    Block new delivery; restore current observation without agent restart or replay. Race a selected lifecycle change against
     refresh and reject crossed generations. Keep authentication bytes, account
     identities, private paths, and raw transcripts out of retained evidence.
 

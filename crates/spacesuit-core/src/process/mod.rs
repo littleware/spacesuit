@@ -14,8 +14,9 @@ use crate::host_control::HostControlError;
 use zeroize::Zeroizing;
 
 pub use supervised::{
-    CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedProcessOutcome,
-    SupervisedTermination, SupervisionLimits, supervise_child,
+    CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedIo,
+    SupervisedProcessOutcome, SupervisedTermination, SupervisionLimits, supervise_child,
+    supervise_process,
 };
 
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;

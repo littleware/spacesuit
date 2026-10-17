@@ -2,58 +2,52 @@
 id: CTRL-SEC-004
 aliases: []
 type: security-control
-title: Fail-closed enforcement-health quiescence
+title: Preserve protected work and remote control during observation loss
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-16'
+updated: '2026-10-09'
 satisfies_nfrs: [NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
 compliance: []
 scope: system
 ---
 
-# CTRL-SEC-004: Fail-closed enforcement-health quiescence
+# Enforcement continuation and drift response
 
 ## Control intent
 
-Stop governed execution when Spacesuit can no longer substantiate an outer
-denial, without deleting durable state or overstating containment.
+Preserve protected admitted work and remote control during observation loss on both
+backends. Cut traffic and stop on observed protection drift without deleting durable
+state or overstating current verification.
 
 ## Implementation guidance
 
-- Mark enforcement unknown and block starts, attachments, exec paths,
-  forwarding, credential delivery, and refresh.
-- Require the outer data-plane default drop to survive gateway, resolver,
-  inspector, controller, and health-channel loss. A component failure must
-  remove connectivity or leave denial intact, never bypass the policy path.
-  A provider unable to prove that property is unsupported for a restricted
-  plan before launch.
-- In the single-primary-container realization, the namespace-scoped kernel
-  program keeps allowing only the now-unreachable host policy gateway when
-  controller, gateway, or resolver health is lost. No helper or privileged
-  daemon must remain alive for the drop path to persist.
-- Disconnect active Codex and prevent automatic reconnect.
-- Verifiably pause every governed workload origin only when the backend proves
-  complete pause; otherwise stop compute.
-- Treat an unverifiable halt as critical-uncontained and continue visible,
-  bounded halt and reconciliation attempts.
-- Treat discovery of a disqualifying authority, ungoverned interface, new
-  origin, alternate control channel, or packet success outside the plan as
-  enforcement loss. Revoke any positive containment disposition immediately.
-- Treat container restart, namespace recreation, restore, provider restart,
-  late attachment, VPN/proxy/DNS/IPv6 change, or missing provider event as a
-  new closed-admission epoch. Stale helper or ruleset evidence cannot reopen it.
-- Preserve every durable scope. Resume only under the same plan after component
-  health stabilizes, realized state matches, and all required negatives pass.
+- Qualify workload-inaccessible independent kernel enforcement before admission.
+  Controller, inspector and health-channel liveness cannot be required to keep its
+  denials active. Failed gateway/resolver routes remain unavailable without fallback.
+- Under observation loss, retain admitted work and authenticated same-boot chat,
+  steer, interrupt and reconnect. Refuse new boots, credential delivery and authority
+  changes. Reconnection proves the exact admitted boot under existing control authority.
+  An old receipt cannot admit a replacement or unknown identity.
+- Report degraded with explicitly historical proof. Reconcile matching live state to
+  healthy without agent restart or request replay. Restore unavailable transport using
+  its existing authenticated route. Hub outage affects Radio only.
+- Observed rule, identity, namespace or authority drift installs drop-all that cuts
+  old and new connections, closes every gate, disconnects clients and halts all origins.
+  Complete verified pause is permitted; otherwise stop. Failed or unverified cutoff
+  or halt is critical-uncontained with bounded visible retry.
+- A claimed live-dependent denial without independent protection must quiesce on
+  dependency loss; it cannot assume the continuation rule applies.
+- Preserve durable scopes. Every new boot starts closed. Recovery from drift requires
+  complete halt proof, unchanged plan, stabilized health and matching installed-state
+  inspection; packet probes are qualification checks, not recovery steps.
 
 ## Verification
 
-- Execute `TC-SEC-PLATFORM-004` with fault injection against every enforcement
-  component and origin class.
+Execute TC-SEC-PLATFORM-004 and WP-026 K12/K19/K31/K35 with real remote clients on
+Docker and Kubernetes, independently injecting observation loss and protection drift.
 
 ## Evidence
 
-- State-transition journal, data-plane fail-closed proof, admission and
-  credential blocks, disconnect event, pause/stop inspection, durable-state
-  hashes, retry history, containment-disposition transition, and recovery
-  probe bundle.
+Concise binding, gate, remote-control, traffic, halt and recovery observations plus
+durable-scope comparisons. Record unavailable transport separately from policy denial.

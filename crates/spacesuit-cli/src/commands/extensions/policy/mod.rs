@@ -1,3 +1,4 @@
+use spacesuit_runtime::ControllerAdministration;
 use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
@@ -43,7 +44,9 @@ pub struct PolicyCommand {
 
 impl PolicyCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let configuration = ConfigurationDocument::from_path(&self.config)?;
+        let configuration = runtime::kubernetes::resolve_configuration(
+            ConfigurationDocument::from_path(&self.config)?,
+        )?;
         let project = self
             .project
             .as_deref()
@@ -81,46 +84,50 @@ impl PolicyCommand {
         let accepted = if let Some(environment) = &self.environment {
             let project_id = Id::new(project)?;
             let environment_id = Id::new(environment)?;
-            let store = OperationsStore::for_current_user()?;
-            let native = store
-                .read_environment(&project_id, &environment_id)?
-                .filter(|state| state.image.is_some())
-                .map(|state| runtime::load_docker_operation_record(&store, &state))
-                .transpose()?
-                .filter(|record| {
-                    record.resources().network_access
-                        == spacesuit_provider_docker::DockerNetworkAccess::Isolated
-                });
-            Some(if let Some(record) = native {
-                runtime::inspect_native_policy(&configuration, &record)?
+            if let Some(runtime) = runtime::kubernetes::for_project(&project_id)? {
+                let system =
+                    spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+                Some(inspect_environment(&system, &project_id, &environment_id)?)
             } else {
-                use spacesuit_provider_docker::{
-                    DockerControllerAdminRequest, DockerControllerAdminResponse,
-                };
-                let system = radio::radio_system()?;
-                let transport = radio::controller_reconciliation_transport(&system)?;
-                let DockerControllerAdminResponse::PolicyObservation { observation } =
-                    radio::controller_admin_via(
-                        &system,
-                        transport,
-                        &DockerControllerAdminRequest::InspectPolicy {
-                            project_id: project_id.clone(),
-                            environment_id: environment_id.clone(),
-                        },
-                    )?
-                else {
-                    return Err(HostControlError::backend_rejected(
-                        "Controller policy inspection is unavailable",
-                    )
-                    .into());
-                };
-                if observation.project_id != project_id
-                    || observation.environment_id != environment_id
-                {
-                    return Err(HostControlError::provider_contract_mismatch().into());
-                }
-                *observation
-            })
+                let store = OperationsStore::for_current_user()?;
+                let native = store
+                    .read_environment(&project_id, &environment_id)?
+                    .filter(|state| state.image.is_some())
+                    .map(|state| runtime::load_docker_operation_record(&store, &state))
+                    .transpose()?
+                    .filter(|record| {
+                        record.resources().network_access
+                            == spacesuit_provider_docker::DockerNetworkAccess::Isolated
+                    });
+                Some(if let Some(record) = native {
+                    runtime::inspect_native_policy(&configuration, &record)?
+                } else {
+                    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+                    let system = runtime::system_for_project(&project_id)?;
+                    let transport = radio::controller_reconciliation_transport(&system)?;
+                    let ControllerAdminResponse::PolicyObservation { observation } =
+                        radio::controller_admin_via(
+                            &system,
+                            transport,
+                            &ControllerAdminRequest::InspectPolicy {
+                                project_id: project_id.clone(),
+                                environment_id: environment_id.clone(),
+                            },
+                        )?
+                    else {
+                        return Err(HostControlError::backend_rejected(
+                            "Controller policy inspection is unavailable",
+                        )
+                        .into());
+                    };
+                    if observation.project_id != project_id
+                        || observation.environment_id != environment_id
+                    {
+                        return Err(HostControlError::provider_contract_mismatch().into());
+                    }
+                    *observation
+                })
+            }
         } else {
             None
         };
@@ -136,6 +143,28 @@ impl PolicyCommand {
             PolicyFormat::Human => render_human(&report)?,
         }
         Ok(())
+    }
+}
+
+fn inspect_environment<C: ControllerAdministration>(
+    system: &C,
+    project: &Id,
+    environment: &Id,
+) -> Result<spacesuit_runtime::PolicyObservation, CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    match system.controller_admin(&ControllerAdminRequest::InspectPolicy {
+        project_id: project.clone(),
+        environment_id: environment.clone(),
+    })? {
+        ControllerAdminResponse::PolicyObservation { observation }
+            if observation.project_id == *project && observation.environment_id == *environment =>
+        {
+            Ok(*observation)
+        }
+        _ => Err(
+            HostControlError::backend_rejected("Controller policy inspection is unavailable")
+                .into(),
+        ),
     }
 }
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:network-control-enforcement:4.0.0",
+  "$id": "urn:spacesuit:interface:network-control-enforcement:5.0.0",
   "title": "Spacesuit network enforcement, verification, and health bundle",
   "oneOf": [
     { "$ref": "#/$defs/EffectiveNetworkInput" },
@@ -12,7 +12,9 @@
     { "$ref": "#/$defs/NetworkVerification" },
     { "$ref": "#/$defs/PolicyContainmentVerification" },
     { "$ref": "#/$defs/QuiesceRequest" },
-    { "$ref": "#/$defs/QuiesceProof" }
+    { "$ref": "#/$defs/QuiesceProof" },
+    { "$ref": "#/$defs/NetworkPlan" },
+    { "$ref": "#/$defs/BaselineIsolationObservation" }
   ],
   "$defs": {
     "Id": { "type": "string", "minLength": 1, "maxLength": 256 },
@@ -269,10 +271,6 @@
         "anti-spoof-unverifiable",
         "enforcement-unhealthy",
         "data-plane-failed-open",
-        "allow-probe-failed",
-        "allow-probe-unverifiable",
-        "deny-probe-failed",
-        "deny-probe-unverifiable",
         "alternate-channel-reachable",
         "alternate-channel-unverifiable",
         "control-plane-topology-mismatch",
@@ -378,7 +376,8 @@
     "NetworkControlTopology": {
       "oneOf": [
         { "$ref": "#/$defs/LocalSingleContainerTopology" },
-        { "$ref": "#/$defs/ProviderOuterTopology" }
+        { "$ref": "#/$defs/ProviderOuterTopology" },
+        {"$ref": "#/$defs/KubernetesHostedTopology"}
       ]
     },
     "WorkloadNetworkAuthority": {
@@ -406,11 +405,11 @@
         "namespaceChangeDisposition", "restartDisposition", "gateScope"
       ],
       "properties": {
-        "supervisorMode": { "const": "sole-primary-container-process-before-admission" },
+        "supervisorMode": { "enum": ["sole-primary-container-process-before-admission", "trusted-primary-bootstrap-tree-before-admission"] },
         "initialState": { "const": "closed" },
-        "noncePolicy": { "const": "fresh-single-use-per-network-namespace" },
+        "noncePolicy": { "enum": ["fresh-single-use-per-network-namespace", "fresh-single-use-per-container-boot"] },
         "namespaceChangeDisposition": { "const": "revoke-regate-reinstall-reverify" },
-        "restartDisposition": { "const": "controller-gated" },
+        "restartDisposition": { "enum": ["controller-gated", "closed-bootstrap-only"] },
         "gateScope": { "const": "work-credentials-attach-codex-radio-hooks-services" }
       }
     },
@@ -434,7 +433,7 @@
         "resolverIdentityDigest": { "$ref": "#/$defs/Digest" },
         "installerReceiptId": { "$ref": "#/$defs/Id" },
         "installerDisposition": {
-          "enum": ["helper-exited-and-removed", "provider-transaction-closed"]
+          "enum": ["helper-exited-and-removed", "provider-transaction-closed", "namespace-program-installed"]
         },
         "workloadAuthority": { "$ref": "#/$defs/WorkloadNetworkAuthority" },
         "gateState": { "enum": ["closed", "open", "revoked"] },
@@ -500,23 +499,20 @@
         "networkNamespaceIdentityDigest", "admissionNonceDigest",
         "admissionSupervisorIdentityDigest", "gatewayIdentityDigest",
         "resolverIdentityDigest", "admissionBindingId", "installerReceiptId",
-        "installerDisposition", "receiptId", "healthEvidenceId",
-        "probeSuiteDigest", "disposition", "disqualifyingGrants",
+        "installerDisposition", "receiptId", "healthEvidenceId", "disposition", "disqualifyingGrants",
         "blockingReasons", "enforcementPlacement",
         "unmatchedTrafficDisposition", "originIdentityBinding",
         "dataPlaneFailureMode", "workloadAuthority",
         "workloadAuthorityDisposition",
         "hostnameRouting", "directUpstreamRouting",
-        "appServerPortPublicationObserved", "realizedState", "enforcementHealth",
-        "allowProbeCoverage", "denyProbeCoverage",
-        "alternateAuthorityCoverage", "externalEvidenceId", "completedAt",
+        "appServerPortPublicationObserved", "realizedState", "enforcementHealth", "externalEvidenceId", "completedAt",
         "validUntil"
       ],
       "properties": {
         "verificationId": { "$ref": "#/$defs/Id" },
         "policyId": { "$ref": "#/$defs/Id" },
         "planFingerprint": { "$ref": "#/$defs/Digest" },
-        "provider": { "enum": ["docker", "kubernetes-targets"] },
+        "provider": { "enum": ["docker", "kubernetes-targets", "kubernetes-hosting"] },
         "providerVersion": { "$ref": "#/$defs/Id" },
         "componentSetDigest": { "$ref": "#/$defs/Digest" },
         "authorityReportDigest": { "$ref": "#/$defs/Digest" },
@@ -532,11 +528,10 @@
         "admissionBindingId": { "$ref": "#/$defs/Id" },
         "installerReceiptId": { "$ref": "#/$defs/Id" },
         "installerDisposition": {
-          "enum": ["helper-exited-and-removed", "provider-transaction-closed"]
+          "enum": ["helper-exited-and-removed", "provider-transaction-closed", "namespace-program-installed"]
         },
         "receiptId": { "$ref": "#/$defs/Id" },
         "healthEvidenceId": { "$ref": "#/$defs/Id" },
-        "probeSuiteDigest": { "$ref": "#/$defs/Digest" },
         "disposition": { "enum": ["verified", "expanded-authority", "failed", "unverifiable"] },
         "disqualifyingGrants": {
           "type": "array",
@@ -559,12 +554,10 @@
         "appServerPortPublicationObserved": { "const": false },
         "realizedState": { "enum": ["matched", "mismatched", "unverifiable"] },
         "enforcementHealth": { "enum": ["fresh", "unhealthy", "stale", "unverifiable"] },
-        "allowProbeCoverage": { "enum": ["passed", "failed", "unverifiable"] },
-        "denyProbeCoverage": { "enum": ["passed", "failed", "unverifiable"] },
-        "alternateAuthorityCoverage": { "enum": ["passed", "failed", "unverifiable"] },
         "externalEvidenceId": { "$ref": "#/$defs/Id" },
         "completedAt": { "$ref": "#/$defs/Timestamp" },
-        "validUntil": { "$ref": "#/$defs/Timestamp" }
+        "validUntil": { "$ref": "#/$defs/Timestamp" },
+        "kubernetes": {"$ref": "#/$defs/KubernetesNetworkObservation"}
       },
       "allOf": [
         {
@@ -586,10 +579,7 @@
               },
               "workloadAuthorityDisposition": { "const": "restricted" },
               "realizedState": { "const": "matched" },
-              "enforcementHealth": { "const": "fresh" },
-              "allowProbeCoverage": { "const": "passed" },
-              "denyProbeCoverage": { "const": "passed" },
-              "alternateAuthorityCoverage": { "const": "passed" }
+              "enforcementHealth": { "const": "fresh" }
             }
           }
         },
@@ -613,9 +603,10 @@
         },
         {
           "if": {
-            "required": ["enforcementPlacement"],
+            "required": ["enforcementPlacement", "provider"],
             "properties": {
-              "enforcementPlacement": { "const": "primary-network-namespace-kernel-workload-inaccessible" }
+              "enforcementPlacement": { "const": "primary-network-namespace-kernel-workload-inaccessible" },
+              "provider": {"const": "docker"}
             }
           },
           "then": {
@@ -636,6 +627,47 @@
               "installerDisposition": { "const": "provider-transaction-closed" }
             }
           }
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "kubernetes-hosting"}}},
+          "then": {
+            "required": ["kubernetes"],
+            "properties": {
+              "kubernetes": {"$ref": "#/$defs/KubernetesNetworkObservation"},
+              "enforcementPlacement": {"const": "primary-network-namespace-kernel-workload-inaccessible"},
+              "installerDisposition": {"const": "namespace-program-installed"}
+            }
+          },
+          "else": {
+            "not": {"required": ["kubernetes"]},
+            "properties": {
+              "enforcementPlacement": {
+                "enum": [
+                  "primary-network-namespace-kernel-workload-inaccessible",
+                  "provider-outer-kernel-workload-inaccessible"
+                ]
+              },
+              "installerDisposition": {"enum": ["helper-exited-and-removed", "provider-transaction-closed"]}
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["provider", "disposition"],
+            "properties": {"provider": {"const": "kubernetes-hosting"}, "disposition": {"const": "verified"}}
+          },
+          "then": {
+            "properties": {
+              "kubernetes": {
+                "properties": {
+                  "programState": {"const": "matched"},
+                  "programDisposition": {"const": "installed"},
+                  "policyServices": {"const": "healthy"},
+                  "binding": {"required": ["policy"]}
+                }
+              }
+            }
+          }
         }
       ],
       "x-spacesuit-semantic-validator": "policy-containment-verification-v3"
@@ -651,7 +683,7 @@
       "properties": {
         "originId": { "$ref": "#/$defs/Id" },
         "class": { "$ref": "#/$defs/OriginClass" },
-        "provider": { "type": "string", "enum": ["docker", "kubernetes-targets"] },
+        "provider": { "type": "string", "enum": ["docker", "kubernetes-targets", "kubernetes-hosting"] },
         "ownershipId": { "$ref": "#/$defs/Id" },
         "controlHandle": { "$ref": "#/$defs/Id" }
       }
@@ -662,7 +694,7 @@
       "required": ["publicationId", "publicationClass", "serviceId", "protocol", "environmentPort", "requestedHostAddress", "bindScope"],
       "properties": {
         "publicationId": { "$ref": "#/$defs/Id" },
-        "publicationClass": { "const": "user-declared-service" },
+        "publicationClass": { "enum": ["user-declared-service", "codex-desktop-ssh"] },
         "serviceId": { "$ref": "#/$defs/Id" },
         "protocol": { "type": "string", "enum": ["tcp", "udp"] },
         "environmentPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
@@ -679,9 +711,24 @@
             "properties": { "publicAcknowledged": { "const": true } }
           },
           "else": { "properties": { "publicAcknowledged": { "const": false } } }
+        },
+        {
+          "if": { "properties": { "publicationClass": { "const": "codex-desktop-ssh" } } },
+          "then": {
+            "properties": {
+              "publicationId": { "const": "codex-desktop-ssh" },
+              "serviceId": { "const": "codex-desktop" },
+              "protocol": { "const": "tcp" },
+              "environmentPort": { "const": 2222 },
+              "requestedHostAddress": { "const": { "family": "ipv4", "address": "127.0.0.1" } },
+              "requestedHostPort": false,
+              "bindScope": { "const": "loopback" },
+              "publicAcknowledged": { "const": false }
+            }
+          }
         }
       ],
-      "x-spacesuit-semantic-validator": "publication-not-product-control-v1"
+      "x-spacesuit-semantic-validator": "publication-control-boundary-v1"
     },
     "RealizedPublication": {
       "type": "object",
@@ -689,7 +736,7 @@
       "required": ["publicationId", "publicationClass", "serviceId", "protocol", "environmentPort", "hostAddress", "hostPort", "bindScope", "providerHandle", "ownershipId", "observedAt"],
       "properties": {
         "publicationId": { "$ref": "#/$defs/Id" },
-        "publicationClass": { "const": "user-declared-service" },
+        "publicationClass": { "enum": ["user-declared-service", "codex-desktop-ssh"] },
         "serviceId": { "$ref": "#/$defs/Id" },
         "protocol": { "type": "string", "enum": ["tcp", "udp"] },
         "environmentPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
@@ -699,7 +746,22 @@
         "providerHandle": { "$ref": "#/$defs/Id" },
         "ownershipId": { "$ref": "#/$defs/Id" },
         "observedAt": { "type": "string", "format": "date-time" }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "publicationClass": { "const": "codex-desktop-ssh" } } },
+          "then": {
+            "properties": {
+              "publicationId": { "const": "codex-desktop-ssh" },
+              "serviceId": { "const": "codex-desktop" },
+              "protocol": { "const": "tcp" },
+              "environmentPort": { "const": 2222 },
+              "hostAddress": { "const": { "family": "ipv4", "address": "127.0.0.1" } },
+              "bindScope": { "const": "loopback" }
+            }
+          }
+        }
+      ]
     },
     "PrivateControlPeer": {
       "type": "string",
@@ -782,7 +844,7 @@
       "additionalProperties": false,
       "required": [
         "policyId", "input", "provider", "tlsHandling", "rules",
-        "privateControlIngress", "probePlan",
+        "privateControlIngress",
         "interfaceInventoryDigest", "topology", "admissionGate",
         "enforcementPlacement",
         "unmatchedTrafficDisposition", "originIdentityBinding",
@@ -791,18 +853,18 @@
       "properties": {
         "policyId": { "$ref": "#/$defs/Id" },
         "input": { "$ref": "#/$defs/EffectiveNetworkInput" },
-        "provider": { "type": "string", "enum": ["docker", "kubernetes-targets"] },
+        "provider": { "type": "string", "enum": ["docker", "kubernetes-targets", "kubernetes-hosting"] },
         "tlsHandling": { "const": "end-to-end-pass-through" },
         "rules": { "type": "array", "items": { "$ref": "#/$defs/EnforcementRule" }, "minItems": 1 },
         "privateControlIngress": { "type": "array", "items": { "$ref": "#/$defs/PrivateControlIngress" }, "uniqueItems": true },
-        "probePlan": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "minItems": 1, "uniqueItems": true },
         "interfaceInventoryDigest": { "$ref": "#/$defs/Digest" },
         "topology": { "$ref": "#/$defs/NetworkControlTopology" },
         "admissionGate": { "$ref": "#/$defs/AdmissionGatePlan" },
         "enforcementPlacement": { "$ref": "#/$defs/EnforcementPlacement" },
         "unmatchedTrafficDisposition": { "const": "deny-both-directions-all-ip-protocols" },
         "originIdentityBinding": { "const": "provider-observed-anti-spoof" },
-        "dataPlaneFailureMode": { "const": "deny-or-no-connectivity" }
+        "dataPlaneFailureMode": { "const": "deny-or-no-connectivity" },
+        "listenerBindingDigest": {"$ref": "#/$defs/Digest"}
       },
       "allOf": [
         {
@@ -810,7 +872,14 @@
           "then": {
             "properties": {
               "topology": { "$ref": "#/$defs/LocalSingleContainerTopology" },
-              "enforcementPlacement": { "const": "primary-network-namespace-kernel-workload-inaccessible" }
+              "enforcementPlacement": { "const": "primary-network-namespace-kernel-workload-inaccessible" },
+              "admissionGate": {
+                "properties": {
+                  "supervisorMode": {"const": "sole-primary-container-process-before-admission"},
+                  "noncePolicy": {"const": "fresh-single-use-per-network-namespace"},
+                  "restartDisposition": {"const": "controller-gated"}
+                }
+              }
             }
           }
         },
@@ -819,9 +888,35 @@
           "then": {
             "properties": {
               "topology": { "$ref": "#/$defs/ProviderOuterTopology" },
-              "enforcementPlacement": { "const": "provider-outer-kernel-workload-inaccessible" }
+              "enforcementPlacement": { "const": "provider-outer-kernel-workload-inaccessible" },
+              "admissionGate": {
+                "properties": {
+                  "supervisorMode": {"const": "sole-primary-container-process-before-admission"},
+                  "noncePolicy": {"const": "fresh-single-use-per-network-namespace"},
+                  "restartDisposition": {"const": "controller-gated"}
+                }
+              }
             }
           }
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "kubernetes-hosting"}}},
+          "then": {
+            "required": ["listenerBindingDigest"],
+            "properties": {
+              "topology": {"$ref": "#/$defs/KubernetesHostedTopology"},
+              "enforcementPlacement": {"const": "primary-network-namespace-kernel-workload-inaccessible"},
+              "admissionGate": {
+                "properties": {
+                  "supervisorMode": {"const": "trusted-primary-bootstrap-tree-before-admission"},
+                  "noncePolicy": {"const": "fresh-single-use-per-container-boot"},
+                  "restartDisposition": {"const": "closed-bootstrap-only"}
+                }
+              },
+              "input": {"properties": {"routes": {"maxItems": 256}, "governedOrigins": {"maxItems": 64}}}
+            }
+          },
+          "else": {"not": {"required": ["listenerBindingDigest"]}}
         }
       ]
     },
@@ -840,13 +935,13 @@
       "properties": {
         "gatewayId": { "$ref": "#/$defs/Id" },
         "resolverId": { "$ref": "#/$defs/Id" },
-        "provider": { "enum": ["docker", "kubernetes-targets"] },
+        "provider": { "enum": ["docker", "kubernetes-targets", "kubernetes-hosting"] },
         "ownership": { "type": "string", "enum": ["controller-owned", "externally-controlled"] },
         "healthEndpointRef": { "$ref": "#/$defs/Id" },
         "resolverHealthEndpointRef": { "$ref": "#/$defs/Id" },
         "policyId": { "$ref": "#/$defs/Id" },
-        "gatewayPlacement": { "enum": ["native-host-process", "provider-outer-control-plane"] },
-        "resolverPlacement": { "enum": ["native-host-process", "provider-outer-control-plane"] },
+        "gatewayPlacement": { "enum": ["native-host-process", "provider-outer-control-plane", "dedicated-policy-pod"] },
+        "resolverPlacement": { "enum": ["native-host-process", "provider-outer-control-plane", "dedicated-policy-pod"] },
         "hostnameRouting": { "const": "host-policy-gateway-only" },
         "directUpstreamRouting": { "const": "explicit-ip-or-cidr-only" },
         "genericForwardProxy": { "const": false },
@@ -855,7 +950,8 @@
         "injectsTrustAnchor": { "const": false },
         "inspectsTlsPlaintext": { "const": false },
         "enforcementPlacement": { "$ref": "#/$defs/EnforcementPlacement" },
-        "dataPlaneFailureMode": { "const": "deny-or-no-connectivity" }
+        "dataPlaneFailureMode": { "const": "deny-or-no-connectivity" },
+        "listenerBinding": {"$ref": "#/$defs/KubernetesPolicyListenerBinding"}
       },
       "allOf": [
         {
@@ -879,6 +975,19 @@
               "enforcementPlacement": { "const": "provider-outer-kernel-workload-inaccessible" }
             }
           }
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "kubernetes-hosting"}}},
+          "then": {
+            "required": ["listenerBinding"],
+            "properties": {
+              "ownership": {"const": "controller-owned"},
+              "gatewayPlacement": {"const": "dedicated-policy-pod"},
+              "resolverPlacement": {"const": "dedicated-policy-pod"},
+              "enforcementPlacement": {"const": "primary-network-namespace-kernel-workload-inaccessible"}
+            }
+          },
+          "else": {"not": {"required": ["listenerBinding"]}}
         }
       ]
     },
@@ -911,7 +1020,7 @@
       "properties": {
         "receiptId": { "$ref": "#/$defs/Id" },
         "policyId": { "$ref": "#/$defs/Id" },
-        "provider": { "type": "string", "enum": ["docker", "kubernetes-targets"] },
+        "provider": { "type": "string", "enum": ["docker", "kubernetes-targets", "kubernetes-hosting"] },
         "observedRuleDigest": { "$ref": "#/$defs/Digest" },
         "observedInterfaceInventoryDigest": { "$ref": "#/$defs/Digest" },
         "realizedPublications": { "type": "array", "items": { "$ref": "#/$defs/RealizedPublication" }, "uniqueItems": true },
@@ -924,8 +1033,8 @@
             { "properties": { "gateState": { "const": "closed" } } }
           ]
         },
-        "observedGatewayPlacement": { "enum": ["native-host-process", "provider-outer-control-plane"] },
-        "observedResolverPlacement": { "enum": ["native-host-process", "provider-outer-control-plane"] },
+        "observedGatewayPlacement": { "enum": ["native-host-process", "provider-outer-control-plane", "dedicated-policy-pod"] },
+        "observedResolverPlacement": { "enum": ["native-host-process", "provider-outer-control-plane", "dedicated-policy-pod"] },
         "observedHostnameRouting": { "const": "host-policy-gateway-only" },
         "observedDirectUpstreamRouting": { "const": "explicit-ip-or-cidr-only" },
         "appServerPortPublicationObserved": { "const": false },
@@ -935,7 +1044,8 @@
         "observedDataPlaneFailureMode": { "const": "deny-or-no-connectivity" },
         "antiSpoofVerified": { "const": true },
         "observedAt": { "type": "string", "format": "date-time" },
-        "ownershipId": { "$ref": "#/$defs/Id" }
+        "ownershipId": { "$ref": "#/$defs/Id" },
+        "kubernetes": {"$ref": "#/$defs/KubernetesNetworkObservation"}
       },
       "allOf": [
         {
@@ -965,6 +1075,37 @@
               }
             }
           }
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "kubernetes-hosting"}}},
+          "then": {
+            "required": ["kubernetes"],
+            "properties": {
+              "kubernetes": {"$ref": "#/$defs/KubernetesNetworkObservation"},
+              "observedTopology": {"$ref": "#/$defs/KubernetesHostedTopology"},
+              "observedGatewayPlacement": {"const": "dedicated-policy-pod"},
+              "observedResolverPlacement": {"const": "dedicated-policy-pod"},
+              "observedEnforcementPlacement": {"const": "primary-network-namespace-kernel-workload-inaccessible"},
+              "admissionBinding": {"properties": {"installerDisposition": {"const": "namespace-program-installed"}}}
+            }
+          },
+          "else": {"not": {"required": ["kubernetes"]}}
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "kubernetes-hosting"}}},
+          "then": {
+            "required": [],
+            "properties": {
+              "kubernetes": {
+                "properties": {
+                  "programState": {"const": "matched"},
+                  "programDisposition": {"const": "installed"},
+                  "policyServices": {"const": "healthy"},
+                  "binding": {"required": ["policy"]}
+                }
+              }
+            }
+          }
         }
       ],
       "x-spacesuit-semantic-validator": "network-receipt-topology-admission-v1"
@@ -985,23 +1126,43 @@
         "admissionNonceDigest": { "$ref": "#/$defs/Digest" },
         "gatewayIdentityDigest": { "$ref": "#/$defs/Digest" },
         "resolverIdentityDigest": { "$ref": "#/$defs/Digest" },
-        "state": { "type": "string", "enum": ["healthy", "unhealthy", "unverifiable", "recovering"] },
-        "dataPlaneDisposition": { "const": "deny-or-no-connectivity" },
+        "state": { "type": "string", "enum": ["healthy", "unhealthy", "unverifiable", "recovering", "degraded"] },
+        "dataPlaneDisposition": { "enum": ["deny-or-no-connectivity", "installed-policy-preserved"] },
         "observedAt": { "type": "string", "format": "date-time" },
         "freshUntil": { "type": "string", "format": "date-time" },
-        "evidenceId": { "$ref": "#/$defs/Id" }
-      }
+        "evidenceId": { "$ref": "#/$defs/Id" },
+        "kubernetes": {"$ref": "#/$defs/KubernetesNetworkObservation"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["state"], "properties": { "state": {"const": "degraded"} }},
+          "then": {"properties": {"dataPlaneDisposition": {"const": "installed-policy-preserved"}}}
+        },
+        {
+          "if": {"required": ["kubernetes", "state"], "properties": {"state": {"const": "healthy"}}},
+          "then": {
+            "properties": {
+              "kubernetes": {
+                "properties": {
+                  "programState": {"const": "matched"},
+                  "programDisposition": {"const": "installed"},
+                  "policyServices": {"enum": ["healthy", "not-required"]}
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "NetworkVerification": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["verificationId", "policyId", "planFingerprint", "probes", "tlsEndToEndVerified", "containment", "admissionDecision", "verdict", "completedAt"],
+      "required": ["verificationId", "policyId", "planFingerprint", "tlsEndToEndVerified", "containment", "admissionDecision", "verdict", "completedAt"],
       "properties": {
         "verificationId": { "$ref": "#/$defs/Id" },
         "policyId": { "$ref": "#/$defs/Id" },
         "planFingerprint": { "$ref": "#/$defs/Digest" },
-        "probes": { "type": "array", "items": { "$ref": "#/$defs/OriginProbeResult" }, "minItems": 1 },
-        "tlsEndToEndVerified": { "type": "boolean" },
+        "tlsEndToEndVerified": { "type": "boolean", "description": "The installed gateway configuration preserves end-to-end TLS; this is not a launch-time packet test." },
         "containment": { "$ref": "#/$defs/PolicyContainmentVerification" },
         "admissionDecision": { "$ref": "#/$defs/NetworkAdmissionDecision" },
         "verdict": { "type": "string", "enum": ["verified", "failed", "unverifiable"] },
@@ -1167,6 +1328,390 @@
                   "required": ["observedState"],
                   "properties": { "observedState": { "const": "unverified" } }
                 }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "KubernetesHostedTopology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "controllerPlacement",
+        "primaryEnvironmentContainerCount",
+        "persistentControlPlaneSidecarCount",
+        "kernelStateSource",
+        "kernelStatePlacement",
+        "networkEnginePlacement",
+        "networkEngineControl",
+        "policyGatewayPlacement",
+        "policyResolverPlacement",
+        "autonomousRestart",
+        "appServerPortPublication"
+      ],
+      "properties": {
+        "kind": {"const": "kubernetes-hosted"},
+        "controllerPlacement": {"const": "system-namespace-pod"},
+        "primaryEnvironmentContainerCount": {"const": 1},
+        "persistentControlPlaneSidecarCount": {"const": 0},
+        "kernelStateSource": {"const": "shared-compiler-namespace-engine"},
+        "kernelStatePlacement": {"const": "primary-network-namespace-kernel-workload-inaccessible"},
+        "networkEnginePlacement": {"const": "dedicated-namespace-daemonset"},
+        "networkEngineControl": {"const": "private-api-exec-stdio"},
+        "policyGatewayPlacement": {"const": "dedicated-policy-pod"},
+        "policyResolverPlacement": {"const": "dedicated-policy-pod"},
+        "autonomousRestart": {"const": "closed-bootstrap-only"},
+        "appServerPortPublication": {"const": "forbidden"}
+      }
+    },
+    "PolicyRouteListener": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "routeId",
+        "protocol",
+        "syntheticAddress",
+        "servicePort",
+        "targetPort",
+        "upstreamTls",
+        "routePort"
+      ],
+      "properties": {
+        "routeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "protocol": {
+          "enum": [
+            "tcp",
+            "udp"
+          ]
+        },
+        "syntheticAddress": {
+          "$ref": "#/$defs/IPAddress"
+        },
+        "servicePort": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "targetPort": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "upstreamTls": {
+          "enum": [
+            "required-exact-sni",
+            "route-declared"
+          ],
+          "description": "Managed routes require TLS and the exact route name. Ordinary route-declared traffic checks an opening TLS greeting when present, without waiting for one or blocking declared non-TLS, server-first or UDP traffic."
+        },
+        "routePort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "KubernetesPolicyListenerBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policyId",
+        "serviceUid",
+        "serviceAddress",
+        "policyPodUid",
+        "policyContainerId",
+        "policyBootNonceDigest",
+        "endpointInventoryDigest",
+        "resolverServicePort",
+        "resolverTargetPort",
+        "routes",
+        "translationDigest",
+        "baselineProgramDigest"
+      ],
+      "properties": {
+        "kind": {"const": "kubernetes-policy-pod"},
+        "policyId": {"$ref": "#/$defs/Id"},
+        "serviceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "serviceAddress": {"$ref": "#/$defs/IPAddress"},
+        "policyPodUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "policyContainerId": {"type": "string", "minLength": 1, "maxLength": 256},
+        "policyBootNonceDigest": {"$ref": "#/$defs/Digest"},
+        "endpointInventoryDigest": {"$ref": "#/$defs/Digest"},
+        "resolverServicePort": {"const": 53},
+        "resolverTargetPort": {"const": 1053},
+        "routes": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PolicyRouteListener"},
+          "minItems": 0,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "translationDigest": {"$ref": "#/$defs/Digest"},
+        "baselineProgramDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "BaselineIsolationPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policyId",
+        "provider",
+        "workloadNamespaceUid",
+        "systemNamespaceUid",
+        "origins",
+        "protectedAddresses",
+        "protectedCidrs",
+        "selectedDnsAddresses",
+        "privateControlIngress",
+        "effectivePolicyDigest",
+        "interfaceInventoryDigest",
+        "defaultEgress",
+        "containmentClaim",
+        "observationFailure",
+        "engineNamespaceUid"
+      ],
+      "properties": {
+        "kind": {"const": "baseline-isolation"},
+        "policyId": {"$ref": "#/$defs/Id"},
+        "provider": {"const": "kubernetes-hosting"},
+        "workloadNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "systemNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "origins": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/GovernedOrigin"},
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "protectedAddresses": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/IPAddress"},
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "protectedCidrs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/CIDRNetwork"},
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "selectedDnsAddresses": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/IPAddress"},
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "privateControlIngress": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PrivateControlIngress"},
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "effectivePolicyDigest": {"$ref": "#/$defs/Digest"},
+        "interfaceInventoryDigest": {"$ref": "#/$defs/Digest"},
+        "defaultEgress": {"const": "allow-except-protected-targets"},
+        "containmentClaim": {"const": "none"},
+        "observationFailure": {"const": "block-new-admission-preserve-healthy-work"},
+        "engineNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+      }
+    },
+    "NetworkPlan": {
+      "oneOf": [
+        {"$ref": "#/$defs/BaselineIsolationPlan"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "policy", "gateway", "publications"],
+          "properties": {
+            "kind": {"const": "restricted"},
+            "policy": {"$ref": "#/$defs/NetworkPolicyPlan"},
+            "gateway": {"$ref": "#/$defs/GatewayPlan"},
+            "publications": {"$ref": "#/$defs/PublicationPlan"}
+          }
+        }
+      ]
+    },
+    "BaselineIsolationObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "policyId",
+        "planFingerprint",
+        "effectivePolicyDigest",
+        "interfaceInventoryDigest",
+        "state",
+        "containmentClaim",
+        "observedAt",
+        "kubernetes"
+      ],
+      "properties": {
+        "kind": {"const": "baseline-isolation-observation"},
+        "policyId": {"$ref": "#/$defs/Id"},
+        "planFingerprint": {"$ref": "#/$defs/Digest"},
+        "effectivePolicyDigest": {"$ref": "#/$defs/Digest"},
+        "interfaceInventoryDigest": {"$ref": "#/$defs/Digest"},
+        "state": {"enum": ["matched", "mismatched", "unverifiable"]},
+        "containmentClaim": {"const": "none"},
+        "observedAt": {"$ref": "#/$defs/Timestamp"},
+        "kubernetes": {"$ref": "#/$defs/KubernetesNetworkObservation"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["state"], "properties": {"state": {"enum": ["matched"]}}},
+          "then": {
+            "properties": {
+              "kubernetes": {
+                "properties": {
+                  "programState": {"const": "matched"},
+                  "programDisposition": {"const": "installed"},
+                  "policyServices": {"const": "not-required"}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "KubernetesNetworkTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtimeId",
+        "workloadNamespaceUid",
+        "nodeName",
+        "podUid",
+        "networkNamespaceIdentityDigest",
+        "interfaceInventoryDigest",
+        "podAddresses",
+        "role",
+        "environmentId"
+      ],
+      "properties": {
+        "runtimeId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"},
+        "workloadNamespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "nodeName": {"type": "string", "minLength": 1, "maxLength": 253},
+        "podUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "containerId": {"type": "string", "minLength": 1, "maxLength": 256},
+        "restartCount": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "admissionNonceDigest": {"$ref": "#/$defs/Digest"},
+        "supervisorIdentityDigest": {"$ref": "#/$defs/Digest"},
+        "networkNamespaceIdentityDigest": {"$ref": "#/$defs/Digest"},
+        "interfaceInventoryDigest": {"$ref": "#/$defs/Digest"},
+        "podAddresses": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/IPAddress"},
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "role": { "enum": ["environment", "policy"] },
+        "environmentId": { "$ref": "#/$defs/Id" }
+      },
+      "description": "Exact API and namespace binding for one environment or its policy Pod. Container/boot fields are required at supervisor opening, not before namespace rule installation."
+    },
+    "KubernetesEngineBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespaceUid", "podUid", "containerId", "incarnationDigest", "nodeName"],
+      "properties": {
+        "namespaceUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "podUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "containerId": {"type": "string", "minLength": 1, "maxLength": 256},
+        "incarnationDigest": {"$ref": "#/$defs/Digest"},
+        "nodeName": {"type": "string", "minLength": 1, "maxLength": 253}
+      }
+    },
+    "KubernetesNetworkRealization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["privateControlIngress"],
+      "properties": {
+        "privateControlIngress": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/RealizedPrivateControlIngress"},
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "policy": {"$ref": "#/$defs/KubernetesPolicyListenerBinding"},
+        "policyPeer": {"$ref": "#/$defs/KubernetesNetworkTarget"}
+      },
+      "dependentRequired": {"policyPeer": ["policy"]},
+      "description": "Controller-observed physical bindings for the logical plan. Exact target, namespace, environment, role, route and peer agreement is validated before compilation."
+    },
+    "KubernetesNetworkBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "engine", "bindings"],
+      "properties": {
+        "target": {"$ref": "#/$defs/KubernetesNetworkTarget"},
+        "engine": {"$ref": "#/$defs/KubernetesEngineBinding"},
+        "bindings": {"$ref": "#/$defs/KubernetesNetworkRealization"}
+      },
+      "allOf": [{
+        "if": {"properties": {"target": {"properties": {"role": {"const": "policy"}}}}},
+        "then": {"properties": {"bindings": {
+          "required": ["policy", "policyPeer"],
+          "properties": {"privateControlIngress": {"maxItems": 0}, "policyPeer": {"properties": {"role": {"const": "environment"}}}}
+        }}},
+        "else": {"properties": {"bindings": {"not": {"required": ["policyPeer"]}}}}
+      }]
+    },
+    "KubernetesNetworkObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "binding",
+        "programDigest",
+        "programState",
+        "programDisposition",
+        "policyServices",
+        "listenerBindingDigest",
+        "observedAt",
+        "freshForMilliseconds"
+      ],
+      "properties": {
+        "binding": {"$ref": "#/$defs/KubernetesNetworkBinding"},
+        "programDigest": {"anyOf": [{"$ref": "#/$defs/Digest"}, {"type": "null"}]},
+        "programState": {"enum": ["matched", "mismatched", "unverifiable"]},
+        "programDisposition": {"enum": ["installed", "drop-all", "absent", "unknown"]},
+        "policyServices": {"enum": ["not-required", "healthy", "unavailable", "unverifiable"]},
+        "listenerBindingDigest": {"anyOf": [{"$ref": "#/$defs/Digest"}, {"type": "null"}]},
+        "observedAt": {"$ref": "#/$defs/Timestamp"},
+        "freshForMilliseconds": {"type": "integer", "minimum": 1, "maximum": 2000}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["programState"], "properties": {"programState": {"enum": ["matched"]}}},
+          "then": {
+            "properties": {"programDigest": {"$ref": "#/$defs/Digest"}, "programDisposition": {"const": "installed"}}
+          }
+        },
+        {
+          "if": {"required": ["policyServices"], "properties": {"policyServices": {"enum": ["healthy"]}}},
+          "then": {
+            "properties": {"listenerBindingDigest": {"$ref": "#/$defs/Digest"}, "binding": {"properties": {"bindings": {"required": ["policy"]}}}}
+          }
+        },
+        {
+          "if": {"required": ["policyServices"], "properties": {"policyServices": {"enum": ["not-required"]}}},
+          "then": {
+            "properties": {
+              "listenerBindingDigest": {"type": "null"},
+              "binding": {
+                "if": {"properties": {"target": {"properties": {"role": {"const": "environment"}}}}},
+                "then": {"properties": {"bindings": {"not": {"required": ["policy"]}}}}
               }
             }
           }

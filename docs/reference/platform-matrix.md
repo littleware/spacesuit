@@ -125,7 +125,8 @@ macOS and live cloud-cluster qualification are deferred.
 
 The result records the host runtime, k3d and API versions, selected context,
 rewritten endpoint, successful fresh-environment authentication and CRUD, and
-cluster cleanup. Spacesuit itself does not manage Kubernetes resources.
+cluster cleanup. In this journey Spacesuit itself does not manage Kubernetes
+resources.
 
 ## Capability outcomes
 

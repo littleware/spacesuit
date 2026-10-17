@@ -4,11 +4,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::backend::RuntimeTarget;
 use crate::host_control::{HostControlError, Id, Journal, JournalRecord};
 
-use super::{ContractRecordReference, EnvironmentStateRecord, LifecycleState};
+use super::{
+    ContractRecordReference, EnvironmentStateRecord, LifecycleState, NamedRuntime,
+    ProjectRuntimeBinding,
+};
 
-const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum serialized size of an owned persisted contract record.
+pub const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The one host-owned operations state root. Environment records are replaced
 /// through a recoverable staging/backup sequence while the file is locked.
@@ -51,8 +56,257 @@ impl OperationsStore {
     pub fn lock_environment_set(&self) -> Result<EnvironmentSetGuard, HostControlError> {
         ensure_directory(&self.root)?;
         Ok(EnvironmentSetGuard {
-            lock: locked_file(&self.root.join("environment-set.lock"))?,
+            lock: locked_file(
+                &self.root.join("environment-set.lock"),
+                "environment state is being changed by another operation",
+            )?,
         })
+    }
+
+    pub fn read_runtime<T: RuntimeTarget>(
+        &self,
+        name: &Id,
+    ) -> Result<Option<NamedRuntime<T>>, HostControlError> {
+        let runtime: Option<NamedRuntime<T>> = self.read_runtime_setting("runtime", name)?;
+        if runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.name != *name)
+        {
+            return Err(HostControlError::invalid(
+                "runtime setting identity differs from its name",
+            ));
+        }
+        Ok(runtime)
+    }
+
+    pub fn write_runtime<T: RuntimeTarget>(
+        &self,
+        runtime: &NamedRuntime<T>,
+    ) -> Result<(), HostControlError> {
+        self.write_runtime_setting("runtime", &runtime.name, runtime)
+    }
+
+    /// Enumerate saved connections without discovering or starting a backend.
+    pub fn runtimes<T: RuntimeTarget>(&self) -> Result<Vec<NamedRuntime<T>>, HostControlError> {
+        let directory = self.root.join("runtime-settings");
+        inspect_optional_directory(&directory)?;
+        if !directory.exists() {
+            return Ok(Vec::new());
+        }
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
+        let mut runtimes = Vec::<NamedRuntime<T>>::new();
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| HostControlError::io("runtime listing", &error))?
+        {
+            let path = entry
+                .map_err(|error| HostControlError::io("runtime listing", &error))?
+                .path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_none_or(|name| !name.starts_with("runtime-") || !name.ends_with(".json"))
+            {
+                continue;
+            }
+            recover_interrupted_replace(&path)?;
+            let runtime: NamedRuntime<T> =
+                serde_json::from_slice(&read_bounded_file(&path, "runtime listing")?).map_err(
+                    |_| HostControlError::invalid("runtime setting is corrupt or unsupported"),
+                )?;
+            if path != self.runtime_setting_path("runtime", &runtime.name) {
+                return Err(HostControlError::invalid(
+                    "runtime setting identity differs from its name",
+                ));
+            }
+            runtimes.push(runtime);
+        }
+        runtimes.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(runtimes)
+    }
+
+    /// Generated setup progress shares the native operations store. The shared
+    /// setup owner supplies its closed type and holds the installation lock.
+    pub fn read_runtime_installation<T: serde::de::DeserializeOwned>(
+        &self,
+        name: &Id,
+    ) -> Result<Option<T>, HostControlError> {
+        self.read_runtime_setting("installation", name)
+    }
+
+    pub fn write_runtime_installation<T: serde::Serialize>(
+        &self,
+        name: &Id,
+        installation: &T,
+    ) -> Result<(), HostControlError> {
+        self.write_runtime_setting("installation", name, installation)
+    }
+
+    pub fn open_runtime_journal(&self, name: &Id) -> Result<Journal, HostControlError> {
+        ensure_directory(&self.root)?;
+        let directory = self.root.join("runtime-settings");
+        ensure_directory(&directory)?;
+        let path = self.runtime_setting_path("installation", name);
+        Journal::open(path.with_extension("journal.jsonl"))
+    }
+
+    /// Forget only the completed installation and this machine's matching
+    /// selections. The caller holds the environment-set lock and has already
+    /// recorded successful remote cleanup in the retained operation journal.
+    pub fn forget_runtime<T: RuntimeTarget, S: serde::Serialize>(
+        &self,
+        expected: &NamedRuntime<T>,
+        installation: &S,
+    ) -> Result<(), HostControlError> {
+        let directory = self.root.join("runtime-settings");
+        inspect_optional_directory(&directory)?;
+        if !directory.exists() {
+            return Ok(());
+        }
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
+        let installation_path = self.runtime_setting_path("installation", &expected.name);
+        let runtime_path = self.runtime_setting_path("runtime", &expected.name);
+        let mut selected = Vec::new();
+        for (path, value) in [
+            (runtime_path, serde_json::to_value(expected)),
+            (installation_path, serde_json::to_value(installation)),
+        ] {
+            recover_interrupted_replace(&path)?;
+            if path.exists() {
+                let current: serde_json::Value =
+                    serde_json::from_slice(&read_bounded_file(&path, "runtime removal read")?)
+                        .map_err(|_| {
+                            HostControlError::invalid("runtime setting is corrupt or unsupported")
+                        })?;
+                if current
+                    != value.map_err(|_| {
+                        HostControlError::invalid("runtime setting could not be serialized")
+                    })?
+                {
+                    return Err(HostControlError::destructive_refused());
+                }
+                selected.push(path);
+            }
+        }
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| HostControlError::io("runtime selection listing", &error))?
+        {
+            let path = entry
+                .map_err(|error| HostControlError::io("runtime selection listing", &error))?
+                .path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_none_or(|name| !name.starts_with("project-") || !name.ends_with(".json"))
+            {
+                continue;
+            }
+            recover_interrupted_replace(&path)?;
+            let binding: ProjectRuntimeBinding =
+                serde_json::from_slice(&read_bounded_file(&path, "project runtime selection")?)
+                    .map_err(|_| {
+                        HostControlError::invalid(
+                            "project runtime selection is corrupt or unsupported",
+                        )
+                    })?;
+            if binding.matches(expected) {
+                if path != self.runtime_setting_path("project", &binding.project_id) {
+                    return Err(HostControlError::destructive_refused());
+                }
+                selected.push(path);
+            }
+        }
+        // Leave the installation record until all other selections are gone,
+        // so an interrupted local cleanup still has its original retry identity.
+        selected
+            .sort_by_key(|path| path == &self.runtime_setting_path("installation", &expected.name));
+        for path in selected {
+            fs::remove_file(path).map_err(|error| {
+                HostControlError::io("completed runtime setting removal", &error)
+            })?;
+            sync_directory(&directory);
+        }
+        Ok(())
+    }
+
+    pub fn read_project_runtime(
+        &self,
+        project_id: &Id,
+    ) -> Result<Option<ProjectRuntimeBinding>, HostControlError> {
+        let binding: Option<ProjectRuntimeBinding> =
+            self.read_runtime_setting("project", project_id)?;
+        if binding
+            .as_ref()
+            .is_some_and(|binding| binding.project_id != *project_id)
+        {
+            return Err(HostControlError::invalid(
+                "saved runtime belongs to another project",
+            ));
+        }
+        Ok(binding)
+    }
+
+    pub fn write_project_runtime(
+        &self,
+        binding: &ProjectRuntimeBinding,
+    ) -> Result<(), HostControlError> {
+        self.write_runtime_setting("project", &binding.project_id, binding)
+    }
+
+    fn runtime_setting_path(&self, kind: &str, identity: &Id) -> PathBuf {
+        let digest = crate::configuration::Digest::of_text(identity.as_str());
+        self.root
+            .join("runtime-settings")
+            .join(format!("{kind}-{}.json", &digest.as_str()[7..]))
+    }
+
+    fn read_runtime_setting<T: serde::de::DeserializeOwned>(
+        &self,
+        kind: &str,
+        identity: &Id,
+    ) -> Result<Option<T>, HostControlError> {
+        let path = self.runtime_setting_path(kind, identity);
+        let directory = path.parent().expect("runtime setting has a parent");
+        inspect_optional_directory(directory)?;
+        if !directory.exists() {
+            return Ok(None);
+        }
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
+        recover_interrupted_replace(&path)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        serde_json::from_slice(&read_bounded_file(&path, "runtime setting read")?)
+            .map(Some)
+            .map_err(|_| HostControlError::invalid("runtime setting is corrupt or unsupported"))
+    }
+
+    fn write_runtime_setting<T: serde::Serialize>(
+        &self,
+        kind: &str,
+        identity: &Id,
+        setting: &T,
+    ) -> Result<(), HostControlError> {
+        let path = self.runtime_setting_path(kind, identity);
+        let directory = path.parent().expect("runtime setting has a parent");
+        ensure_directory(&self.root)?;
+        ensure_directory(directory)?;
+        let _lock = locked_file(
+            &directory.join("settings.lock"),
+            "runtime settings are being changed by another operation",
+        )?;
+        recover_interrupted_replace(&path)?;
+        let bytes = serde_json::to_vec(setting)
+            .map_err(|_| HostControlError::invalid("runtime setting could not be serialized"))?;
+        replace_locked_record(&path, &bytes)
     }
 
     pub fn write_environment(
@@ -69,36 +323,15 @@ impl OperationsStore {
             })?;
         let path = directory.join(format!("{}.json", state.environment_id));
         let lock_path = directory.join(format!("{}.lock", state.environment_id));
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "the environment record is being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
 
         let bytes = serde_json::to_vec(state)
             .map_err(|_| HostControlError::invalid("environment state could not be serialized"))?;
-        let stage = path.with_extension("json.new");
-        let backup = path.with_extension("json.previous");
-        reject_existing_non_file(&stage)?;
-        write_new_file(&stage, &bytes)?;
-
-        if path.exists() {
-            reject_existing_non_file(&path)?;
-            if backup.exists() {
-                fs::remove_file(&backup)
-                    .map_err(|error| HostControlError::io("old state backup removal", &error))?;
-            }
-            fs::rename(&path, &backup)
-                .map_err(|error| HostControlError::io("state backup publish", &error))?;
-        }
-        if let Err(error) = fs::rename(&stage, &path) {
-            if backup.exists() && !path.exists() {
-                let _ = fs::rename(&backup, &path);
-            }
-            return Err(HostControlError::io("state publish", &error));
-        }
-        sync_directory(&directory);
-        if backup.exists() {
-            fs::remove_file(&backup)
-                .map_err(|error| HostControlError::io("state backup cleanup", &error))?;
-        }
+        replace_locked_record(&path, &bytes)?;
         lock.unlock()
             .map_err(|error| HostControlError::io("state lock release", &error))?;
         Ok(())
@@ -114,7 +347,10 @@ impl OperationsStore {
         };
         let path = directory.join(format!("{environment_id}.json"));
         let lock_path = directory.join(format!("{environment_id}.lock"));
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "the environment record is being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
         let result = match File::open(&path) {
             Ok(mut file) => {
@@ -201,7 +437,10 @@ impl OperationsStore {
         let path = directory.join(format!("{}.json", expected.environment_id));
         let journal_path = directory.join(format!("{}.journal.jsonl", expected.environment_id));
         let lock_path = directory.join(format!("{}.lock", expected.environment_id));
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "the environment record is being changed by another operation",
+        )?;
         recover_interrupted_replace(&path)?;
 
         let metadata = match fs::symlink_metadata(&path) {
@@ -365,7 +604,10 @@ impl OperationsStore {
         let path = contract_record_path(&directory, reference)?;
         let stage = path.with_extension("json.new");
         let lock_path = directory.join("records.lock");
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "contract records are being changed by another operation",
+        )?;
         reject_existing_non_file(&path)?;
         reject_existing_non_file(&stage)?;
         if path.exists() {
@@ -419,7 +661,10 @@ impl OperationsStore {
         }
         let path = contract_record_path(&directory, reference)?;
         let lock_path = directory.join("records.lock");
-        let lock = locked_file(&lock_path)?;
+        let lock = locked_file(
+            &lock_path,
+            "contract records are being changed by another operation",
+        )?;
         match fs::symlink_metadata(&path) {
             Ok(_) => {
                 let bytes = read_bounded_file(&path, "contract record")?;
@@ -572,7 +817,7 @@ fn inspect_optional_directory(path: &Path) -> Result<(), HostControlError> {
     }
 }
 
-fn locked_file(path: &Path) -> Result<File, HostControlError> {
+fn locked_file(path: &Path, contention: &'static str) -> Result<File, HostControlError> {
     reject_existing_non_file(path)?;
     let file = OpenOptions::new()
         .create(true)
@@ -582,9 +827,7 @@ fn locked_file(path: &Path) -> Result<File, HostControlError> {
         .open(path)
         .map_err(|error| HostControlError::io("state lock open", &error))?;
     file.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => {
-            HostControlError::invalid("environment state is being changed by another operation")
-        }
+        std::fs::TryLockError::WouldBlock => HostControlError::invalid(contention),
         std::fs::TryLockError::Error(error) => {
             HostControlError::io("state lock acquisition", &error)
         }
@@ -617,6 +860,34 @@ fn recover_interrupted_replace(path: &Path) -> Result<(), HostControlError> {
     } else if stage.exists() {
         fs::remove_file(&stage)
             .map_err(|error| HostControlError::io("orphan state staging cleanup", &error))?;
+    }
+    Ok(())
+}
+
+fn replace_locked_record(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
+    let stage = path.with_extension("json.new");
+    let backup = path.with_extension("json.previous");
+    reject_existing_non_file(&stage)?;
+    write_new_file(&stage, bytes)?;
+    if path.exists() {
+        reject_existing_non_file(path)?;
+        if backup.exists() {
+            fs::remove_file(&backup)
+                .map_err(|error| HostControlError::io("old state backup removal", &error))?;
+        }
+        fs::rename(path, &backup)
+            .map_err(|error| HostControlError::io("state backup publish", &error))?;
+    }
+    if let Err(error) = fs::rename(&stage, path) {
+        if backup.exists() && !path.exists() {
+            let _ = fs::rename(&backup, path);
+        }
+        return Err(HostControlError::io("state publish", &error));
+    }
+    sync_directory(path.parent().expect("state record has a parent"));
+    if backup.exists() {
+        fs::remove_file(&backup)
+            .map_err(|error| HostControlError::io("state backup cleanup", &error))?;
     }
     Ok(())
 }
@@ -705,6 +976,103 @@ mod tests {
             "2026-08-22T12:00:00Z",
         )
         .unwrap()
+    }
+
+    #[test]
+    fn completed_runtime_forgetting_preserves_other_selections_and_refuses_changed_records() {
+        // K27: local cleanup shares the original installation identity, remains
+        // resumable after absence, and must not discard another runtime's data.
+        #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Target(Digest);
+        impl crate::backend::RuntimeTarget for Target {
+            fn provider(&self) -> crate::backend::ProviderKind {
+                crate::backend::ProviderKind::Kubernetes
+            }
+            fn fingerprint(&self) -> &Digest {
+                &self.0
+            }
+        }
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let selected = crate::operations::NamedRuntime {
+            name: Id::new("selected").unwrap(),
+            runtime_id: Id::new("original").unwrap(),
+            target: Target(Digest::of_text("selected target")),
+        };
+        let foreign = crate::operations::NamedRuntime {
+            name: Id::new("foreign").unwrap(),
+            runtime_id: Id::new("other").unwrap(),
+            target: Target(Digest::of_text("foreign target")),
+        };
+        let owned_project = selected.bind_project(Id::new("selected-project").unwrap());
+        let foreign_project = foreign.bind_project(Id::new("foreign-project").unwrap());
+        let installation = serde_json::json!({"runtimeId":"original", "stage":"complete"});
+        store.write_runtime(&selected).unwrap();
+        store.write_runtime(&foreign).unwrap();
+        store
+            .write_runtime_installation(&selected.name, &installation)
+            .unwrap();
+        store.write_project_runtime(&owned_project).unwrap();
+        store.write_project_runtime(&foreign_project).unwrap();
+        let mut replacement = selected.clone();
+        replacement.runtime_id = Id::new("replacement").unwrap();
+        store.write_runtime(&replacement).unwrap();
+        assert!(store.forget_runtime(&selected, &installation).is_err());
+        assert_eq!(
+            store.read_runtime::<Target>(&selected.name).unwrap(),
+            Some(replacement)
+        );
+        assert_eq!(
+            store
+                .read_project_runtime(&owned_project.project_id)
+                .unwrap(),
+            Some(owned_project.clone())
+        );
+        store.write_runtime(&selected).unwrap();
+        store
+            .write_runtime_installation(
+                &selected.name,
+                &serde_json::json!({"runtimeId":"original", "stage":"changed"}),
+            )
+            .unwrap();
+        assert!(store.forget_runtime(&selected, &installation).is_err());
+        assert_eq!(
+            store.read_runtime::<Target>(&selected.name).unwrap(),
+            Some(selected.clone())
+        );
+        store
+            .write_runtime_installation(&selected.name, &installation)
+            .unwrap();
+        store.forget_runtime(&selected, &installation).unwrap();
+        store.forget_runtime(&selected, &installation).unwrap();
+        assert!(
+            store
+                .read_runtime::<Target>(&selected.name)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .read_runtime_installation::<serde_json::Value>(&selected.name)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .read_project_runtime(&owned_project.project_id)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            store.read_runtime::<Target>(&foreign.name).unwrap(),
+            Some(foreign)
+        );
+        assert_eq!(
+            store
+                .read_project_runtime(&foreign_project.project_id)
+                .unwrap(),
+            Some(foreign_project)
+        );
     }
 
     #[test]

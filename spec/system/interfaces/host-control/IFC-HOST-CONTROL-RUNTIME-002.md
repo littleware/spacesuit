@@ -7,12 +7,12 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-29'
-version: 6.0.0
+updated: '2026-10-10'
+version: 7.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
-breaking_change_from: '5.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -27,7 +27,7 @@ they are not an extension map in the remote request.
 
 ## Contract definition
 
-Version 5 applies ADR-025. The Controller owns default-allow project definitions,
+Under ADR-025, the Controller owns default-allow project definitions,
 environment inventory and lifecycle operations for CLI and Hub. Native commands
 prepare selected inputs/images, submit requests, display results and attach
 clients. They are not a second lifecycle owner. Default-allow launch provisions
@@ -173,9 +173,9 @@ user content or private paths. The existing journal retains it for exact replay;
 CLI and Slack display the same diagnostic. It grants no authority and does not
 change uncertainty, retry or cleanup semantics.
 
-### Native strong-mode boundary
+### Provider-owned strong-mode boundary
 
-Strong/default-deny launch continues to require the existing native authority,
+For Docker, strong/default-deny launch continues to require the existing native authority,
 current private host registration and live worker, with fresh admission outside
 workload control. Existing bounded claim/completion transport remains private
 to this mode. Claims bind operation/request identity, host generation, selected
@@ -183,10 +183,30 @@ project/template and exact environment/resource ownership. Worker loss does not
 authorize another target or weaken policy. Share ordinary provider lifecycle
 effects; do not create a second default-allow coordinator.
 
-Default-deny observation and retained stop remain supported. Remote default-deny
-restart remains unsupported until WP-023; native launch supplies fresh admission.
+Docker default-deny observation and retained stop remain supported. Its remote
+default-deny restart remains unsupported until WP-023; native launch supplies
+fresh admission.
 Strong cleanup invokes required native enforcement cleanup. Its host dependence
 is explicit and cannot suppress default-allow project/lifecycle availability.
+
+For the WP-026 Kubernetes hosting provider, the same shared Controller owns
+strong admission through the external namespace engine and policy services in
+SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK. Its privately registered project
+advertises existing `launchMode: runtime` only when that strong cell and all
+selected inputs are available. No native host registration/worker/claim is
+required. Existing Fresh/start/restart/recreate operations may request that
+registered identity; they cannot submit a network plan, guard program, image,
+credential or new capability. Every fresh execution still requires current
+external verification. Installed kernel protection persists through loss of
+Controller/API/engine observation; new admission remains closed until recovery
+inspection. Observed drift installs drop-all then stops/fences work. Missing health/capability is
+unavailable/forbidden, never a native-worker or default-allow fallback.
+
+The shared journal, quotas, conflicts, replay and at-most-one-writer behavior
+are identical. A Controller restart reconstructs only authorized desired work,
+reconciles uncertainty and performs fresh strong admission before execution;
+no interrupted turn is automatically replayed. This is WP-026's hosting
+realization and does not activate WP-023's Docker-native remote restart.
 
 ### Readiness and connection facts
 
@@ -202,21 +222,61 @@ Controller creation alone is not task readiness. No model turn starts at creatio
 Existing service recovery may restore missing app-server/SSH services only in
 freshly inspected, owned, running default-allow compute. It never starts stopped
 compute, creates absent compute, changes configuration/auth or replays tasks.
-Healthy attachment to running compute does not depend on Controller availability.
+Healthy default-allow attachment does not depend on Controller availability.
+Both backends use ADR-013 degraded continuation: existing independently protected
+work and authenticated same-boot chat, steer, interrupt and reconnect remain
+available through reachable transports. New boots, credentials and authority changes
+are blocked. Restored observation verifies current state without restarting the agent
+or replaying uncertain work. Observed protection drift cuts traffic and halts compute.
 
 ## Behavioral contract
+
+### Optional Kubernetes control transport
+
+The Kubernetes transport binding preserves
+the closed request/response schema, 1-MiB control-frame limit, operation authority,
+receipts and durable state. Production Kubernetes support remains gated by
+WP-026; this draft does not activate an implementation. Native Docker retains
+its existing Unix socket and mount-based access boundary.
+
+Hub-to-Controller control uses a private TLS 1.3 connection with mandatory mutual certificate
+authentication, installation-scoped trust and fixed Hub/Controller peer names.
+Complete chain, usage, name and validity checks before accepting a control
+request. Reject anonymous clients, wrong peers and plaintext; do not add caller
+enrolment or a second authentication frame. Hub authorization and Controller
+target/capability checks still apply. Private administration and prepared inputs
+remain on the separate owner-only local socket; they are never accepted here.
+
+The existing shared lifecycle's Controller-to-Hub calls use the separate narrow
+endpoint on the existing Hub process and Service, as defined by
+IFC-BACKEND-KUBERNETES-PROVIDER-001. They do not extend this version-5 request
+schema or turn its replies into callbacks. The Hub alone owns its credentials
+and routes; the Controller receives only the existing bounded non-secret results.
+
+Automatic setup provisions finite-lived TLS material into the two exact
+service Secrets. The Controller renews it before expiry under the installation
+trust and activates replacement material through the affected service lifecycle.
+Renewal proves new connections in both directions; deliberate revocation removes
+old trust, closes old connections and proves old credentials are rejected at both
+endpoints. No operator
+certificate maintenance is required. Invalid TLS material makes control unavailable
+without weakening authentication or changing already-admitted operation/workload
+semantics. Hosting design section 3 defines the exact automatic provisioning,
+fixed identities, renewal and scoped Secret-update authority.
 
 ### Invariants
 
 - INV-1: Only private administration accepts prepared inputs; the Hub selects
   already authorized registered identities through the closed remote schema.
-- INV-2: One Controller inventory/journal owns default-allow mutations; exact
+- INV-2: One Controller inventory/journal owns runtime-managed mutations; exact
   resource ownership and current mutation fences precede effects.
 - INV-3: Running environments retain their applied inputs until an explicit
   lifecycle or maintenance operation changes them. Registration is not hot reload.
 - INV-4: Unknown, unsupported, stale or foreign requests fail before mutation;
   possible partial effects remain visible and are inspected under the same owner.
-- INV-5: Strong network admission and its native authority remain mandatory.
+- INV-5: Fresh external strong admission remains mandatory: Docker retains
+  native authority; Kubernetes hosting uses the qualified Controller/namespace-engine
+  authority. Neither provider can inherit the other's admission proof.
 - INV-6: Receipts/diagnostics contain non-secret facts only. Workloads receive no
   new Controller socket/state access; no new service, store or scheduler is added.
 
@@ -235,6 +295,9 @@ Healthy attachment to running compute does not depend on Controller availability
 
 ## Known consumers
 
+- SPEC-BACKEND-KUBERNETES-001-HOSTING
+- SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK
+
 - SPEC-HOST-CONTROL-001-OPERATIONS and SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
 - SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
 - SPEC-HOST-CONTROL-011-CODEX-UPDATES
@@ -243,16 +306,18 @@ Healthy attachment to running compute does not depend on Controller availability
 
 ## Compatibility notes
 
-Version 5 replaces native-only ordinary lifecycle, historical wire versions and
-separate Fresh retry/cancel semantics. All affected consumers use this one current
-contract together. No old-version decoder or persisted-state conversion is owned
-by WP-024.
+The current closed remote operations, `contractVersion: 5.0.0` frames, launch-mode
+values and session wire are shared by both providers. `runtime` means Controller-
+owned realization, including qualified Kubernetes strong mode; `native-strong`
+selects Docker's native enforcement path. A remote caller cannot override this
+server-advertised capability. The same bounded control frames use native Unix
+transport or the installation's automatically managed private mutual TLS.
 
 ## Migration guidance
 
-Not applicable: this unreleased replacement has no migration, adoption,
-backward-compatibility or rollback implementation. Existing owner environments
-are outside this work package's fixtures and are not modified.
+Update shared Controller, native CLI, Hub capability consumer and provider together.
+Provider capability is observed, never inferred from a wire version or previous
+receipt. No alternate frame family or stored-state migration is introduced.
 
 ## Versioning policy
 

@@ -7,12 +7,12 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
-version: 4.1.0
+updated: '2026-10-09'
+version: 5.0.0
 provided_by:
   module: backend-docker
   spec: SPEC-BACKEND-DOCKER-001-PROVIDER
-breaking_change_from: '3.x'
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -121,8 +121,9 @@ sources. Native input/image preparation does not require a resident launcher.
   receipt; provider handles alone never authorize cleanup.
 - INV-6: macOS and Windows path intent is preserved until typed realization;
   unrepresentable paths fail instead of being rewritten silently.
-- INV-7: Enforcement receipts and negative probes cover services, builds,
-  private-engine workloads, and registry clients as applicable.
+- INV-7: Enforcement receipts cover every governed origin. Installation read-back
+  and comparison gate admission; packet behavior is tested at setup and in automated
+  compiler/inspector and acceptance tests, never by launch probes.
 - INV-8: A broad socket, privilege, device, route, or host grant is reported as
   expanded authority and never labeled contained.
 - INV-9: Every request names an exact typed `DockerTarget`; the target
@@ -143,8 +144,10 @@ sources. Native input/image preparation does not require a resident launcher.
   The same provider/environment/idempotency key cannot identify different
   request bytes.
 - INV-13: The copied common definitions rehash to
-  `sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0`.
-  CI compares the common definition projection with host-control; any drift is
+  `sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4`.
+  The shared component vocabulary includes `radio`, matching the existing
+  configuration plan. Contract checks compare all ten common definitions and
+  recompute their fingerprint against host-control; any drift is
   a contract failure. The kubeconfig projection interface does not implement
   this provider envelope.
 - INV-14: Read-only discovery reports the selected daemon as `rootless` or
@@ -203,9 +206,22 @@ sources. Native input/image preparation does not require a resident launcher.
 
 ## Compatibility notes
 
-Version 4 makes Controller ownership and live/copy realization explicit. Current
-physical storage, resource ownership and strong-enforcement guarantees remain.
-No old-state decoder, orphan adoption or storage migration is required.
+Provider v5 consumes the same v2 request/response envelope and conformance
+fingerprint as Kubernetes. The discriminator and paired extension select Docker.
+The common component vocabulary includes Radio. Update both schema copies and
+their typed consumers together; mismatched versions/fingerprints fail explicitly.
+One common list/v3 format preserves logical fields with optional physical provider
+observations. Existing Docker resource and authority semantics stay provider-owned.
+
+Admission installs, reads back and compares the shared compiled program. Setup and
+automated tests establish packet behavior; no packet probes run at launch/recovery.
+The common gateway applies the initial ordinary hostname TLS-name barrier while
+preserving plain TCP, server-first and UDP. ADR-013 applies equally to Docker and
+Kubernetes: observation-channel loss does not expire an admitted boot. Preserve
+installed rules, work and authenticated same-boot chat/steer/interrupt/reconnect;
+block new boots, credential delivery and authority changes. Observed protection
+drift cuts existing traffic and halts every origin. Qualify real remote control
+and independent protection before claiming this behavior.
 
 ## Known consumers
 
@@ -222,9 +238,10 @@ No old-state decoder, orphan adoption or storage migration is required.
 
 ## Migration guidance
 
-Not applicable: update current host-control, configuration and projection
-consumers together. WP-024 is an unreleased replacement and touches no existing
-owner environment.
+Update the common envelope, inventory, shared runtime/admission and gateway
+consumers together in WP-026 T002. Verify ten-definition parity, their fingerprint,
+Radio-bearing plans and actual Docker conformance. No historical output adapter
+or stored-state migration is introduced.
 
 ## Versioning policy
 

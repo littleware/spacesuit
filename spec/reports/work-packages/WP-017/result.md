@@ -32,9 +32,10 @@ cell is treated as a pass and no release claim is inferred.
   WP-005, WP-008, and WP-016 evidence; it is not G9 release certification.
 - `G7`: accepted after the corrected agent-created k3d and fresh-environment
   production kubeconfig journey passed on native Windows 10 Docker Desktop.
-- `G8R`: not accepted. WP-020 proves the native-Windows live Slack first cut
-  and broad Rust fault/negative suites, but not the complete native macOS
-  Radio matrix, native notification cells, or all live provider-failure cases.
+- `G8R`: accepted by the owner's verdict. WP-020 proves the native-Windows live
+  Slack first cut and broad Rust fault/negative suites, but not the complete
+  native macOS Radio matrix, native notification cells, or all live
+  provider-failure cases; those stay mandatory for G9.
 
 ## Execution boundary
 
@@ -43,8 +44,7 @@ Windows or are platform-independent. It must retain failures and required
 skips honestly and may not freeze or publish a G9 candidate verdict.
 
 Before G9 or v1 can be accepted, WP-014/G2 must pass on the required native
-macOS/runtime cells and the remaining native-platform Radio cells must pass
-and produce an accepted G8R verdict.
+macOS/runtime cells and the remaining native-platform Radio cells must pass.
 
 ## 2026-08-25 current-main refresh
 
@@ -252,7 +252,7 @@ without adding a report generator or retained raw-result corpus:
 These checks improve the Windows-first candidate, but they do not satisfy the
 remaining signed-distribution, complete notice, macOS, full Radio,
 real-project dogfood, sustained-use, or 100 active-session-hour requirements.
-G2, G8R, G9, and v1 therefore remain unaccepted.
+G2, G9, and v1 therefore remain unaccepted.
 
 ## Native dependency notices — 2026-09-24
 

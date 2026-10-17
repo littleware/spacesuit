@@ -4294,13 +4294,21 @@ impl HubStateStore {
     }
 
     pub fn write(&self, state: &HubState) -> Result<(), RadioError> {
+        self.write_with_directory_sync(state, sync_directory)
+    }
+
+    pub(crate) fn write_with_directory_sync(
+        &self,
+        state: &HubState,
+        directory_sync: impl FnOnce(&Path) -> Result<(), RadioError>,
+    ) -> Result<(), RadioError> {
         fs::create_dir_all(&self.0).map_err(|_| storage("Hub state root cannot be created"))?;
         if !safe_directory(&self.0)? {
             return Err(error(RadioErrorCode::Integrity, "Hub state root is unsafe"));
         }
         let paths = StatePaths::new(&self.0);
         let lock = acquire_lock(&paths.lock)?;
-        recover(&paths)?;
+        recover(&paths, || sync_directory(&self.0))?;
         let bytes = state.bytes()?;
         if bytes.len() as u64 > MAX_STATE_BYTES {
             return Err(error(RadioErrorCode::QueueFull, "Hub state is too large"));
@@ -4320,18 +4328,25 @@ impl HubStateStore {
         }
         fs::rename(&paths.stage, &paths.current)
             .map_err(|_| storage("Hub state publish failed"))?;
-        sync_directory(&self.0);
+        directory_sync(&self.0)?;
         remove_file(&paths.previous)?;
         File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))
     }
 
     pub fn read(&self) -> Result<Option<HubState>, RadioError> {
+        self.read_with_directory_sync(sync_directory)
+    }
+
+    pub(crate) fn read_with_directory_sync(
+        &self,
+        directory_sync: impl FnOnce(&Path) -> Result<(), RadioError>,
+    ) -> Result<Option<HubState>, RadioError> {
         if !self.0.exists() {
             return Ok(None);
         }
         let paths = StatePaths::new(&self.0);
         let lock = acquire_lock(&paths.lock)?;
-        recover(&paths)?;
+        recover(&paths, || directory_sync(&self.0))?;
         let mut file = match File::open(&paths.current) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -4419,7 +4434,10 @@ fn acquire_lock(path: &Path) -> Result<File, RadioError> {
     Ok(file)
 }
 
-fn recover(paths: &StatePaths) -> Result<(), RadioError> {
+fn recover(
+    paths: &StatePaths,
+    directory_sync: impl FnOnce() -> Result<(), RadioError>,
+) -> Result<(), RadioError> {
     for path in [&paths.current, &paths.stage, &paths.previous] {
         if path
             .symlink_metadata()
@@ -4429,11 +4447,15 @@ fn recover(paths: &StatePaths) -> Result<(), RadioError> {
         }
     }
     if paths.current.exists() {
+        // A visible replacement may follow a failed commit barrier. Establish
+        // durability before exposing it or discarding the previous snapshot.
+        directory_sync()?;
         remove_file(&paths.stage)?;
         remove_file(&paths.previous)
     } else if paths.previous.exists() {
         fs::rename(&paths.previous, &paths.current)
             .map_err(|_| storage("Hub state recovery failed"))?;
+        directory_sync()?;
         remove_file(&paths.stage)
     } else {
         remove_file(&paths.stage)
@@ -4448,10 +4470,16 @@ fn remove_file(path: &Path) -> Result<(), RadioError> {
     }
 }
 
-fn sync_directory(path: &Path) {
-    if let Ok(directory) = File::open(path) {
-        let _ = directory.sync_all();
-    }
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), RadioError> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| storage("Hub state directory sync failed"))
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<(), RadioError> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -7640,6 +7668,49 @@ mod tests {
         assert_eq!(route.lifecycle, ThreadLifecycle::Deleted);
         assert_eq!(route.thread_generation, 2);
         assert_eq!(route.route_generation, 3);
+    }
+
+    #[test]
+    fn failed_directory_sync_keeps_visible_state_unavailable_until_durable() {
+        // TC-ACC-BACKEND-KUBERNETES-002 / K20: neither an initial publication nor
+        // a replacement becomes committed merely because its bytes are readable.
+        for replacing in [false, true] {
+            let root = std::env::temp_dir().join(format!(
+                "spacesuit-hub-durability-{}-{replacing}",
+                std::process::id()
+            ));
+            assert!(!root.exists());
+            let store = HubStateStore::open(&root).unwrap();
+            let prior = HubState::new();
+            if replacing {
+                store.write(&prior).unwrap();
+            }
+            let candidate = populated();
+            let fail_sync = |_: &Path| Err(storage("injected directory sync failure"));
+            assert_eq!(
+                store
+                    .write_with_directory_sync(&candidate, fail_sync)
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Storage
+            );
+            let paths = StatePaths::new(&root);
+            assert_eq!(
+                fs::read(&paths.current).unwrap(),
+                candidate.bytes().unwrap()
+            );
+            assert_eq!(paths.previous.exists(), replacing);
+            assert_eq!(
+                store.read_with_directory_sync(fail_sync).unwrap_err().code,
+                RadioErrorCode::Storage
+            );
+            if replacing {
+                assert_eq!(fs::read(&paths.previous).unwrap(), prior.bytes().unwrap());
+            }
+            assert_eq!(store.read().unwrap(), Some(candidate));
+            assert!(!paths.previous.exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

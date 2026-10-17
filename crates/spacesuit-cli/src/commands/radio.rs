@@ -1,3 +1,6 @@
+use spacesuit_runtime::ControllerAdministration;
+mod native;
+pub(crate) use native::System as NativeRadioSystem;
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -29,16 +32,18 @@ use spacesuit_core::{
     },
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, CodexRuntimeIdentity, DOCKER_RUNTIME_BACKEND_KIND,
-    DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
-    DockerControllerAdminResponse, DockerDesktopSshReady, DockerEnvironmentReadinessRegistration,
-    DockerFreshEnvironmentImport, DockerFreshHostResult, DockerHostArchitecture,
-    DockerRadioHubStatus, DockerRadioSystem, DockerResourceSet, DockerRuntimeRealization,
+    AppServerProcess, CodexRuntimeIdentity, DockerRadioSystem, DockerResourceSet,
+    RuntimeServiceStatus, RuntimeSshReady, TargetArchitecture,
 };
 use spacesuit_radio::{
     DriverArchitecture, HubAdminResponse, HubAdminResult, HubEnvironmentRoute,
     HubEnvironmentSessionRoute, HubProjectRoute, HubProviderRegistration,
     ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioId, accepted_driver_compatibility,
+};
+use spacesuit_runtime::{
+    ControllerAdminRequest, ControllerAdminResponse, DOCKER_RUNTIME_BACKEND_KIND,
+    EnvironmentReadinessRegistration, FreshEnvironmentImport, FreshHostResult,
+    RUNTIME_REALIZATION_VERSION, RuntimeRealization,
 };
 use zeroize::Zeroizing;
 
@@ -360,29 +365,30 @@ fn with_installation_mutation_lock_from_store<T>(
 }
 
 fn remote_lifecycle(command: RemoteLifecycleCommand) -> Result<(), CommandError> {
-    let system = radio_system()?;
+    let system = native::System::selected(None)?;
     match command.action {
         RemoteLifecycleAction::Enable(command) => {
-            system.ensure_runtime_controller(command.image.as_deref())?;
+            system.ensure_controller(command.image.as_deref())?;
             println!("Remote lifecycle is enabled; the Runtime Controller is healthy.");
         }
         RemoteLifecycleAction::Disable => {
-            system.stop_runtime_controller()?;
-            println!("Remote lifecycle is disabled; the Runtime Controller is removed.");
+            system.stop_controller()?;
+            println!("Remote lifecycle is disabled; the Runtime Controller is stopped.");
         }
-        RemoteLifecycleAction::Status => match system.runtime_controller_status()? {
-            DockerRadioHubStatus::Absent => println!("Runtime Controller is absent."),
-            DockerRadioHubStatus::Stopped => println!("Runtime Controller is stopped."),
-            DockerRadioHubStatus::Starting => println!("Runtime Controller is starting."),
-            DockerRadioHubStatus::Healthy => println!("Runtime Controller is healthy."),
-            DockerRadioHubStatus::Unhealthy => println!("Runtime Controller is unhealthy."),
+        RemoteLifecycleAction::Status => match system.controller_status()? {
+            RuntimeServiceStatus::Absent => println!("Runtime Controller is absent."),
+            RuntimeServiceStatus::Stopped => println!("Runtime Controller is stopped."),
+            RuntimeServiceStatus::Stopping => println!("Runtime Controller is stopping."),
+            RuntimeServiceStatus::Starting => println!("Runtime Controller is starting."),
+            RuntimeServiceStatus::Healthy => println!("Runtime Controller is healthy."),
+            RuntimeServiceStatus::Unhealthy => println!("Runtime Controller is unhealthy."),
         },
     }
     Ok(())
 }
 
 fn ensure(command: EnsureCommand) -> Result<(), CommandError> {
-    ensure_radio_system(command.image.as_deref())?;
+    native::System::selected(None)?.ensure_hub(command.image.as_deref())?;
     println!("Radio Hub is running.");
     Ok(())
 }
@@ -396,7 +402,8 @@ fn enable(command: EnsureCommand) -> Result<(), CommandError> {
         )
         .into());
     }
-    let system = ensure_radio_system(command.image.as_deref())?;
+    let system = native::System::selected(None)?;
+    system.ensure_hub(command.image.as_deref())?;
     install_credentials_and_enable(&system, &configuration)?;
     println!("Radio is enabled.");
     Ok(())
@@ -622,7 +629,7 @@ pub(crate) fn prepare_environment_credential(
     configuration: &ConfigurationDocument,
     credential_ref: &RadioId,
     retained: bool,
-    observed: Option<&DockerDesktopSshReady>,
+    observed: Option<&RuntimeSshReady>,
 ) -> Result<Option<RadioEnvironmentCredential>, CommandError> {
     if !configuration.radio_enabled() {
         return Ok(None);
@@ -690,6 +697,26 @@ pub(crate) fn ensure_project_for_launch(
     if !configuration.radio_enabled() {
         return Ok(());
     }
+    let system = ensure_radio_system(None)?;
+    ensure_project_on(&system, configuration, project)
+}
+
+pub(crate) fn ensure_project_for_kubernetes(
+    system: &spacesuit_runtime::KubernetesControllerAdministration,
+    configuration: &ConfigurationDocument,
+) -> Result<(), CommandError> {
+    if !configuration.radio_enabled() {
+        return Ok(());
+    }
+    native::ensure_kubernetes_hub(system)?;
+    ensure_project_on(system, configuration, configuration.project_id())
+}
+
+fn ensure_project_on(
+    system: &impl spacesuit_runtime::HubAdministration,
+    configuration: &ConfigurationDocument,
+    project: &str,
+) -> Result<(), CommandError> {
     let configured = configuration.radio_slack_credentials().ok_or_else(|| {
         radio_error(
             RadioErrorCode::InvalidState,
@@ -698,20 +725,19 @@ pub(crate) fn ensure_project_for_launch(
     })?;
     let channel_name =
         spacesuit_radio::slack_project_channel_name(project, configured.channel_name.as_deref())?;
-    let system = ensure_radio_system(None)?;
-    let status = reconciliation_admin_json::<Value>(&system, "status", None)?;
+    let status = hub_json::<Value>(system, "status", None)?;
     if !matches!(status.result, Some(HubAdminResult::Status { ref status }) if !status.panic_locked)
     {
         return Err(radio_error(RadioErrorCode::Disabled, "Radio is panic-locked").into());
     }
-    install_credentials(&system, configuration)?;
+    install_credentials(system, configuration)?;
     require_accepted_action(
-        reconciliation_admin_json::<Value>(&system, "enable-for-launch", None)?,
+        hub_json::<Value>(system, "enable-for-launch", None)?,
         "enable-for-launch",
     )?;
     let project = RadioId::new(project.to_owned())?;
     let request = json!({"projectId": project, "credentialRef": DEFAULT_SLACK_CREDENTIAL_REF, "ownerUserId": configured.owner_user_id, "channelName": channel_name});
-    let mut response = reconciliation_admin_json(&system, "ensure-project-setup", Some(&request))?;
+    let mut response = hub_json(system, "ensure-project-setup", Some(&request))?;
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
         match response {
@@ -751,8 +777,8 @@ pub(crate) fn ensure_project_for_launch(
             .into());
         }
         std::thread::sleep(Duration::from_millis(250));
-        response = reconciliation_admin_json(
-            &system,
+        response = hub_json(
+            system,
             "get-project-setup",
             Some(&json!({"projectId": project})),
         )?;
@@ -838,7 +864,7 @@ pub(crate) fn register_environment(
     plan_fingerprint: &Digest,
     runtime: &CodexRuntimeIdentity,
     process: &AppServerProcess,
-    ready: &DockerDesktopSshReady,
+    ready: &RuntimeSshReady,
     set_as_default: bool,
 ) -> Result<(), CommandError> {
     let system = radio_system()?;
@@ -892,8 +918,8 @@ pub(crate) fn register_environment(
         &runtime.release,
         &runtime.runtime_digest,
         match runtime.architecture {
-            DockerHostArchitecture::Amd64 => DriverArchitecture::LinuxAmd64,
-            DockerHostArchitecture::Arm64 => DriverArchitecture::LinuxArm64,
+            TargetArchitecture::Amd64 => DriverArchitecture::LinuxAmd64,
+            TargetArchitecture::Arm64 => DriverArchitecture::LinuxArm64,
         },
     )?;
     let expected_route_generation = existing.as_ref().map(|route| route.route_generation);
@@ -1558,7 +1584,7 @@ fn unregister_controller_environment(
         return Ok(());
     }
     let transport = controller_reconciliation_transport(system)?;
-    let request = DockerControllerAdminRequest::ReleaseEnvironment {
+    let request = ControllerAdminRequest::ReleaseEnvironment {
         runtime_id: Id::new(LOCAL_RUNTIME_ID)?,
         project_id: project_id.clone(),
         environment_id: environment_id.clone(),
@@ -1567,7 +1593,7 @@ fn unregister_controller_environment(
     };
     retry_reconciliation(
         || match controller_admin_via(system, transport, &request)? {
-            DockerControllerAdminResponse::Released {
+            ControllerAdminResponse::Released {
                 runtime_id,
                 project_id: project,
                 environment_id: environment,
@@ -1579,7 +1605,7 @@ fn unregister_controller_environment(
             {
                 Ok(())
             }
-            DockerControllerAdminResponse::Failed {
+            ControllerAdminResponse::Failed {
                 failure: RuntimeControllerControlFailure::Unavailable,
             } => Err(HostControlError::backend_failure(true).into()),
             _ => Err(HostControlError::provider_contract_mismatch().into()),
@@ -1592,6 +1618,44 @@ pub(crate) fn controller_reconciliation_transport(
     system: &DockerRadioSystem,
 ) -> Result<ReconciliationTransport, CommandError> {
     required_reconciliation_transport(system.runtime_controller_status()?)
+}
+
+/// Use the same Controller handlers with ordinary admission closed for cleanup.
+pub(crate) struct ControllerReconciliation<'a, C = DockerRadioSystem> {
+    pub system: &'a C,
+    pub transport: ReconciliationTransport,
+}
+
+impl<C: ControllerAdministration> ControllerAdministration for ControllerReconciliation<'_, C> {
+    type ResourceSet = C::ResourceSet;
+
+    fn controller_request(
+        &self,
+        request: &RuntimeControllerControlRequest,
+    ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+        match self.transport {
+            ReconciliationTransport::Socket => self.system.controller_request(request),
+            ReconciliationTransport::OneShot => self.system.controller_request_once(request),
+        }
+    }
+
+    fn controller_request_once(
+        &self,
+        request: &RuntimeControllerControlRequest,
+    ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+        self.system.controller_request_once(request)
+    }
+
+    fn exchange_administration(
+        &self,
+        body: zeroize::Zeroizing<Vec<u8>>,
+        one_shot: bool,
+    ) -> Result<spacesuit_core::process::SupervisedProcessOutcome, HostControlError> {
+        self.system.exchange_administration(
+            body,
+            one_shot || matches!(self.transport, ReconciliationTransport::OneShot),
+        )
+    }
 }
 
 pub(crate) fn controller_request_via(
@@ -1609,8 +1673,8 @@ pub(crate) fn controller_request_via(
 pub(crate) fn controller_admin_via(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
-    request: &DockerControllerAdminRequest,
-) -> Result<DockerControllerAdminResponse, CommandError> {
+    request: &ControllerAdminRequest,
+) -> Result<ControllerAdminResponse, CommandError> {
     match transport {
         ReconciliationTransport::Socket => system.controller_admin(request),
         ReconciliationTransport::OneShot => system.controller_admin_once(request),
@@ -1631,9 +1695,9 @@ fn with_enabled_controller_reconciliation<T>(
 }
 
 fn enabled_controller_reconciliation_transport(
-    status: DockerRadioHubStatus,
+    status: RuntimeServiceStatus,
 ) -> Result<Option<ReconciliationTransport>, CommandError> {
-    if status == DockerRadioHubStatus::Absent {
+    if status == RuntimeServiceStatus::Absent {
         Ok(None)
     } else {
         required_reconciliation_transport(status).map(Some)
@@ -1641,16 +1705,16 @@ fn enabled_controller_reconciliation_transport(
 }
 
 fn required_reconciliation_transport(
-    status: DockerRadioHubStatus,
+    status: RuntimeServiceStatus,
 ) -> Result<ReconciliationTransport, CommandError> {
     match status {
-        DockerRadioHubStatus::Absent | DockerRadioHubStatus::Stopped => {
+        RuntimeServiceStatus::Absent | RuntimeServiceStatus::Stopped => {
             Ok(ReconciliationTransport::OneShot)
         }
-        DockerRadioHubStatus::Healthy => Ok(ReconciliationTransport::Socket),
-        DockerRadioHubStatus::Starting | DockerRadioHubStatus::Unhealthy => {
-            Err(HostControlError::backend_failure(true).into())
-        }
+        RuntimeServiceStatus::Healthy => Ok(ReconciliationTransport::Socket),
+        RuntimeServiceStatus::Starting
+        | RuntimeServiceStatus::Stopping
+        | RuntimeServiceStatus::Unhealthy => Err(HostControlError::backend_failure(true).into()),
     }
 }
 
@@ -1663,7 +1727,7 @@ pub(crate) fn register_remote_lifecycle_profile(
     active: &mut runtime::ActiveDockerEnvironment,
     process: &AppServerProcess,
     desktop_authorized_public_key: &[u8],
-    ssh: &DockerDesktopSshReady,
+    ssh: &RuntimeSshReady,
     codex_runtime: &CodexRuntimeIdentity,
 ) -> Result<RemoteLifecycleRegistration, CommandError> {
     register_lifecycle_profile(
@@ -1682,7 +1746,7 @@ pub(crate) fn register_remote_only_lifecycle_profile(
     active: &mut runtime::ActiveDockerEnvironment,
     process: &AppServerProcess,
     desktop_authorized_public_key: &[u8],
-    ssh: &DockerDesktopSshReady,
+    ssh: &RuntimeSshReady,
     codex_runtime: &CodexRuntimeIdentity,
 ) -> Result<RemoteLifecycleRegistration, CommandError> {
     register_lifecycle_profile(
@@ -1702,7 +1766,7 @@ fn register_lifecycle_profile(
     active: &mut runtime::ActiveDockerEnvironment,
     process: &AppServerProcess,
     desktop_authorized_public_key: &[u8],
-    ssh: &DockerDesktopSshReady,
+    ssh: &RuntimeSshReady,
     codex_runtime: &CodexRuntimeIdentity,
 ) -> Result<RemoteLifecycleRegistration, CommandError> {
     let system = radio_system()?;
@@ -1718,7 +1782,7 @@ fn register_lifecycle_profile(
         } else {
             runtime_controller_project_quota(system, transport)?
         };
-        let readiness = DockerEnvironmentReadinessRegistration::for_clients(
+        let readiness = EnvironmentReadinessRegistration::for_clients(
             process,
             ssh,
             Some(desktop_authorized_public_key),
@@ -1731,15 +1795,16 @@ fn register_lifecycle_profile(
                 lifecycle_profile_id(&RadioId::new(project_id)?, &active.resources.environment_id)?
                     .as_str(),
             )?;
-            let realization = DockerRuntimeRealization {
-                contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
+            let realization = RuntimeRealization {
+                contract_version: RUNTIME_REALIZATION_VERSION.to_owned(),
                 runtime_id: claim.runtime_id.clone(),
                 project_id: claim.project_id.clone(),
                 profile_id: profile_id.clone(),
                 profile_generation: 1,
                 target_fingerprint: active.provider.target().fingerprint().clone(),
                 plan_fingerprint: active.plan_fingerprint().clone(),
-                resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
+                plan: active.plan().clone(),
+                resource_set_fingerprint: RuntimeRealization::fingerprint_imported_resources(
                     &active.resources,
                 )?,
             };
@@ -1753,10 +1818,10 @@ fn register_lifecycle_profile(
                 realization_digest: realization.digest()?,
                 project_quota,
             };
-            DockerControllerAdminRequest::CompleteFreshLaunch {
+            ControllerAdminRequest::CompleteFreshLaunch {
                 fence: claim.fence(),
-                result: DockerFreshHostResult::Created {
-                    import: Box::new(DockerFreshEnvironmentImport {
+                result: FreshHostResult::Created {
+                    import: Box::new(FreshEnvironmentImport {
                         profile,
                         realization,
                         environment_generation: active.environment_generation(),
@@ -1768,10 +1833,10 @@ fn register_lifecycle_profile(
                             session_public_key: readiness.radio_authorized_public_key.clone(),
                             plan_fingerprint: active.plan_fingerprint().clone(),
                             architecture: match codex_runtime.architecture {
-                                spacesuit_provider_docker::DockerHostArchitecture::Amd64 => {
+                                spacesuit_provider_docker::TargetArchitecture::Amd64 => {
                                     spacesuit_core::operations::TargetArchitecture::Amd64
                                 }
-                                spacesuit_provider_docker::DockerHostArchitecture::Arm64 => {
+                                spacesuit_provider_docker::TargetArchitecture::Arm64 => {
                                     spacesuit_core::operations::TargetArchitecture::Arm64
                                 }
                             },
@@ -1784,8 +1849,9 @@ fn register_lifecycle_profile(
                 },
             }
         } else {
-            DockerControllerAdminRequest::ReconcileEnvironment {
+            ControllerAdminRequest::ReconcileEnvironment {
                 plan_fingerprint: active.plan_fingerprint().clone(),
+                plan: active.plan().clone(),
                 project_quota,
                 environment_generation: active.environment_generation(),
                 readiness,
@@ -1795,7 +1861,7 @@ fn register_lifecycle_profile(
         retry_reconciliation(|| {
             let response = controller_admin_via(system, transport, &import)?;
             match (fresh_claim.as_ref(), response) {
-                (Some(claim), DockerControllerAdminResponse::FreshCompleted { receipt })
+                (Some(claim), ControllerAdminResponse::FreshCompleted { receipt })
                     if receipt.outcome == FreshOutcome::Created
                         && receipt.operation_id.as_ref() == Some(&claim.operation_id)
                         && receipt.runtime_id == claim.runtime_id
@@ -1811,7 +1877,7 @@ fn register_lifecycle_profile(
                 }
                 (
                     None,
-                    DockerControllerAdminResponse::Registered {
+                    ControllerAdminResponse::Registered {
                         profile_generation,
                         app_server_process_generation,
                         ..
@@ -1823,7 +1889,7 @@ fn register_lifecycle_profile(
                 }
                 (
                     _,
-                    DockerControllerAdminResponse::Failed {
+                    ControllerAdminResponse::Failed {
                         failure: RuntimeControllerControlFailure::Unavailable,
                     },
                 ) => Err(HostControlError::backend_failure(true).into()),
@@ -1883,19 +1949,19 @@ fn runtime_controller_project_quota(
 ) -> Result<RuntimeControllerQuota, HostControlError> {
     validated_runtime_controller_project_quota(match transport {
         ReconciliationTransport::Socket => {
-            system.controller_admin(&DockerControllerAdminRequest::QueryInstallationQuota)
+            system.controller_admin(&ControllerAdminRequest::QueryInstallationQuota)
         }
         ReconciliationTransport::OneShot => {
-            system.controller_admin_once(&DockerControllerAdminRequest::QueryInstallationQuota)
+            system.controller_admin_once(&ControllerAdminRequest::QueryInstallationQuota)
         }
     }?)
 }
 
 fn validated_runtime_controller_project_quota(
-    response: DockerControllerAdminResponse,
+    response: ControllerAdminResponse,
 ) -> Result<RuntimeControllerQuota, HostControlError> {
     match response {
-        DockerControllerAdminResponse::InstallationQuota { quota } => {
+        ControllerAdminResponse::InstallationQuota { quota } => {
             quota.validate()?;
             Ok(quota)
         }
@@ -1904,16 +1970,16 @@ fn validated_runtime_controller_project_quota(
 }
 
 fn install_credentials_and_enable(
-    system: &DockerRadioSystem,
+    system: &impl spacesuit_runtime::HubAdministration,
     configuration: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
     install_credentials(system, configuration)?;
-    require_accepted_action(admin_json::<Value>(system, ["enable"], None)?, "enable")?;
+    require_accepted_action(hub_json::<Value>(system, "enable", None)?, "enable")?;
     Ok(())
 }
 
 fn install_credentials(
-    system: &DockerRadioSystem,
+    system: &impl spacesuit_runtime::HubAdministration,
     configuration: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
     let configured = configuration.radio_slack_credentials().ok_or_else(|| {
@@ -1930,7 +1996,7 @@ fn install_credentials(
         bot_token: &bot_token,
     };
     require_accepted_action(
-        admin_json(system, ["install-slack-credentials"], Some(&body))?,
+        hub_json(system, "install-slack-credentials", Some(&body))?,
         "install-slack-credentials",
     )?;
     Ok(())
@@ -1953,14 +2019,15 @@ fn environment_credential_ref(
 }
 
 fn status(format: StatusFormat) -> Result<(), CommandError> {
-    let system = radio_system()?;
+    let system = native::System::selected(None)?;
     match system.hub_status()? {
-        DockerRadioHubStatus::Absent => println!("Radio Hub is not installed."),
-        DockerRadioHubStatus::Stopped => println!("Radio Hub is stopped."),
-        DockerRadioHubStatus::Starting => println!("Radio Hub is starting."),
-        DockerRadioHubStatus::Unhealthy => println!("Radio Hub is unhealthy."),
-        DockerRadioHubStatus::Healthy => {
-            let value = admin_json::<HubAdminResponse>(&system, ["status"], None)?;
+        RuntimeServiceStatus::Absent => println!("Radio Hub is not installed."),
+        RuntimeServiceStatus::Stopped => println!("Radio Hub is stopped."),
+        RuntimeServiceStatus::Stopping => println!("Radio Hub is stopping."),
+        RuntimeServiceStatus::Starting => println!("Radio Hub is starting."),
+        RuntimeServiceStatus::Unhealthy => println!("Radio Hub is unhealthy."),
+        RuntimeServiceStatus::Healthy => {
+            let value = hub_json::<Value>(&system, "status", None)?;
             println!("{}", render_status(&value, format)?);
         }
     }
@@ -2003,7 +2070,11 @@ fn register_provider(command: RegisterProviderCommand) -> Result<(), CommandErro
         credential_ref: id(command.credential_ref)?,
     };
     require_accepted_action(
-        admin_json(&radio_system()?, ["register-provider"], Some(&registration))?,
+        hub_json(
+            &native::System::selected(None)?,
+            "register-provider",
+            Some(&registration),
+        )?,
         "register-provider",
     )?;
     println!("Radio provider registered.");
@@ -2011,6 +2082,7 @@ fn register_provider(command: RegisterProviderCommand) -> Result<(), CommandErro
 }
 
 fn register_project_channel(command: RegisterProjectChannelCommand) -> Result<(), CommandError> {
+    let system = native::System::selected(Some(&command.project_id))?;
     let authorized_principals = command
         .authorized_principals
         .into_iter()
@@ -2027,7 +2099,7 @@ fn register_project_channel(command: RegisterProjectChannelCommand) -> Result<()
         authorized_principals,
     };
     require_accepted_action(
-        admin_json(&radio_system()?, ["register-project-channel"], Some(&route))?,
+        hub_json(&system, "register-project-channel", Some(&route))?,
         "register-project-channel",
     )?;
     println!("Project channel registered.");
@@ -2035,9 +2107,10 @@ fn register_project_channel(command: RegisterProjectChannelCommand) -> Result<()
 }
 
 fn detach_project_channel(command: DetachProjectChannelCommand) -> Result<(), CommandError> {
+    let system = native::System::selected(Some(&command.project_id))?;
     let body = json!({ "projectId": id(command.project_id)? });
     require_accepted_action(
-        admin_json(&radio_system()?, ["detach-project-channel"], Some(&body))?,
+        hub_json(&system, "detach-project-channel", Some(&body))?,
         "detach-project-channel",
     )?;
     println!("Project channel detached.");
@@ -2045,16 +2118,13 @@ fn detach_project_channel(command: DetachProjectChannelCommand) -> Result<(), Co
 }
 
 fn set_project_notifications(command: SetProjectNotificationsCommand) -> Result<(), CommandError> {
+    let system = native::System::selected(Some(&command.project_id))?;
     let body = json!({
         "projectId": id(command.project_id)?,
         "policy": ProjectNotificationPolicy::from(command.policy),
     });
     require_accepted_action(
-        admin_json(
-            &radio_system()?,
-            ["set-project-notification-policy"],
-            Some(&body),
-        )?,
+        hub_json(&system, "set-project-notification-policy", Some(&body))?,
         "set-project-notification-policy",
     )?;
     println!("Project notification policy updated.");
@@ -2062,14 +2132,14 @@ fn set_project_notifications(command: SetProjectNotificationsCommand) -> Result<
 }
 
 fn stop() -> Result<(), CommandError> {
-    radio_system()?.stop_hub()?;
+    native::System::selected(None)?.stop_hub()?;
     println!("Radio Hub stopped; its bounded state and secrets were retained.");
     Ok(())
 }
 
 fn mode_action(action: &'static str) -> Result<(), CommandError> {
     require_accepted_action(
-        admin_json::<Value>(&radio_system()?, [action], None)?,
+        hub_json::<Value>(&native::System::selected(None)?, action, None)?,
         action,
     )?;
     if action == "panic" {
@@ -2087,18 +2157,16 @@ pub(crate) fn radio_system() -> Result<DockerRadioSystem, CommandError> {
     )?)
 }
 
-pub(crate) fn remove_hub_runtime() -> Result<(), CommandError> {
-    radio_system()?.remove_hub_runtime().map_err(Into::into)
-}
-
-pub(crate) fn remove_runtime_controller() -> Result<(), CommandError> {
-    radio_system()?
-        .remove_runtime_controller()
-        .map_err(Into::into)
-}
-
 fn ensure_radio_system(image: Option<&str>) -> Result<DockerRadioSystem, CommandError> {
     let system = radio_system()?;
+    ensure_docker_radio_system(&system, image)?;
+    Ok(system)
+}
+
+fn ensure_docker_radio_system(
+    system: &DockerRadioSystem,
+    image: Option<&str>,
+) -> Result<(), CommandError> {
     let ensured = system.ensure_hub(image)?;
     let recovery_required = ensured.project_control_recovery_required();
     reconcile_recorded_project_controls(
@@ -2113,7 +2181,7 @@ fn ensure_radio_system(image: Option<&str>) -> Result<DockerRadioSystem, Command
             Ok(())
         },
     )?;
-    Ok(system)
+    Ok(())
 }
 
 fn reconcile_recorded_project_controls<R, E>(
@@ -2212,6 +2280,28 @@ fn reconciliation_admin_json<T: Serialize>(
     body: Option<&T>,
 ) -> Result<HubAdminResponse, CommandError> {
     reconciliation_admin_json_via(system, ReconciliationTransport::Socket, action, body)
+}
+
+fn hub_json<T: Serialize>(
+    system: &impl spacesuit_runtime::HubAdministration,
+    action: &'static str,
+    body: Option<&T>,
+) -> Result<HubAdminResponse, CommandError> {
+    retry_reconciliation(|| {
+        let body = match body {
+            Some(value) => Zeroizing::new(
+                serde_json::to_vec(value)
+                    .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            ),
+            None => Zeroizing::new(Vec::new()),
+        };
+        let response = system.exchange_hub(action, body)?;
+        if response.len() > MAX_ADMIN_RESPONSE_BYTES {
+            return Err(HostControlError::backend_failure(false).into());
+        }
+        serde_json::from_slice(&response)
+            .map_err(|_| HostControlError::backend_failure(false).into())
+    })
 }
 
 fn reconciliation_admin_json_via<T: Serialize>(
@@ -2396,11 +2486,12 @@ mod tests {
         operations::OperationsStore,
         runtime_control::RuntimeControllerQuota,
     };
-    use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerRadioHubStatus};
+    use spacesuit_provider_docker::RuntimeServiceStatus;
     use spacesuit_radio::{
         DriverArchitecture, HubAdminFailure, HubAdminResponse, HubAdminResult, HubEnvironmentRoute,
         HubEnvironmentSessionRoute, RadioId, accepted_driver_compatibility,
     };
+    use spacesuit_runtime::ControllerAdminResponse;
 
     use super::{
         EnsureCommand, HubQuiescenceAttemptError, NotificationPolicyArgument, RadioAction,
@@ -2415,6 +2506,82 @@ mod tests {
         with_installation_mutation_lock_from_store,
     };
     use crate::commands::{Cli, CommandError};
+
+    #[test]
+    fn kubernetes_cleanup_uses_only_the_closed_controller_transport() {
+        // TC-CON-HOST-CONTROL-001 / TC-CON-BACKEND-KUBERNETES-001:
+        // after closing admission, both lifecycle and administration requests
+        // must reach the one-shot owner of the same retained Controller state.
+        use spacesuit_core::{
+            process::SupervisedProcessOutcome,
+            runtime_control::{RuntimeControllerControlRequest, RuntimeControllerControlResponse},
+        };
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdministration};
+        use zeroize::Zeroizing;
+
+        struct Transport(RefCell<Vec<&'static str>>);
+        impl ControllerAdministration for Transport {
+            type ResourceSet = spacesuit_provider_kubernetes::KubernetesResourceSet;
+
+            fn controller_request(
+                &self,
+                _: &RuntimeControllerControlRequest,
+            ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+                self.0.borrow_mut().push("live-control");
+                Err(HostControlError::backend_failure(false))
+            }
+
+            fn controller_request_once(
+                &self,
+                _: &RuntimeControllerControlRequest,
+            ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+                self.0.borrow_mut().push("closed-control");
+                Err(HostControlError::backend_failure(false))
+            }
+
+            fn exchange_administration(
+                &self,
+                _: Zeroizing<Vec<u8>>,
+                one_shot: bool,
+            ) -> Result<SupervisedProcessOutcome, HostControlError> {
+                self.0.borrow_mut().push(if one_shot {
+                    "closed-admin"
+                } else {
+                    "live-admin"
+                });
+                Err(HostControlError::backend_failure(false))
+            }
+        }
+
+        let transport = Transport(RefCell::new(Vec::new()));
+        for (mode, expected) in [
+            (
+                ReconciliationTransport::Socket,
+                ["live-control", "live-admin"],
+            ),
+            (
+                ReconciliationTransport::OneShot,
+                ["closed-control", "closed-admin"],
+            ),
+        ] {
+            transport.0.borrow_mut().clear();
+            let owner = super::ControllerReconciliation {
+                system: &transport,
+                transport: mode,
+            };
+            assert!(
+                owner
+                    .controller_request(&RuntimeControllerControlRequest::Health)
+                    .is_err()
+            );
+            assert!(
+                owner
+                    .controller_admin(&ControllerAdminRequest::Inventory)
+                    .is_err()
+            );
+            assert_eq!(*transport.0.borrow(), expected);
+        }
+    }
 
     #[test]
     fn status_defaults_to_human_and_preserves_explicit_json() {
@@ -2783,20 +2950,20 @@ mod tests {
     #[test]
     fn stopped_or_absent_runtime_uses_one_shot_reconciliation() {
         assert_eq!(
-            required_reconciliation_transport(DockerRadioHubStatus::Stopped).unwrap(),
+            required_reconciliation_transport(RuntimeServiceStatus::Stopped).unwrap(),
             ReconciliationTransport::OneShot
         );
         assert_eq!(
-            required_reconciliation_transport(DockerRadioHubStatus::Absent).unwrap(),
+            required_reconciliation_transport(RuntimeServiceStatus::Absent).unwrap(),
             ReconciliationTransport::OneShot
         );
-        assert!(required_reconciliation_transport(DockerRadioHubStatus::Unhealthy).is_err());
+        assert!(required_reconciliation_transport(RuntimeServiceStatus::Unhealthy).is_err());
         assert_eq!(
-            enabled_controller_reconciliation_transport(DockerRadioHubStatus::Absent).unwrap(),
+            enabled_controller_reconciliation_transport(RuntimeServiceStatus::Absent).unwrap(),
             None
         );
         assert_eq!(
-            enabled_controller_reconciliation_transport(DockerRadioHubStatus::Stopped).unwrap(),
+            enabled_controller_reconciliation_transport(RuntimeServiceStatus::Stopped).unwrap(),
             Some(ReconciliationTransport::OneShot)
         );
     }
@@ -3082,7 +3249,7 @@ mod tests {
         };
         assert_eq!(
             validated_runtime_controller_project_quota(
-                DockerControllerAdminResponse::InstallationQuota { quota }
+                ControllerAdminResponse::InstallationQuota { quota }
             )
             .unwrap(),
             quota
@@ -3094,7 +3261,7 @@ mod tests {
         };
         assert!(
             validated_runtime_controller_project_quota(
-                DockerControllerAdminResponse::InstallationQuota { quota: invalid }
+                ControllerAdminResponse::InstallationQuota { quota: invalid }
             )
             .is_err()
         );

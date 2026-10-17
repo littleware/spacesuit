@@ -154,6 +154,9 @@ impl HeadlessOutputLimits {
             self.maximum_retained_bytes,
             Duration::from_secs(timeout_seconds),
         )
+        .and_then(|limits| {
+            limits.with_drain_timeout(Duration::from_secs(self.consumer_stall_timeout_seconds))
+        })
         .map_err(|_| input_error())
     }
 }
@@ -237,6 +240,7 @@ pub enum HeadlessBackpressureReason {
 impl From<OutputCapacityReason> for HeadlessBackpressureReason {
     fn from(value: OutputCapacityReason) -> Self {
         match value {
+            OutputCapacityReason::ConsumerStalled => Self::ConsumerStalled,
             OutputCapacityReason::BufferCapacityExhausted => Self::BufferCapacityExhausted,
             OutputCapacityReason::RetentionCapacityExhausted => Self::RetentionCapacityExhausted,
         }

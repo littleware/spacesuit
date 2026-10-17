@@ -1,0 +1,274 @@
+//! Native dispatch for the saved Kubernetes connection. Preparation and
+//! lifecycle requests use the same Controller protocol as Docker.
+use super::*;
+use spacesuit_provider_kubernetes::{
+    KubernetesResourceSet, KubernetesRuntimeProvider, KubernetesTarget,
+};
+use spacesuit_runtime::registration::NativeTarget;
+use spacesuit_runtime::{
+    ControllerAdminRequest, ControllerAdminResponse, KubernetesControllerAdministration,
+};
+
+pub(crate) fn for_configuration(
+    configuration: &ConfigurationDocument,
+) -> Result<Option<NamedRuntime<KubernetesTarget>>, CommandError> {
+    Ok(select(selected_runtime(configuration)?))
+}
+
+pub(crate) fn selected_runtime(
+    configuration: &ConfigurationDocument,
+) -> Result<NamedRuntime<NativeTarget>, CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    let saved = spacesuit_runtime::registration::registered_runtime::<NativeTarget>(
+        &store,
+        &Id::new(configuration.project_id())?,
+    )?;
+    let runtime = match saved {
+        Some(runtime) => runtime,
+        None => spacesuit_runtime::registration::resolve_runtime(
+            &store,
+            configuration.runtime_name(),
+            |name| {
+                let runtime = discover_local_runtime(name)?;
+                Ok(NamedRuntime {
+                    name: runtime.name,
+                    runtime_id: runtime.runtime_id,
+                    target: NativeTarget::Docker(runtime.target),
+                })
+            },
+        )?,
+    };
+    Ok(runtime)
+}
+
+pub(crate) fn for_project(
+    project: &Id,
+) -> Result<Option<NamedRuntime<KubernetesTarget>>, CommandError> {
+    Ok(registered_native_runtime(project)?.and_then(select))
+}
+
+pub(crate) fn resolve_configuration(
+    configuration: ConfigurationDocument,
+) -> Result<ConfigurationDocument, CommandError> {
+    let Some(runtime) = for_configuration(&configuration)? else {
+        return Ok(configuration);
+    };
+    let system = KubernetesControllerAdministration::for_runtime(&runtime)?;
+    Ok(configuration.with_kubernetes_backend(
+        &system
+            .deployment()
+            .backend_configuration()
+            .map_err(HostControlError::from)?,
+    )?)
+}
+
+fn select(runtime: NamedRuntime<NativeTarget>) -> Option<NamedRuntime<KubernetesTarget>> {
+    match runtime.target {
+        NativeTarget::Kubernetes(target) => Some(NamedRuntime {
+            name: runtime.name,
+            runtime_id: runtime.runtime_id,
+            target,
+        }),
+        NativeTarget::Docker(_) => None,
+    }
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct SshProxyCommand {
+    #[arg(long = "registered-project")]
+    project: String,
+    #[arg(long, default_value = "default")]
+    session: String,
+}
+
+impl SshProxyCommand {
+    pub(crate) fn run(self) -> Result<(), CommandError> {
+        use spacesuit_core::backend::{RuntimeConnection, RuntimeTransportAccess};
+        let project = Id::new(self.project)?;
+        let instance = EnvironmentInstanceId::new(self.session)?;
+        let environment = Id::new(derive_environment_id(project.as_str(), &instance)?)?;
+        let runtime = for_project(&project)?.ok_or_else(|| {
+            HostControlError::invalid("SSH proxy requires a registered Kubernetes project")
+        })?;
+        let system = KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let provider = provider(&system)?;
+        let retained = super::super::foundation::saved_kubernetes_resources(&project, &instance)?;
+        // The retained path authenticates the exact Pod UID, container boot and
+        // open supervisor before forwarding. It needs no Controller or engine
+        // observation and cannot admit a replacement or publish credentials.
+        let mut stream = match retained.as_ref().and_then(|resources| {
+            provider
+                .open_ssh_transport(resources, RuntimeTransportAccess::Retained)
+                .ok()
+        }) {
+            Some(stream) => stream,
+            None => {
+                let current = connection(&system, &project, &environment)?;
+                provider
+                    .open_ssh_transport(&current.resources, RuntimeTransportAccess::New)
+                    .map_err(HostControlError::from)?
+            }
+        };
+        let mut input = stream
+            .take_stdin()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let mut output = stream
+            .take_stdout()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        // The command lifetime owns this input pump. Remote EOF must not wait
+        // for another byte from OpenSSH; returning exits this finite process.
+        std::thread::spawn(move || {
+            let _ = copy_ssh_bytes(&mut std::io::stdin().lock(), &mut input);
+        });
+        let copied = copy_ssh_bytes(&mut output, &mut std::io::stdout().lock());
+        let status = stream.try_wait();
+        stream.terminate();
+        copied.map_err(|_| HostControlError::backend_failure(false))?;
+        match status.map_err(|_| HostControlError::backend_failure(false))? {
+            Some(exit) if exit.exit_code != Some(0) => {
+                Err(HostControlError::backend_failure(false).into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+fn copy_ssh_bytes(
+    input: &mut dyn std::io::Read,
+    output: &mut dyn std::io::Write,
+) -> std::io::Result<()> {
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let count = match input.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        output.write_all(&buffer[..count])?;
+        // Stdout is line buffered, but an SSH peer can wait for a binary frame
+        // with no newline before sending its next response.
+        output.flush()?;
+    }
+}
+
+pub(crate) fn provider(
+    system: &KubernetesControllerAdministration,
+) -> Result<KubernetesRuntimeProvider, CommandError> {
+    KubernetesRuntimeProvider::new(system.client().clone(), system.deployment().clone())
+        .map_err(HostControlError::from)
+        .map_err(Into::into)
+}
+
+pub(crate) fn launch(
+    root: &Path,
+    configuration: ConfigurationDocument,
+    runtime: &NamedRuntime<KubernetesTarget>,
+    instance: EnvironmentInstanceId,
+    rebuild: bool,
+    public_key: String,
+) -> Result<
+    (
+        spacesuit_runtime::LaunchedEnvironment<KubernetesResourceSet>,
+        KubernetesRuntimeProvider,
+    ),
+    CommandError,
+> {
+    let store = OperationsStore::for_current_user()?;
+    let environment_set = store.lock_environment_set()?;
+    let initial_registration = store
+        .read_project_runtime(&Id::new(configuration.project_id())?)?
+        .is_none();
+    let (project, system) = spacesuit_runtime::native_kubernetes::prepare_project::<CommandError>(
+        root,
+        configuration,
+        runtime,
+        rebuild,
+    )?;
+    if initial_registration {
+        spacesuit_runtime::native_kubernetes::publish_sources(&system, &project, false)?;
+    }
+    let environment = launch_prepared_project(
+        &system,
+        &store,
+        environment_set,
+        runtime,
+        project,
+        instance,
+        rebuild,
+        public_key,
+        |configuration| super::super::radio::ensure_project_for_kubernetes(&system, configuration),
+    )?;
+    Ok((environment, provider(&system)?))
+}
+
+pub(crate) fn connection(
+    system: &KubernetesControllerAdministration,
+    project: &Id,
+    environment: &Id,
+) -> Result<spacesuit_runtime::LaunchedEnvironment<KubernetesResourceSet>, CommandError> {
+    match system.controller_admin(&ControllerAdminRequest::EnvironmentConnection {
+        project_id: project.clone(),
+        environment_id: environment.clone(),
+    })? {
+        ControllerAdminResponse::EnvironmentConnection { connection }
+            if connection.resources.project_id() == project
+                && connection.resources.environment_id() == environment =>
+        {
+            Ok(*connection)
+        }
+        _ => Err(HostControlError::invalid(
+            "selected environment is unavailable; run spacesuit launch",
+        )
+        .into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_ssh_bytes;
+    use std::{cell::RefCell, io, rc::Rc};
+
+    struct Peer(Rc<RefCell<Vec<u8>>>);
+
+    struct Reply {
+        input: io::Cursor<[u8; 3]>,
+        received: Rc<RefCell<Vec<u8>>>,
+    }
+
+    impl io::Read for Reply {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = self.input.read(buffer)?;
+            if count == 0 {
+                assert_eq!(*self.received.borrow(), [0, 128, 255]);
+            }
+            Ok(count)
+        }
+    }
+
+    impl io::Write for Peer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ssh_binary_exchange_reaches_the_peer_before_eof() {
+        // TC-ACC-BACKEND-KUBERNETES-001 / K05,K10: a buffered native pipe must
+        // publish an SSH binary frame before the peer's next response.
+        let bytes = Rc::new(RefCell::new(Vec::new()));
+        let mut input = Reply {
+            input: io::Cursor::new([0, 128, 255]),
+            received: bytes.clone(),
+        };
+        let mut output = io::BufWriter::with_capacity(64, Peer(bytes.clone()));
+        copy_ssh_bytes(&mut input, &mut output).unwrap();
+        assert_eq!(*bytes.borrow(), [0, 128, 255]);
+    }
+}

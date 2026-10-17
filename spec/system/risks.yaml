@@ -97,7 +97,7 @@ risks:
     likelihood: "high"
     impact: "critical"
     trigger: "Any runtime, app-server, hook, service, build, private-engine, registry, or external-target origin sends or receives an undeclared packet, reaches an undeclared host/peer/control channel, changes the namespace-scoped kernel guard, or creates an ungoverned origin."
-    mitigation: "Externally installed workload-inaccessible default-drop kernel enforcement, one governed attachment path, host-native policy DNS and pass-through gateway for hostname routes, anti-spoofing, complete origin/interface inventory, hostile-root multi-protocol and alternate-channel probes, requested/effective/realized/verified comparison, and fail-closed health loss."
+    mitigation: "Externally installed workload-inaccessible default-drop kernel enforcement, one governed attachment path, host-native policy DNS and pass-through gateway for hostname routes, anti-spoofing, complete origin/interface inventory, hostile-root multi-protocol and alternate-channel probes, requested/effective/realized/verified comparison, and ADR-013 same-boot continuation during observation loss with new authority blocked and observed drift cutting traffic before compute halts."
     stop_or_release_condition: "Any packet or alternate-channel bypass, stale or incomplete inventory, failed-open component, or unverifiable origin rejects the containment verdict, G5, and the corresponding release claim."
     requirements: ["FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-002-EGRESS", "FR-NETWORK-CONTROL-004-HEALTH", "NFR-PLATFORM-SEC-001"]
     adrs: ["ADR-005", "ADR-013"]
@@ -487,8 +487,8 @@ risks:
     likelihood: "high"
     impact: "critical"
     trigger: "Project code or credentials run before kernel policy verification; a setup helper survives admission; a restart, restore, provider transition, or late attachment changes namespace state without re-gating; or a required provider cannot prove the lifecycle without a persistent policy sidecar."
-    mitigation: "Fresh one-use admission nonce, automatic restart disabled, pinned helper with exact namespace identity and minimal authority, atomic IPv4/IPv6 program installation, helper exit/removal proof, final capability/seccomp/device inspection, external probes, provider event monitoring, and complete re-admission after every namespace change."
-    stop_or_release_condition: "Any admission race, surviving helper, stale namespace evidence, missing provider event, bypass, or required cell that needs an unratified persistent sidecar rejects the verified verdict and blocks G5 and release."
+    mitigation: "Fresh one-use admission nonce, automatic restart disabled, pinned helper with exact namespace identity and minimal authority, atomic IPv4/IPv6 program installation, helper exit/removal proof, final capability/seccomp/device inspection, exact installed-rule comparison, provider event monitoring, setup/acceptance packet qualification, and fresh admission for each new boot or namespace."
+    stop_or_release_condition: "Any admission race, surviving helper, crossed boot/namespace identity, bypass, or required cell that needs an unratified persistent sidecar rejects the verified verdict and blocks G5 and release. A missing observation alone enters ADR-013 degraded continuation without claiming fresh verification or revoking the exact admitted boot."
     requirements: ["HLR-PLATFORM-003", "FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-004-HEALTH", "FR-BACKEND-DOCKER-004-PLATFORM", "NFR-PLATFORM-SEC-001"]
     adrs: ["ADR-005", "ADR-018"]
     controls: ["CTRL-SEC-003", "CTRL-SEC-004", "CTRL-SEC-008"]

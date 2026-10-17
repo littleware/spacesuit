@@ -7,7 +7,8 @@ reconciles later evidence: Settings/reply recovery is complete in PR 141;
 Stop/Delete qualification passes below, with repository review pending.
 Physical mobile remains owner-deferred. A subsequent official Codex update
 exposed a separate WP-006 quiescence defect, recorded below for correction.
-G8R and G10 remain unaccepted.
+G8R and G10 are accepted by the owner's verdicts under `spec/reports/gates/`; cells
+recorded below as unproved, pending or deferred stay mandatory for G9.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 

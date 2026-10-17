@@ -7,10 +7,10 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-20'
+updated: '2026-10-16'
 level: contract
 verifies: [FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-002-TOOLS, FR-ENVIRONMENT-003-RUNTIME, FR-ENVIRONMENT-004-BUILD, IFC-ENVIRONMENT-DEFINITION-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-002]
-spec_refs: [SPEC-ENVIRONMENT-001-DEFINITION]
+spec_refs: [SPEC-ENVIRONMENT-001-DEFINITION, SPEC-CODEX-001-SESSION]
 use_case_refs: []
 automated_by: []
 ---
@@ -46,9 +46,13 @@ automated_by: []
 8. Build the maintained base from a checksum-verified official Codex package.
    Verify the complete known package inventory, executable helper permissions,
    bundled licenses, target metadata, and real Codex/app-server startup. Reject
-   unknown, duplicate, or missing archive members before extraction. Test both
-   currently supported upstream layouts without selecting a different release
-   as a fallback after a failed check.
+   unknown, duplicate, or missing archive members before extraction. Test all
+   three complete inventories in SPEC-CODEX-001-SESSION: 11, 54 and 51 members.
+   The 51-member layout succeeds without zsh; the common eight alone and partial
+   zsh or voice subtrees fail. Normalize executable permissions only for helpers
+   in the accepted inventory, preserving the required voice helper when zsh is
+   absent. Keep the seven-field manifest and `layoutVersion: 1` unchanged, without
+   selecting a different release as a fallback after a failed check.
 9. Build the base, Radio Hub, and Runtime Controller with available package
    fixes from their declared distribution and the verified current embedded
    Docker CLI. Inspect every base-image layer for generated default SSH host

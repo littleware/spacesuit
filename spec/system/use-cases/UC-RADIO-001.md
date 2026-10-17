@@ -6,7 +6,7 @@ title: Communicate with Codex environments through Slack Radio
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-30'
+updated: '2026-10-09'
 modules_involved: [codex, configuration-policy, environment, host-control, network-control, projections, radio]
 supports: [HLR-PLATFORM-002, HLR-PLATFORM-003, HLR-PLATFORM-005, HLR-PLATFORM-007, HLR-PLATFORM-008]
 ---
@@ -226,10 +226,13 @@ sequenceDiagram
   it, not a stable direct regular file, crossing a link/reparse boundary,
   changed during read, or exceeding a frozen publication bound is rejected
   without uploading partial bytes.
-- Loss of a control required for a claimed outer denial blocks new Radio
-  dispatch and attachment delivery under the system enforcement-loss
-  contract. A Slack message cannot approve resumption or widen lifecycle
-  authority.
+- During Controller/engine observation loss, ADR-013 preserves ordinary
+  authorized Radio work and authenticated remote control of the same independently
+  protected admitted boot. New boots, credential delivery and authority changes
+  remain blocked. Observed protection drift cuts traffic and halts compute; unknown
+  or replaced boot identity is refused. A Slack message cannot approve new outer
+  authority or override closed admission. Hub or transport outage is reported and
+  recovers automatically without an agent restart or uncertain command replay.
 - Failure of the separately optional Runtime Controller blocks only its
   observe/retained-stop operations for locally registered environments and
   restart operations for default-allow environments.

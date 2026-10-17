@@ -2,13 +2,17 @@
 
 FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS helper-builder
 
-COPY images/base/admission-supervisor.rs /src/admission-supervisor.rs
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
 COPY images/base/context-injector.rs /src/context-injector.rs
 COPY images/base/commit-attribution-hook.rs /src/commit-attribution-hook.rs
 
-RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
-        /src/admission-supervisor.rs \
-        -o /spacesuit-admission-supervisor \
+RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
+    && RUSTFLAGS='-C target-feature=+crt-static' CARGO_PROFILE_RELEASE_PANIC=abort \
+        CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release \
+        --target "$target" --package spacesuit-admission-supervisor \
+    && cp "target/$target/release/spacesuit-admission-supervisor" /spacesuit-admission-supervisor \
     && rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
         /src/context-injector.rs \
         -o /spacesuit-context-injector \
@@ -16,9 +20,11 @@ RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
         /src/commit-attribution-hook.rs \
         -o /spacesuit-codex-commit-attribution-hook
 
-FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS agent-session-builder
+FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS attribution-tools
 
 RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+
+FROM attribution-tools AS agent-session-builder
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -59,7 +65,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         diffutils \
         file \
         findutils \
-        gh \
+        gh=2.102.0-r2 \
         git \
         glibc-locale-en \
         gnutar \
@@ -72,7 +78,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         libc-bin \
         libstdc++ \
         mount \
-        nftables \
+        nftables=1.1.7-r0 \
         openssh-client \
         openssh-server \
         openssh-keygen \
@@ -150,7 +156,8 @@ RUN set -eux; \
         'codex-path/' \
         'codex-path/rg' \
         'codex-resources/' \
-        'codex-resources/bwrap' \
+        'codex-resources/bwrap' | LC_ALL=C sort)"; \
+    zsh_members="$(printf '%s\n' \
         'codex-resources/zsh/' \
         'codex-resources/zsh/bin/' \
         'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)"; \
@@ -198,7 +205,9 @@ RUN set -eux; \
         'codex-resources/voice/manifest.json' \
         'codex-resources/voice/runtime.json' \
         'codex-resources/voice/sources.json')"; \
-    test "$package_members" = "$core_members" \
+    legacy_members="$(printf '%s\n' "$core_members" "$zsh_members" | LC_ALL=C sort)"; \
+    test "$package_members" = "$legacy_members" \
+        || test "$package_members" = "$(printf '%s\n' "$legacy_members" "$voice_members" | LC_ALL=C sort)" \
         || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"; \
     package_listing="$(tar --list --verbose --gzip --file /tmp/codex-package.tar.gz)"; \
     test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"; \
@@ -230,8 +239,10 @@ RUN set -eux; \
         /opt/spacesuit/codex-package-image/bin/codex \
         /opt/spacesuit/codex-package-image/bin/codex-code-mode-host \
         /opt/spacesuit/codex-package-image/codex-path/rg \
-        /opt/spacesuit/codex-package-image/codex-resources/bwrap \
-        /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
+        /opt/spacesuit/codex-package-image/codex-resources/bwrap; \
+    if test -f /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; then \
+        chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
+    fi; \
     if test -f /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; then \
         chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; \
     fi; \
@@ -244,6 +255,12 @@ RUN set -eux; \
         /tmp/spacesuit-codex-release.json
 
 COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
+COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /spacesuit/admission-supervisor
+RUN install -d -m 0555 /spacesuit/image /spacesuit/ssh /spacesuit/keys \
+    && cp /opt/spacesuit/image-contract.json /spacesuit/image/image-contract.json \
+    && cp /opt/spacesuit/codex-package/.spacesuit-runtime.json /spacesuit/image/runtime.json \
+    && cp /opt/spacesuit/codex-package/codex-package.json /spacesuit/image/manifest.json \
+    && chmod 0444 /spacesuit/image/*.json
 COPY --from=helper-builder --chmod=0555 /spacesuit-context-injector /usr/local/bin/spacesuit-context-injector
 COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook /usr/local/bin/spacesuit-codex-commit-attribution-hook
 COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session

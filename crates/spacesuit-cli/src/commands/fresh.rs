@@ -1,3 +1,4 @@
+use spacesuit_runtime::ControllerAdministration;
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
@@ -18,9 +19,9 @@ use spacesuit_core::{
     },
     workspace::{WorkspacePlan, WorkspaceRef},
 };
-use spacesuit_provider_docker::{
-    AppServerProcess, CodexRuntimeIdentity, DockerControllerAdminRequest as Request,
-    DockerControllerAdminResponse as Response, DockerDesktopSshReady, DockerFreshHostResult,
+use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity, RuntimeSshReady};
+use spacesuit_runtime::{
+    ControllerAdminRequest as Request, ControllerAdminResponse as Response, FreshHostResult,
 };
 
 use super::{CommandError, foundation, radio, runtime};
@@ -476,9 +477,9 @@ fn run_worker() -> Result<(), CommandError> {
             let response = system.controller_admin(&Request::CompleteFreshLaunch {
                 fence: claim.fence(),
                 result: if launch_may_have_effects {
-                    DockerFreshHostResult::Uncertain
+                    FreshHostResult::Uncertain
                 } else {
-                    DockerFreshHostResult::NoEffect {
+                    FreshHostResult::NoEffect {
                         error_code: RuntimeControllerErrorCode::Runtime,
                     }
                 },
@@ -516,7 +517,7 @@ fn validate_delete_mapping(
 pub(crate) struct FreshRegistration {
     pub(crate) credential: radio::RadioEnvironmentCredential,
     pub(crate) desktop_public_key: Vec<u8>,
-    pub(crate) ssh: DockerDesktopSshReady,
+    pub(crate) ssh: RuntimeSshReady,
     pub(crate) runtime: CodexRuntimeIdentity,
     pub(crate) process: AppServerProcess,
 }

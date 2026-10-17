@@ -9,6 +9,7 @@ mod native_path;
 mod radio;
 mod remote;
 mod runtime;
+mod runtime_installation;
 
 use std::fmt;
 
@@ -44,6 +45,8 @@ pub struct Cli {
 enum Command {
     #[command(hide = true, name = "__ssh-prepare")]
     SshPrepare(foundation::SshPrepareCommand),
+    /// Forward SSH to the current environment of a registered Kubernetes project.
+    SshProxy(runtime::kubernetes::SshProxyCommand),
     #[command(hide = true, name = "__network-controller")]
     NetworkController(foundation::NetworkControllerCommand),
     /// Create the minimal Spacesuit configuration and Dev Containers adapter.
@@ -52,6 +55,8 @@ enum Command {
     Launch(foundation::LaunchCommand),
     /// Register and manage saved projects for runtime-owned launching.
     Project(extensions::operations::ProjectCommand),
+    /// Install and connect named Kubernetes runtimes.
+    Runtime(runtime_installation::RuntimeCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
     /// Generate native command completion from this exact command registry.
@@ -107,10 +112,12 @@ impl Cli {
         }
         match self.command.unwrap_or(Command::Launch(self.default_launch)) {
             Command::SshPrepare(command) => command.run(),
+            Command::SshProxy(command) => command.run(),
             Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Launch(command) => command.run(),
             Command::Project(command) => command.run(),
+            Command::Runtime(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),

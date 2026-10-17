@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1054" role="img" aria-labelledby="title desc">
+<title id="title">Kubernetes objects: compute, authority, storage and network</title>
+<desc id="desc">The automatic setup command creates three namespaces and prepares storage, certificates and every eligible node. Controller and optional Hub have separate retained stores. Each environment is one container with user-namespace protection and environment-owned storage. Explicit volume scopes and selected live sources are separate. A transient helper handles only explicit file seed or refresh. Strong mode adds a policy Pod protected by the same network engine. The engine has bounded namespace authority and installs the common sandbox profile automatically. Environment removal alone deletes its StatefulSet and disk.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#586ABD"/></marker><marker id="out" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A"/></marker></defs>
+<style>.title{font:700 24px system-ui,sans-serif;fill:#0C111A}.label{font:650 17px system-ui,sans-serif;fill:#0C111A}.small{font:14px system-ui,sans-serif;fill:#475261}.lane{font:700 14px system-ui,sans-serif;letter-spacing:2.2px;fill:#475261}.warning{font:14px system-ui,sans-serif;fill:#C64034}.card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}.focus{fill:#EFF3FF;stroke:#586ABD;stroke-width:2.5}.provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}.group{fill:none;stroke:#7C8796;stroke-width:2}.flow{fill:none;stroke:#586ABD;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arrow)}.step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow)}.outbase{fill:none;stroke:#0C111A;stroke-width:7;stroke-linejoin:round}.out{fill:none;stroke:#FFC72C;stroke-width:4;stroke-linejoin:round;marker-end:url(#out)}.rule{stroke:#DBE0E6;stroke-width:1.5}</style>
+<rect width="1280" height="1054" rx="28" fill="#F5F6F6"/>
+<text class="title" x="40" y="49">Kubernetes objects and authority</text>
+<text class="small" x="40" y="78">Automatic setup prepares the cluster; the shared Controller owns exact workload resources.</text>
+<text class="lane" x="60" y="137">COMPUTE</text>
+<text class="lane" x="360" y="137">IDENTITY / AUTHORITY</text>
+<text class="lane" x="662" y="137">STORAGE</text>
+<text class="lane" x="960" y="137">NETWORK</text>
+<text class="lane" x="40" y="165">SYSTEM NAMESPACE · RESTRICTED</text>
+<rect class="card" x="40" y="181" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="209">Controller StatefulSet</text>
+<text class="small" x="60" y="232">1 replica · OnDelete</text>
+<text class="small" x="360" y="209">Only projected API token</text>
+<text class="small" x="360" y="232">Workload effects + engine exec</text>
+<text class="small" x="360" y="255">3 Namespace reads; 2 TLS Secrets</text>
+<text class="small" x="662" y="209">Retained Controller RWOP</text>
+<text class="small" x="662" y="232">Journal, registrations, inputs</text>
+<text class="small" x="960" y="209">Private owner admin via API</text>
+<text class="small" x="960" y="232">Automatic private control TLS</text>
+<path class="rule" d="M338 196 V272"/>
+<path class="rule" d="M640 196 V272"/>
+<path class="rule" d="M938 196 V272"/>
+<rect class="card" x="40" y="299" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="327">Optional Hub StatefulSet</text>
+<text class="small" x="60" y="350">1 replica · OnDelete</text>
+<text class="small" x="360" y="327">No Kubernetes API token</text>
+<text class="small" x="360" y="350">Separate client TLS credential</text>
+<text class="small" x="662" y="327">Independent retained Hub RWOP</text>
+<text class="small" x="662" y="350">Provider routes and credentials</text>
+<text class="small" x="960" y="327">Outbound Slack</text>
+<text class="small" x="960" y="350">mTLS control + restricted SSH</text>
+<path class="rule" d="M338 314 V390"/>
+<path class="rule" d="M640 314 V390"/>
+<path class="rule" d="M938 314 V390"/>
+<text class="lane" x="40" y="442">WORKLOAD NAMESPACE · LIVE SECURITY VERIFIED PER MODE</text>
+<rect class="card" x="40" y="458" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="486">Environment StatefulSet</text>
+<text class="small" x="60" y="509">0 or 1 Pod per environment</text>
+<text class="small" x="360" y="486">Both modes: hostUsers false</text>
+<text class="small" x="360" y="509">Default: sandbox sudo</text>
+<text class="small" x="360" y="532">Strong: no root or capabilities</text>
+<text class="small" x="662" y="486">Environment disk · one writer</text>
+<text class="small" x="662" y="509">Kept through stop / Pod loss</text>
+<text class="small" x="662" y="532">Deleted with environment</text>
+<text class="small" x="960" y="486">One namespace program</text>
+<text class="small" x="960" y="509">Exact private SSH ingress</text>
+<text class="small" x="960" y="532">Baseline or restricted egress</text>
+<path class="rule" d="M338 473 V549"/>
+<path class="rule" d="M640 473 V549"/>
+<path class="rule" d="M938 473 V549"/>
+<rect class="card" x="40" y="576" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="604">Transient file helper</text>
+<text class="small" x="60" y="627">Explicit seed / refresh only</text>
+<text class="small" x="360" y="604">Non-root; zero capabilities</text>
+<text class="small" x="360" y="627">Only the selected source mount</text>
+<text class="small" x="360" y="650">No hosting API token</text>
+<text class="small" x="662" y="604">Separate selected live source</text>
+<text class="small" x="662" y="627">Explicit scopes retain separately</text>
+<text class="small" x="960" y="604">No listener or retained service</text>
+<text class="small" x="960" y="627">Exact owned UID cleanup</text>
+<text class="small" x="960" y="650">Bounded transfer and cancellation</text>
+<path class="rule" d="M338 591 V667"/>
+<path class="rule" d="M640 591 V667"/>
+<path class="rule" d="M938 591 V667"/>
+<rect class="card" x="40" y="694" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="722">Policy Pod + ordinary Service</text>
+<text class="small" x="60" y="745">Created together with the environment</text>
+<text class="small" x="360" y="722">Non-root; zero capabilities</text>
+<text class="small" x="360" y="745">No credential or project code</text>
+<text class="small" x="662" y="722">Immutable configuration</text>
+<text class="small" x="662" y="745">Bounded memory scratch</text>
+<text class="small" x="960" y="722">Shared resolver + gateway</text>
+<text class="small" x="960" y="745">Exact environment peer binding</text>
+<text class="small" x="960" y="768">Protected by engine baseline</text>
+<path class="rule" d="M338 709 V785"/>
+<path class="rule" d="M640 709 V785"/>
+<path class="rule" d="M938 709 V785"/>
+<text class="lane" x="40" y="837">ENGINE NAMESPACE · AUTOMATIC SETUP</text>
+<rect class="card" x="40" y="853" width="1200" height="106" rx="14"/>
+<text class="label" x="60" y="881">Namespace engine DaemonSet</text>
+<text class="small" x="60" y="904">Every eligible workload node</text>
+<text class="small" x="360" y="881">Non-root fixed entrypoint</text>
+<text class="small" x="360" y="904">NET_ADMIN + SYS_ADMIN only</text>
+<text class="small" x="360" y="927">No host PID / network / API token</text>
+<text class="small" x="662" y="881">Read-only namespace directory</text>
+<text class="small" x="662" y="904">Bounded scratch; no data claims</text>
+<text class="small" x="960" y="881">Installs / inspects one program</text>
+<text class="small" x="960" y="904">Private local socket + API exec</text>
+<text class="small" x="960" y="927">Kernel state survives process loss</text>
+<path class="rule" d="M338 868 V944"/>
+<path class="rule" d="M640 868 V944"/>
+<path class="rule" d="M938 868 V944"/>
+<text class="small" x="40" y="985">Preflight: exact namespace identities · qualified user namespace/runtime · RWOP/idmapped CSI · node facts.</text>
+<text class="warning" x="40" y="1015">One automatic setup command; qualification proves storage, sandbox and cross-node recovery.</text>
+</svg>

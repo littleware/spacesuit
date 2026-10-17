@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1025" role="img" aria-labelledby="title desc">
+<title id="title">Shared Spacesuit components and backend effects</title>
+<desc id="desc">The shared runtime owns lifecycle, registration, setup, updates and inventory. Shared configuration resolves the runtime named by the project. Projection semantics, network compilation and read-back, resolver and gateway are common. Providers supply exact observations, transport and physical effects. Docker uses local engine effects; Kubernetes uses automatic installation, one-container closed supervision, durable environment storage and a namespace engine. Default Codex updates activate in place on both. This view is explanatory; hosting design section 1 is the canonical seam table.</desc>
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#586ABD"/></marker><marker id="out" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1l10 5-10 5z" fill="#FFC72C" stroke="#0C111A"/></marker></defs>
+<style>.title{font:700 24px system-ui,sans-serif;fill:#0C111A}.label{font:650 17px system-ui,sans-serif;fill:#0C111A}.small{font:14px system-ui,sans-serif;fill:#475261}.lane{font:700 14px system-ui,sans-serif;letter-spacing:2.2px;fill:#475261}.warning{font:14px system-ui,sans-serif;fill:#C64034}.card{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5}.focus{fill:#EFF3FF;stroke:#586ABD;stroke-width:2.5}.provider{fill:#FFFFFF;stroke:#7C8796;stroke-width:2.5;stroke-dasharray:7 6}.group{fill:none;stroke:#7C8796;stroke-width:2}.flow{fill:none;stroke:#586ABD;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arrow)}.step{fill:none;stroke:#586ABD;stroke-width:3;stroke-dasharray:7 6;marker-end:url(#arrow)}.outbase{fill:none;stroke:#0C111A;stroke-width:7;stroke-linejoin:round}.out{fill:none;stroke:#FFC72C;stroke-width:4;stroke-linejoin:round;marker-end:url(#out)}.rule{stroke:#DBE0E6;stroke-width:1.5}</style>
+<rect width="1280" height="1025" rx="28" fill="#F5F6F6"/>
+<text class="title" x="40" y="49">One shared implementation, two physical realizations</text>
+<text class="small" x="40" y="78">Shared code decides. Each provider supplies typed observations, transport and effects.</text>
+<text class="lane" x="60" y="137">SHARED BEHAVIOR</text>
+<text class="lane" x="465" y="137">DOCKER EFFECT</text>
+<text class="lane" x="870" y="137">KUBERNETES EFFECT</text>
+<rect class="focus" x="40" y="165" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="197">Controller lifecycle</text>
+<text class="small" x="60" y="223">One journal, quota and operation owner</text>
+<rect class="card" x="445" y="165" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="197">Existing runtime and engine effects</text>
+<text class="small" x="465" y="223">Native admin and Unix control</text>
+<rect class="card" x="850" y="165" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="197">One Kubernetes provider</text>
+<text class="small" x="870" y="223">API admin and private mTLS control</text>
+<rect class="focus" x="40" y="275" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="307">Preparation and configuration</text>
+<text class="small" x="60" y="333">Project runtime name; exact grants</text>
+<rect class="card" x="445" y="275" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="307">Existing backend facts and plans</text>
+<text class="small" x="465" y="333">Machine-local runtime binding</text>
+<rect class="card" x="850" y="275" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="307">Versioned internal binding</text>
+<text class="small" x="870" y="333">Automatic connection/source bindings</text>
+<rect class="focus" x="40" y="385" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="417">Primary and control entrypoints</text>
+<text class="small" x="60" y="443">One app-server and session protocol</text>
+<rect class="card" x="445" y="385" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="417">Existing detached exec and root writes</text>
+<text class="small" x="465" y="443">Existing image/supervisor mode</text>
+<rect class="card" x="850" y="385" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="417">Non-root supervisor starts children</text>
+<text class="small" x="870" y="443">Image supervisor; writable default Codex</text>
+<rect class="focus" x="40" y="495" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="527">Workspace and projections</text>
+<text class="small" x="60" y="553">Same copy/live selection and intent</text>
+<rect class="card" x="445" y="495" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="527">Container or named-volume effects</text>
+<text class="small" x="465" y="553">Selected host sources</text>
+<rect class="card" x="850" y="495" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="527">Environment disk + retained scopes</text>
+<text class="small" x="870" y="553">Exact cluster PVC/file bindings</text>
+<rect class="focus" x="40" y="605" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="637">Codex update policy</text>
+<text class="small" x="60" y="663">Verify, stage, wait for observed idle</text>
+<rect class="card" x="445" y="605" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="637">Existing in-place activation</text>
+<text class="small" x="465" y="663">Independent image-refresh builder</text>
+<rect class="card" x="850" y="605" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="637">Default: same-Pod activation</text>
+<text class="small" x="870" y="663">Strong: deferred while running</text>
+<rect class="focus" x="40" y="715" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="747">Network compiler and inspector</text>
+<text class="small" x="60" y="773">Install, read back, compare; no probes</text>
+<rect class="card" x="445" y="715" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="747">Joined setup instance installs rules</text>
+<text class="small" x="465" y="773">Shared host resolver and gateway</text>
+<rect class="card" x="850" y="715" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="747">Namespace engine installs rules</text>
+<text class="small" x="870" y="773">Policy Pod; kernel state survives loss</text>
+<rect class="focus" x="40" y="825" width="390" height="96" rx="16"/>
+<text class="label" x="60" y="857">Default development tools</text>
+<text class="small" x="60" y="883">Agent sudo and sandbox</text>
+<rect class="card" x="445" y="825" width="390" height="96" rx="16"/>
+<text class="label" x="465" y="857">Container sudo and selected engine</text>
+<text class="small" x="465" y="883">Existing host/private grant meaning</text>
+<rect class="card" x="850" y="825" width="390" height="96" rx="16"/>
+<text class="label" x="870" y="857">Sudo inside Pod user namespace</text>
+<text class="small" x="870" y="883">Common sandbox profile on every node</text>
+<text class="small" x="40" y="969">Shared extraction is a separately mergeable step, proven by Docker regression and common conformance.</text>
+<text class="warning" x="40" y="997">The hosting design owns the seam table.</text>
+</svg>

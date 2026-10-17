@@ -1,6 +1,6 @@
 version: "0.1.0"
 status: "active"
-last_updated: "2026-09-06"
+last_updated: "2026-10-06"
 
 modules:
   - id: "platform"
@@ -67,3 +67,11 @@ modules:
     name: "Kubernetes development capability"
     owner: "@emyhrer"
     description: "Defines kubeconfig seed/context/loopback-rewrite behavior and the agent-driven local-k3d qualification journey; owns no cluster lifecycle."
+  - id: "backend-kubernetes"
+    path: "backend-kubernetes"
+    name: "Kubernetes hosting provider"
+    owner: "@emyhrer"
+    description: >-
+      Proposed by WP-026: realizes existing Controller-authorized effects and
+      transient native connections using standard Kubernetes resources.
+      Owns no lifecycle policy, journal, cluster provisioning or new service.

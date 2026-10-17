@@ -109,9 +109,12 @@ A denial is public only when all of the following are true:
 1. it maps to an outer control the workload cannot reconfigure;
 2. the exact runtime and target can realize and inspect that control;
 3. every applicable workload origin is covered;
-4. required negative probes demonstrate the denied behavior fails;
+4. the installed control is read back and matches the plan at every admission;
+   setup and automated qualification demonstrate network packet behavior, and
+   other required negative probes demonstrate the denied behavior fails;
 5. credentials remain gated until current evidence exists; and
-6. enforcement-health loss closes admission and contains ongoing work.
+6. loss of observation blocks new admission while installed protection
+   persists, and observed drift contains ongoing work.
 
 If an origin cannot be inspected, Spacesuit reports it as unverified and does
 not preserve the denial claim. Unsupported enforcement fails the plan before

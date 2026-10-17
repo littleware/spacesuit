@@ -7,23 +7,23 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-base64.workspace = true
-clap.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
 sha2.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
 tar.workspace = true
-tungstenite.workspace = true
-ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+tungstenite.workspace = true
+spacesuit-runtime = { path = "../spacesuit-runtime" }
+jsonschema.workspace = true
 spacesuit-radio = { path = "../spacesuit-radio" }
-serde_yaml_ng.workspace = true
 spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 
 [lints]

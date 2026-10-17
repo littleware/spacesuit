@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-12'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -54,6 +54,30 @@ secrets are owner-consented host operations, never project execution.
 - Consumes: resolved projection plans, global target claims, host ownership,
   workspace identity, Codex/environment destination contracts, network
   credential-gate verdicts, and provider materialization primitives.
+
+## Qualified cluster source and file realization
+
+The v4 materialization interface adds exact cluster-PVC and live-auth source
+variants derived automatically from enabled declarations and trusted source selection. Shared code still decides
+disabled/copy/live mode, targets, access, credential gates and refresh outcomes.
+The provider resolves source claim UID/subpath/idmapped access and performs only
+the bounded mount/file effects. A live laptop path cannot become a copied input
+or broad parent mount. Default user-namespace inputs require qualified idmapped
+storage; NFS is unsupported there, and Codex-home SQLite/WAL has its own checks.
+
+Explicit host refresh stages a complete bounded value, then updates the selected live
+file in place. Atomic pathname replacement would leave existing bind mounts on
+the old object and is not claimed. Interrupted/uncertain writes report their
+actual outcome without replaying stale bytes over later changes. Non-root helper
+Pods have only the exact selected source mount and no API credential.
+
+Kubernetes Radio inbox/outbox use `fileTrust: runtime-user-untrusted`: stage,
+inspect, digest and transfer a bounded snapshot, but never treat those bytes as
+publisher authority or immutable against the agent. Docker keeps its protected
+publisher roots. Supervisor and control configuration remain protected read-only
+image/configuration entrypoints. Default agents may write Codex files; staged
+updates are verified once and retained durably. The environment
+session wire stays v3; file trust is a backend observation, not a new wire grant.
 
 ## Detailed behavior
 
@@ -141,7 +165,7 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
    visibly without copying or exposing adjacent files. Spacesuit does not parse
    token freshness or renew upstream tokens. Cleanup preserves the host source.
 
-7. Gate credential delivery on provider readiness and required negative probes;
+7. Gate new credential delivery on readiness and exact installed-state comparison;
    credential configuration never adds a route or backend identity.
 8. Before resolving opaque secret bytes, require a `runtime-secret-file`
    target to declare exactly `0400` or `0600`; reject omitted or broader modes.
@@ -174,13 +198,24 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
    does not replay implicitly. No argv text, stdout, stderr, or value enters
    ordinary logs, errors, receipts, evidence, diagnostics, or persistent
    controller state outside final owned secret storage.
-10. Reconcile the optional managed-requirements intent as root after the
-    container starts and before any Codex process starts. Treat an absent path
-    as available, an unowned pre-existing path as a collision, and a
-    previously owned path as replaceable or removable only while its current
-    digest matches the fixed root-owned state record. Reject symlinks,
+10. Docker reconciles the optional managed-requirements intent before any Codex
+    process starts. Default Kubernetes may overlap managed app-server startup
+    after admission with shared input publication. Publication, including managed
+    requirements, must complete before supported clients can access the new boot.
+    Existing same-boot, same-policy connections may continue during a recheck.
+    Docker and default Kubernetes publish as root after the container starts.
+    Treat an absent path as available, an unowned pre-existing path as a
+    collision, and a previously owned path as replaceable or removable only
+    while its current digest matches the fixed root-owned state record. Reject symlinks,
     non-regular files, ownership mismatch, and drift; publish with bounded
     stdin, a same-directory temporary file, root ownership, and atomic rename.
+    Strong Kubernetes realizes the same prepared content through its existing
+    immutable bootstrap ConfigMap and a read-only exact-file mount, as defined
+    in [the hosting design](../../backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md#6-registration-and-live-inputs).
+    It verifies ownership and content without root execution before opening the
+    supervisor; configuration changes and removal take effect on the next Pod
+    start. The shared renderer, collision protection and absence semantics are
+    unchanged.
 11. For AKS kubeconfig, preserve exactly the selected Azure CLI, kubelogin, or
    workload-identity mechanism and its token-refresh contract. Registry
    credentials and private-endpoint routes remain separately authorized inputs
@@ -188,7 +223,9 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
 12. Materialize a Radio attachment only from a complete controller-owned
     staging handle whose exact job, binding, attachment, content digest, byte
     length, expiry, plan fingerprint, and controlled environment target all
-    validate. Publish it read-only beneath the owned job attachment root. A
+    validate. Publish it beneath the owned job attachment root using the declared
+    file trust: protected read-only for Docker, runtime-user-untrusted snapshot
+    semantics for Kubernetes. A
     provider URL/token, raw original filename/path, arbitrary target,
     executable permission, expired or cross-job descriptor,
     link/reparse/device, or
@@ -203,7 +240,7 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
     count/per-file/aggregate/expiry limits, and emits a receipt for each
     accepted file. No provider event, model text, or configuration value can
     name the root or another export path.
-13. Refresh atomically from a stable source snapshot, preserve read-only and
+13. Refresh copies atomically from a stable source snapshot, preserve read-only and
    lifetime constraints, append a secret-free receipt, and never reverse-sync.
    Publish only one exact decision tuple: available plus source version as
    `synchronized`; unavailable plus a real prior version as `retain-prior`; or

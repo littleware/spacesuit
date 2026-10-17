@@ -15,7 +15,8 @@ use spacesuit_core::{
         SupervisedTermination, SupervisionLimits,
     },
 };
-use spacesuit_provider_docker::{RemoteTunnel, run_native_remote_client};
+use spacesuit_runtime::{RemoteTunnel, run_native_remote_client};
+
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::commands::CommandError;
@@ -88,11 +89,11 @@ impl PreparedNativeClient {
 
     /// Attach through existing provider transport using returned connection facts.
     /// Client attachment does not own or persist the environment lifecycle.
-    pub(crate) fn run_with_environment(
+    pub(crate) fn run_with_environment<P: spacesuit_core::backend::RuntimeProvider + 'static>(
         &self,
-        provider: spacesuit_provider_docker::DockerFoundationProvider,
-        resources: spacesuit_provider_docker::DockerResourceSet,
-        process: spacesuit_provider_docker::AppServerProcess,
+        provider: P,
+        resources: P::ResourceSet,
+        process: spacesuit_core::codex::AppServerProcess,
         host_workspace: PathBuf,
     ) -> Result<(), CommandError> {
         let arguments = self.remote_arguments(&host_workspace)?;

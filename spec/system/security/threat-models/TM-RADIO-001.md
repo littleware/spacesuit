@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-01'
+updated: '2026-10-10'
 interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
 data_assets: ['Radio health, redacted diagnostics, and security outcomes', 'provider messages, Codex questions and responses, and attachment bytes', 'Hub-only provider credentials and content key', 'project, environment, generation, app-server, Codex thread, provider attachment, Radio-writer-fence, and client reconnect observations', 'local-launch Runtime Controller environment registrations, idempotency journal, and ownership decisions', 'provider delivery IDs, logical-message IDs, watermarks, bounded spool, routes, ACLs, notifications, and outbox state']
 scope: system
@@ -104,6 +104,13 @@ mount is introduced.
   native client remains necessary for later default-allow launch. The existing
   strong-mode worker retains bounded claim/completion and native enforcement;
   it adds no listener, provider connection or arbitrary command executor.
+- **Kubernetes Controller to Hub:** the existing Hub process exposes only the
+  closed lifecycle subset in IFC-BACKEND-KUBERNETES-PROVIDER-001 over private
+  mutual TLS. Exact installation peer identity and bounded frames precede dispatch
+  into existing typed, generation-fenced handlers. The Controller receives public
+  credential/route metadata, never provider secrets, private keys or content.
+  Owner-only administration stays local. Both TLS directions retire old connections
+  on rotation/revocation; reply loss never permits automatic mutation replay.
 - **Runtime Controller to local engine:** the Controller alone holds the
   selected engine socket. It has
   no provider credential, public listener, project mount, arbitrary runtime

@@ -7,7 +7,10 @@ use std::{
 
 use serde::Deserialize;
 use spacesuit_core::{
+    configuration::ConfigurationDocument,
     environment::{EnvironmentError, Platform, protect_project_configuration_from_build_context},
+    host_control::HostControlError,
+    operations::TargetArchitecture,
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
@@ -648,6 +651,50 @@ const fn build_error(field: &'static str, message: &'static str) -> EnvironmentE
     EnvironmentError::build(field, message)
 }
 
+pub fn prepare_project_image<E>(
+    project_root: &Path,
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    architecture: TargetArchitecture,
+    rebuild: bool,
+) -> Result<(ContainerImage, bool), E>
+where
+    E: From<HostControlError> + From<EnvironmentError>,
+{
+    let platform = match architecture {
+        TargetArchitecture::Amd64 => Platform::LinuxAmd64,
+        TargetArchitecture::Arm64 => Platform::LinuxArm64,
+    };
+    let mut refresh_allowed = configuration.compose_build_enabled();
+    let image = if configuration.compose_build_enabled() {
+        let reference = compose_project_image_reference(configuration.project_id());
+        let local = if rebuild {
+            None
+        } else {
+            DockerImageResolver::new(target.clone()).resolve_local(&reference, platform)?
+        };
+        if let Some(image) = local {
+            image
+        } else {
+            DockerComposeProjectImageBuilder::new(target.clone()).build(
+                project_root,
+                &reference,
+                platform,
+            )?
+        }
+    } else {
+        let reference = compose_default_image_reference(project_root)?;
+        refresh_allowed = reference == "ghcr.io/littleware/spacesuit:latest";
+        DockerImageResolver::new(target.clone())
+            .resolve_with_refresh(&reference, platform, false)?
+    };
+    Ok((image, refresh_allowed))
+}
+
+use spacesuit_core::environment::{
+    compose_default_image_reference, compose_project_image_reference,
+};
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -663,7 +710,7 @@ mod tests {
 
     use super::{
         CONTRACT_LABEL, CONTRACT_VERSION, CommandOutput, DockerComposeProjectImageBuilder,
-        DockerImageResolver, DockerRunner,
+        DockerImageResolver, DockerRunner, compose_project_image_reference,
     };
     use crate::{DockerProduct, DockerTarget};
 
@@ -736,6 +783,18 @@ mod tests {
             exit_code: Some(exit_code),
             stdout,
         })
+    }
+
+    #[test]
+    fn compose_build_uses_one_stable_image_per_project() {
+        assert_eq!(
+            compose_project_image_reference("spacesuit"),
+            "spacesuit-project:spacesuit"
+        );
+        assert_eq!(
+            compose_project_image_reference("other-project"),
+            "spacesuit-project:other-project"
+        );
     }
 
     #[test]

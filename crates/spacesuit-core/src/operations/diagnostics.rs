@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::{
     configuration::Digest,
-    host_control::{HostControlError, Id, OwnershipProof},
+    host_control::{EnforcementState, HostControlError, Id, OwnershipProof},
 };
 
 use super::{
@@ -39,6 +39,7 @@ const EXCLUSIONS: &[&str] = &[
 pub enum DiagnosticRecordKind {
     Version,
     EnvironmentCompatibility,
+    EnforcementState,
     OwnershipReceipt,
     DoctorInspection,
     LogSummary,
@@ -84,6 +85,18 @@ impl DiagnosticSnapshot {
         self.insert(
             Id::new("doctor")?,
             DiagnosticRecordKind::DoctorInspection,
+            value,
+        )
+    }
+
+    pub fn add_enforcement(
+        &mut self,
+        environment_id: &Id,
+        value: &EnforcementState,
+    ) -> Result<(), HostControlError> {
+        self.insert(
+            Id::new(format!("enforcement:{environment_id}"))?,
+            DiagnosticRecordKind::EnforcementState,
             value,
         )
     }

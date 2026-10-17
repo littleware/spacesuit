@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-03'
+updated: '2026-10-08'
 implements: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-ENVIRONMENT-RADIO-SESSION-001]
@@ -74,6 +74,18 @@ attachment/result operations over one framed byte stream.
 7. Disconnect closes the endpoint process and upstream proxy without changing
    the environment or app-server lifecycle.
 
+## Kubernetes file trust
+
+The v5 interface revision preserves the v3 wire. Kubernetes realizes the fixed
+inbox/outbox as runtime-user directories and explicitly marks their materialized
+files `runtime-user-untrusted`. For that provider, the protected non-root session
+endpoint performs bounded direct-file/identity/digest checks and returns a stable
+snapshot or a visible race/failure; it cannot promise that the agent cannot edit
+the files between operations. These bytes are input/output only, never permission
+or lifecycle authority. The protected-publisher/read-only rule above remains the
+Docker realization. The same protocol bounds, exact removal, no-replay and caller
+authorization apply to both, including compatibility with unmodified v3 peers.
+
 ## Data contract
 
 The optional collaboration consumer uses the same opaque attachment bytes for
@@ -117,9 +129,10 @@ uncertain exchange remain.
 
 ## Security considerations
 
-The endpoint runs as the environment runtime user with fixed roots. It receives
-no Slack/Discord credential, Hub state, Controller credential, engine socket,
-Kubernetes token, or general shell command. Network isolation and unique keys
+The endpoint runs as the environment runtime user with fixed roots. The session protocol grants
+no provider credential, Hub state, Controller credential, engine authority,
+Kubernetes token or general shell command. An independently granted default-mode
+engine belongs to the environment, not to the session protocol. Network isolation and unique keys
 prevent one environment from addressing another. Environment-controlled output
 is untrusted and strictly decoded by the Hub.
 

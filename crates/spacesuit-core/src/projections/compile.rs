@@ -45,6 +45,44 @@ pub fn projection_target_claims(
     Ok(derive(configuration)?.target_claims)
 }
 
+/// Read only the selected source metadata before binding a provider plan.
+/// Accepted-plan preparation repeats these same checks before any publication.
+pub fn prepare_live_mounts(
+    configuration: &ConfigurationDocument,
+    project_root: &std::path::Path,
+) -> Result<Vec<super::ProjectionMount>, ProjectionError> {
+    let derived = derive(configuration)?;
+    compile_target_claims(&derived.target_claims, &[])
+        .map_err(|_| ProjectionError::target("live source targets collide"))?;
+    let mut mounts = Vec::new();
+    for declaration in &derived.declarations {
+        if let ProjectionDeclaration::Mount { value, writable } = declaration {
+            super::prepare::prepare_mount(
+                value,
+                *writable,
+                project_root,
+                runtime_user(configuration.resolved_value())?,
+                &derived.descriptors,
+                &mut mounts,
+            )?;
+        }
+    }
+    if let Some(authentication) = derived.authentication
+        && authentication.delivery == AuthenticationDelivery::Live
+    {
+        let path = authentication_source_path(&authentication.source)?;
+        mounts.push(super::source::authentication_mount(
+            Id::new(authentication.projection_id)
+                .map_err(|_| ProjectionError::contract("invalid authentication source identity"))?,
+            Digest::of_text(&authentication.target_claim_id),
+            &path,
+            authentication.target_path,
+        )?);
+    }
+    mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
+    Ok(mounts)
+}
+
 /// Validate transported selected inputs without reopening any host source.
 /// The caller is the private registration boundary, never the Hub request path.
 pub fn validate_prepared_projections(
@@ -301,6 +339,15 @@ pub fn compile_projection_manifest(
             .codex_commit_attribution()
             .map(ManagedCodexRequirementsIntent::new),
     })
+}
+
+/// Read transported delivery metadata without resolving the original host source.
+pub fn configured_authentication_delivery(
+    configuration: &ConfigurationDocument,
+) -> Result<Option<AuthenticationDelivery>, ProjectionError> {
+    Ok(derive(configuration)?
+        .authentication
+        .map(|intent| intent.delivery))
 }
 
 /// Resolve only the configured authentication source against an already
@@ -889,7 +936,21 @@ fn resolve_authentication(
     declaration: AuthenticationDeclaration,
     plan_fingerprint: Digest,
 ) -> Result<AuthenticationIntent, ProjectionError> {
-    let source_path = match declaration.source {
+    let source_path = authentication_source_path(&declaration.source)?;
+    Ok(AuthenticationIntent {
+        delivery: declaration.delivery,
+        projection_id: Id::new(declaration.projection_id).map_err(|_| {
+            ProjectionError::contract("the authentication projection identifier is invalid")
+        })?,
+        plan_fingerprint,
+        target_claim_id_digest: Digest::of_text(&declaration.target_claim_id),
+        source_path,
+        target_path: declaration.target_path,
+    })
+}
+
+fn authentication_source_path(source: &AuthenticationSource) -> Result<PathBuf, ProjectionError> {
+    Ok(match source {
         AuthenticationSource::OfficialCodexHome => official_codex_home()?.join("auth.json"),
         AuthenticationSource::Explicit { base, path } => match base.as_str() {
             "host-home" => dirs::home_dir()
@@ -910,16 +971,6 @@ fn resolve_authentication(
                 ));
             }
         },
-    };
-    Ok(AuthenticationIntent {
-        delivery: declaration.delivery,
-        projection_id: Id::new(declaration.projection_id).map_err(|_| {
-            ProjectionError::contract("the authentication projection identifier is invalid")
-        })?,
-        plan_fingerprint,
-        target_claim_id_digest: Digest::of_text(&declaration.target_claim_id),
-        source_path,
-        target_path: declaration.target_path,
     })
 }
 
@@ -1106,7 +1157,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{compile_projection_manifest, projection_target_claims};
+    use super::{compile_projection_manifest, prepare_live_mounts, projection_target_claims};
     use crate::{
         configuration::{
             ConfigurationDocument, Digest, compile_test_plan, compile_test_plan_with_claims,
@@ -1174,6 +1225,155 @@ mod tests {
         let plan = compile_test_plan(&configuration);
         let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
         assert!(manifest.descriptors().is_empty());
+    }
+
+    /// FR-BACKEND-KUBERNETES-003-INPUTS / K16: the shared pre-publication boundary.
+    #[test]
+    fn live_source_preparation_enforces_missing_sources_and_target_boundaries() {
+        let directory = source_test_directory();
+        let mut value = base_value();
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadOnly": {"enabled": true, "items": [{
+                "id": "selected", "source": {"base": "project", "path": "selected"},
+                "target": {"base": "workspace", "path": "selected"},
+                "access": "read-only", "required": true
+            }]}
+        });
+        assert!(prepare_live_mounts(&document(&value), directory.path()).is_err());
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0]["required"] = json!(false);
+        assert!(
+            prepare_live_mounts(&document(&value), directory.path())
+                .unwrap()
+                .is_empty()
+        );
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0]["required"] = json!(true);
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["enabled"] = json!(false);
+        assert!(
+            prepare_live_mounts(&document(&value), directory.path())
+                .unwrap()
+                .is_empty()
+        );
+        value["capabilities"]["hostInputs"]["liveReadOnly"]["enabled"] = json!(true);
+        fs::write(directory.path().join("selected"), b"selected source").unwrap();
+        let mounts = prepare_live_mounts(&document(&value), directory.path()).unwrap();
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].target_path(), "/workspace/selected");
+        assert!(!mounts[0].writable());
+
+        let mut conflict = value.clone();
+        let mut other = conflict["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0].clone();
+        other["id"] = json!("other");
+        conflict["capabilities"]["hostInputs"]["liveReadOnly"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(other);
+        assert!(prepare_live_mounts(&document(&conflict), directory.path()).is_err());
+        for field in ["source", "target"] {
+            let mut unsafe_path = value.clone();
+            unsafe_path["capabilities"]["hostInputs"]["liveReadOnly"]["items"][0][field]["path"] =
+                json!("../outside");
+            assert!(
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&unsafe_path).unwrap())
+                    .is_err(),
+                "{field} traversal must fail before source preparation"
+            );
+        }
+    }
+
+    /// Capture must recheck the selected object before any archive is published.
+    #[test]
+    fn live_source_capture_refuses_disappeared_changed_or_linked_sources() {
+        use crate::projections::{ProjectionEntryType, materialize::live};
+        #[cfg(unix)]
+        use std::os::unix::fs::{symlink as symlink_directory, symlink as symlink_file};
+        #[cfg(windows)]
+        use std::os::windows::fs::{symlink_dir as symlink_directory, symlink_file};
+        let directory = source_test_directory();
+        let path = directory.path().join("selected");
+        let mut value = base_value();
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadWrite": {"enabled": true, "items": [{
+                "id": "selected", "source": {"base": "project", "path": "selected"},
+                "target": {"base": "workspace", "path": "selected"}, "access": "read-write"
+            }]}
+        });
+        let configuration = document(&value);
+        fs::write(&path, b"selected source").unwrap();
+        let file = prepare_live_mounts(&configuration, directory.path())
+            .unwrap()
+            .remove(0);
+        assert_eq!(file.entry_type(), Some(ProjectionEntryType::File));
+        assert!(live::capture(&file).is_ok());
+        fs::remove_file(&path).unwrap();
+        assert!(live::capture(&file).is_err());
+        fs::create_dir(&path).unwrap();
+        assert!(live::capture(&file).is_err());
+        let tree = prepare_live_mounts(&configuration, directory.path())
+            .unwrap()
+            .remove(0);
+        assert_eq!(tree.entry_type(), Some(ProjectionEntryType::Directory));
+        assert!(live::capture(&tree).is_ok());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, b"replacement file").unwrap();
+        assert!(live::capture(&tree).is_err());
+
+        let mut authentication = auth_document(
+            json!({"kind": "official-codex-auth-file", "path": {
+                "base": "absolute", "path": path
+            }}),
+            true,
+        )
+        .resolved_value()
+        .clone();
+        authentication["capabilities"]["credentials"]["authentication"]["items"][0]["mode"] =
+            json!("live");
+        authentication["capabilities"]["credentials"]["authentication"]["items"][0]["target"]["direction"] =
+            json!("bidirectional");
+        let authentication = document(&authentication);
+        assert_eq!(
+            prepare_live_mounts(&authentication, directory.path())
+                .unwrap()
+                .len(),
+            1
+        );
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(prepare_live_mounts(&authentication, directory.path()).is_err());
+
+        let outside = source_test_directory();
+        let unselected = outside.path().join("private");
+        fs::write(&unselected, b"unselected canary").unwrap();
+        let child_link = path.join("linked-child");
+        symlink_file(&unselected, &child_link).unwrap();
+        assert_eq!(fs::read(&child_link).unwrap(), b"unselected canary");
+        assert!(live::capture(&tree).is_err());
+        fs::remove_file(&child_link).unwrap();
+        assert!(live::capture(&tree).is_ok());
+
+        fs::remove_dir(&path).unwrap();
+        symlink_directory(outside.path(), &path).unwrap();
+        assert!(prepare_live_mounts(&configuration, directory.path()).is_err());
+        value["capabilities"]["hostInputs"]["liveReadWrite"]["items"][0]["source"]["path"] =
+            json!("selected/private");
+        assert_eq!(
+            fs::read(path.join("private")).unwrap(),
+            b"unselected canary"
+        );
+        assert!(prepare_live_mounts(&document(&value), directory.path()).is_err());
+        #[cfg(windows)]
+        fs::remove_dir(&path).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&path).unwrap();
+
+        symlink_file(&unselected, &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"unselected canary");
+        assert!(prepare_live_mounts(&configuration, directory.path()).is_err());
+        assert!(prepare_live_mounts(&authentication, directory.path()).is_err());
+        assert!(live::capture(&file).is_err());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(fs::read(&unselected).unwrap(), b"unselected canary");
     }
 
     #[test]

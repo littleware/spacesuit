@@ -189,11 +189,16 @@ duplicating acknowledged work.
 
 ## Enforcement recovery
 
-When outer policy enforcement is lost or unverifiable, Spacesuit immediately
-closes new-work, attachment, publication, credential, and reconnect gates and
-disconnects Codex. Each workload origin is independently proven paused/stopped
-or recorded as unverified; any runnable or uninspectable origin keeps the
-system critical-uncontained.
+When the Controller, engine, or inspection channel cannot be observed, installed
+rules, admitted work, and authenticated reconnect to the same boot continue.
+Status is degraded; new boots, new credentials, and authority changes wait.
+Matching live inspection restores healthy status without a restart.
+
+When outer policy enforcement is observed to have drifted, Spacesuit immediately
+cuts traffic, closes new-work, attachment, publication, credential, and
+reconnect gates and disconnects Codex. Each workload origin is independently
+proven paused/stopped or recorded as unverified; any runnable or uninspectable
+origin keeps the system critical-uncontained.
 
 Recovery keeps every gate closed while it proves:
 
@@ -204,7 +209,8 @@ Recovery keeps every gate closed while it proves:
    removed;
 3. the native host policy DNS and pass-through gateway are healthy;
 4. realized resources match the same unchanged plan fingerprint; and
-5. the full required negative-probe suite passes for every applicable origin.
+5. the program read back from the kernel equals the compiled program for every
+   applicable origin. Recovery sends no packet probes.
 
 Only a same-plan passed aggregate reopens admission. Repairing one firewall
 rule or stopping one container never waives the remaining inspections.

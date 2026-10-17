@@ -1,4 +1,5 @@
 mod admission;
+mod enforcement;
 mod error;
 mod identity;
 mod init;
@@ -8,11 +9,13 @@ mod output;
 mod ownership;
 
 pub use admission::{
-    AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
-    AdmissionSupervisor, CurrentAdmissionContext, InstallerDisposition, NamespaceChangeDisposition,
-    NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding, WorkloadGate,
+    AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionObservation,
+    AdmissionPermit, AdmissionQuiescence, AdmissionSnapshot, AdmissionSupervisor,
+    CurrentAdmissionContext, InstallerDisposition, NamespaceChangeDisposition,
+    NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding, ObservationLoss, WorkloadGate,
     WorkloadNetworkAuthority,
 };
+pub use enforcement::EnforcementState;
 pub use error::{ErrorCategory, HostControlError, HostControlErrorCode};
 pub use identity::Id;
 pub use init::{

@@ -14,8 +14,8 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, DockerFoundationProvider, DockerNetworkAccess, DockerResourceSet,
-    app_server_requests, pair_remote,
 };
+use spacesuit_runtime::{app_server_requests, pair_remote};
 
 use super::{
     CommandError,
@@ -51,8 +51,11 @@ struct RemotePairArguments {
 #[derive(Debug, Args)]
 struct RemoteTarget {
     /// Exact initialized project root; omission discovers the nearest ancestor.
-    #[arg(long = "project", value_name = "PATH", value_parser = super::native_path::parse)]
+    #[arg(long = "project", value_name = "PATH", value_parser = super::native_path::parse, conflicts_with = "registered_project")]
     project_root: Option<PathBuf>,
+    /// Use the saved project and session without a local checkout.
+    #[arg(long, value_name = "PROJECT_ID", value_parser = crate::commands::fresh::parse_id)]
+    registered_project: Option<Id>,
     #[command(flatten)]
     session: SessionArguments,
 }
@@ -63,25 +66,64 @@ impl RemoteCommand {
             RemoteAction::Pair(arguments) => &arguments.target,
             RemoteAction::Status(target) | RemoteAction::Disable(target) => target,
         };
-        let root = resolve_project_root(target.project_root.as_deref())?;
-        let prepared = prepare_project(&root, &ProjectConfigurationOverrides::default())?;
-        let project_id = Id::new(prepared.configuration.project_id())?;
+        let prepared = if target.registered_project.is_none() {
+            let root = resolve_project_root(target.project_root.as_deref())?;
+            Some(prepare_project(
+                &root,
+                &ProjectConfigurationOverrides::default(),
+            )?)
+        } else {
+            None
+        };
+        let project_id = match &target.registered_project {
+            Some(project) => project.clone(),
+            None => Id::new(
+                prepared
+                    .as_ref()
+                    .expect("checkout selected")
+                    .configuration
+                    .project_id(),
+            )?,
+        };
+        let instance = target.session.selected();
         let environment_id = Id::new(derive_environment_id(
             project_id.as_str(),
             &target.session.selected(),
         )?)?;
+        if let Some(runtime) = runtime::kubernetes::for_project(&project_id)? {
+            let system =
+                spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+            let connection =
+                runtime::kubernetes::connection(&system, &project_id, &environment_id)?;
+            return self.run_on(
+                runtime::kubernetes::provider(&system)?,
+                connection,
+                &project_id,
+                &instance,
+            );
+        }
         let connection = runtime::runtime_environment_connection(&project_id, &environment_id)?;
-        let mut provider = if connection.resources.network_access == DockerNetworkAccess::Isolated {
-            super::foundation::existing_network_controller(&prepared, &target.session.selected())?
-                .provider()?
+        let provider = if let Some(prepared) = &prepared
+            && connection.resources.network_access == DockerNetworkAccess::Isolated
+        {
+            super::foundation::existing_network_controller(prepared, &instance)?.provider()?
         } else {
-            DockerFoundationProvider::new(runtime::selected_docker_target()?)
+            DockerFoundationProvider::new(runtime::runtime_for_project(&project_id)?.target)
         };
+        self.run_on(provider, connection, &project_id, &instance)
+    }
+
+    fn run_on<P: spacesuit_core::backend::RuntimeProvider>(
+        self,
+        mut provider: P,
+        connection: spacesuit_runtime::LaunchedEnvironment<P::ResourceSet>,
+        project_id: &Id,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+    ) -> Result<(), CommandError> {
         if let RemoteAction::Pair(arguments) = &self.action {
             println!(
                 "Codex Remote setup for project {}, session {}. Pairing covers this environment's tasks.",
-                project_id,
-                target.session.selected()
+                project_id, instance
             );
             pair_remote(
                 &mut provider,
@@ -189,9 +231,9 @@ pub(crate) fn launch_pairing_eligible(
 }
 
 /// Return whether an offer was shown or an existing pairing made one unnecessary.
-pub(crate) fn pair_on_launch(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+pub(crate) fn pair_on_launch<P: spacesuit_core::backend::RuntimeProvider>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
     explicit: bool,
     connect: bool,
@@ -241,9 +283,9 @@ pub(crate) fn pair_on_launch(
     Ok(true)
 }
 
-fn already_paired(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
+fn already_paired<P: spacesuit_core::backend::RuntimeProvider>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
     process: &AppServerProcess,
 ) -> Result<bool, CommandError> {
     let responses = app_server_requests(

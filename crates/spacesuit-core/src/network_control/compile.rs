@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::configuration::{
@@ -28,11 +28,35 @@ pub struct NetworkCompilationInputs<'a> {
     pub private_control_ingress: Option<PrivateControlIngress>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompiledNetworkControlPlans {
     pub policy: NetworkPolicyPlan,
     pub gateway: GatewayPlan,
     pub publications: PublicationPlan,
+}
+
+impl CompiledNetworkControlPlans {
+    /// Keep the immutable admitted policy after current compilation has
+    /// independently validated the same intent against fresh observations.
+    pub fn retain_admitted_policy(
+        &mut self,
+        admitted: &NetworkPolicyPlan,
+    ) -> Result<(), NetworkError> {
+        admitted.validate()?;
+        if self.policy.resource_intent_digest()? != admitted.resource_intent_digest()?
+            || self.policy.private_control_ingress != admitted.private_control_ingress
+        {
+            return Err(NetworkError::invalid(
+                "/networkPolicyPlan",
+                "recovery requires the unchanged admitted policy",
+            ));
+        }
+        self.policy = admitted.clone();
+        self.gateway.policy_id = admitted.policy_id.clone();
+        self.publications.policy_id = admitted.policy_id.clone();
+        Ok(())
+    }
 }
 
 /// Compile the one effective network program without performing provider I/O.
@@ -41,25 +65,63 @@ pub fn compile_network_control(
     resolved_plan: &ResolvedPlan,
     inputs: NetworkCompilationInputs<'_>,
 ) -> Result<CompiledNetworkControlPlans, NetworkError> {
-    if !resolved_plan.binds_configuration(configuration)
-        || inputs.policy_report.plan_fingerprint() != resolved_plan.fingerprint()
-    {
-        return Err(NetworkError::invalid(
-            "/resolvedPlan",
-            "configuration, policy report, and resolved plan are not exactly bound",
-        ));
-    }
-    if inputs
+    let input = compile_network_input(
+        configuration,
+        resolved_plan,
+        inputs.policy_report,
+        inputs.governed_origins,
+        inputs.codex_egress,
+    )?;
+    if input
         .governed_origins
         .iter()
         .any(|origin| origin.provider != NetworkProvider::Docker)
     {
         return Err(NetworkError::invalid(
             "/governedOrigins/provider",
-            "WP-010 local compilation accepts only Docker origins",
+            "local compilation requires Docker origins",
         ));
     }
-    if inputs.codex_egress.routes().is_empty() {
+
+    let policy_digest = Digest::of_json(&json!({
+        "networkComponentPlan": resolved_plan
+            .component_plan(ComponentKind::Network)
+            .plan_digest(),
+        "input": &input,
+        "interfaceInventoryDigest": &inputs.interface_inventory_digest,
+    }))
+    .map_err(|_| {
+        NetworkError::invalid(
+            "/networkPolicyPlan",
+            "network policy could not be canonicalized",
+        )
+    })?;
+    finish_compilation(
+        input,
+        policy_digest,
+        inputs.interface_inventory_digest,
+        inputs.private_control_ingress.into_iter().collect(),
+        CompilationPlacement::Docker(inputs.installer_image_digest, inputs.remote_transport),
+    )
+}
+
+/// Normalize project intent once, before provider-specific listener realization.
+pub fn compile_network_input(
+    configuration: &ConfigurationDocument,
+    resolved_plan: &ResolvedPlan,
+    policy_report: &PolicyReport,
+    governed_origins: Vec<GovernedOrigin>,
+    codex_egress: CodexEgressRequirement,
+) -> Result<EffectiveNetworkInput, NetworkError> {
+    if !resolved_plan.binds_configuration(configuration)
+        || policy_report.plan_fingerprint() != resolved_plan.fingerprint()
+    {
+        return Err(NetworkError::invalid(
+            "/resolvedPlan",
+            "configuration, policy report, and resolved plan are not exactly bound",
+        ));
+    }
+    if codex_egress.routes().is_empty() {
         return Err(NetworkError::active_endpoint(
             "/codexEgress",
             "Codex model traffic requires an exact active endpoint route",
@@ -112,7 +174,7 @@ pub fn compile_network_control(
         Vec::new()
     };
 
-    let authority_report_digest = inputs.policy_report.canonical_digest().map_err(|_| {
+    let authority_report_digest = policy_report.canonical_digest().map_err(|_| {
         NetworkError::unverifiable(
             "/containmentEligibility/authorityReportDigest",
             "authority report could not be canonicalized",
@@ -127,25 +189,76 @@ pub fn compile_network_control(
         dns_mode: DnsMode::HostPolicyResolverOnly,
         dns_servers,
         requested_publications,
-        governed_origins: inputs.governed_origins,
-        codex_egress: inputs.codex_egress,
+        governed_origins,
+        codex_egress,
         containment_eligibility,
     };
     input.validate()?;
+    Ok(input)
+}
 
-    let policy_digest = Digest::of_json(&json!({
-        "networkComponentPlan": resolved_plan
-            .component_plan(ComponentKind::Network)
-            .plan_digest(),
-        "input": &input,
-        "interfaceInventoryDigest": &inputs.interface_inventory_digest,
-    }))
-    .map_err(|_| {
-        NetworkError::invalid(
-            "/networkPolicyPlan",
-            "network policy could not be canonicalized",
-        )
-    })?;
+pub fn kubernetes_policy_id(input: &EffectiveNetworkInput) -> Result<NetworkId, NetworkError> {
+    derived_id("network-policy", &kubernetes_policy_digest(input)?)
+}
+
+fn kubernetes_policy_digest(input: &EffectiveNetworkInput) -> Result<Digest, NetworkError> {
+    Digest::of_json(&json!(input))
+        .map_err(|_| NetworkError::invalid("/input", "network input could not be canonicalized"))
+}
+
+pub fn compile_kubernetes_network_control(
+    input: EffectiveNetworkInput,
+    interface_inventory_digest: Digest,
+    private_control_ingress: Vec<PrivateControlIngress>,
+    binding: super::KubernetesPolicyListenerBinding,
+) -> Result<CompiledNetworkControlPlans, NetworkError> {
+    input.validate()?;
+    binding.validate()?;
+    if binding.policy_id != kubernetes_policy_id(&input)? {
+        return Err(NetworkError::invalid(
+            "/listenerBinding",
+            "policy listener belongs to different network intent",
+        ));
+    }
+    finish_compilation(
+        input.clone(),
+        kubernetes_policy_digest(&input)?,
+        interface_inventory_digest,
+        private_control_ingress,
+        CompilationPlacement::Kubernetes(Box::new(binding)),
+    )
+}
+
+enum CompilationPlacement {
+    Docker(Digest, RemoteAppServerTransport),
+    Kubernetes(Box<super::KubernetesPolicyListenerBinding>),
+}
+
+fn finish_compilation(
+    input: EffectiveNetworkInput,
+    policy_digest: Digest,
+    interface_inventory_digest: Digest,
+    private_control_ingress: Vec<PrivateControlIngress>,
+    placement: CompilationPlacement,
+) -> Result<CompiledNetworkControlPlans, NetworkError> {
+    let (provider, topology, admission_gate, listener_binding) = match placement {
+        CompilationPlacement::Docker(image, remote) => (
+            NetworkProvider::Docker,
+            LocalSingleContainerTopology::new(image, remote).into(),
+            AdmissionGatePlan::default(),
+            None,
+        ),
+        CompilationPlacement::Kubernetes(binding) => (
+            NetworkProvider::KubernetesHosting,
+            super::NetworkControlTopology::Kubernetes(super::KubernetesHostedTopology::default()),
+            AdmissionGatePlan::kubernetes(),
+            Some(*binding),
+        ),
+    };
+    let listener_binding_digest = listener_binding
+        .as_ref()
+        .map(|binding| binding.canonical_digest())
+        .transpose()?;
     let policy_id = derived_id("network-policy", &policy_digest)?;
     let origin_ids: Vec<_> = input
         .governed_origins
@@ -168,54 +281,17 @@ pub fn compile_network_control(
         route_id: None,
     });
 
-    let private_control_ingress = inputs
-        .private_control_ingress
-        .into_iter()
-        .collect::<Vec<_>>();
-    let mut probe_plan = Vec::new();
-    for origin in &origin_ids {
-        probe_plan.push(derived_id(
-            "deny-matrix",
-            &Digest::of_json(&json!({"policy": &policy_digest, "origin": origin})).map_err(
-                |_| NetworkError::invalid("/probePlan", "probe identity is not canonical"),
-            )?,
-        )?);
-    }
-    for route in &input.routes {
-        probe_plan.push(derived_id(
-            "allow-route",
-            &Digest::of_json(&json!({
-                "policy": &policy_digest,
-                "route": route.route_id(),
-            }))
-            .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
-        )?);
-    }
-    for route in &private_control_ingress {
-        probe_plan.push(derived_id(
-            "allow-private-control-ingress",
-            &Digest::of_json(&json!({
-                "policy": &policy_digest,
-                "route": &route.route_id,
-            }))
-            .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
-        )?);
-    }
-
     let plan = NetworkPolicyPlan {
         policy_id,
         input,
-        provider: NetworkProvider::Docker,
+        provider,
         tls_handling: TlsHandling::EndToEndPassThrough,
         rules,
         private_control_ingress,
-        probe_plan,
-        interface_inventory_digest: inputs.interface_inventory_digest,
-        topology: LocalSingleContainerTopology::new(
-            inputs.installer_image_digest,
-            inputs.remote_transport,
-        ),
-        admission_gate: AdmissionGatePlan::default(),
+        interface_inventory_digest,
+        topology,
+        admission_gate,
+        listener_binding_digest,
         enforcement_placement:
             EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
         unmatched_traffic_disposition:
@@ -224,13 +300,19 @@ pub fn compile_network_control(
         data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
     };
     plan.validate()?;
-    let gateway = GatewayPlan::local(
+    let mut gateway = GatewayPlan::local(
         plan.policy_id.clone(),
         derived_id("gateway", &policy_digest)?,
         derived_id("resolver", &policy_digest)?,
         derived_id("gateway-health", &policy_digest)?,
         derived_id("resolver-health", &policy_digest)?,
     );
+    if let Some(binding) = listener_binding {
+        gateway.provider = NetworkProvider::KubernetesHosting;
+        gateway.gateway_placement = super::PolicyServicePlanPlacement::DedicatedPolicyPod;
+        gateway.resolver_placement = super::PolicyServicePlanPlacement::DedicatedPolicyPod;
+        gateway.listener_binding = Some(binding);
+    }
     gateway.validate()?;
     let publications = PublicationPlan::new(
         plan.policy_id.clone(),
@@ -595,9 +677,33 @@ mod tests {
         assert_eq!(left.policy.private_control_ingress.len(), 1);
         assert_eq!(left.gateway.policy_id, left.policy.policy_id);
         assert_eq!(left.publications.policy_id, left.policy.policy_id);
-        validate_against_canonical_schema(&left.policy);
-        validate_against_canonical_schema(&left.gateway);
-        validate_against_canonical_schema(&left.publications);
+        validate_against_canonical_schema(&left.policy, "NetworkPolicyPlan");
+        validate_against_canonical_schema(&left.gateway, "GatewayPlan");
+        validate_against_canonical_schema(&left.publications, "PublicationPlan");
+
+        // FR-NETWORK-CONTROL-004-HEALTH: fresh observation provenance may
+        // differ while recovery retains the exact admitted policy and plan.
+        let mut reobserved = compile();
+        reobserved.policy.input.plan_fingerprint = Digest::of_text("fresh-observations");
+        reobserved
+            .policy
+            .input
+            .containment_eligibility
+            .authority_report_digest = Digest::of_text("fresh-authority-report");
+        reobserved.policy.policy_id = NetworkId::new("fresh-policy").unwrap();
+        reobserved.policy.rules.last_mut().unwrap().rule_id =
+            NetworkId::new("fresh-default-denial").unwrap();
+        reobserved.retain_admitted_policy(&left.policy).unwrap();
+        assert_eq!(reobserved.policy, left.policy);
+        assert_eq!(reobserved.gateway.policy_id, left.policy.policy_id);
+        assert_eq!(reobserved.publications.policy_id, left.policy.policy_id);
+
+        let mut changed = compile();
+        changed.policy.input.dns_servers.clear();
+        assert!(changed.retain_admitted_policy(&left.policy).is_err());
+        let mut changed = compile();
+        changed.policy.private_control_ingress.clear();
+        assert!(changed.retain_admitted_policy(&left.policy).is_err());
     }
 
     #[test]
@@ -714,14 +820,13 @@ mod tests {
         assert_eq!(relay.protocols, vec![super::TransportProtocol::Tcp]);
     }
 
-    fn validate_against_canonical_schema(value: &impl serde::Serialize) {
+    fn validate_against_canonical_schema(value: &impl serde::Serialize, definition: &str) {
         let canonical = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../spec/system/interfaces/network-control/schema.json");
-        if !canonical.is_file() {
-            return;
-        }
-        let schema: Value =
+            .join("../../spec/system/interfaces/network-control/schema.json");
+        let mut schema: Value =
             serde_json::from_str(&std::fs::read_to_string(canonical).unwrap()).unwrap();
+        schema.as_object_mut().unwrap().remove("oneOf");
+        schema["$ref"] = Value::String(format!("#/$defs/{definition}"));
         let validator = jsonschema::validator_for(&schema).unwrap();
         let value = serde_json::to_value(value).unwrap();
         let errors: Vec<_> = validator

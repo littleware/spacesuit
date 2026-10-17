@@ -1,3 +1,4 @@
+use spacesuit_runtime::ControllerAdministration;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -5,7 +6,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::json;
 use spacesuit_core::{
-    backend::ProviderFailure,
+    backend::{ProviderFailure, RuntimeResources},
     configuration::{ConfigurationDocument, Digest},
     environment::EnvironmentInstanceId,
     host_control::{
@@ -30,7 +31,7 @@ use crate::commands::{
     foundation::{self, CodexClientConnections, PreparedProject},
     radio,
     runtime::{
-        DockerOperationRecord, invoke_foundation, load_docker_operation_record,
+        self, DockerOperationRecord, invoke_foundation, load_docker_operation_record,
         persist_docker_operation_state, provider_failure, workspace_response,
     },
 };
@@ -56,6 +57,9 @@ enum ProjectAction {
         /// Rebuild the selected Compose image before saving the project.
         #[arg(long)]
         rebuild: bool,
+        /// Explicitly refresh selected Kubernetes live sources from this host.
+        #[arg(long)]
+        refresh_sources: bool,
     },
     /// List projects registered with the Runtime Controller.
     List,
@@ -65,29 +69,33 @@ enum ProjectAction {
 
 impl ProjectCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
+        use spacesuit_runtime::ControllerAdminResponse;
         let response = match self.action {
-            ProjectAction::Register { root, rebuild } => {
+            ProjectAction::Register {
+                root,
+                rebuild,
+                refresh_sources,
+            } => {
                 let root = foundation::resolve_project_root(root.as_deref())?;
                 let prepared = foundation::prepare_project(&root, &Default::default())?;
                 let project = crate::commands::runtime::register_prepared_project(
                     &prepared.canonical_root,
                     &prepared.configuration,
                     rebuild,
+                    refresh_sources,
                 )?;
-                DockerControllerAdminResponse::ProjectRegistered { project }
+                ControllerAdminResponse::ProjectRegistered { project }
             }
-            ProjectAction::List => radio::radio_system()?
-                .controller_admin(&DockerControllerAdminRequest::ListProjects)?,
-            ProjectAction::Unregister { project_id } => radio::radio_system()?.controller_admin(
-                &DockerControllerAdminRequest::UnregisterProject {
-                    project_id: Id::new(project_id)?,
-                },
-            )?,
+            ProjectAction::List => ControllerAdminResponse::Projects {
+                projects: runtime::registered_projects()?,
+            },
+            ProjectAction::Unregister { project_id } => {
+                let project_id = Id::new(project_id)?;
+                runtime::unregister_project(project_id.clone())?;
+                ControllerAdminResponse::ProjectUnregistered { project_id }
+            }
         };
-        if matches!(response, DockerControllerAdminResponse::Failed { .. }) {
+        if matches!(response, ControllerAdminResponse::Failed { .. }) {
             return Err(HostControlError::backend_rejected(
                 "project operation was rejected".to_owned(),
             )
@@ -99,20 +107,20 @@ impl ProjectCommand {
 }
 
 fn render_project_response(
-    response: &spacesuit_provider_docker::DockerControllerAdminResponse,
+    response: &spacesuit_runtime::ControllerAdminResponse,
     format: OperationFormat,
 ) -> Result<String, CommandError> {
-    use spacesuit_provider_docker::DockerControllerAdminResponse;
+    use spacesuit_runtime::ControllerAdminResponse;
 
     let human = match response {
-        DockerControllerAdminResponse::ProjectRegistered { project } => format!(
+        ControllerAdminResponse::ProjectRegistered { project } => format!(
             "Registered project {}.\nSaved inputs for later launch; no environment was created.\nAfter launch, set up Codex Remote with spacesuit remote pair --session NAME or @Spacesuit /remote pair in its Slack task thread. Pairing is per environment; reuse it for more tasks.",
             project.project_id
         ),
-        DockerControllerAdminResponse::Projects { projects } if projects.is_empty() => {
+        ControllerAdminResponse::Projects { projects } if projects.is_empty() => {
             "No registered projects.".to_owned()
         }
-        DockerControllerAdminResponse::Projects { projects } => projects
+        ControllerAdminResponse::Projects { projects } => projects
             .iter()
             .map(|project| {
                 format!(
@@ -127,7 +135,7 @@ fn render_project_response(
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        DockerControllerAdminResponse::ProjectUnregistered { project_id } => {
+        ControllerAdminResponse::ProjectUnregistered { project_id } => {
             format!("Unregistered project {project_id}.\nExisting environments were retained.")
         }
         _ => return Err(HostControlError::invalid("unexpected project operation response").into()),
@@ -160,29 +168,8 @@ pub struct ListCommand {
     format: OperationFormat,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedProject {
-    project_id: Id,
-    environments: Vec<spacesuit_provider_docker::DockerEnvironmentSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unfinished_environment: Option<spacesuit_provider_docker::DockerUnfinishedEnvironment>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ListReport {
-    schema: &'static str,
-    scope: &'static str,
-    projects: Vec<ListedProject>,
-}
-
 impl ListCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
-
         let selected = match (self.config, self.project) {
             (None, None) => None,
             (Some(config), None) => Some(Id::new(
@@ -191,67 +178,7 @@ impl ListCommand {
             (None, Some(project)) => Some(Id::new(project)?),
             (Some(_), Some(_)) => unreachable!("clap rejects conflicting project selectors"),
         };
-        let response =
-            radio::radio_system()?.controller_admin(&DockerControllerAdminRequest::Inventory)?;
-        let DockerControllerAdminResponse::Inventory {
-            projects,
-            environments,
-            unfinished_environment,
-        } = response
-        else {
-            return Err(
-                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
-            );
-        };
-        // Registered projects with no environments are still launchable and
-        // visible. Unregistering a project does not hide its retained work.
-        let project_ids = projects
-            .into_iter()
-            .map(|project| project.project_id)
-            .chain(
-                environments
-                    .iter()
-                    .map(|entry| entry.environment.project_id.clone()),
-            )
-            .chain(
-                unfinished_environment
-                    .iter()
-                    .map(|entry| entry.launch.project_id.clone()),
-            )
-            .collect::<std::collections::BTreeSet<_>>();
-        if selected
-            .as_ref()
-            .is_some_and(|id| !project_ids.contains(id))
-        {
-            return Err(HostControlError::invalid(
-                "the selected project is not in the Controller inventory",
-            )
-            .into());
-        }
-        let report = ListReport {
-            schema: "spacesuit.list/v2",
-            scope: if selected.is_some() {
-                "project"
-            } else {
-                "global"
-            },
-            projects: project_ids
-                .into_iter()
-                .filter(|id| selected.as_ref().is_none_or(|selected| selected == id))
-                .map(|project_id| ListedProject {
-                    unfinished_environment: unfinished_environment
-                        .as_ref()
-                        .filter(|entry| entry.launch.project_id == project_id)
-                        .cloned(),
-                    environments: environments
-                        .iter()
-                        .filter(|entry| entry.environment.project_id == project_id)
-                        .cloned()
-                        .collect(),
-                    project_id,
-                })
-                .collect(),
-        };
+        let report = runtime::inventory(selected)?;
         match self.format {
             OperationFormat::Json => print_json(&report),
             OperationFormat::Human => {
@@ -307,24 +234,26 @@ pub(super) struct EnvironmentSelection {
 }
 
 impl EnvironmentSelection {
-    pub(super) fn runtime_environment(
-        &self,
-        system: &spacesuit_provider_docker::DockerRadioSystem,
-    ) -> Result<spacesuit_provider_docker::DockerEnvironmentSummary, CommandError> {
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
-        let project_id = match &self.project {
+    pub(super) fn project_id(&self) -> Result<Id, CommandError> {
+        Ok(match &self.project {
             Some(project) => Id::new(project)?,
             None => Id::new(ConfigurationDocument::from_path(&self.config)?.project_id())?,
-        };
-        let transport = radio::controller_reconciliation_transport(system)?;
-        let DockerControllerAdminResponse::Inventory { environments, .. } =
-            radio::controller_admin_via(
-                system,
-                transport,
-                &DockerControllerAdminRequest::Inventory,
-            )?
+        })
+    }
+
+    pub(super) fn runtime_environment<C: ControllerAdministration>(
+        &self,
+        system: &C,
+    ) -> Result<
+        spacesuit_runtime::EnvironmentSummary<
+            <C::ResourceSet as RuntimeResources>::InventoryObservation,
+        >,
+        CommandError,
+    > {
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+        let project_id = self.project_id()?;
+        let ControllerAdminResponse::Inventory { environments, .. } =
+            system.controller_admin(&ControllerAdminRequest::Inventory)?
         else {
             return Err(
                 HostControlError::backend_rejected("Controller inventory is unavailable").into(),
@@ -360,14 +289,23 @@ pub struct StopCommand {
 
 impl StopCommand {
     pub fn run(self) -> Result<(), CommandError> {
+        let project = self.selection.project_id()?;
+        if let Some(runtime) = runtime::kubernetes::for_project(&project)? {
+            let system =
+                spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+            return self.run_on(&system);
+        }
+        self.run_on(&runtime::system_for_project(&project)?)
+    }
+
+    fn run_on<C: ControllerAdministration>(self, system: &C) -> Result<(), CommandError> {
         use spacesuit_core::runtime_control::{
             RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlRequest,
             RuntimeControllerControlResponse, RuntimeControllerOperation, RuntimeControllerOutcome,
             RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
             RuntimeControllerRequest,
         };
-        let system = radio::radio_system()?;
-        let selected = self.selection.runtime_environment(&system)?;
+        let selected = self.selection.runtime_environment(system)?;
         let project_id = selected.environment.project_id.clone();
         let environment = selected.environment;
         let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
@@ -510,16 +448,11 @@ fn stop_environment_with_control_plane(
         }
     }
     let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
-    let intent = Digest::of_json(&json!({
-        "kind": "stop-workspace",
-        "planFingerprint": record.plan_fingerprint(),
-        "resources": record.resources(),
-    }))?;
     let resources = workspace_response(invoke_foundation(
         &mut provider,
         &mut journal,
         "stop-workspace",
-        intent,
+        record.plan(),
         DockerFoundationRequest::Stop(record.resources().clone()),
     )?)?;
     if resources.running {
@@ -548,7 +481,14 @@ pub struct SyncCommand {
 
 impl SyncCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let system = radio::radio_system()?;
+        let project = self.selection.project_id()?;
+        if let Some(runtime) = runtime::kubernetes::for_project(&project)? {
+            let system =
+                spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+            let selected = self.selection.runtime_environment(&system)?;
+            return self.run_runtime(&system, selected);
+        }
+        let system = runtime::system_for_project(&project)?;
         let selected = self.selection.runtime_environment(&system)?;
         let catalog = OperationsStore::for_current_user()?;
         let native_strong = catalog
@@ -607,19 +547,21 @@ impl SyncCommand {
         Ok(())
     }
 
-    fn run_runtime(
+    fn run_runtime<C: ControllerAdministration>(
         self,
-        system: &spacesuit_provider_docker::DockerRadioSystem,
-        selected: spacesuit_provider_docker::DockerEnvironmentSummary,
+        system: &C,
+        selected: spacesuit_runtime::EnvironmentSummary<
+            <C::ResourceSet as RuntimeResources>::InventoryObservation,
+        >,
     ) -> Result<(), CommandError> {
         use spacesuit_core::runtime_control::{
             RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
             RuntimeControllerOutcome, RuntimeControllerRequest,
         };
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
-        let configuration = ConfigurationDocument::from_path(&self.selection.config)?;
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+        let configuration = runtime::kubernetes::resolve_configuration(
+            ConfigurationDocument::from_path(&self.selection.config)?,
+        )?;
         let environment = selected.environment;
         if configuration.project_id() != environment.project_id.as_str() {
             return Err(HostControlError::invalid(
@@ -647,17 +589,12 @@ impl SyncCommand {
             idempotency_key: Id::new(format!("sync-generated-{}", &invocation.as_str()[7..39]))?,
             retain_state: None,
         };
-        let transport = radio::controller_reconciliation_transport(system)?;
-        let response = radio::controller_admin_via(
-            system,
-            transport,
-            &DockerControllerAdminRequest::SyncGenerated {
-                request: request.clone(),
-                configuration_digest,
-                files,
-            },
-        )?;
-        let DockerControllerAdminResponse::Synchronized {
+        let response = system.controller_admin(&ControllerAdminRequest::SyncGenerated {
+            request: request.clone(),
+            configuration_digest,
+            files,
+        })?;
+        let ControllerAdminResponse::Synchronized {
             receipt,
             synchronized,
         } = response
@@ -768,7 +705,24 @@ impl AuthStatusCommand {
                 .into());
             }
             let (scope, environment_id, plan_fingerprint) = if self.environment.is_some() {
-                if configuration.network_control_enabled() {
+                if let Some(runtime) = runtime::kubernetes::for_project(&configured_project)? {
+                    let system =
+                        spacesuit_runtime::KubernetesControllerAdministration::for_runtime(
+                            &runtime,
+                        )?;
+                    let selected = EnvironmentSelection {
+                        config: self.config.clone(),
+                        project: self.project.clone(),
+                        environment: self.environment.clone(),
+                        session: None,
+                    }
+                    .runtime_environment(&system)?;
+                    (
+                        "environment",
+                        Some(selected.environment.environment_id),
+                        selected.plan_fingerprint,
+                    )
+                } else if configuration.network_control_enabled() {
                     let (_store, state) =
                         selected_state(&self.config, &self.project, &self.environment, &None)?;
                     (
@@ -843,7 +797,14 @@ struct AuthRefreshCommand {
 
 impl AuthRefreshCommand {
     fn run(self) -> Result<(), CommandError> {
-        let configuration = ConfigurationDocument::from_path(&self.selection.config)?;
+        let configuration = runtime::kubernetes::resolve_configuration(
+            ConfigurationDocument::from_path(&self.selection.config)?,
+        )?;
+        if let Some(runtime) = runtime::kubernetes::for_configuration(&configuration)? {
+            let system =
+                spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+            return self.run_runtime_on(configuration, &system);
+        }
         if !configuration.network_control_enabled() {
             return self.run_runtime(configuration);
         }
@@ -934,15 +895,21 @@ impl AuthRefreshCommand {
     }
 
     fn run_runtime(self, configuration: ConfigurationDocument) -> Result<(), CommandError> {
+        let system = runtime::system_for_project(&Id::new(configuration.project_id())?)?;
+        self.run_runtime_on(configuration, &system)
+    }
+
+    fn run_runtime_on<C: ControllerAdministration>(
+        self,
+        configuration: ConfigurationDocument,
+        system: &C,
+    ) -> Result<(), CommandError> {
         use spacesuit_core::runtime_control::{
             RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
             RuntimeControllerOutcome, RuntimeControllerRequest,
         };
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
-        let system = radio::radio_system()?;
-        let selected = self.selection.runtime_environment(&system)?;
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+        let selected = self.selection.runtime_environment(system)?;
         let environment = selected.environment;
         if environment.project_id.as_str() != configuration.project_id() || !environment.running {
             return Err(HostControlError::invalid(
@@ -979,12 +946,11 @@ impl AuthRefreshCommand {
             idempotency_key: Id::new(format!("auth-refresh-{}", &invocation.as_str()[7..39]))?,
             retain_state: None,
         };
-        let response =
-            system.controller_admin(&DockerControllerAdminRequest::RefreshAuthentication {
-                request: request.clone(),
-                authentication,
-            })?;
-        let DockerControllerAdminResponse::AuthenticationRefresh { receipt } = response else {
+        let response = system.controller_admin(&ControllerAdminRequest::RefreshAuthentication {
+            request: request.clone(),
+            authentication,
+        })?;
+        let ControllerAdminResponse::AuthenticationRefresh { receipt } = response else {
             return Err(HostControlError::backend_rejected(
                 "Controller authentication refresh failed",
             )
@@ -1293,7 +1259,7 @@ mod tests {
     fn project_output_renders_registration_inventory_and_removal() {
         use super::{OperationFormat, render_project_response};
         use serde_json::json;
-        use spacesuit_provider_docker::DockerControllerAdminResponse;
+        use spacesuit_runtime::ControllerAdminResponse;
 
         let project = json!({
             "projectId": "example", "templateId": "example",
@@ -1301,7 +1267,7 @@ mod tests {
             "projectQuota": {"maxEnvironments": 2, "maxRunningEnvironments": 1},
             "configuredRef": {"kind": "branch", "value": "main"}
         });
-        let registered: DockerControllerAdminResponse = serde_json::from_value(json!({
+        let registered: ControllerAdminResponse = serde_json::from_value(json!({
             "kind": "project-registered", "project": project
         }))
         .unwrap();
@@ -1310,7 +1276,7 @@ mod tests {
         assert!(registration.contains("spacesuit remote pair --session NAME"));
         assert!(registration.contains("@Spacesuit /remote pair"));
 
-        let empty = DockerControllerAdminResponse::Projects { projects: vec![] };
+        let empty = ControllerAdminResponse::Projects { projects: vec![] };
         assert_eq!(
             render_project_response(&empty, OperationFormat::Human).unwrap(),
             "No registered projects."
@@ -1321,7 +1287,7 @@ mod tests {
         let mut unavailable = available.clone();
         unavailable["projectId"] = json!("other");
         unavailable["available"] = json!(false);
-        let listed: DockerControllerAdminResponse = serde_json::from_value(json!({
+        let listed: ControllerAdminResponse = serde_json::from_value(json!({
             "kind": "projects", "projects": [available, unavailable]
         }))
         .unwrap();
@@ -1330,7 +1296,7 @@ mod tests {
             "Project example (available)\nProject other (unavailable)"
         );
 
-        let removed = DockerControllerAdminResponse::ProjectUnregistered {
+        let removed = ControllerAdminResponse::ProjectUnregistered {
             project_id: super::Id::new("example").unwrap(),
         };
         assert_eq!(

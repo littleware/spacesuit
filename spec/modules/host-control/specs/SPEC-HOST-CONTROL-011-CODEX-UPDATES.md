@@ -7,7 +7,7 @@ status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-10-02'
-updated: '2026-10-02'
+updated: '2026-10-14'
 implements: [FR-HOST-CONTROL-011-CODEX-UPDATES, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-002]
 depends_on: [IFC-HOST-CONTROL-RUNTIME-002, IFC-CODEX-SESSION-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CONFIGURATION-POLICY-PLAN-001]
 related_adrs: [ADR-026]
@@ -74,6 +74,11 @@ readiness is restored, and make it available on reconnect. Include prior/current
 versions without user content. Notice delivery cannot trigger model inference,
 replay work, or convert a failed startup into an applied result. Qualify the exact
 upstream presentation behavior before selecting the notification mechanism.
+
+Qualify interactive continuation on the exact retained thread after readiness
+and a fresh headless task through the public command. Automatic updates need
+not preserve headless resume compatibility, as defined in FR-CODEX-004-HEADLESS;
+retain the official arguments and ordinary failure reporting without replay.
 
 ## Optional image preparation
 

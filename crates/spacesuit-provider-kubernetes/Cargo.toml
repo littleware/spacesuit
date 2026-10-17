@@ -1,0 +1,37 @@
+[package]
+name = "spacesuit-provider-kubernetes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+getrandom.workspace = true
+jiff.workspace = true
+k8s-openapi = { version = "=0.28.0", features = ["v1_36"] }
+kube = { version = "=4.2.0", default-features = false, features = ["client", "rustls-tls", "ring", "ws"] }
+rcgen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+spacesuit-core = { path = "../spacesuit-core" }
+spacesuit-agent-session = { path = "../spacesuit-agent-session" }
+spacesuit-admission-supervisor = { path = "../spacesuit-admission-supervisor" }
+spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
+tokio = { version = "=1.53.2", features = ["rt-multi-thread", "io-util", "net", "sync", "time"] }
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "=1.1.4", features = ["fs", "thread"] }
+
+[dev-dependencies]
+rustls.workspace = true
+http = "=1.5.0"
+jsonschema.workspace = true
+tower = { version = "=0.5.3", features = ["util"] }
+tungstenite.workspace = true
+
+[lints]
+workspace = true

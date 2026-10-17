@@ -8,7 +8,7 @@ category: performance
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-07-20'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-002, HLR-PLATFORM-005]
 applies_to:
   modules: [configuration-policy, host-control, codex, backend-docker, kubernetes-targets]
@@ -72,9 +72,11 @@ excluded download, build, provider, or model interval.
 - The reconnect threshold applies only where the selected official Codex
   release and backend support reconnection; lack of a required reconnect
   capability is a functional failure rather than a performance exemption.
-- Enforcement-health loss follows ADR-013 and has no five-second recovery
-  target. If transport recovery waits on enforcement recovery, the reconnect
-  measurement starts only after recovery verification, inspection, and all
-  required negative probes succeed under the unchanged plan.
+- ADR-013 observation loss preserves authenticated same-boot control while transport
+  is reachable. Measure reconnect when that transport returns. Observed protection
+  drift instead halts work and has no five-second recovery target: measurement begins
+  only after unchanged-plan health and installed-state comparison pass. Packet probes
+  do not run at launch or recovery.
+
 - Security, integrity, readiness, and negative verification are never skipped
   to satisfy a latency target.

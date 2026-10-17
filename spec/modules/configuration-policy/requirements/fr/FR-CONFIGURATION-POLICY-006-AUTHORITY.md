@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-16'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PRIV-001]
@@ -42,7 +42,7 @@ Then it and every nested decision or residual are redacted provenance and IDs ar
 
 ### AC-3: Unverified claim
 ```gherkin
-Given a requested denial lacks a current probe or inspection result
+Given a requested denial lacks a current inspection result
 When policy status is rendered
 Then verified is unverifiable and the system never describes the denial as enforced
 ```
@@ -78,7 +78,7 @@ And any raw engine path changes the result to failed or expanded authority
 - Inputs: Exact plan fingerprint, requested and effective decisions, current
   provider receipts, requested-versus-realized runtime-security and GPU facts,
   selected/private engine daemon/storage/snapshotter discovery, inspection
-  facts, negative-probe verdicts, and enforcement-health freshness.
+  facts, installed-state comparisons, qualification verdicts, and health freshness.
 - Outputs: A `redacted: true` per-capability authority report separating
   requested, effective, realized, verified, and residual authority with
   digest-only source and suppressing-ancestor provenance.

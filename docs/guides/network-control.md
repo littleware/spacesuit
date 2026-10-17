@@ -13,7 +13,7 @@ The enforcement behavior below applies when strong network control is enabled.
 Spacesuit compiles network authority as one closed program: selected DNS
 servers, default-deny egress routes, and explicit ingress publications. A
 configuration is not merely a list of intentions. Spacesuit reports a denial
-only when the selected backend can install, inspect, and actively test it for
+only when the selected backend can install and inspect it, with automated qualification for
 every governed workload origin.
 
 Every claimed control is enforced outside the authority of the workload it
@@ -22,7 +22,8 @@ process that Codex can replace is not sufficient evidence. Required local
 Docker-compatible cells use the ordinary topology below. External targets and
 provider-plane controls may realize their boundaries differently, but
 Spacesuit admits work only after the exact outer mechanism is inspectable and
-its required positive and negative probes pass.
+its installed rules match the compiled program. Packet checks run in setup and
+automated qualification, never on every launch or recovery.
 
 ## Ordinary local topology
 
@@ -112,13 +113,18 @@ origins. Spacesuit applies and verifies their network controls before they can
 start. It does not start a workload and then attempt to contain it from inside
 that workload.
 
-The operational first cut checks every active Codex route plus representative
-undeclared DNS and direct-address paths before credential delivery. Final G9
-qualification adds the complete bypass matrix from every required origin:
-alternate resolvers, rebinding, DNS tunnels, proxies, redirects, IPv4/IPv6 and
-other protocol variants, multicast, host/provider gateways, private and
-metadata ranges, publications, and target-specific bypasses. A negative probe
-proves only the exact origin, runtime, program, and plan it observed.
+Setup and automated qualification exercise every active Codex route and the full
+bypass matrix from every required origin: alternate resolvers, rebinding, tunnels,
+proxies, redirects, IPv4/IPv6, undeclared protocols, multicast, host/provider gateways,
+private/metadata ranges and publications. Launch installs, reads back and compares
+rules before opening the current boot; it does not send packet probes.
+
+The guarantee covers allowed servers, ports and protocols. It does not distinguish
+sites sharing one server. For an ordinary hostname connection opening with a TLS
+greeting, the shared gateway closes a mismatched name. It does not wait or delay
+plain TCP, server-first or UDP traffic. This initial barrier does not inspect
+encrypted later traffic. Managed Codex routes require TLS with exact SNI throughout
+their initial handshake. The gateway never decrypts traffic or installs a traffic CA.
 
 ## Managed Codex egress and TLS
 
@@ -174,24 +180,24 @@ origin must prove the result before Spacesuit calls it enforced.
 
 ## Enforcement loss and recovery
 
-If required enforcement becomes unhealthy, contradictory, or uninspectable,
-Spacesuit closes start, attachment, and credential gates immediately. It
-disconnects Codex and asks every governed origin to pause or stop while
-preserving durable state.
+Docker and Kubernetes preserve installed rules, admitted work and authenticated
+remote control of the same boot when the Controller, engine or inspection channel
+cannot be observed. Chat, steer, interrupt and reconnect remain available through
+reachable existing transports. Status is degraded; it does not claim fresh inspection.
+New boots, new credentials and authority changes are blocked. A replacement or unknown
+boot cannot inherit the prior admission.
 
-The resulting aggregate is `quiesced` only when every origin is independently
-proven paused or stopped, `stopped` only when all are proven stopped, and
-`critical-uncontained` when any origin remains running or unverified. Recovery
-keeps gates closed until the same plan fingerprint has stabilized enforcement,
-fresh realized-state inspection, and the complete required probe suite.
+If the gateway or resolver is down, its routes are unavailable without a direct
+fallback. A transport cannot carry messages while it is down. Hub loss affects Radio;
+other reachable clients can still operate. Services and authenticated routes recover
+automatically without restarting the agent or replaying uncertain requests. Matching
+live rule/identity inspection restores healthy status.
 
-After a local controller loss, run `spacesuit launch` again from the same
-project. An unchanged restricted environment reuses its exact stopped
-container, network, workspace, and Codex history, including environments
-created by an earlier package. Spacesuit verifies retained ownership and the
-current immutable configuration, then repeats admission with fresh evidence
-before credentials or Codex resume. Changed or unprovable resources remain
-closed and report a failure.
+Observed protection drift cuts existing and new traffic and stops governed compute
+while preserving durable data. Incomplete or unverifiable halt is a visible critical
+condition. Recovery requires the unchanged plan, stabilized health and exact installed
+state. Every fresh boot starts closed. Packet checks remain setup and qualification
+work. See ADR-013 in the canonical specification for the exact state contract.
 
 Use `spacesuit policy` to inspect exact requested, effective, realized, and
 verified authority, and `spacesuit status --format json` for recorded

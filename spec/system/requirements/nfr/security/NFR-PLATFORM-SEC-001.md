@@ -8,7 +8,7 @@ category: security
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-16'
+updated: '2026-10-09'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-003, HLR-PLATFORM-004]
 applies_to:
   modules:
@@ -39,10 +39,10 @@ workload origin outside that exact plan.
 
 The guarantee is a typed, positive result bound to one immutable plan,
 provider identity, component-version set, complete governed-origin inventory,
-realized-state inspection, enforcement-health observation, and adversarial
-negative-test matrix. Absence, staleness, failure, or indeterminacy in any of
-those inputs is not a guarantee and blocks credential delivery and governed
-execution for a plan that otherwise qualifies for the guarantee.
+realized-state inspection and enforcement-health observation, backed by automated
+adversarial qualification. Missing current proof blocks new admission and credential
+delivery. A previously admitted boot follows ADR-013 degraded continuation while
+observation is unavailable; its historical result is never relabeled current.
 
 An explicit raw host container-engine socket or endpoint, privileged runtime,
 host namespace, enforcement-administration capability, enforcement-critical
@@ -55,7 +55,7 @@ eligible for the positive guarantee.
 
 ## Applicability and scope
 
-- Applies to configuration compilation, Docker realization, host and external-target
+- Applies to configuration compilation, Docker and Kubernetes realization, host and external-target
   integration, filesystem input, networking, engines, ports, privileges,
   identities, secrets, services, builds, and subordinate workloads.
 - Applies to Codex and every resulting process it causes to execute as
@@ -113,34 +113,26 @@ eligible for the positive guarantee.
 - Policy-aware DNS and the TLS pass-through policy gateway are native trusted
   host-controller or provider-plane components, not project containers.
   Hostname grants traverse that gateway. Direct upstream rules are limited to
-  explicit IP or CIDR grants. Controller, resolver, or gateway loss leaves
-  only an unreachable allowed path and therefore closes connectivity.
+  explicit IP or CIDR grants. Resolver or gateway loss makes its own routes
+  unavailable; remaining routes and denials persist without fallback.
 - Unit/static analysis: exhaustive capability-tree, ancestor suppression,
   contradiction, path, route, redaction, ownership, and unsupported-backend
   cases prove fail-closed compilation.
-- Runtime guardrails: inspect realized outer resources and run uncredentialed
-  active probes before delivering credentials or starting Codex; stop or
-  refuse use if a required enforcement component becomes unhealthy. The
-  packet-drop path is outside workload authority and mechanically remains
-  deny-by-default when its gateway, resolver, controller, or health channel
-  fails.
-- Admission/restart guardrails: every primary container starts under a fresh
-  one-use supervisor nonce with automatic ungated restart disabled. Helper
-  namespace identity, atomic ruleset installation, final capability/seccomp/
-  device state, helper destruction, and independent external probes are bound
-  to that nonce and namespace identity. Restart, restore, namespace recreation,
-  late attachment, or provider-state drift closes admission and repeats the
-  complete proof.
-
-When Spacesuit claims that an outer component enforces a denial and that
-component becomes unhealthy or unverifiable, it SHALL block new starts,
-attachments, and credential delivery; disconnect the active Codex client; and
-halt every governed workload origin. It uses a backend operation only when the
-halt can be verified as a complete pause, otherwise it stops the compute.
-Workspace, volumes, and every declared durable scope remain intact. No reset or
-deletion occurs. Execution may resume only after the same resolved plan still
-applies, enforcement health is restored, realized state is inspected, and all
-required negative probes pass again.
+- Runtime guardrails: install the program, read back normalized kernel state and
+  compare exact plan, authority and namespace/boot binding before credentials or
+  execution. No packet probes run at launch or recovery. Setup and automated
+  qualification establish the real packet behavior of each supported cell.
+- Every new boot starts closed with a fresh nonce; local helper removal, capability,
+  seccomp and device state must match. A historical receipt cannot admit another boot.
+- Both backends preserve independently protected admitted work and authenticated
+  same-boot remote control during Controller/engine/API observation loss. Block new
+  boots, new credentials and authority changes; mark proof historical. Real chat,
+  steer, interrupt and reconnect must work while their transport is available.
+- Observed protection drift cuts existing and new traffic and verifiably halts all
+  governed origins while preserving durable data. Unproven cutoff/halt is critical.
+  A live-dependent denial without independent protection follows the same halt path
+  when that dependency fails. Restore only the unchanged plan with matching current
+  inspection. ADR-013 defines these transitions and transport recovery limits.
 
 ## Evidence
 
@@ -159,9 +151,9 @@ required negative probes pass again.
   and restart/restore re-gating evidence.
 - Zero silent fallback, implicit grant, stale-grant, public-harness, or
   unowned-cleanup findings in the release suite.
-- Fault-injection evidence proves enforcement-health loss disconnects and
-  halts governed execution without deleting durable state, and that execution
-  cannot resume before successful re-verification.
+- Fault injection proves same-boot work and remote control survive observation loss,
+  new authority remains blocked, unavailable routes have no fallback, and observed
+  drift cuts open streams and halts every origin without deleting durable state.
 - Zero unresolved critical or high security defects at the release gate.
 
 ## Notes

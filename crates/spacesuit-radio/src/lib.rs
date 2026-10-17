@@ -92,8 +92,9 @@ pub use driver_contract::{
 pub use environment_session::{EnvironmentAppServerPoll, EnvironmentSession};
 pub use error::{RadioError, RadioErrorCode};
 pub use hub::{
-    HubAdminFailure, HubAdminResponse, HubAdminResult, HubConfig, HubRuntimeError, HubStatus,
-    MAX_HUB_ADMIN_BODY_BYTES, invoke_hub_admin, invoke_hub_admin_once, run_hub,
+    HubAdminFailure, HubAdminResponse, HubAdminResult, HubConfig, HubControlConfig,
+    HubRuntimeError, HubStatus, MAX_HUB_ADMIN_BODY_BYTES, invoke_hub_admin, invoke_hub_admin_once,
+    run_hub,
 };
 #[cfg(unix)]
 pub use hub::{

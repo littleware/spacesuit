@@ -9,7 +9,7 @@ use spacesuit_core::configuration::Digest;
 
 use crate::DockerSeccompIntent;
 
-pub(crate) const DEVELOPMENT_PROFILE: &str = include_str!("../policies/development-seccomp.json");
+pub(crate) use spacesuit_core::environment::DEVELOPMENT_SECCOMP_PROFILE as DEVELOPMENT_PROFILE;
 
 pub(crate) fn development_digest() -> &'static Digest {
     static DIGEST: OnceLock<Digest> = OnceLock::new();

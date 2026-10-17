@@ -1,3 +1,4 @@
+use spacesuit_runtime::ControllerAdministration;
 use std::{
     collections::BTreeSet,
     io::{self, IsTerminal as _, Write as _},
@@ -6,9 +7,10 @@ use std::{
 
 use clap::{Args, Subcommand, ValueEnum};
 use spacesuit_core::{
-    configuration::{ConfigurationDocument, Digest},
+    backend::RuntimeResources,
+    configuration::{ConfigurationDocument, Digest, ProviderKind},
     environment::{EnvironmentInstanceId, derive_environment_id},
-    host_control::{HostControlError, Id},
+    host_control::{EnforcementState, HostControlError, Id, MachineEnvelope},
     operations::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
         DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
@@ -106,7 +108,7 @@ pub struct StatusCommand {
 
 impl StatusCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let state = selected_observation(
+        let (state, enforcement) = selected_observation(
             &self.config,
             &self.project,
             &self.environment,
@@ -117,19 +119,75 @@ impl StatusCommand {
             &state,
             current_timestamp(),
         )?;
-        match self.format {
-            StatusFormat::Human => println!(
-                "environment {} project={} lifecycle={:?} compatibility={:?}",
-                report.environment_id, state.project_id, state.lifecycle, report.verdict
-            ),
-            StatusFormat::Json => println!(
-                "{}",
-                serde_json::to_string(&report)
-                    .expect("the validated compatibility report always serializes")
-            ),
-        }
-        Ok(())
+        render_status(
+            &state,
+            &report,
+            enforcement,
+            self.format,
+            &mut io::stdout().lock(),
+            &mut io::stderr().lock(),
+        )
     }
+}
+
+fn render_status(
+    state: &EnvironmentStateRecord,
+    report: &EnvironmentCompatibilityReport,
+    enforcement: Option<EnforcementState>,
+    format: StatusFormat,
+    output: &mut impl io::Write,
+    error_output: &mut impl io::Write,
+) -> Result<(), CommandError> {
+    let stdout_error = |error| panic!("failed printing to stdout: {error}");
+    let stderr_error = |error| panic!("failed printing to stderr: {error}");
+    match format {
+        StatusFormat::Human => writeln!(
+            output,
+            "environment {} project={} lifecycle={:?} compatibility={:?}",
+            report.environment_id, state.project_id, state.lifecycle, report.verdict
+        ),
+        StatusFormat::Json => writeln!(
+            output,
+            "{}",
+            serde_json::to_string(report)
+                .expect("the validated compatibility report always serializes")
+        ),
+    }
+    .unwrap_or_else(stdout_error);
+    if report
+        .backend
+        .as_ref()
+        .is_some_and(|backend| backend.provider == "kubernetes")
+    {
+        let note = "Container-engine access is unavailable on Kubernetes; default-mode engine requests are ineffective.";
+        match format {
+            StatusFormat::Human => writeln!(output, "{note}").unwrap_or_else(stdout_error),
+            StatusFormat::Json => writeln!(error_output, "{note}").unwrap_or_else(stderr_error),
+        }
+    }
+    if let Some(enforcement) = enforcement {
+        match format {
+            StatusFormat::Human => {
+                writeln!(output, "{}", enforcement.summary()).unwrap_or_else(stdout_error);
+            }
+            StatusFormat::Json => {
+                let digest = Digest::of_json(
+                    &serde_json::json!({"enforcement": &enforcement, "evaluatedAt": report.evaluated_at}),
+                )?;
+                let envelope = MachineEnvelope::enforcement_state(
+                    Id::new(format!("status:{}", &digest.as_str()[7..]))?,
+                    enforcement,
+                );
+                writeln!(
+                    error_output,
+                    "{}",
+                    serde_json::to_string(&envelope).expect("typed enforcement output serializes")
+                )
+                .unwrap_or_else(stderr_error);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Args)]
@@ -383,15 +441,62 @@ pub struct ExportCommand {
 
 impl ExportCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
         let (project_id, environment_id) = selected_identity(
             &self.selection.config,
             &self.selection.project,
             &self.selection.environment,
             &self.selection.session,
         )?;
+        if let Some(saved) = runtime::kubernetes::for_project(&project_id)? {
+            let system =
+                spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&saved)?;
+            let ControllerAdminResponse::ExportSource {
+                target,
+                resources,
+                plan_fingerprint,
+            } = system.controller_admin(&ControllerAdminRequest::ExportSource {
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
+            })?
+            else {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            };
+            if resources.project_id() != &project_id
+                || resources.environment_id() != &environment_id
+                || resources.target() != &target
+            {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            let destination = absolute_path(self.destination)?;
+            let destination_handle = Id::new(format!(
+                "destination-{}",
+                &Digest::of_text(&destination.to_string_lossy()).as_str()[7..39]
+            ))?;
+            let mut exporter = spacesuit_provider_kubernetes::KubernetesWorkspaceExporter::new(
+                runtime::kubernetes::provider(&system)?,
+                *resources,
+                destination,
+            )?;
+            let observations = exporter.observations()?;
+            let preview = ExportPreview::create(
+                OperationScope::Environment {
+                    project_id: project_id.clone(),
+                    environment_id: environment_id.clone(),
+                },
+                plan_fingerprint,
+                destination_handle,
+                &observations,
+            )?;
+            let store = OperationsStore::for_current_user()?;
+            let mut journal = store.open_or_create_journal(&project_id, &environment_id)?;
+            print_json!(
+                preview
+                    .execution(&observations, &mut journal)
+                    .apply(&mut exporter)?
+            );
+            return Ok(());
+        }
         let store = OperationsStore::for_current_user()?;
         let native = store
             .read_environment(&project_id, &environment_id)?
@@ -426,7 +531,7 @@ impl ExportCommand {
                 &mut provider,
                 &mut inspection_journal,
                 "inspect-workspace-export",
-                Digest::of_text("inspect-workspace-export"),
+                record.plan(),
                 DockerFoundationRequest::Inspect(record.resources().clone()),
             )?)?;
             let lifecycle = if inspection.running {
@@ -445,14 +550,14 @@ impl ExportCommand {
         } else {
             let system = radio::radio_system()?;
             let transport = radio::controller_reconciliation_transport(&system)?;
-            let DockerControllerAdminResponse::ExportSource {
+            let ControllerAdminResponse::ExportSource {
                 target,
                 resources,
                 plan_fingerprint,
             } = radio::controller_admin_via(
                 &system,
                 transport,
-                &DockerControllerAdminRequest::ExportSource {
+                &ControllerAdminRequest::ExportSource {
                     project_id: project_id.clone(),
                     environment_id: environment_id.clone(),
                 },
@@ -552,7 +657,13 @@ fn run_destructive(
     arguments: DestructiveArguments,
     recreate_overrides: Option<ProjectOverrideArguments>,
 ) -> Result<(), CommandError> {
-    let system = radio::radio_system()?;
+    let project = arguments.target.project_id()?;
+    if let Some(runtime) = runtime::kubernetes::for_project(&project)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let selected = arguments.target.runtime_environment(&system)?;
+        return run_runtime_cleanup(operation, arguments, recreate_overrides, &system, selected);
+    }
+    let system = runtime::system_for_project(&project)?;
     let selected = arguments.target.runtime_environment(&system)?;
     if selected.environment.restart_supported {
         return run_runtime_cleanup(operation, arguments, recreate_overrides, &system, selected);
@@ -676,26 +787,31 @@ fn recreate_configuration(
         .ok_or_else(|| HostControlError::invalid("recreate configuration has no project root"))?;
     let overrides = overrides.resolve(project_root);
     let configuration = ConfigurationDocument::from_path_with_overrides(&config, &overrides)?;
-    Ok((project_root.to_path_buf(), configuration))
+    Ok((
+        project_root.to_path_buf(),
+        runtime::kubernetes::resolve_configuration(configuration)?,
+    ))
 }
 
-fn run_runtime_cleanup(
+fn run_runtime_cleanup<C: ControllerAdministration>(
     operation: DestructiveOperation,
     arguments: DestructiveArguments,
     recreate_overrides: Option<ProjectOverrideArguments>,
-    system: &spacesuit_provider_docker::DockerRadioSystem,
-    selected: spacesuit_provider_docker::DockerEnvironmentSummary,
+    system: &C,
+    selected: spacesuit_runtime::EnvironmentSummary<
+        <C::ResourceSet as RuntimeResources>::InventoryObservation,
+    >,
 ) -> Result<(), CommandError> {
     use spacesuit_core::runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation, RuntimeControllerOutcome,
         RuntimeControllerRequest,
     };
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
 
-    let DockerControllerAdminResponse::RemovalPreview {
+    let ControllerAdminResponse::RemovalPreview {
         environment,
         preview,
-    } = system.controller_admin(&DockerControllerAdminRequest::PreviewRemoval {
+    } = system.controller_admin(&ControllerAdminRequest::PreviewRemoval {
         operation,
         project_id: selected.environment.project_id.clone(),
         environment_id: selected.environment.environment_id.clone(),
@@ -750,26 +866,25 @@ fn run_runtime_cleanup(
         let (_, configuration) = recreate_configuration(arguments.target.config, overrides)?;
         let key_digest = request.digest()?;
         let key = Id::new(format!("recreate-launch-{}", &key_digest.as_str()[7..39]))?;
-        let response =
-            system.controller_admin(&DockerControllerAdminRequest::RecreateEnvironment {
-                request: request.clone(),
-                preview,
-                configuration_digest: configuration.configuration_digest().clone(),
-            })?;
+        let response = system.controller_admin(&ControllerAdminRequest::RecreateEnvironment {
+            request: request.clone(),
+            preview,
+            configuration_digest: configuration.configuration_digest().clone(),
+        })?;
         let launched =
             runtime::await_runtime_launch(system, key, request.environment_id, response)?;
         print_json!(serde_json::json!({
             "schema": "spacesuit.recreate/v1",
-            "environmentId": launched.resources.environment_id,
+            "environmentId": launched.resources.environment_id(),
             "appServerInstanceId": launched.process.app_server_instance_id,
             "codexRelease": launched.runtime.release,
         }));
         return Ok(());
     }
-    let DockerControllerAdminResponse::ComponentRemoval {
+    let ControllerAdminResponse::ComponentRemoval {
         receipt,
         remaining_resources,
-    } = system.controller_admin(&DockerControllerAdminRequest::RemoveComponents {
+    } = system.controller_admin(&ControllerAdminRequest::RemoveComponents {
         request: request.clone(),
         preview: preview.clone(),
     })?
@@ -856,6 +971,13 @@ const ALL_REMOVE_COMPONENTS: [RemoveComponent; 4] = [
 
 #[derive(Clone, Debug, Subcommand)]
 enum RemoveTarget {
+    /// Uninstall a named Kubernetes runtime and all its installation-owned data.
+    Runtime {
+        name: String,
+        /// Stop compute and preserve exact state bindings for later reinstall.
+        #[arg(long)]
+        retain_state: bool,
+    },
     /// Remove the Radio Hub runtime but retain its configuration and credentials.
     Hub,
     /// Remove the Runtime Controller runtime but retain its installation state.
@@ -901,23 +1023,20 @@ impl RemoveCommand {
             && (self.project.is_some() || self.session.is_some() || !self.components.is_empty())
         {
             return Err(HostControlError::invalid(
-                "remove hub, remove controller, and remove all do not accept project, session, or component selectors",
+                "installation removal does not accept project, session, or component selectors",
             )
             .into());
         }
         match self.target {
-            Some(RemoveTarget::Hub) => {
-                run_system_remove("hub", self.dry_run, self.yes, self.format, || {
-                    crate::commands::radio::remove_hub_runtime()
-                })
+            Some(RemoveTarget::Runtime { name, retain_state }) => {
+                run_runtime_remove(name, retain_state, self.dry_run, self.yes, self.format)
             }
-            Some(RemoveTarget::Controller) => run_system_remove(
-                "controller",
-                self.dry_run,
-                self.yes,
-                self.format,
-                crate::commands::radio::remove_runtime_controller,
-            ),
+            Some(RemoveTarget::Hub) => {
+                run_system_remove("hub", self.dry_run, self.yes, self.format)
+            }
+            Some(RemoveTarget::Controller) => {
+                run_system_remove("controller", self.dry_run, self.yes, self.format)
+            }
             Some(RemoveTarget::All) => run_remove_all(self.dry_run, self.yes, self.format),
             None => run_project_remove(
                 self.project,
@@ -929,6 +1048,110 @@ impl RemoveCommand {
             ),
         }
     }
+}
+
+fn run_runtime_remove(
+    name: String,
+    retain_state: bool,
+    dry_run: bool,
+    yes: bool,
+    format: project::OperationFormat,
+) -> Result<(), CommandError> {
+    use spacesuit_runtime::installation::{self, RemovalStage};
+    let name = Id::new(name)?;
+    let store = OperationsStore::for_current_user()?;
+    let preview = installation::preview_removal(&store, &name, retain_state)?;
+    let value = serde_json::json!({"schema":"spacesuit.remove-preview/v1", "mode":"runtime", "installation":preview});
+    let mut human = if retain_state {
+        format!(
+            "Stop runtime {name} and preserve its environment disks, service state, credentials, registrations and shared-source copies for reinstall."
+        )
+    } else {
+        format!(
+            "Permanently uninstall runtime {name}. Delete all its environment disks, service state, credentials, registrations and installation copies of shared sources."
+        )
+    };
+    for environment in &preview.environments {
+        human.push_str(&format!(
+            "\n  Environment {}/{} ({} owned resources)",
+            environment
+                .request
+                .project_id
+                .as_ref()
+                .expect("validated removal project"),
+            environment.session,
+            environment.resources.len()
+        ));
+    }
+    for object in &preview.installation.objects {
+        human.push_str(&format!(
+            "\n  {} {}/{}",
+            object.resource.kind,
+            object
+                .namespace
+                .as_ref()
+                .map(|namespace| namespace.name.as_str())
+                .unwrap_or("cluster"),
+            object.name.as_str()
+        ));
+    }
+    human.push_str("\nThe Kubernetes cluster and original external source files are preserved.");
+    if dry_run {
+        return render_remove(format, &value, &human);
+    }
+    render_remove_before_apply(format, &value, &human)?;
+    let question = if retain_state {
+        "Stop this runtime and retain its state?"
+    } else {
+        "Permanently uninstall this runtime and delete all its owned data?"
+    };
+    if !yes && !confirm_remove(question)? {
+        return render_remove_cancelled(format);
+    }
+    installation::remove(&store, &preview, |stage| {
+        if stage == RemovalStage::Complete {
+            // Keep the completed installation record and its bindings until
+            // exact native client cleanup succeeds, so an error can be retried.
+            crate::commands::foundation::unregister_kubernetes_desktop(
+                &preview.runtime_id,
+                &preview.namespaces,
+            )
+            .map_err(|error| match error {
+                CommandError::HostControl(error) => error,
+                error => HostControlError::backend_rejected(format!(
+                    "native client registration cleanup is incomplete: {error}"
+                )),
+            })?;
+        }
+        if matches!(format, project::OperationFormat::Human) {
+            let text = match stage {
+                RemovalStage::ClosingAdmission => {
+                    "Closing admission and rechecking the selected resources"
+                }
+                RemovalStage::Environments => "Removing or stopping the selected environments",
+                RemovalStage::SystemServices => "Stopping the Controller and Hub writers",
+                RemovalStage::Claims => "Reclaiming installation-owned storage",
+                RemovalStage::NodeFiles => "Removing installation files from the nodes",
+                RemovalStage::Engine => "Stopping the node engine",
+                RemovalStage::Namespaces => "Removing installation resources and namespaces",
+                RemovalStage::StorageConfiguration => "Retiring installation storage configuration",
+                RemovalStage::Complete | RemovalStage::Retained => return Ok(()),
+            };
+            eprintln!("{text}…");
+        }
+        Ok(())
+    })?;
+    let human = if retain_state {
+        format!("Runtime {name} is stopped. Its state is retained for reinstall.")
+    } else {
+        format!("Runtime {name} and its owned data were removed.")
+    };
+    render_remove(
+        format,
+        &serde_json::json!({"schema":"spacesuit.remove/v1", "mode":"runtime", "name":name,
+        "runtimeId":preview.runtime_id, "retainState":retain_state, "complete":true}),
+        &human,
+    )
 }
 
 fn run_project_remove(
@@ -1052,12 +1275,12 @@ struct RemovalChoice {
     state: String,
 }
 
-fn runtime_removal_choices(
+fn runtime_removal_choices<R: spacesuit_core::backend::RuntimeResources>(
     project_id: &Id,
-    response: &spacesuit_provider_docker::DockerControllerAdminResponse,
+    response: &spacesuit_runtime::ControllerAdminResponse<R>,
 ) -> Result<Vec<RemovalChoice>, HostControlError> {
-    use spacesuit_provider_docker::DockerControllerAdminResponse;
-    let DockerControllerAdminResponse::Inventory {
+    use spacesuit_runtime::ControllerAdminResponse;
+    let ControllerAdminResponse::Inventory {
         environments,
         unfinished_environment,
         ..
@@ -1107,11 +1330,18 @@ fn project_removal_choices(
     store: &OperationsStore,
     project_id: &Id,
 ) -> Result<Vec<RemovalChoice>, CommandError> {
-    use spacesuit_provider_docker::DockerControllerAdminRequest;
-    let system = radio::radio_system()?;
+    use spacesuit_runtime::ControllerAdminRequest;
+    if let Some(runtime) = runtime::kubernetes::for_project(project_id)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let response = system.controller_admin(&ControllerAdminRequest::Inventory)?;
+        let mut choices = runtime_removal_choices(project_id, &response)?;
+        choices.sort_by(|left, right| left.session.cmp(&right.session));
+        return Ok(choices);
+    }
+    let system = runtime::system_for_project(project_id)?;
     let transport = radio::controller_reconciliation_transport(&system)?;
     let response =
-        radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?;
+        radio::controller_admin_via(&system, transport, &ControllerAdminRequest::Inventory)?;
     let mut choices = runtime_removal_choices(project_id, &response)?;
     for state in store
         .all_environment_states()?
@@ -1229,6 +1459,15 @@ fn prepare_project_removal(
             HostControlError::invalid("selected session could not be mapped to an environment")
         })?,
     )?;
+    if runtime::kubernetes::for_project(project_id)?.is_some() {
+        return prepare_runtime_removal(
+            project_id.clone(),
+            environment_id,
+            selected_session,
+            full_removal,
+            components,
+        );
+    }
     let local = store.read_environment(project_id, &environment_id)?;
     let native_strong = local
         .as_ref()
@@ -1295,35 +1534,59 @@ fn prepare_runtime_removal(
     full_removal: bool,
     components: &BTreeSet<RemoveComponent>,
 ) -> Result<ProjectRemovalSelection, CommandError> {
-    use spacesuit_core::runtime_control::RuntimeControllerControlFailure;
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
-    let system = radio::radio_system()?;
+    if let Some(runtime) = runtime::kubernetes::for_project(&project_id)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        return prepare_runtime_removal_on(
+            &system,
+            project_id,
+            environment_id,
+            session,
+            full_removal,
+            components,
+        );
+    }
+    let system = runtime::system_for_project(&project_id)?;
     let transport = radio::controller_reconciliation_transport(&system)?;
-    let response = radio::controller_admin_via(
-        &system,
-        transport,
-        &DockerControllerAdminRequest::PreviewRemoval {
-            operation: DestructiveOperation::Remove,
-            project_id: project_id.clone(),
-            environment_id: environment_id.clone(),
-            components: components
-                .iter()
-                .copied()
-                .map(DurabilityScope::from)
-                .collect(),
+    prepare_runtime_removal_on(
+        &radio::ControllerReconciliation {
+            system: &system,
+            transport,
         },
-    )?;
+        project_id,
+        environment_id,
+        session,
+        full_removal,
+        components,
+    )
+}
+
+fn prepare_runtime_removal_on<C: ControllerAdministration>(
+    system: &C,
+    project_id: Id,
+    environment_id: Id,
+    session: EnvironmentInstanceId,
+    full_removal: bool,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<ProjectRemovalSelection, CommandError> {
+    use spacesuit_core::runtime_control::RuntimeControllerControlFailure;
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    let response = system.controller_admin(&ControllerAdminRequest::PreviewRemoval {
+        operation: DestructiveOperation::Remove,
+        project_id: project_id.clone(),
+        environment_id: environment_id.clone(),
+        components: components
+            .iter()
+            .copied()
+            .map(DurabilityScope::from)
+            .collect(),
+    })?;
     if matches!(
         response,
-        DockerControllerAdminResponse::Failed {
+        ControllerAdminResponse::Failed {
             failure: RuntimeControllerControlFailure::Invalid,
         }
     ) {
-        let inventory = radio::controller_admin_via(
-            &system,
-            transport,
-            &DockerControllerAdminRequest::Inventory,
-        )?;
+        let inventory = system.controller_admin(&ControllerAdminRequest::Inventory)?;
         let choices = runtime_removal_choices(&project_id, &inventory)?;
         if !choices
             .iter()
@@ -1366,18 +1629,27 @@ fn apply_project_removal(
             current.resources
         }
         ProjectRemovalOwner::Runtime { request, ownership } => {
-            let system = radio::radio_system()?;
-            let transport = radio::controller_reconciliation_transport(&system)?;
-            let remaining = apply_runtime_removal(
-                &system,
-                transport,
-                request,
-                if full_removal {
-                    None
-                } else {
-                    ownership.clone()
-                },
-            )?;
+            let ownership = if full_removal {
+                None
+            } else {
+                ownership.clone()
+            };
+            let remaining = if let Some(runtime) = runtime::kubernetes::for_project(project_id)? {
+                let system =
+                    spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+                apply_runtime_removal(&system, request, ownership)?
+            } else {
+                let system = runtime::system_for_project(project_id)?;
+                let transport = radio::controller_reconciliation_transport(&system)?;
+                apply_runtime_removal(
+                    &radio::ControllerReconciliation {
+                        system: &system,
+                        transport,
+                    },
+                    request,
+                    ownership,
+                )?
+            };
             if full_removal {
                 crate::commands::foundation::unregister_desktop(
                     project_id,
@@ -1405,18 +1677,18 @@ struct RuntimeRemovalSelection {
     session: EnvironmentInstanceId,
 }
 
-fn runtime_removal_selection(
+fn runtime_removal_selection<R: spacesuit_core::backend::RuntimeResources>(
     project_id: &Id,
     environment_id: &Id,
     session: &EnvironmentInstanceId,
     full_removal: bool,
     components: &BTreeSet<RemoveComponent>,
-    response: spacesuit_provider_docker::DockerControllerAdminResponse,
+    response: spacesuit_runtime::ControllerAdminResponse<R>,
 ) -> Result<RuntimeRemovalSelection, CommandError> {
     use spacesuit_core::runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation, RuntimeControllerRequest,
     };
-    use spacesuit_provider_docker::DockerControllerAdminResponse;
+    use spacesuit_runtime::ControllerAdminResponse;
     let make_request = |runtime_id,
                         profile_generation,
                         expected_environment_generation,
@@ -1451,7 +1723,7 @@ fn runtime_removal_selection(
         })
     };
     let (request, ownership, preview, human) = match response {
-        DockerControllerAdminResponse::RemovalPreview {
+        ControllerAdminResponse::RemovalPreview {
             environment,
             preview: ownership,
         } => {
@@ -1493,7 +1765,7 @@ fn runtime_removal_selection(
                 human,
             )
         }
-        DockerControllerAdminResponse::UnfinishedRemovalPreview {
+        ControllerAdminResponse::UnfinishedRemovalPreview {
             environment,
             resources,
         } => {
@@ -1566,9 +1838,8 @@ fn runtime_removal_selection(
     })
 }
 
-fn apply_runtime_removal(
-    system: &spacesuit_provider_docker::DockerRadioSystem,
-    transport: radio::ReconciliationTransport,
+fn apply_runtime_removal<C: ControllerAdministration>(
+    system: &C,
     request: &spacesuit_core::runtime_control::RuntimeControllerRequest,
     ownership: Option<DestructivePreview>,
 ) -> Result<Vec<ResourceObservation>, CommandError> {
@@ -1576,16 +1847,12 @@ fn apply_runtime_removal(
         RuntimeControllerControlRequest, RuntimeControllerControlResponse,
         RuntimeControllerOutcome, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
     };
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let full_removal = ownership.is_none();
     let (receipt, remaining) = if full_removal {
-        let response = radio::controller_request_via(
-            system,
-            transport,
-            &RuntimeControllerControlRequest::Runtime {
-                request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
-            },
-        )?;
+        let response = system.controller_request(&RuntimeControllerControlRequest::Runtime {
+            request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
+        })?;
         let RuntimeControllerControlResponse::Runtime { receipt } = response else {
             return Err(
                 HostControlError::backend_rejected("Controller removal request failed").into(),
@@ -1598,15 +1865,11 @@ fn apply_runtime_removal(
         (receipt, Vec::new())
     } else {
         let ownership = ownership.ok_or_else(HostControlError::destructive_refused)?;
-        let response = radio::controller_admin_via(
-            system,
-            transport,
-            &DockerControllerAdminRequest::RemoveComponents {
-                request: request.clone(),
-                preview: ownership.clone(),
-            },
-        )?;
-        let DockerControllerAdminResponse::ComponentRemoval {
+        let response = system.controller_admin(&ControllerAdminRequest::RemoveComponents {
+            request: request.clone(),
+            preview: ownership.clone(),
+        })?;
+        let ControllerAdminResponse::ComponentRemoval {
             receipt,
             remaining_resources,
         } = response
@@ -1643,17 +1906,16 @@ fn apply_runtime_removal(
     Ok(remaining)
 }
 
-fn runtime_remove_all_selections(
-    system: &spacesuit_provider_docker::DockerRadioSystem,
-    transport: radio::ReconciliationTransport,
+fn runtime_remove_all_selections<C: ControllerAdministration>(
+    system: &C,
     native: &[EnvironmentStateRecord],
 ) -> Result<Vec<RuntimeRemovalSelection>, CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
-    let DockerControllerAdminResponse::Inventory {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    let ControllerAdminResponse::Inventory {
         environments,
         unfinished_environment,
         ..
-    } = radio::controller_admin_via(system, transport, &DockerControllerAdminRequest::Inventory)?
+    } = system.controller_admin(&ControllerAdminRequest::Inventory)?
     else {
         return Err(
             HostControlError::backend_rejected("Controller inventory is unavailable").into(),
@@ -1689,20 +1951,16 @@ fn runtime_remove_all_selections(
                 .any(|state| &state.project_id == project && &state.environment_id == environment)
         })
         .map(|(project, environment, session)| {
-            let response = radio::controller_admin_via(
-                system,
-                transport,
-                &DockerControllerAdminRequest::PreviewRemoval {
-                    operation: DestructiveOperation::Remove,
-                    project_id: project.clone(),
-                    environment_id: environment.clone(),
-                    components: components
-                        .iter()
-                        .copied()
-                        .map(DurabilityScope::from)
-                        .collect(),
-                },
-            )?;
+            let response = system.controller_admin(&ControllerAdminRequest::PreviewRemoval {
+                operation: DestructiveOperation::Remove,
+                project_id: project.clone(),
+                environment_id: environment.clone(),
+                components: components
+                    .iter()
+                    .copied()
+                    .map(DurabilityScope::from)
+                    .collect(),
+            })?;
             runtime_removal_selection(
                 &project,
                 &environment,
@@ -1724,9 +1982,76 @@ fn run_remove_all(
     yes: bool,
     format: project::OperationFormat,
 ) -> Result<(), CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    let system = radio::NativeRadioSystem::selected(None)?;
+    match &system {
+        radio::NativeRadioSystem::Docker(administration) => run_remove_all_on(
+            &system,
+            administration,
+            radio::controller_reconciliation_transport(administration)?,
+            dry_run,
+            yes,
+            format,
+        ),
+        radio::NativeRadioSystem::Kubernetes(administration) => {
+            let maintenance = administration
+                .client()
+                .controller_in_maintenance(administration.deployment())
+                .map_err(HostControlError::from)?;
+            if maintenance && !dry_run {
+                // Resume an interrupted cleanup without reopening admission.
+                administration
+                    .client()
+                    .start_controller_maintenance(administration.deployment())
+                    .map_err(HostControlError::from)?;
+            } else if !dry_run {
+                administration.ensure_controller()?;
+            }
+            run_remove_all_on(
+                &system,
+                administration.as_ref(),
+                if maintenance {
+                    radio::ReconciliationTransport::OneShot
+                } else {
+                    radio::ReconciliationTransport::Socket
+                },
+                dry_run,
+                yes,
+                format,
+            )
+        }
+    }
+}
+
+fn native_removal_states(
+    system: &radio::NativeRadioSystem,
+    store: &OperationsStore,
+) -> Result<Vec<EnvironmentStateRecord>, HostControlError> {
+    match system {
+        radio::NativeRadioSystem::Docker(system) => Ok(store
+            .all_environment_states()?
+            .into_iter()
+            .filter(|state| {
+                state.backend.as_ref().is_none_or(|backend| {
+                    backend.target_fingerprint == *system.target().fingerprint()
+                })
+            })
+            .collect()),
+        // Kubernetes lifecycle state belongs exclusively to its Controller.
+        radio::NativeRadioSystem::Kubernetes(_) => Ok(Vec::new()),
+    }
+}
+
+fn run_remove_all_on<C: ControllerAdministration>(
+    system: &radio::NativeRadioSystem,
+    administration: &C,
+    transport: radio::ReconciliationTransport,
+    dry_run: bool,
+    yes: bool,
+    format: project::OperationFormat,
+) -> Result<(), CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     let store = OperationsStore::for_current_user()?;
-    let mut states = store.all_environment_states()?;
+    let mut states = native_removal_states(system, &store)?;
     let components = ALL_REMOVE_COMPONENTS.into_iter().collect::<BTreeSet<_>>();
     for state in &states {
         validate_removal_state(state, &components)?;
@@ -1743,15 +2068,22 @@ fn run_remove_all(
         .iter()
         .map(|state| environment_remove_preview(state, &components))
         .collect::<Result<Vec<_>, _>>()?;
-    let system = radio::radio_system()?;
-    let transport = radio::controller_reconciliation_transport(&system)?;
-    let selected_runtime = runtime_remove_all_selections(&system, transport, &states)?;
+    let initial = radio::ControllerReconciliation {
+        system: administration,
+        transport,
+    };
+    let selected_runtime = runtime_remove_all_selections(&initial, &states)?;
+    let shared_network = match system {
+        radio::NativeRadioSystem::Docker(_) => Some(RADIO_HUB_SYSTEM_NETWORK),
+        radio::NativeRadioSystem::Kubernetes(_) => None,
+    };
     let preview = serde_json::json!({
         "schema": "spacesuit.remove-preview/v1", "mode": "all",
+        "installationId": system.runtime_id(),
         "nativeEnvironments": environment_previews,
         "runtimeEnvironments": selected_runtime.iter().map(|selection| &selection.preview).collect::<Vec<_>>(),
         "systemRuntimes": ["hub", "controller"],
-        "sharedSystemNetwork": RADIO_HUB_SYSTEM_NETWORK,
+        "sharedSystemNetwork": shared_network,
         "retained": ["installation-configuration", "installation-credentials",
             "provider-registrations", "project-registrations", "images"]
     });
@@ -1771,8 +2103,15 @@ fn run_remove_all(
         }))
         .collect::<Vec<_>>()
         .join(", ");
+    let installation = system
+        .runtime_id()
+        .map(|id| format!(" in installation {id}"))
+        .unwrap_or_default();
+    let network = shared_network
+        .map(|name| format!("; shared system network {name}"))
+        .unwrap_or_default();
     let preview_human = format!(
-        "Remove all preview: project environments [{selected}]; Radio Hub runtime; Runtime Controller runtime; shared system network {RADIO_HUB_SYSTEM_NETWORK}. The Controller will stop before cleanup. Installation configuration and credentials will be retained."
+        "Remove all preview{installation}: project environments [{selected}]; Radio Hub runtime; Runtime Controller runtime{network}. The Controller will close admission before cleanup. Installation configuration and credentials will be retained."
     );
     if dry_run {
         return render_remove(format, &preview, &preview_human);
@@ -1782,14 +2121,29 @@ fn run_remove_all(
         return render_remove_cancelled(format);
     }
     let _environment_set = store.lock_environment_set()?;
-    let current = store.all_environment_states()?;
+    let current = native_removal_states(system, &store)?;
     require_unchanged_environment_set(&states, &current)?;
     states = current;
     // Close remote admission. The same Controller owner now runs one request
     // at a time, using its retained journal and the existing one-shot client.
-    system.stop_runtime_controller()?;
-    let transport = radio::ReconciliationTransport::OneShot;
-    let current_runtime = runtime_remove_all_selections(&system, transport, &states)?;
+    match system {
+        radio::NativeRadioSystem::Docker(system) => system.stop_runtime_controller()?,
+        radio::NativeRadioSystem::Kubernetes(system) => {
+            system
+                .client()
+                .set_installation_removing(system.deployment(), true)
+                .map_err(HostControlError::from)?;
+            system
+                .client()
+                .start_controller_maintenance(system.deployment())
+                .map_err(HostControlError::from)?;
+        }
+    }
+    let maintenance = radio::ControllerReconciliation {
+        system: administration,
+        transport: radio::ReconciliationTransport::OneShot,
+    };
+    let current_runtime = runtime_remove_all_selections(&maintenance, &states)?;
     if selected_runtime.len() != current_runtime.len()
         || selected_runtime
             .iter()
@@ -1801,11 +2155,11 @@ fn run_remove_all(
             })
     {
         return Err(HostControlError::invalid(
-            "environment selection changed before cleanup; Controller is stopped, repeat remove all to review the current selection",
+            "environment selection changed before cleanup; Controller admission is closed, repeat remove all to review the current selection",
         ).into());
     }
     for selection in &current_runtime {
-        apply_runtime_removal(&system, transport, &selection.request, None)?;
+        apply_runtime_removal(&maintenance, &selection.request, None)?;
         crate::commands::foundation::unregister_desktop(
             selection
                 .request
@@ -1820,10 +2174,9 @@ fn run_remove_all(
     for (state, removal_preview) in states.iter_mut().zip(&environment_previews) {
         remove_environment(&store, state, removal_preview, true, None)?;
     }
-    let inventory =
-        radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?;
-    if !store.all_environment_states()?.is_empty()
-        || !matches!(inventory, DockerControllerAdminResponse::Inventory {
+    let inventory = maintenance.controller_admin(&ControllerAdminRequest::Inventory)?;
+    if !native_removal_states(system, &store)?.is_empty()
+        || !matches!(inventory, ControllerAdminResponse::Inventory {
             environments, unfinished_environment: None, .. } if environments.is_empty())
     {
         return Err(HostControlError::invalid(
@@ -1831,11 +2184,27 @@ fn run_remove_all(
         )
         .into());
     }
-    system.remove_all_runtimes()?;
+    match system {
+        radio::NativeRadioSystem::Docker(system) => system.remove_all_runtimes()?,
+        radio::NativeRadioSystem::Kubernetes(system) => {
+            system
+                .client()
+                .stop_hub(system.deployment())
+                .map_err(HostControlError::from)?;
+            system
+                .client()
+                .stop_controller(system.deployment())
+                .map_err(HostControlError::from)?;
+            system
+                .client()
+                .set_installation_removing(system.deployment(), false)
+                .map_err(HostControlError::from)?;
+        }
+    }
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1", "mode": "all",
         "removedEnvironments": states.len() + current_runtime.len(), "preview": preview,
-        "sharedSystemNetworkRemoved": RADIO_HUB_SYSTEM_NETWORK,
+        "sharedSystemNetworkRemoved": shared_network,
         "systemRuntimesRemoved": ["hub", "controller"], "systemStateRetained": true
     });
     render_remove(
@@ -1850,30 +2219,41 @@ fn run_system_remove(
     dry_run: bool,
     yes: bool,
     format: project::OperationFormat,
-    apply: impl FnOnce() -> Result<(), CommandError>,
 ) -> Result<(), CommandError> {
+    let system = radio::NativeRadioSystem::selected(None)?;
+    let scope = system
+        .runtime_id()
+        .map(|id| format!(" in installation {id}"))
+        .unwrap_or_default();
     let preview = serde_json::json!({
         "schema": "spacesuit.remove-preview/v1",
         "mode": target,
         "runtime": target,
+        "installationId": system.runtime_id(),
         "installationState": "retained"
     });
     if dry_run {
         return render_remove(
             format,
             &preview,
-            &format!("Would remove the {target} runtime; installation state would be retained."),
+            &format!(
+                "Would remove the {target} runtime{scope}; installation state would be retained."
+            ),
         );
     }
     render_remove_before_apply(
         format,
         &preview,
-        &format!("Remove the {target} runtime; installation state will be retained."),
+        &format!("Remove the {target} runtime{scope}; installation state will be retained."),
     )?;
     if !yes && !confirm_remove(&format!("Remove the {target} runtime?"))? {
         return render_remove_cancelled(format);
     }
-    crate::commands::radio::with_installation_mutation_lock(apply)?;
+    crate::commands::radio::with_installation_mutation_lock(|| match target {
+        "hub" => system.remove_hub(),
+        "controller" => system.remove_controller(),
+        _ => Err(HostControlError::destructive_refused().into()),
+    })?;
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1",
         "mode": target,
@@ -2007,6 +2387,10 @@ fn reconcile_absent_environment(
             record.environment_instance_id(),
             &state.environment_id,
             record.desktop_declaration(),
+        )?;
+        crate::commands::foundation::unregister_removed_network_controller(
+            record.resources(),
+            record.environment_generation(),
         )?;
         runtime::stage_absent_docker_cleanup_finalization(store, state)?;
     }
@@ -2407,16 +2791,17 @@ impl GarbageCollectionCommand {
 
 fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, CommandError> {
     let version = VersionReport::current()?;
-    let selected = selected_doctor_state(selection)?;
+    let selected = selected_doctor_observation(selection)?;
+    let selected_state = selected.as_ref().map(|(state, _)| state);
     let environment = selected
         .as_ref()
-        .map(|state| {
+        .map(|(state, _)| {
             EnvironmentCompatibilityReport::from_state(&version, state, current_timestamp())
         })
         .transpose()?;
-    let selected_backend = selected.as_ref().and_then(|state| state.backend.as_ref());
-    let selected_image = selected.as_ref().and_then(|state| state.image.as_ref());
-    let selected_codex = selected.as_ref().and_then(|state| state.codex.as_ref());
+    let selected_backend = selected_state.and_then(|state| state.backend.as_ref());
+    let selected_image = selected_state.and_then(|state| state.image.as_ref());
+    let selected_codex = selected_state.and_then(|state| state.codex.as_ref());
     DoctorInspection::new(
         version.product,
         vec![
@@ -2479,10 +2864,37 @@ fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, 
     .map_err(Into::into)
 }
 
-fn selected_doctor_state(
+fn selected_doctor_observation(
     selection: &OptionalSelection,
-) -> Result<Option<EnvironmentStateRecord>, CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+) -> Result<Option<(EnvironmentStateRecord, Option<EnforcementState>)>, CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    fn environment_ids<C: ControllerAdministration>(
+        system: &C,
+        project: &Id,
+    ) -> Result<BTreeSet<Id>, CommandError> {
+        let ControllerAdminResponse::Inventory {
+            environments,
+            unfinished_environment,
+            ..
+        } = system.controller_admin(&ControllerAdminRequest::Inventory)?
+        else {
+            return Err(
+                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
+            );
+        };
+        let mut ids = environments
+            .into_iter()
+            .filter(|entry| entry.environment.project_id == *project)
+            .map(|entry| entry.environment.environment_id)
+            .collect::<BTreeSet<_>>();
+        if let Some(entry) =
+            unfinished_environment.filter(|entry| entry.launch.project_id == *project)
+            && let Some(id) = entry.launch.environment_id
+        {
+            ids.insert(id);
+        }
+        Ok(ids)
+    }
     if selection.environment.is_some() {
         return selected_observation(
             &selection.config,
@@ -2496,31 +2908,29 @@ fn selected_doctor_state(
         return Ok(None);
     }
     let (project_id, _) = selected_identity(&selection.config, &selection.project, &None, &None)?;
-    let system = radio::radio_system()?;
-    let transport = radio::controller_reconciliation_transport(&system)?;
-    let DockerControllerAdminResponse::Inventory {
-        environments,
-        unfinished_environment,
-        ..
-    } = radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?
-    else {
-        return Err(
-            HostControlError::backend_rejected("Controller inventory is unavailable").into(),
-        );
+    let kubernetes = runtime::kubernetes::for_project(&project_id)?;
+    let mut environments = if let Some(runtime) = &kubernetes {
+        environment_ids(
+            &spacesuit_runtime::KubernetesControllerAdministration::for_runtime(runtime)?,
+            &project_id,
+        )?
+    } else {
+        let system = runtime::system_for_project(&project_id)?;
+        let transport = radio::controller_reconciliation_transport(&system)?;
+        environment_ids(
+            &radio::ControllerReconciliation {
+                system: &system,
+                transport,
+            },
+            &project_id,
+        )?
     };
-    let mut environments = environments
-        .into_iter()
-        .filter(|entry| entry.environment.project_id == project_id)
-        .map(|entry| entry.environment.environment_id)
-        .collect::<BTreeSet<_>>();
-    if let Some(entry) =
-        unfinished_environment.filter(|entry| entry.launch.project_id == project_id)
-        && let Some(id) = entry.launch.environment_id
-    {
-        environments.insert(id);
-    }
     let store = OperationsStore::for_current_user()?;
-    for id in store.environment_ids(&project_id)? {
+    for id in if kubernetes.is_none() {
+        store.environment_ids(&project_id)?
+    } else {
+        Vec::new()
+    } {
         if let Some(state) = store.read_environment(&project_id, &id)?
             && state.image.is_some()
             && runtime::load_docker_operation_record(&store, &state)?
@@ -2556,10 +2966,13 @@ fn diagnostic_snapshot(selection: &OptionalSelection) -> Result<DiagnosticSnapsh
     let mut snapshot = DiagnosticSnapshot::new();
     snapshot.add_version(&version)?;
     snapshot.add_doctor(&doctor_inspection(selection)?)?;
-    if let Some(state) = selected_doctor_state(selection)? {
+    if let Some((state, enforcement)) = selected_doctor_observation(selection)? {
         let report =
             EnvironmentCompatibilityReport::from_state(&version, &state, current_timestamp())?;
         snapshot.add_environment(&report)?;
+        if let Some(enforcement) = enforcement {
+            snapshot.add_enforcement(&state.environment_id, &enforcement)?;
+        }
         for resource in &state.resources {
             snapshot.add_ownership(&resource.recorded_ownership)?;
         }
@@ -2615,9 +3028,22 @@ fn selected_observation(
     project: &Option<String>,
     environment: &Option<String>,
     session: &Option<EnvironmentInstanceId>,
-) -> Result<EnvironmentStateRecord, CommandError> {
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+) -> Result<(EnvironmentStateRecord, Option<EnforcementState>), CommandError> {
+    use spacesuit_runtime::ControllerAdminRequest;
     let (project_id, environment_id) = selected_identity(config, project, environment, session)?;
+    if let Some(runtime) = runtime::kubernetes::for_project(&project_id)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let response = system.controller_admin(&ControllerAdminRequest::InspectEnvironment {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+        })?;
+        return controller_observation(
+            response,
+            ProviderKind::Kubernetes,
+            &project_id,
+            &environment_id,
+        );
+    }
     let store = OperationsStore::for_current_user()?;
     if let Some(state) = store.read_environment(&project_id, &environment_id)?
         && state.image.is_some()
@@ -2626,19 +3052,33 @@ fn selected_observation(
             .network_access
             == spacesuit_provider_docker::DockerNetworkAccess::Isolated
     {
-        return Ok(state);
+        let enforcement = crate::commands::foundation::enforcement_observation(&state)?;
+        return Ok((state, enforcement));
     }
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
-    let DockerControllerAdminResponse::EnvironmentInspection { state } =
-        radio::controller_admin_via(
-            &system,
-            transport,
-            &DockerControllerAdminRequest::InspectEnvironment {
-                project_id: project_id.clone(),
-                environment_id: environment_id.clone(),
-            },
-        )?
+    let response = radio::controller_admin_via(
+        &system,
+        transport,
+        &ControllerAdminRequest::InspectEnvironment {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+        },
+    )?;
+    controller_observation(response, ProviderKind::Docker, &project_id, &environment_id)
+}
+
+fn controller_observation<R: RuntimeResources>(
+    response: spacesuit_runtime::ControllerAdminResponse<R>,
+    provider: ProviderKind,
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<(EnvironmentStateRecord, Option<EnforcementState>), CommandError> {
+    let spacesuit_runtime::ControllerAdminResponse::EnvironmentInspection {
+        state,
+        admission,
+        governed_origins,
+    } = response
     else {
         return Err(HostControlError::backend_rejected(
             "Controller environment inspection is unavailable",
@@ -2646,10 +3086,21 @@ fn selected_observation(
         .into());
     };
     state.validate()?;
-    if state.project_id != project_id || state.environment_id != environment_id {
+    if &state.project_id != project_id || &state.environment_id != environment_id {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
-    Ok(*state)
+    let enforcement = if let Some(admission) = admission {
+        admission.validate()?;
+        if state.plan_fingerprint.as_ref() != Some(&admission.context.plan_fingerprint) {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        EnforcementState::from_admission(&admission, provider, environment_id, &governed_origins)?
+    } else if provider == ProviderKind::Docker {
+        crate::commands::foundation::enforcement_observation(&state)?
+    } else {
+        None
+    };
+    Ok((*state, enforcement))
 }
 
 pub(super) fn selected_state(
@@ -2723,6 +3174,183 @@ mod tests {
     };
     use crate::commands::CommandError;
 
+    #[test]
+    fn controller_inspection_preserves_degraded_admission_without_current_proof() {
+        use spacesuit_core::{
+            configuration::ProviderKind,
+            host_control::{
+                AdmissionGateState, AdmissionObservation, AdmissionSnapshot,
+                CurrentAdmissionContext, InstallerDisposition, NetworkNamespaceAdmissionBinding,
+                ObservationLoss, WorkloadNetworkAuthority,
+            },
+            network_control::{GovernedOrigin, NetworkId, NetworkProvider, OriginClass},
+            operations::{CompatibilityVerdict, EnvironmentCompatibilityReport, VersionReport},
+        };
+        use spacesuit_runtime::ControllerAdminResponse;
+
+        let project = Id::new("project-status").unwrap();
+        let environment = Id::new("env-project-status").unwrap();
+        let context = CurrentAdmissionContext {
+            plan_fingerprint: Digest::of_text("plan"),
+            primary_container_identity_digest: Digest::of_text("primary"),
+            network_receipt_id: Id::new("network-receipt").unwrap(),
+            installer_receipt_id: Id::new("installer-receipt").unwrap(),
+            verification_id: Id::new("verification").unwrap(),
+            network_namespace_identity_digest: Digest::of_text("namespace"),
+            admission_nonce_digest: Digest::of_text("nonce"),
+            supervisor_identity_digest: Digest::of_text("supervisor"),
+            topology_digest: Digest::of_text("topology"),
+            kernel_program_digest: Digest::of_text("kernel"),
+            gateway_identity_digest: Digest::of_text("gateway"),
+            resolver_identity_digest: Digest::of_text("resolver"),
+        };
+        let binding = NetworkNamespaceAdmissionBinding {
+            binding_id: Id::new("binding-status").unwrap(),
+            network_namespace_identity_digest: context.network_namespace_identity_digest.clone(),
+            admission_nonce_digest: context.admission_nonce_digest.clone(),
+            supervisor_identity_digest: context.supervisor_identity_digest.clone(),
+            topology_digest: context.topology_digest.clone(),
+            kernel_program_digest: context.kernel_program_digest.clone(),
+            gateway_identity_digest: context.gateway_identity_digest.clone(),
+            resolver_identity_digest: context.resolver_identity_digest.clone(),
+            installer_receipt_id: context.installer_receipt_id.clone(),
+            installer_disposition: InstallerDisposition::NamespaceProgramInstalled,
+            workload_authority: WorkloadNetworkAuthority {
+                net_admin: false,
+                net_raw: false,
+                bpf: false,
+                sys_admin: false,
+                host_namespace: false,
+                unmediated_devices: false,
+                raw_host_engine_endpoint: false,
+            },
+            gate_state: AdmissionGateState::Open,
+            bound_at: "2026-10-13T06:00:00Z".to_owned(),
+        };
+        let state = EnvironmentStateRecord::new(
+            project.clone(),
+            environment.clone(),
+            LifecycleState::Unknown,
+            Some(context.plan_fingerprint.clone()),
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-10-13T06:02:00Z",
+        )
+        .unwrap();
+        let response = ControllerAdminResponse::<
+            spacesuit_provider_kubernetes::KubernetesResourceSet,
+        >::EnvironmentInspection {
+            state: Box::new(state),
+            admission: Some(Box::new(AdmissionSnapshot {
+                context,
+                binding: binding.clone(),
+                observation: AdmissionObservation::Degraded(ObservationLoss::ApiUnavailable),
+                verified_at: "2026-10-13T06:01:00Z".to_owned(),
+                observed_at: "2026-10-13T06:02:00Z".to_owned(),
+                quiescence: None,
+            })),
+            governed_origins: vec![GovernedOrigin {
+                origin_id: NetworkId::new("primary").unwrap(),
+                class: OriginClass::PrimaryRuntime,
+                provider: NetworkProvider::KubernetesHosting,
+                ownership_id: NetworkId::new("owner").unwrap(),
+                control_handle: NetworkId::new("primary-control").unwrap(),
+            }],
+        };
+        let wire = serde_json::to_vec(&response).unwrap();
+        let response = serde_json::from_slice(&wire).unwrap();
+        let (state, enforcement) = super::controller_observation::<
+            spacesuit_provider_kubernetes::KubernetesResourceSet,
+        >(
+            response, ProviderKind::Kubernetes, &project, &environment
+        )
+        .unwrap();
+        let report = EnvironmentCompatibilityReport::from_state(
+            &VersionReport::current().unwrap(),
+            &state,
+            "2026-10-13T06:02:00Z".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(report.verdict, CompatibilityVerdict::Unverified);
+        assert!(report.backend.is_none());
+        assert!(report.image.is_none());
+        let enforcement = serde_json::to_value(enforcement.unwrap()).unwrap();
+        assert_eq!(enforcement["state"], "degraded");
+        assert_eq!(enforcement["provider"], "kubernetes");
+        assert_eq!(enforcement["cause"], "api-unavailable");
+        assert_eq!(enforcement["environmentId"], environment.as_str());
+        assert_eq!(
+            enforcement["lastVerifiedAdmission"],
+            serde_json::to_value(binding).unwrap()
+        );
+        assert_eq!(enforcement["gates"]["starts"], "closed");
+        assert_eq!(enforcement["gates"]["attachments"], "same-admitted-boot");
+        assert_eq!(enforcement["gates"]["credentials"], "closed");
+        assert_eq!(enforcement["origins"][0]["state"], "unverified");
+        assert!(enforcement.get("currentDenialProof").is_none());
+        assert!(enforcement.get("recoveryVerification").is_none());
+
+        for lifecycle in [LifecycleState::Unknown, LifecycleState::Stopped] {
+            let mut without_history: ControllerAdminResponse<
+                spacesuit_provider_kubernetes::KubernetesResourceSet,
+            > = serde_json::from_slice(&wire).unwrap();
+            let ControllerAdminResponse::EnvironmentInspection {
+                state, admission, ..
+            } = &mut without_history
+            else {
+                panic!("expected environment inspection");
+            };
+            *admission = None;
+            state.lifecycle = lifecycle;
+            let (state, enforcement) = super::controller_observation(
+                without_history,
+                ProviderKind::Kubernetes,
+                &project,
+                &environment,
+            )
+            .unwrap();
+            assert_eq!(state.lifecycle, lifecycle);
+            assert!(enforcement.is_none());
+            assert_eq!(
+                EnvironmentCompatibilityReport::from_state(
+                    &VersionReport::current().unwrap(),
+                    &state,
+                    "2026-10-13T06:02:00Z",
+                )
+                .unwrap()
+                .verdict,
+                CompatibilityVerdict::Unverified,
+            );
+        }
+
+        for mismatch in ["environment", "plan"] {
+            let mut response: ControllerAdminResponse<
+                spacesuit_provider_kubernetes::KubernetesResourceSet,
+            > = serde_json::from_slice(&wire).unwrap();
+            let ControllerAdminResponse::EnvironmentInspection { state, .. } = &mut response else {
+                panic!("expected environment inspection");
+            };
+            if mismatch == "environment" {
+                state.environment_id = Id::new("different-environment").unwrap();
+            } else {
+                state.plan_fingerprint = Some(Digest::of_text("different-plan"));
+            }
+            assert!(
+                super::controller_observation(
+                    response,
+                    ProviderKind::Kubernetes,
+                    &project,
+                    &environment
+                )
+                .is_err()
+            );
+        }
+    }
+
     // TC-CON-HOST-CONTROL-001: exercise real keyboard selection across terminal pages.
     #[test]
     #[ignore = "requires a terminal; check session-01 and session-30, then press Enter"]
@@ -2745,9 +3373,10 @@ mod tests {
     #[test]
     fn removal_inventory_filters_projects_and_includes_unfinished_environments() {
         use spacesuit_core::runtime_control::RuntimeControllerEnvironmentCapability;
-        use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerEnvironmentSummary};
+        use spacesuit_runtime::{ControllerAdminResponse, EnvironmentSummary};
 
-        let environment = |project: &str, session: &str, running| DockerEnvironmentSummary {
+        let environment = |project: &str, session: &str, running| EnvironmentSummary {
+            provider_observation: None,
             plan_fingerprint: Digest::of_text("plan"),
             authentication_source_version: None,
             environment: RuntimeControllerEnvironmentCapability {
@@ -2764,7 +3393,7 @@ mod tests {
             },
             environment_instance: EnvironmentInstanceId::new(session).unwrap(),
         };
-        let response = DockerControllerAdminResponse::Inventory {
+        let response: ControllerAdminResponse = ControllerAdminResponse::Inventory {
             projects: Vec::new(),
             environments: vec![
                 environment("project-1", "default", true),
@@ -2809,14 +3438,14 @@ mod tests {
         use spacesuit_core::{
             host_control::HostControlErrorCode, runtime_control::RuntimeControllerControlFailure,
         };
-        use spacesuit_provider_docker::DockerControllerAdminResponse;
+        use spacesuit_runtime::ControllerAdminResponse;
         for failure in [
             RuntimeControllerControlFailure::Invalid,
             RuntimeControllerControlFailure::Unavailable,
         ] {
-            let error = runtime_removal_choices(
+            let error = runtime_removal_choices::<spacesuit_provider_docker::DockerResourceSet>(
                 &Id::new("project-1").unwrap(),
-                &DockerControllerAdminResponse::Failed { failure },
+                &ControllerAdminResponse::Failed { failure },
             )
             .unwrap_err();
             assert_eq!(error.code, HostControlErrorCode::BackendFailure);
@@ -3189,6 +3818,95 @@ mod tests {
             ])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn status_routes_engine_limitation_only_for_observed_kubernetes() {
+        use super::{StatusFormat, render_status};
+        use spacesuit_core::operations::{
+            BackendCompatibility, CompatibilityVerdict, ContractRecordReference,
+            EnvironmentCompatibilityReport, VersionReport,
+        };
+
+        let note = "Container-engine access is unavailable on Kubernetes; default-mode engine requests are ineffective.";
+        let version = VersionReport::current().unwrap();
+        let mut state = EnvironmentStateRecord::new(
+            Id::new("project-status").unwrap(),
+            Id::new("environment-status").unwrap(),
+            LifecycleState::Absent,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-10-14T00:00:00Z",
+        )
+        .unwrap();
+        for (provider, format, stdout_notes, stderr_notes) in [
+            (None, StatusFormat::Human, 0, 0),
+            (None, StatusFormat::Json, 0, 0),
+            (Some("docker"), StatusFormat::Human, 0, 0),
+            (Some("docker"), StatusFormat::Json, 0, 0),
+            (Some("kubernetes"), StatusFormat::Human, 1, 0),
+            (Some("kubernetes"), StatusFormat::Json, 0, 1),
+        ] {
+            state.backend = provider.map(|provider| BackendCompatibility {
+                provider: provider.to_owned(),
+                runtime_name: Id::new("runtime-status").unwrap(),
+                runtime_version: "1.36.2".to_owned(),
+                target_fingerprint: Digest::of_text("status-target"),
+                evidence: ContractRecordReference::new(
+                    "IFC-HOST-CONTROL-OPERATIONS-001",
+                    "1.0.0",
+                    "runtime-resource-inspection",
+                    "environment-status",
+                    Digest::of_text("status-inspection"),
+                )
+                .unwrap(),
+                verdict: CompatibilityVerdict::Compatible,
+            });
+            let report = EnvironmentCompatibilityReport::from_state(
+                &version,
+                &state,
+                "2026-10-14T00:00:01Z",
+            )
+            .unwrap();
+            let (mut output, mut error_output) = (Vec::new(), Vec::new());
+            render_status(
+                &state,
+                &report,
+                None,
+                format,
+                &mut output,
+                &mut error_output,
+            )
+            .unwrap();
+            let stdout = std::str::from_utf8(&output).unwrap();
+            let stderr = std::str::from_utf8(&error_output).unwrap();
+            assert_eq!(
+                stdout.lines().filter(|line| *line == note).count(),
+                stdout_notes
+            );
+            assert_eq!(
+                stderr.lines().filter(|line| *line == note).count(),
+                stderr_notes
+            );
+            if format == StatusFormat::Json {
+                let parsed: EnvironmentCompatibilityReport =
+                    serde_json::from_slice(&output).unwrap();
+                parsed.validate(&version.supported_schemas).unwrap();
+                assert_eq!(parsed, report);
+            } else {
+                assert_eq!(
+                    stdout.lines().next(),
+                    Some(
+                        "environment environment-status project=project-status lifecycle=Absent compatibility=Unverified"
+                    )
+                );
+            }
+        }
     }
 
     #[test]

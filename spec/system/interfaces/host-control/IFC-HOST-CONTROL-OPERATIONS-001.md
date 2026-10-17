@@ -7,12 +7,12 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
-version: 6.0.0
+updated: '2026-10-09'
+version: 7.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-001-OPERATIONS
-breaking_change_from: '5.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -58,6 +58,48 @@ Setup/explicit project registration uses the prepared definition and existing Hu
 enrollment without creating an environment. Registration survives removal.
 Codex update and auth refresh are direct maintenance requests; live auth keeps its
 selected read/write binding, while copy refresh supplies selected new bytes.
+
+## Owner selection and shared provider records
+
+Owner commands keep their existing selection of a checkout/project file or a
+registered ProjectId. Project configuration names the runtime. Registration
+resolves it through trusted machine-local settings, checks the available image
+before effects and saves the binding. No lifecycle/exec/attachment command takes
+a runtime selector. Machine paths, context and namespace identities are not public
+project settings or Hub-request fields. `spacesuit init` remains unchanged.
+`spacesuit runtime add NAME [--context CONTEXT]` sets up or reconciles the named
+installation and records its machine-local connection; `spacesuit remove runtime
+NAME` removes it after the ordinary preview.
+
+| Command family | Selection |
+|---|---|
+| `runtime add`, `remove runtime` | Runtime name and optional kubeconfig context; installation scope |
+| `project register` | Existing project source; runtime name from configuration and machine-local installation settings |
+| `launch`, `exec`, `codex`, `recreate`, `auth`, `remote` | Existing checkout or `--registered-project ID`, exclusively; saved runtime |
+| `status`, `stop`, `remove` | Existing `--project ID` and environment/session selection; saved runtime |
+| `list`, project inventory, Radio administration | Existing scope/registered installation selection |
+| `ssh-proxy` | Exact registered project/session; saved runtime and primary port 2222 |
+
+No-checkout clients use saved prepared inputs and capture no native credential.
+Automatic registration/source preparation derives private exact source bindings.
+Only explicit host refresh uploads selected current bytes; ordinary start/attach/
+reconnect does not. Mixed/unknown selectors fail before backend I/O.
+
+One `ProviderRequestEnvelope`/`ProviderResponseEnvelope` pair serves both providers:
+schema v2, contract `2.0.0`, closed `provider: docker|kubernetes` and the selected
+provider contract version. Each pairs with that provider's closed typed extension.
+Shared operation/identity/digest/authorization semantics and INV-12's fingerprint
+apply equally. The current Rust port carries typed requests; JSON envelopes do not
+create another runtime protocol.
+
+Both providers use one `ListReport` with `schema: spacesuit.list/v3`, existing scope
+and project grouping, and neutral `EnvironmentSummary`/`UnfinishedEnvironmentSummary`.
+The logical capability and environment/app-server generations retain their meaning.
+Optional nullable `providerObservation` supplies typed physical facts when available;
+missing/unknown observations cannot imply health. Unfinished creation uses its
+existing Fresh receipt/session/optional removal request, without inventing readiness.
+Project filtering changes no authority. Extract the neutral admin/preparation/
+inventory types once and update consumers together; no parallel output format.
 
 ## Behavioral contract
 
@@ -220,18 +262,28 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   and intent. Monotonic fencing tokens reject stale holders after expiry or
   recovery; leases remain separately bounded and recoverable, and allocation
   is race-safe.
-- INV-7: `EnforcementState` is an exact phase tuple. Healthy opens admission
-  only with no unverified origin, a current plan-bound denial proof, and a
-  passed same-plan verification aggregate. Quiescing closes start, attachment,
-  and credential gates while at least one origin remains running, pausing, or
-  unverified. Critical-uncontained also keeps those gates closed and requires
-  at least one running or unverified origin. Quiesced permits only
-  independently proven paused or stopped origins. Recovery-verification keeps
-  every origin proven paused or stopped and every gate closed while one typed
-  aggregate, bound to the enclosing unchanged plan fingerprint, records
-  stabilized health, realized-state inspection, and the full required negative
-  probe suite. Only an internally consistent passed aggregate can transition
-  to healthy.
+- INV-7: `EnforcementState` is an exact phase tuple. Both backends use `degraded`
+  for observation loss under independently persistent policy. Its last verified
+  admission is historical. New starts and credential delivery are closed; attachments
+  are limited to an authenticated exact admitted boot using existing control authority.
+  Chat, steer, interrupt and reconnect remain available when their transport is up.
+  Compare environment, immutable plan, namespace, supervisor/nonce and pinned control
+  identity; a cached address or receipt cannot authorize a changed or unknown boot.
+  New authority is blocked. Matching live read-back returns to healthy without a
+  restart or replay. Observed protection drift installs drop-all and enters quiescing.
+  Quiescing and critical-uncontained close every gate. Critical-uncontained carries
+  `criticalReason`: `origin-halt-unverified` requires at least one running or
+  unverified origin; `traffic-cutoff-unverified` also permits every origin to be
+  independently proven paused/stopped. In that case report that compute is halted
+  and shutdown verification is incomplete; do not suggest that work remains running
+  or that traffic cutoff succeeded. Retain the warning until both cutoff and complete
+  halt are verified. Quiesced and recovery-verification require verified cutoff and
+  complete independent pause/stop proof. Healthy requires a current plan-bound
+  inspection proof and passed unchanged-plan aggregate. Recovery compares stabilized
+  health and installed state with the exact compiled program; it runs no packet probes.
+  ADR-013 also governs default-mode continuation and the limited availability of
+  routes whose gateway or transport is itself down.
+
 - INV-7a: For a restricted local environment, healthy may open project
   entrypoint, hook, attach/exec, credential, Codex, or Radio gates only when a
   current `NetworkNamespaceAdmissionBinding` and open
@@ -283,7 +335,7 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   response fingerprint omitted. The same provider/environment/idempotency key
   cannot map to a different request fingerprint.
 - INV-12: The shared envelope conformance fingerprint is
-  `sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0`.
+  `sha256:5318f8283f58262988c4d875f4ff006b456a4888b0f7f8016149ad19e140fda4`.
   It is SHA-256 over RFC 8785 canonical JSON for the `Id`, `Digest`,
   `Timestamp`, `Semver`, `OwnershipProof`, `ResourceReceipt`,
   `ProviderComponentPlanBinding`, `ProviderError`,
@@ -329,6 +381,9 @@ envelope/fingerprint semantics, backend mutation semantics, or lifecycle
 transition changes are breaking.
 
 ## Known consumers
+
+- SPEC-BACKEND-KUBERNETES-001-HOSTING
+- SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK
 
 - Native CLI and automation callers
 - `SPEC-CONFIGURATION-POLICY-001-PLAN`

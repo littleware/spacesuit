@@ -26,6 +26,7 @@ pub struct SupervisionLimits {
     maximum_buffered_bytes: usize,
     maximum_retained_bytes: usize,
     timeout: Duration,
+    drain_timeout: Duration,
 }
 
 impl SupervisionLimits {
@@ -47,7 +48,18 @@ impl SupervisionLimits {
             maximum_buffered_bytes,
             maximum_retained_bytes,
             timeout,
+            drain_timeout: timeout,
         })
+    }
+
+    pub fn with_drain_timeout(mut self, timeout: Duration) -> Result<Self, HostControlError> {
+        if timeout.is_zero() {
+            return Err(HostControlError::invalid(
+                "process drain limit must be positive",
+            ));
+        }
+        self.drain_timeout = timeout;
+        Ok(self)
     }
 
     const fn effective_capacity(self) -> (usize, OutputCapacityReason) {
@@ -83,6 +95,7 @@ impl CancellationToken {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OutputCapacityReason {
+    ConsumerStalled,
     BufferCapacityExhausted,
     RetentionCapacityExhausted,
 }
@@ -122,6 +135,56 @@ pub struct SupervisedProcessOutcome {
     pub retained_bytes: u64,
 }
 
+/// One owned execution, either a native child or an authenticated provider
+/// stream. Output limits, input delivery and cancellation have one owner.
+pub trait SupervisedIo {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>>;
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>>;
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>>;
+    fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>>;
+    /// Return a confirmed status, or an error when remote completion is unknown.
+    fn abort(&mut self) -> io::Result<NativeProcessTermination>;
+    /// Explicit cancellation is distinct from releasing a remote transport.
+    /// The execution owner decides whether natural completion already won.
+    fn cancel(&mut self) -> io::Result<(SupervisedTermination, NativeProcessTermination)> {
+        self.abort()
+            .map(|status| (SupervisedTermination::Cancelled, status))
+    }
+    /// Bound remaining stream work after the process result is known or lost.
+    fn bound_io(&mut self, _deadline: Instant) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SupervisedIo for Child {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.stdin.take().map(|pipe| Box::new(pipe) as _)
+    }
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stdout.take().map(|pipe| Box::new(pipe) as _)
+    }
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stderr.take().map(|pipe| Box::new(pipe) as _)
+    }
+    fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>> {
+        self.try_wait()
+            .map(|status| status.map(process_termination))
+    }
+    fn abort(&mut self) -> io::Result<NativeProcessTermination> {
+        let _ = self.kill();
+        self.wait().map(process_termination)
+    }
+}
+
+pub fn supervise_process(
+    process: impl SupervisedIo,
+    stdin: Option<Vec<u8>>,
+    limits: SupervisionLimits,
+    cancellation: CancellationToken,
+) -> Result<SupervisedProcessOutcome, HostControlError> {
+    supervise_io(process, stdin.map(Zeroizing::new), limits, cancellation)
+}
+
 #[derive(Clone, Copy)]
 enum StreamKind {
     Stdout,
@@ -138,7 +201,7 @@ struct Capture {
 
 enum WorkerEvent {
     Capacity(OutputCapacityReason),
-    Io(io::ErrorKind),
+    Io(io::ErrorKind, Instant),
 }
 
 /// Supervise an already-spawned shell-free child. Both output pipes are
@@ -153,7 +216,16 @@ pub fn supervise_child(
 }
 
 pub(crate) fn supervise_child_zeroizing(
-    mut child: Child,
+    child: Child,
+    stdin: Option<Zeroizing<Vec<u8>>>,
+    limits: SupervisionLimits,
+    cancellation: CancellationToken,
+) -> Result<SupervisedProcessOutcome, HostControlError> {
+    supervise_io(child, stdin, limits, cancellation)
+}
+
+fn supervise_io(
+    mut child: impl SupervisedIo,
     stdin: Option<Zeroizing<Vec<u8>>>,
     limits: SupervisionLimits,
     cancellation: CancellationToken,
@@ -168,20 +240,20 @@ pub(crate) fn supervise_child_zeroizing(
     }));
     let (events_tx, events_rx) = mpsc::channel();
 
-    let Some(stdout) = child.stdout.take() else {
-        terminate_and_reap(&mut child);
+    let Some(stdout) = child.take_stdout() else {
+        let _ = child.abort();
         return Err(HostControlError::invalid(
             "supervised child stdout is not piped",
         ));
     };
-    let Some(stderr) = child.stderr.take() else {
-        terminate_and_reap(&mut child);
+    let Some(stderr) = child.take_stderr() else {
+        let _ = child.abort();
         return Err(HostControlError::invalid(
             "supervised child stderr is not piped",
         ));
     };
-    let Some(mut child_stdin) = child.stdin.take() else {
-        terminate_and_reap(&mut child);
+    let Some(mut child_stdin) = child.take_stdin() else {
+        let _ = child.abort();
         return Err(HostControlError::invalid(
             "supervised child stdin is not piped",
         ));
@@ -218,13 +290,15 @@ pub(crate) fn supervise_child_zeroizing(
     let started = Instant::now();
     let mut controller_termination = None;
     let mut worker_error = None;
+    let mut supervision_error = None;
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
+        match child.poll_exit() {
+            Ok(Some(status)) => break Ok(status),
             Ok(None) => {}
             Err(error) => {
-                terminate_and_reap(&mut child);
-                return Err(HostControlError::io("supervised child inspection", &error));
+                supervision_error =
+                    Some(HostControlError::io("supervised child inspection", &error));
+                break child.abort().map_err(|_| unknown_completion());
             }
         }
 
@@ -232,8 +306,8 @@ pub(crate) fn supervise_child_zeroizing(
             Ok(WorkerEvent::Capacity(reason)) => {
                 controller_termination = Some(SupervisedTermination::Backpressure(reason));
             }
-            Ok(WorkerEvent::Io(kind)) => {
-                worker_error = Some(kind);
+            Ok(WorkerEvent::Io(kind, observed)) => {
+                worker_error = Some((kind, observed));
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => {}
@@ -245,32 +319,65 @@ pub(crate) fn supervise_child_zeroizing(
             controller_termination = Some(SupervisedTermination::TimedOut);
         }
         if controller_termination.is_some() || worker_error.is_some() {
-            terminate(&mut child);
-            break child
-                .wait()
-                .map_err(|error| HostControlError::io("supervised child wait", &error))?;
+            break if controller_termination == Some(SupervisedTermination::Cancelled) {
+                child.cancel().map(|(termination, status)| {
+                    controller_termination =
+                        (termination != SupervisedTermination::Natural).then_some(termination);
+                    status
+                })
+            } else {
+                child.abort()
+            }
+            .map_err(|_| unknown_completion());
         }
         thread::sleep(SUPERVISION_POLL_INTERVAL);
     };
 
-    join_reader(stdout_reader)?;
-    join_reader(stderr_reader)?;
-    join_stdin(stdin_writer)?;
+    let drain = if status.is_ok() {
+        limits.drain_timeout
+    } else {
+        Duration::ZERO
+    };
+    let drain_deadline = Instant::now() + drain;
+    // Join every worker even on failure. A confirmed wait remains distinct from
+    // capture failure; a transport release never manufactures a remote status.
+    let io_results = [
+        child
+            .bound_io(drain_deadline)
+            .map_err(|error| HostControlError::io("supervised output deadline", &error)),
+        join_reader(stdout_reader),
+        join_reader(stderr_reader),
+        join_stdin(stdin_writer),
+    ];
+    let status = status?;
+    if let Some(error) = supervision_error.or_else(|| io_results.into_iter().find_map(Result::err))
+    {
+        return Err(error);
+    }
     while let Ok(event) = events_rx.try_recv() {
         match event {
-            WorkerEvent::Capacity(reason) if controller_termination.is_none() => {
-                controller_termination = Some(SupervisedTermination::Backpressure(reason));
+            WorkerEvent::Capacity(reason) => {
+                controller_termination.get_or_insert(SupervisedTermination::Backpressure(reason));
             }
-            WorkerEvent::Capacity(_) => {}
-            WorkerEvent::Io(kind) if worker_error.is_none() => worker_error = Some(kind),
-            WorkerEvent::Io(_) => {}
+            WorkerEvent::Io(kind, observed) => {
+                worker_error.get_or_insert((kind, observed));
+            }
         }
     }
-    if let Some(kind) = worker_error {
-        return Err(HostControlError::io(
-            "supervised child output read",
-            &io::Error::from(kind),
-        ));
+    if let Some((kind, observed)) = worker_error {
+        if kind == io::ErrorKind::TimedOut
+            && observed >= drain_deadline
+            && controller_termination != Some(SupervisedTermination::Cancelled)
+        {
+            controller_termination.get_or_insert(SupervisedTermination::Backpressure(
+                OutputCapacityReason::ConsumerStalled,
+            ));
+        } else {
+            return Err(HostControlError::io(
+                "supervised child output read",
+                &io::Error::from(kind),
+            ));
+        }
     }
 
     let capture = Arc::try_unwrap(capture)
@@ -279,12 +386,18 @@ pub(crate) fn supervise_child_zeroizing(
         .map_err(|_| HostControlError::invalid("supervised output capture was poisoned"))?;
     Ok(SupervisedProcessOutcome {
         termination: controller_termination.unwrap_or(SupervisedTermination::Natural),
-        process: process_termination(status),
+        process: status,
         stdout: capture.stdout,
         stderr: capture.stderr,
         buffer_high_water_bytes: capture.high_water_bytes as u64,
         retained_bytes: capture.retained_bytes as u64,
     })
+}
+
+fn unknown_completion() -> HostControlError {
+    HostControlError::backend_rejected(
+        "process completion is unknown; the command was not replayed",
+    )
 }
 
 fn spawn_reader<R: Read + Send + 'static>(
@@ -302,14 +415,14 @@ fn spawn_reader<R: Read + Send + 'static>(
                 Ok(0) => return,
                 Ok(count) => count,
                 Err(error) => {
-                    let _ = events.send(WorkerEvent::Io(error.kind()));
+                    let _ = events.send(WorkerEvent::Io(error.kind(), Instant::now()));
                     return;
                 }
             };
             let mut captured = match capture.lock() {
                 Ok(captured) => captured,
                 Err(_) => {
-                    let _ = events.send(WorkerEvent::Io(io::ErrorKind::Other));
+                    let _ = events.send(WorkerEvent::Io(io::ErrorKind::Other, Instant::now()));
                     return;
                 }
             };
@@ -327,15 +440,6 @@ fn spawn_reader<R: Read + Send + 'static>(
             }
         }
     })
-}
-
-fn terminate(child: &mut Child) {
-    let _ = child.kill();
-}
-
-fn terminate_and_reap(child: &mut Child) {
-    terminate(child);
-    let _ = child.wait();
 }
 
 fn join_reader(reader: thread::JoinHandle<()>) -> Result<(), HostControlError> {
@@ -379,16 +483,23 @@ fn process_termination(status: ExitStatus) -> NativeProcessTermination {
 mod tests {
     use std::{
         ffi::OsString,
-        io::{Read as _, Write as _},
+        io::{self, Read, Write},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
         thread,
         time::Duration,
     };
 
     use super::{
-        CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedTermination,
-        SupervisionLimits,
+        CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedIo,
+        SupervisedProcessOutcome, SupervisedTermination, SupervisionLimits, supervise_process,
     };
-    use crate::process::NativeCommand;
+    use crate::{
+        host_control::{ErrorCategory, HostControlError, HostControlErrorCode},
+        process::NativeCommand,
+    };
 
     const FIXTURE_ENV: &str = "SPACESUIT_SUPERVISED_PROCESS_FIXTURE";
 
@@ -423,6 +534,199 @@ mod tests {
 
     fn limits(bytes: u64, timeout: Duration) -> SupervisionLimits {
         SupervisionLimits::new(bytes, bytes, timeout).unwrap()
+    }
+
+    const PRIVATE_ERROR: &str = "private-supervision-error-canary";
+
+    struct ExitFixture {
+        observation: Result<Option<NativeProcessTermination>, io::ErrorKind>,
+        termination: Result<NativeProcessTermination, io::ErrorKind>,
+        aborts: Arc<AtomicUsize>,
+        output_fails: bool,
+    }
+
+    impl SupervisedIo for ExitFixture {
+        fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+            Some(Box::new(io::sink()))
+        }
+        fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+            Some(if self.output_fails {
+                Box::new(FailedRead)
+            } else {
+                Box::new(io::empty())
+            })
+        }
+        fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+            Some(Box::new(io::empty()))
+        }
+        fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>> {
+            self.observation
+                .clone()
+                .map_err(|kind| io::Error::new(kind, PRIVATE_ERROR))
+        }
+        fn abort(&mut self) -> io::Result<NativeProcessTermination> {
+            self.aborts.fetch_add(1, Ordering::SeqCst);
+            self.termination
+                .clone()
+                .map_err(|kind| io::Error::new(kind, PRIVATE_ERROR))
+        }
+    }
+
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other(PRIVATE_ERROR))
+        }
+    }
+
+    fn observed_exit(
+        observation: Result<Option<NativeProcessTermination>, io::ErrorKind>,
+        termination: Result<NativeProcessTermination, io::ErrorKind>,
+        cancel: bool,
+        output_fails: bool,
+    ) -> (Result<SupervisedProcessOutcome, HostControlError>, usize) {
+        let aborts = Arc::new(AtomicUsize::new(0));
+        let cancellation = CancellationToken::default();
+        if cancel {
+            cancellation.cancel();
+        }
+        let process = ExitFixture {
+            observation,
+            termination,
+            aborts: aborts.clone(),
+            output_fails,
+        };
+        let result = supervise_process(
+            process,
+            None,
+            limits(1024, Duration::from_secs(1)),
+            cancellation,
+        );
+        (result, aborts.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn unconfirmed_observation_and_abort_report_unknown_without_private_errors() {
+        for (observation, cancel) in [(Err(io::ErrorKind::Interrupted), false), (Ok(None), true)] {
+            let (result, aborts) =
+                observed_exit(observation, Err(io::ErrorKind::Interrupted), cancel, false);
+            let error = result.unwrap_err();
+            assert_eq!(error.code, HostControlErrorCode::BackendFailure);
+            assert_eq!(error.category, ErrorCategory::Backend);
+            assert_eq!(
+                error.message,
+                "process completion is unknown; the command was not replayed"
+            );
+            assert!(!error.retryable);
+            assert!(!error.to_string().contains(PRIVATE_ERROR));
+            assert_eq!(aborts, 1);
+        }
+    }
+
+    #[test]
+    fn confirmed_abort_preserves_inspection_and_cancellation_results() {
+        let exit = NativeProcessTermination::Exit { exit_code: 7 };
+        let (result, aborts) = observed_exit(
+            Err(io::ErrorKind::BrokenPipe),
+            Ok(exit.clone()),
+            false,
+            false,
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Internal);
+        assert_eq!(
+            error.message,
+            "supervised child inspection failed (BrokenPipe)"
+        );
+        assert!(!error.to_string().contains(PRIVATE_ERROR));
+        assert_eq!(aborts, 1);
+        let (result, aborts) = observed_exit(Ok(None), Ok(exit.clone()), true, false);
+        let result = result.unwrap();
+        assert_eq!(result.termination, SupervisedTermination::Cancelled);
+        assert_eq!(result.process, exit);
+        assert_eq!(aborts, 1);
+    }
+
+    #[test]
+    fn confirmed_exit_preserves_success_and_ordinary_output_failure() {
+        let exit = NativeProcessTermination::Exit { exit_code: 0 };
+        for output_fails in [false, true] {
+            let (result, aborts) = observed_exit(
+                Ok(Some(exit.clone())),
+                Err(io::ErrorKind::Other),
+                false,
+                output_fails,
+            );
+            assert_eq!(aborts, 0);
+            if output_fails {
+                let error = result.unwrap_err();
+                assert_eq!(error.category, ErrorCategory::Internal);
+                assert_eq!(error.message, "supervised child output read failed (Other)");
+                assert!(!error.to_string().contains(PRIVATE_ERROR));
+            } else {
+                let result = result.unwrap();
+                assert_eq!(result.termination, SupervisedTermination::Natural);
+                assert_eq!(result.process, exit);
+            }
+        }
+    }
+
+    #[test]
+    fn confirmed_cancellation_with_failed_output_drain_is_an_output_error() {
+        struct DelayedRead(std::sync::mpsc::Receiver<std::time::Instant>);
+        impl Read for DelayedRead {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                let deadline = self.0.recv().unwrap();
+                thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+        struct CancelledDrain {
+            reader: Option<DelayedRead>,
+            deadline: std::sync::mpsc::Sender<std::time::Instant>,
+        }
+        impl SupervisedIo for CancelledDrain {
+            fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+                Some(Box::new(io::sink()))
+            }
+            fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+                self.reader.take().map(|reader| Box::new(reader) as _)
+            }
+            fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+                Some(Box::new(io::empty()))
+            }
+            fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>> {
+                Ok(None)
+            }
+            fn abort(&mut self) -> io::Result<NativeProcessTermination> {
+                Ok(NativeProcessTermination::Exit { exit_code: 137 })
+            }
+            fn bound_io(&mut self, deadline: std::time::Instant) -> io::Result<()> {
+                self.deadline.send(deadline).unwrap();
+                Ok(())
+            }
+        }
+        let (deadline, reader) = std::sync::mpsc::channel();
+        let process = CancelledDrain {
+            reader: Some(DelayedRead(reader)),
+            deadline,
+        };
+        let cancellation = CancellationToken::default();
+        cancellation.cancel();
+        let error = supervise_process(
+            process,
+            None,
+            limits(1024, Duration::from_secs(1))
+                .with_drain_timeout(Duration::from_millis(1))
+                .unwrap(),
+            cancellation,
+        )
+        .unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Internal);
+        assert_eq!(
+            error.message,
+            "supervised child output read failed (TimedOut)"
+        );
     }
 
     #[test]

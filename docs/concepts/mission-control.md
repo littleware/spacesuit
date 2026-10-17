@@ -40,8 +40,10 @@ and use declared development targets.
 
 The outer boundary remains a separate responsibility. A denial is accepted
 only when the selected backend can represent, enforce, inspect, and test it.
-If that proof is unavailable or later becomes unhealthy, Spacesuit fails
-closed for the affected work and credentials.
+If that proof is unavailable, Spacesuit admits no new work and delivers no new
+credentials. Work already admitted keeps running under its installed rules and
+stays reachable; it is stopped only when those rules are observed to have
+changed.
 
 This is control of the system around the agent, not a promise that a probabilistic
 model will obey every instruction perfectly. Review, tests, branch protection,

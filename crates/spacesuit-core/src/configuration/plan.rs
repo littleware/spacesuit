@@ -9,12 +9,16 @@ use super::bindings::{
     PreparedProjectionBindings, prepare_projection_bindings,
 };
 use super::{
-    ConfigurationDocument, ConfigurationError, Digest, RedactedTargetClaim, TargetClaim,
-    canonical_json_bytes, compile_target_claims, schema,
+    ConfigurationDocument, ConfigurationError, Digest, KubernetesProviderBinding,
+    RedactedTargetClaim, TargetClaim, canonical_json_bytes, compile_target_claims, schema,
 };
 use crate::configuration::error::ErrorCode;
 
 const CONTRACT_VERSION: &str = "1.0.0";
+
+#[cfg(test)]
+#[path = "plan/kubernetes_tests.rs"]
+mod kubernetes_tests;
 
 /// One closed canonical capability path from the frozen interface.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -51,11 +55,14 @@ impl CapabilityPath {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderKind {
-    Docker,
+impl<'de> Deserialize<'de> for CapabilityPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::from_name(&value).map_err(serde::de::Error::custom)
+    }
 }
+
+pub use crate::backend::ProviderKind;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -97,6 +104,12 @@ pub struct BackendCapabilityInput {
     pub observed_at: String,
     pub valid_until: String,
     pub observations: Vec<CapabilityObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<crate::host_control::Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload_namespace_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification_digest: Option<Digest>,
 }
 
 impl BackendCapabilityInput {
@@ -121,6 +134,41 @@ impl BackendCapabilityInput {
             observed_at: observed_at.into(),
             valid_until: valid_until.into(),
             observations,
+            runtime_id: None,
+            workload_namespace_uid: None,
+            qualification_digest: None,
+        };
+        input.validate_schema()?;
+        Ok(input)
+    }
+
+    /// Kubernetes facts are inseparable from the qualified installation. The
+    /// closed schema requires all three fields and forbids them for Docker.
+    pub fn for_kubernetes(
+        runtime_id: crate::host_control::Id,
+        workload_namespace_uid: String,
+        qualification_digest: Digest,
+        observed_at: impl Into<String>,
+        valid_until: impl Into<String>,
+        observations: Vec<CapabilityObservation>,
+    ) -> Result<Self, ConfigurationError> {
+        let observation_set_digest =
+            Digest::of_json(&serde_json::to_value(&observations).map_err(|_| {
+                ConfigurationError::schema(
+                    "/backendCapabilityInput/observations",
+                    "observations could not be serialized",
+                )
+            })?)?;
+        let input = Self {
+            provider: ProviderKind::Kubernetes,
+            provider_contract_version: "1.0.0".into(),
+            observation_set_digest,
+            observed_at: observed_at.into(),
+            valid_until: valid_until.into(),
+            observations,
+            runtime_id: Some(runtime_id),
+            workload_namespace_uid: Some(workload_namespace_uid),
+            qualification_digest: Some(qualification_digest),
         };
         input.validate_schema()?;
         Ok(input)
@@ -220,6 +268,7 @@ impl OperationalSelector {
 pub struct CompilationInputs<'a> {
     pub selector: &'a OperationalSelector,
     pub backend: &'a BackendCapabilityInput,
+    pub provider_binding: Option<&'a KubernetesProviderBinding>,
     pub target_claims: &'a [TargetClaim],
     pub reserved_target_claims: &'a [TargetClaim],
     pub observed_now: &'a str,
@@ -228,7 +277,7 @@ pub struct CompilationInputs<'a> {
     pub owner_command_consents: &'a [OwnerCommandConsent],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum AuthorityDecision {
     Absent,
@@ -245,19 +294,19 @@ impl AuthorityDecision {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 struct AuthorityState {
     decision: AuthorityDecision,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum SourceKind {
     Configuration,
     Derived,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RedactedProvenance {
     source_kind: SourceKind,
@@ -266,14 +315,14 @@ struct RedactedProvenance {
     value_digest: Digest,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RedactedSuppressionProvenance {
     ancestor_capability_digest: Digest,
     source_provenance: Vec<RedactedProvenance>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum RecordComponent {
     Configuration,
@@ -286,7 +335,7 @@ enum RecordComponent {
     Radio,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum RedactionClass {
     None,
@@ -294,7 +343,7 @@ enum RedactionClass {
     Mixed,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CapabilityPathAuthorityRecord {
     order: usize,
@@ -311,7 +360,7 @@ struct CapabilityPathAuthorityRecord {
     suppressing_ancestor_provenance: Option<RedactedSuppressionProvenance>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RedactedRequestedAuthority {
     configuration_digest: Digest,
@@ -320,14 +369,14 @@ struct RedactedRequestedAuthority {
     redacted: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedHostEngineEndpointIdentity {
     kind: String,
     target_digest: Digest,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedHostEngineDecision {
     requested_access: String,
@@ -340,7 +389,7 @@ struct ResolvedHostEngineDecision {
     suppressing_ancestor_digest: Option<Digest>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedPrivateEngineDecision {
     requested_access: String,
@@ -351,13 +400,13 @@ struct ResolvedPrivateEngineDecision {
     suppressing_ancestor_digest: Option<Digest>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 struct ResolvedEngineAuthority {
     host: ResolvedHostEngineDecision,
     private: ResolvedPrivateEngineDecision,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanScope {
     Configuration,
@@ -376,14 +425,14 @@ pub enum PlanScope {
     Backend,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum VerificationKind {
     Inspection,
     NegativeProbe,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationRequirement {
     requirement_id: String,
@@ -391,12 +440,12 @@ pub struct VerificationRequirement {
     scope: PlanScope,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComponentPlan {
-    component: &'static str,
-    interface_id: &'static str,
-    contract_version: &'static str,
+    component: String,
+    interface_id: String,
+    contract_version: String,
     plan_digest: Digest,
     capability_paths: Vec<CapabilityPath>,
     target_claim_digests: Vec<Digest>,
@@ -404,7 +453,7 @@ pub struct ComponentPlan {
     verification_requirements: Vec<VerificationRequirement>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ComponentPlans {
     workspace: ComponentPlan,
@@ -417,7 +466,8 @@ struct ComponentPlans {
 }
 
 /// One of the closed component bindings in a resolved plan.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ComponentKind {
     Workspace,
     Projections,
@@ -448,17 +498,17 @@ impl VerificationRequirement {
 impl ComponentPlan {
     #[must_use]
     pub fn component(&self) -> &str {
-        self.component
+        &self.component
     }
 
     #[must_use]
     pub fn interface_id(&self) -> &str {
-        self.interface_id
+        &self.interface_id
     }
 
     #[must_use]
     pub fn contract_version(&self) -> &str {
-        self.contract_version
+        &self.contract_version
     }
 
     #[must_use]
@@ -488,30 +538,105 @@ impl ComponentPlan {
 }
 
 /// The immutable public plan shared by every later Spacesuit component.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", try_from = "Value")]
 pub struct ResolvedPlan {
-    contract_version: &'static str,
+    contract_version: String,
     plan_id: String,
     fingerprint: Digest,
     requested: RedactedRequestedAuthority,
     engine_authority: ResolvedEngineAuthority,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_binding: Option<KubernetesProviderBinding>,
     target_claims: Vec<RedactedTargetClaim>,
     component_plans: ComponentPlans,
     redacted: bool,
 }
 
+impl TryFrom<Value> for ResolvedPlan {
+    type Error = ConfigurationError;
+
+    fn try_from(mut value: Value) -> Result<Self, Self::Error> {
+        schema::validate_resolved_plan(&value)?;
+        let claimed_fingerprint: Digest = serde_json::from_value(value["fingerprint"].clone())
+            .map_err(|_| {
+                ConfigurationError::schema("/resolvedPlan", "plan fingerprint is invalid")
+            })?;
+        value
+            .as_object_mut()
+            .expect("validated plan is an object")
+            .remove("fingerprint");
+        if Digest::of_json(&value)? != claimed_fingerprint {
+            return Err(ConfigurationError::schema(
+                "/resolvedPlan/fingerprint",
+                "plan fingerprint does not bind its fields",
+            ));
+        }
+        let decode = |_error: serde_json::Error| {
+            ConfigurationError::schema("/resolvedPlan", "plan fields are invalid")
+        };
+        Ok(Self {
+            contract_version: serde_json::from_value(value["contractVersion"].take())
+                .map_err(decode)?,
+            plan_id: serde_json::from_value(value["planId"].take()).map_err(decode)?,
+            fingerprint: claimed_fingerprint,
+            requested: serde_json::from_value(value["requested"].take()).map_err(decode)?,
+            engine_authority: serde_json::from_value(value["engineAuthority"].take())
+                .map_err(decode)?,
+            provider_binding: value
+                .as_object_mut()
+                .expect("validated object")
+                .remove("providerBinding")
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(decode)?,
+            target_claims: serde_json::from_value(value["targetClaims"].take()).map_err(decode)?,
+            component_plans: serde_json::from_value(value["componentPlans"].take())
+                .map_err(decode)?,
+            redacted: serde_json::from_value(value["redacted"].take()).map_err(decode)?,
+        })
+    }
+}
+
 impl ResolvedPlan {
+    /// Registration may carry a project plan across its independently selected
+    /// sessions. An environment-scoped plan remains bound to that exact session.
+    #[must_use]
+    pub fn binds_environment(&self, project_id: &str, environment_id: &str) -> bool {
+        let scope = &self.requested.selector["scope"];
+        scope["projectIdDigest"] == serde_json::json!(Digest::of_text(project_id))
+            && match scope["kind"].as_str() {
+                Some("project") => true,
+                Some("environment") => {
+                    scope["environmentIdDigest"]
+                        == serde_json::json!(Digest::of_text(environment_id))
+                }
+                _ => false,
+            }
+    }
+
     /// True only when this immutable plan was compiled from this exact
     /// canonical configuration document.
     #[must_use]
+    pub fn configuration_digest(&self) -> &Digest {
+        &self.requested.configuration_digest
+    }
+
+    #[must_use]
     pub fn binds_configuration(&self, configuration: &ConfigurationDocument) -> bool {
         self.requested.configuration_digest == *configuration.configuration_digest()
+            && match &self.provider_binding {
+                Some(binding) => {
+                    configuration.value()["backend"]
+                        == serde_json::to_value(&binding.backend).expect("typed binding serializes")
+                }
+                None => configuration.value()["backend"]["kind"] == "docker",
+            }
     }
 
     #[must_use]
     pub fn contract_version(&self) -> &str {
-        self.contract_version
+        &self.contract_version
     }
 
     #[must_use]
@@ -522,6 +647,11 @@ impl ResolvedPlan {
     #[must_use]
     pub fn fingerprint(&self) -> &Digest {
         &self.fingerprint
+    }
+
+    #[must_use]
+    pub fn provider_binding(&self) -> Option<&KubernetesProviderBinding> {
+        self.provider_binding.as_ref()
     }
 
     #[must_use]
@@ -1194,21 +1324,32 @@ pub fn compile_resolved_plan(
         capability_records: build_capability_records(prepared.drafts, &component_digests),
         redacted: true,
     };
-    let fingerprint = Digest::of_json(&json!({
-        "contractVersion": CONTRACT_VERSION,
+    let contract_version = if inputs.provider_binding.is_some() {
+        "2.0.0"
+    } else {
+        CONTRACT_VERSION
+    };
+    let mut material = json!({
+        "contractVersion": contract_version,
         "planId": prepared.plan_id,
         "requested": requested,
         "engineAuthority": prepared.engine_authority,
         "targetClaims": prepared.target_claims,
         "componentPlans": prepared.component_plans,
         "redacted": true,
-    }))?;
+    });
+    if let Some(binding) = inputs.provider_binding {
+        material["providerBinding"] =
+            serde_json::to_value(binding).expect("typed binding serializes");
+    }
+    let fingerprint = Digest::of_json(&material)?;
     let plan = ResolvedPlan {
-        contract_version: CONTRACT_VERSION,
+        contract_version: contract_version.to_owned(),
         plan_id: prepared.plan_id,
         fingerprint,
         requested,
         engine_authority: prepared.engine_authority,
+        provider_binding: inputs.provider_binding.cloned(),
         target_claims: prepared.target_claims,
         component_plans: prepared.component_plans,
         redacted: true,
@@ -1288,6 +1429,7 @@ fn compile_test_plan_at_with_claims(
         &CompilationInputs {
             selector: &selector,
             backend: &backend,
+            provider_binding: None,
             target_claims,
             reserved_target_claims: &[],
             observed_now,
@@ -1324,16 +1466,32 @@ fn prepare_compilation(
     inputs: &CompilationInputs<'_>,
 ) -> Result<PreparedCompilation, ConfigurationError> {
     validate_observations(inputs.backend, inputs.observed_now)?;
-    if inputs.backend.provider != ProviderKind::Docker {
-        return Err(ConfigurationError::new(
-            ErrorCode::BackendUnsupported,
-            "/backendCapabilityInput/provider",
-            "the primary environment requires Docker provider observations",
-            false,
-        ));
-    }
+    super::kubernetes::validate_binding(configuration, inputs.provider_binding, inputs.backend)?;
     let target_claims = compile_target_claims(inputs.target_claims, inputs.reserved_target_claims)?;
     let drafts = resolve_capabilities(configuration)?;
+    if inputs.backend.provider == ProviderKind::Kubernetes
+        && configuration.network_control_enabled()
+    {
+        for (capability, reason) in [
+            (
+                "capabilities.engines.host",
+                "host container-engine access is unavailable in Kubernetes strong mode",
+            ),
+            (
+                "capabilities.engines.private",
+                "private container-engine access is unavailable in Kubernetes strong mode",
+            ),
+        ] {
+            if effective_grant(&drafts, capability) {
+                return Err(ConfigurationError::new(
+                    ErrorCode::BackendUnsupported,
+                    capability,
+                    reason,
+                    false,
+                ));
+            }
+        }
+    }
     require_exact_backend_support(&drafts, inputs.backend)?;
     let projection_bindings = prepare_projection_bindings(
         configuration,
@@ -1342,11 +1500,18 @@ fn prepare_compilation(
         inputs.git_context_resolutions,
         inputs.owner_command_bindings,
     )?;
+    let projection_binding_digest = match inputs.provider_binding {
+        Some(binding) => Digest::of_json(&json!({
+            "inputs": projection_bindings.binding_digest,
+            "sources": binding.source_bindings_digest,
+        }))?,
+        None => projection_bindings.binding_digest.clone(),
+    };
     let component_plans = build_component_plans(
         configuration,
         &drafts,
         &target_claims,
-        &projection_bindings.binding_digest,
+        &projection_binding_digest,
         inputs.backend,
     )?;
     let component_digests = component_digest_map(configuration, &component_plans);
@@ -1359,14 +1524,17 @@ fn prepare_compilation(
         redacted: true,
     };
 
-    let seed = json!({
-        "contractVersion": CONTRACT_VERSION,
+    let mut seed = json!({
+        "contractVersion": if inputs.provider_binding.is_some() { "2.0.0" } else { CONTRACT_VERSION },
         "requested": requested,
         "engineAuthority": engine_authority,
         "targetClaims": target_claims,
         "componentPlans": component_plans,
         "redacted": true,
     });
+    if let Some(binding) = inputs.provider_binding {
+        seed["providerBinding"] = serde_json::to_value(binding).expect("typed binding serializes");
+    }
     let seed_digest = Digest::of_json(&seed)?;
     let plan_id = format!("plan-{}", &seed_digest.as_str()[7..31]);
     Ok(PreparedCompilation {
@@ -1520,6 +1688,14 @@ fn resolve_capabilities(
         });
         let effective = if suppressing.is_some() {
             AuthorityDecision::Suppressed
+        } else if configuration.value()["backend"]["kind"] == "kubernetes"
+            && !configuration.network_control_enabled()
+            && matches!(
+                descriptor.path.0,
+                "capabilities.engines.host" | "capabilities.engines.private"
+            )
+        {
+            AuthorityDecision::Deny
         } else {
             requested
         };
@@ -1682,13 +1858,13 @@ fn is_leaf(path: CapabilityPath) -> bool {
 
 fn require_exact_backend_support(
     drafts: &[DecisionDraft],
-    docker: &BackendCapabilityInput,
+    backend: &BackendCapabilityInput,
 ) -> Result<(), ConfigurationError> {
     for draft in drafts
         .iter()
         .filter(|draft| needs_backend_observation(draft))
     {
-        let observations: BTreeMap<_, _> = docker
+        let observations: BTreeMap<_, _> = backend
             .observations
             .iter()
             .map(|observation| (observation.capability.as_str(), observation))
@@ -1709,7 +1885,15 @@ fn require_exact_backend_support(
                 true,
             ));
         }
-        if observation.support != ObservationSupport::Supported
+        let unavailable_engine = backend.provider == ProviderKind::Kubernetes
+            && matches!(
+                draft.descriptor.path.0,
+                "capabilities.engines.host" | "capabilities.engines.private"
+            )
+            && draft.requested.is_grant()
+            && draft.effective == AuthorityDecision::Deny
+            && observation.support == ObservationSupport::Unsupported;
+        if (!unavailable_engine && observation.support != ObservationSupport::Supported)
             || observation.consistency != ObservationConsistency::Consistent
         {
             return Err(ConfigurationError::new(
@@ -1753,9 +1937,9 @@ fn build_component_plans(
     drafts: &[DecisionDraft],
     claims: &[RedactedTargetClaim],
     projection_binding_digest: &Digest,
-    docker: &BackendCapabilityInput,
+    backend: &BackendCapabilityInput,
 ) -> Result<ComponentPlans, ConfigurationError> {
-    let backend_bindings = backend_component_binding_digests(drafts, &[docker])?;
+    let backend_bindings = backend_component_binding_digests(drafts, &[backend])?;
     Ok(ComponentPlans {
         workspace: component_plan(
             "workspace",
@@ -1823,7 +2007,10 @@ fn build_component_plans(
         )?,
         backend: component_plan(
             "backend",
-            "IFC-BACKEND-DOCKER-PROVIDER-001",
+            match backend.provider {
+                ProviderKind::Docker => "IFC-BACKEND-DOCKER-PROVIDER-001",
+                ProviderKind::Kubernetes => "IFC-BACKEND-KUBERNETES-PROVIDER-001",
+            },
             RecordComponent::Backend,
             &[PlanScope::Backend, PlanScope::Engine],
             configuration,
@@ -1903,9 +2090,9 @@ fn component_plan(
             serde_json::to_value(backend_binding_digest).expect("digest serialization cannot fail");
     }
     Ok(ComponentPlan {
-        component,
-        interface_id,
-        contract_version: CONTRACT_VERSION,
+        component: component.to_owned(),
+        interface_id: interface_id.to_owned(),
+        contract_version: CONTRACT_VERSION.to_owned(),
         plan_digest: Digest::of_json(&material)?,
         capability_paths,
         target_claim_digests,
@@ -1929,7 +2116,7 @@ fn backend_component_binding_digests(
             let Some(component) = active.get(observation.capability.as_str()) else {
                 continue;
             };
-            grouped.entry(*component).or_default().push(json!({
+            let mut material = json!({
                 "provider": backend.provider,
                 "providerContractVersion": backend.provider_contract_version,
                 "observationSetDigest": backend.observation_set_digest,
@@ -1943,7 +2130,13 @@ fn backend_component_binding_digests(
                 "observedAt": observation.observed_at,
                 "validUntil": observation.valid_until,
                 "evidenceDigest": observation.evidence_digest,
-            }));
+            });
+            if backend.provider == ProviderKind::Kubernetes {
+                material["runtimeId"] = json!(backend.runtime_id);
+                material["workloadNamespaceUid"] = json!(backend.workload_namespace_uid);
+                material["qualificationDigest"] = json!(backend.qualification_digest);
+            }
+            grouped.entry(*component).or_default().push(material);
         }
     }
     let mut result = BTreeMap::new();
@@ -2111,7 +2304,7 @@ fn build_engine_authority(
         .pointer("/capabilities/engines/host")
         .expect("host engine decision is schema-required");
     let requested_access = host["access"].as_str().expect("validated access");
-    let effective_access = if host_draft.effective == AuthorityDecision::Suppressed {
+    let effective_access = if !host_draft.effective.is_grant() {
         "deny"
     } else {
         requested_access
@@ -2133,7 +2326,7 @@ fn build_engine_authority(
         .and_then(|value| value.get("durability"))
         .and_then(Value::as_str)
         .unwrap_or("not-applicable");
-    let private_suppressed = private_draft.effective == AuthorityDecision::Suppressed;
+    let private_denied = !private_draft.effective.is_grant();
 
     Ok(ResolvedEngineAuthority {
         host: ResolvedHostEngineDecision {
@@ -2149,13 +2342,13 @@ fn build_engine_authority(
         },
         private: ResolvedPrivateEngineDecision {
             requested_access: requested_private_access.to_owned(),
-            effective_access: if private_suppressed {
+            effective_access: if private_denied {
                 "deny".to_owned()
             } else {
                 requested_private_access.to_owned()
             },
             requested_durability: requested_durability.to_owned(),
-            effective_durability: if private_suppressed {
+            effective_durability: if private_denied {
                 "not-applicable".to_owned()
             } else {
                 requested_durability.to_owned()
@@ -2863,7 +3056,9 @@ mod tests {
         ConfigurationDocument::from_path(path).expect("minimal fixture is valid")
     }
 
-    fn observations(configuration: &ConfigurationDocument) -> Vec<CapabilityObservation> {
+    pub(super) fn observations(
+        configuration: &ConfigurationDocument,
+    ) -> Vec<CapabilityObservation> {
         let drafts = resolve_capabilities(configuration).unwrap();
         DESCRIPTORS
             .iter()
@@ -2908,6 +3103,7 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
+                provider_binding: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -2917,6 +3113,118 @@ mod tests {
             },
         )
         .expect("plan compiles")
+    }
+
+    #[test]
+    fn kubernetes_capability_inputs_bind_the_canonical_installation_fields() {
+        // TC-CON-CONFIGURATION-POLICY-001 / TC-CON-BACKEND-KUBERNETES-001.
+        let input = BackendCapabilityInput::for_kubernetes(
+            crate::host_control::Id::new("qualified-runtime").unwrap(),
+            "00000000-0000-0000-0000-000000000001".into(),
+            Digest::of_text("checked-installation"),
+            "2026-08-22T00:00:00Z",
+            "2026-08-22T01:00:00Z",
+            observations(&fixture()),
+        )
+        .unwrap();
+        input.validate_at("2026-08-22T00:30:00Z").unwrap();
+        let value = serde_json::to_value(&input).unwrap();
+        assert_eq!(
+            input,
+            BackendCapabilityInput::from_json(value.clone()).unwrap()
+        );
+
+        let canonical: Value = serde_json::from_str(include_str!(
+            "../../../../spec/system/interfaces/configuration-policy/schema.json"
+        ))
+        .unwrap();
+        let embedded: Value = serde_json::from_str(super::super::PLAN_SCHEMA).unwrap();
+        for definition in [
+            "BackendCapabilityInput",
+            "DockerBackendCapabilityInput",
+            "KubernetesBackendCapabilityInput",
+        ] {
+            assert_eq!(
+                embedded["$defs"][definition],
+                canonical["$defs"][definition]
+            );
+        }
+        let definitions = [
+            "BackendCapabilityInput",
+            "DockerBackendCapabilityInput",
+            "KubernetesBackendCapabilityInput",
+            "CapabilityObservation",
+            "CanonicalCapabilityPath",
+            "Digest",
+            "NonEmpty",
+            "Semver",
+            "Timestamp",
+        ]
+        .into_iter()
+        .map(|name| (name.to_owned(), canonical["$defs"][name].clone()))
+        .collect::<serde_json::Map<_, _>>();
+        let check = jsonschema::validator_for(&json!({
+            "$schema": canonical["$schema"],
+            "$defs": definitions,
+            "$ref": "#/$defs/BackendCapabilityInput",
+        }))
+        .unwrap();
+        check.validate(&value).unwrap();
+        for field in canonical["$defs"]["KubernetesBackendCapabilityInput"]["required"]
+            .as_array()
+            .unwrap()
+        {
+            let field = field.as_str().unwrap();
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(!check.is_valid(&missing), "{field}");
+            assert!(
+                BackendCapabilityInput::from_json(missing).is_err(),
+                "{field}"
+            );
+        }
+        for (field, invalid) in [
+            ("provider", json!("unknown")),
+            ("runtimeId", json!("/private-path")),
+            ("workloadNamespaceUid", json!("wrong-namespace")),
+            ("qualificationDigest", json!("unqualified")),
+            ("extra", json!(true)),
+        ] {
+            let mut changed = value.clone();
+            changed[field] = invalid;
+            assert!(!check.is_valid(&changed), "{field}");
+            assert!(
+                BackendCapabilityInput::from_json(changed).is_err(),
+                "{field}"
+            );
+        }
+        let mut mixed = value;
+        mixed["provider"] = json!("docker");
+        assert!(BackendCapabilityInput::from_json(mixed).is_err());
+        let mut stale = input.clone();
+        stale.valid_until = "2026-08-22T00:15:00Z".into();
+        assert!(stale.validate_at("2026-08-22T00:30:00Z").is_err());
+        let mut changed = input;
+        changed.observations[0].evidence_digest = Digest::of_text("other-evidence");
+        assert!(changed.validate_at("2026-08-22T00:30:00Z").is_err());
+    }
+
+    #[test]
+    fn registered_plan_round_trip_preserves_bindings_and_rejects_changed_content() {
+        let configuration = fixture();
+        let plan = compile(&configuration);
+        let value = serde_json::to_value(&plan).unwrap();
+        let decoded: ResolvedPlan = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(decoded, plan);
+        assert!(decoded.binds_configuration(&configuration));
+        assert!(decoded.binds_environment(configuration.project_id(), "selected-session"));
+        assert!(!decoded.binds_environment("another-project", "selected-session"));
+        let mut changed = value.clone();
+        changed["componentPlans"]["workspace"]["planDigest"] = json!(Digest::of_text("changed"));
+        assert!(serde_json::from_value::<ResolvedPlan>(changed).is_err());
+        let mut extended = value;
+        extended["unrecognizedAuthority"] = json!(true);
+        assert!(serde_json::from_value::<ResolvedPlan>(extended).is_err());
     }
 
     fn compile_with_target(target: &str) -> ResolvedPlan {
@@ -2943,6 +3251,7 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
+                provider_binding: None,
                 target_claims: &claims,
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3060,6 +3369,7 @@ mod tests {
             &CompilationInputs {
                 selector,
                 backend,
+                provider_binding: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3079,6 +3389,7 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
+                provider_binding: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3105,6 +3416,7 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
+                provider_binding: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3136,6 +3448,7 @@ mod tests {
         let pending_inputs = CompilationInputs {
             selector: &selector,
             backend: &backend,
+            provider_binding: None,
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
@@ -3208,6 +3521,7 @@ mod tests {
         let inputs = CompilationInputs {
             selector: &selector,
             backend: &backend,
+            provider_binding: None,
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
@@ -3567,6 +3881,7 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
+                provider_binding: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T02:00:00Z",
@@ -3721,6 +4036,7 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
+                provider_binding: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",

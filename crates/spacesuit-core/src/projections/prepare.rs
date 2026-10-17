@@ -1074,7 +1074,7 @@ fn prepare_generated(
     )
 }
 
-fn prepare_mount(
+pub(super) fn prepare_mount(
     value: &Value,
     writable: bool,
     project_root: &Path,
@@ -1097,6 +1097,14 @@ fn prepare_mount(
         return Ok(());
     };
     let source_text = host_path_identity_text(&source_path)?;
+    let entry_type = if super::source::inspect_selected_path(&source_path)
+        .map_err(|_| ProjectionError::source("a selected live source is unavailable or unsafe"))?
+        .is_file()
+    {
+        super::ProjectionEntryType::File
+    } else {
+        super::ProjectionEntryType::Directory
+    };
     let mechanism = if writable {
         ProjectionTargetMechanism::LiveReadWrite
     } else {
@@ -1107,6 +1115,7 @@ fn prepare_mount(
             .map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?,
         target_claim_id_digest: descriptor_claim(descriptors, id, mechanism, 0)?,
         source_path_digest: Digest::of_text(&source_text),
+        entry_type: Some(entry_type),
         source_path,
         target_path: normalize_environment_path(
             value

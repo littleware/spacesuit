@@ -27,11 +27,15 @@ For a denial claim, trusted outer controls must:
 1. represent the exact request without silent substitution;
 2. expose enough state to inspect the realized result;
 3. cover every applicable workload origin;
-4. pass required allow and negative probes; and
+4. pass the required checks: network rules are read back and compared at every
+   launch, with packet behavior proven in setup and automated qualification,
+   and other denials pass their negative probes; and
 5. remain healthy while protected work and credentials are active.
 
-Loss of enforcement health closes new admission and sensitive delivery and
-quiesces affected work until the unchanged plan is proven again.
+When the Controller or its inspection cannot be observed, installed controls
+stay in place and admitted work continues; new admission, new credentials, and
+authority changes wait. Observed drift of a control cuts traffic and quiesces
+affected work until the unchanged plan is proven again.
 
 ## One persistent environment, outer enforcement
 

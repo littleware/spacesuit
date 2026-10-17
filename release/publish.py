@@ -23,7 +23,8 @@ import stage
 
 TAP = "littleware/homebrew-spacesuit"
 COMPONENTS = {"spacesuit-base": "spacesuit", "spacesuit-radio-hub": "spacesuit-radio-hub",
-              "spacesuit-runtime-controller": "spacesuit-runtime-controller"}
+              "spacesuit-runtime-controller": "spacesuit-runtime-controller",
+              "spacesuit-network-engine": "spacesuit-network-engine"}
 MAC_JOBS = {"test-bot (macos-15)", "test-bot (macos-15-intel)"}
 
 
@@ -170,12 +171,12 @@ def image_archive(path):
 
         docker_manifests = json.load(archive.extractfile("manifest.json"))
         if len(docker_manifests) != len(COMPONENTS):
-            raise ValueError("Docker archive must contain exactly three images")
+            raise ValueError(f"Docker archive must contain exactly {len(COMPONENTS)} images")
         index = json.load(archive.extractfile("index.json"))
         for descriptor in index["manifests"]:
             reference = descriptor.get("annotations", {}).get("io.containerd.image.name", "")
-            match = re.fullmatch(r"docker.io/library/(spacesuit-base|spacesuit-radio-hub|spacesuit-runtime-controller):[A-Za-z0-9_.-]+", reference)
-            if not match or match[1] in images:
+            match = re.fullmatch(r"docker.io/library/([a-z0-9-]+):[A-Za-z0-9_.-]+", reference)
+            if not match or match[1] not in COMPONENTS or match[1] in images:
                 raise ValueError("Unexpected or repeated image component")
             manifest = blob(descriptor["digest"])
             platforms = [m for m in manifest["manifests"] if m.get("platform", {}).get("os") == "linux"]
@@ -190,7 +191,7 @@ def image_archive(path):
                 raise ValueError("Docker and OCI image identities differ")
             images[match[1]] = {"source": reference, "digest": descriptor["digest"]}
     if set(images) != set(COMPONENTS):
-        raise ValueError("All three image components are required")
+        raise ValueError("All release image components are required")
     return images
 
 

@@ -1,3 +1,5 @@
+#[cfg(test)]
+use spacesuit_runtime::ControllerAdministration;
 use std::{
     env,
     ffi::OsString,
@@ -10,6 +12,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
+    backend::{RuntimeResources, RuntimeTarget},
     environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id},
     operations::{EnvironmentSetGuard, OperationsStore},
@@ -18,9 +21,7 @@ use spacesuit_core::{
         SupervisionLimits,
     },
 };
-use spacesuit_provider_docker::{
-    DockerDesktopSshEndpoint, DockerDesktopSshReady, DockerFoundationProvider,
-};
+use spacesuit_provider_docker::{DockerFoundationProvider, RuntimeSshEndpoint, RuntimeSshReady};
 
 use crate::commands::{
     CommandError,
@@ -42,6 +43,8 @@ pub(super) struct ClientRegistration {
     pub declaration: Option<DesktopDeclaration>,
     pub pairing_offered: bool,
     container: Option<ConnectionContainer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kubernetes: Option<spacesuit_provider_kubernetes::KubernetesResourceSet>,
 }
 
 /// Connection cleanup facts only; the Controller owns environment lifecycle.
@@ -57,7 +60,7 @@ struct ConnectionContainer {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DesktopSshRegistration {
     host_alias: String,
-    endpoint: DockerDesktopSshEndpoint,
+    endpoint: RuntimeSshEndpoint,
 }
 
 impl DesktopSshRegistration {
@@ -65,7 +68,7 @@ impl DesktopSshRegistration {
         &self.host_alias
     }
 
-    pub(super) fn endpoint(&self) -> &DockerDesktopSshEndpoint {
+    pub(super) fn endpoint(&self) -> &RuntimeSshEndpoint {
         &self.endpoint
     }
 }
@@ -112,6 +115,7 @@ impl DesktopSshIdentity {
                 .ok_or_else(HostControlError::provider_contract_mismatch)?,
             name: resources.container_name.clone(),
         });
+        state.kubernetes = None;
         self.record_client_registration(&state)
     }
 
@@ -124,10 +128,7 @@ impl DesktopSshIdentity {
             .ok_or_else(|| ssh_io("SSH registration is missing"))?;
         let text =
             std::str::from_utf8(&bytes).map_err(|_| ssh_io("SSH registration is invalid"))?;
-        let mut updated = format!(
-            "{CLIENT_STATE_PREFIX}{}\n",
-            serde_json::to_string(state).map_err(|_| ssh_io("client registration encoding"))?
-        );
+        let mut updated = client_registration_prefix(state)?;
         for line in text
             .lines()
             .filter(|line| !line.starts_with(CLIENT_STATE_PREFIX))
@@ -140,6 +141,66 @@ impl DesktopSshIdentity {
         }
         Ok(())
     }
+
+    pub(super) fn record_pairing_offered(
+        &self,
+        state: &ClientRegistration,
+    ) -> Result<(), CommandError> {
+        let Some(resources) = state.kubernetes.as_ref() else {
+            return self.record_client_registration(state);
+        };
+        let _environment_set = lock_kubernetes_registration(resources)?;
+        let mut current = self.client_registration()?;
+        if current.kubernetes.as_ref() != Some(resources) {
+            return Err(HostControlError::invalid(
+                "the Kubernetes client registration changed while Remote pairing completed",
+            )
+            .into());
+        }
+        current.pairing_offered = true;
+        self.record_client_registration(&current)
+    }
+}
+
+pub(super) fn lock_kubernetes_registration(
+    resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
+) -> Result<EnvironmentSetGuard, CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    lock_kubernetes_registration_at(&store, resources.project_id(), resources.target())
+}
+
+fn lock_kubernetes_registration_at(
+    store: &OperationsStore,
+    project: &Id,
+    expected: &spacesuit_provider_kubernetes::KubernetesTarget,
+) -> Result<EnvironmentSetGuard, CommandError> {
+    let guard = super::lock_environment_set(store)?;
+    let changed = || {
+        HostControlError::invalid(
+            "the Kubernetes registration changed before native client publication",
+        )
+    };
+    let runtime = spacesuit_runtime::registration::registered_runtime::<
+        spacesuit_provider_kubernetes::KubernetesTarget,
+    >(store, project)?
+    .ok_or_else(changed)?;
+    if runtime.runtime_id != *expected.runtime_id()
+        || runtime.target.fingerprint() != expected.fingerprint()
+    {
+        return Err(changed().into());
+    }
+    // Removal saves ready=false before effects and retains this record on
+    // incomplete cleanup. Matching project bindings alone cannot authorize a
+    // delayed launch to republish its connections in that interval.
+    let installation =
+        spacesuit_runtime::installation::load(store, &runtime.name)?.ok_or_else(changed)?;
+    let current =
+        spacesuit_provider_kubernetes::KubernetesTarget::new(installation.deployment()?, None)
+            .map_err(HostControlError::from)?;
+    if current.fingerprint() != expected.fingerprint() {
+        return Err(changed().into());
+    }
+    Ok(guard)
 }
 
 pub(crate) fn prepare_identity(
@@ -183,6 +244,40 @@ fn read_client_registration(bytes: &[u8]) -> Result<ClientRegistration, CommandE
         return Err(ssh_io("client registration is duplicated").into());
     }
     Ok(state)
+}
+
+pub(crate) fn saved_kubernetes_resources(
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+) -> Result<Option<spacesuit_provider_kubernetes::KubernetesResourceSet>, CommandError> {
+    let environment = Id::new(spacesuit_core::environment::derive_environment_id(
+        project.as_str(),
+        instance,
+    )?)?;
+    let (key, _) = identity_names(project.as_str(), instance, &environment);
+    let home = dirs::home_dir().ok_or_else(|| ssh_io("native user home discovery"))?;
+    let path = home.join(".ssh/spacesuit").join(format!("{key}.conf"));
+    let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+        return Ok(None);
+    };
+    let state = read_client_registration(&bytes)?;
+    let Some(resources) = state.kubernetes else {
+        return Ok(None);
+    };
+    let selector =
+        read_selector(&bytes)?.ok_or_else(|| ssh_io("SSH connection selector is missing"))?;
+    if state.container.is_some()
+        || selector.project_id != *project
+        || selector.environment_id != environment
+        || selector.session != *instance
+        || resources.project_id() != project
+        || resources.environment_id() != &environment
+        || resources.environment_instance_id() != instance
+        || !resources.running()
+    {
+        return Err(ssh_io("SSH connection does not identify the selected admitted boot").into());
+    }
+    Ok(Some(resources))
 }
 
 fn validate_project(project: &str) -> Result<(), CommandError> {
@@ -379,11 +474,105 @@ pub(crate) fn unregister(
         environment_instance,
         environment_id,
         declaration.map(|declaration| declaration.ownership),
+        None,
     )? {
         let (_, alias) = identity_names(project.as_str(), environment_instance, environment_id);
-        eprintln!(
-            "Removed Spacesuit-owned SSH/setup registrations for {alias}; reused or unproven Desktop declarations are preserved. If Codex Desktop still shows it, delete the saved connection in Settings > Connections; its importer has no automatic removal operation."
+        removed_registration_notice(&alias);
+    }
+    Ok(())
+}
+
+fn removed_registration_notice(alias: &str) {
+    eprintln!(
+        "Removed Spacesuit-owned SSH/setup registrations for {alias}; reused or unproven Desktop declarations are preserved. If Codex Desktop still shows it, delete the saved connection in Settings > Connections; its importer has no automatic removal operation."
+    );
+}
+
+/// Retire this machine's connections only after the selected installation has
+/// completed removal. Saved namespace identities distinguish a replacement
+/// installation, even when its runtime or project names are reused.
+pub(crate) fn unregister_kubernetes_runtime(
+    runtime: &Id,
+    namespaces: &[spacesuit_provider_kubernetes::NamespaceBinding],
+) -> Result<(), CommandError> {
+    let home = dirs::home_dir().ok_or_else(|| ssh_io("native user home discovery"))?;
+    let ssh = home.join(".ssh");
+    if !existing_directory(&ssh)? {
+        return Ok(());
+    }
+    unregister_kubernetes_runtime_at(&ssh.join("spacesuit"), runtime, namespaces)
+}
+
+fn unregister_kubernetes_runtime_at(
+    directory: &Path,
+    runtime: &Id,
+    namespaces: &[spacesuit_provider_kubernetes::NamespaceBinding],
+) -> Result<(), CommandError> {
+    if !existing_directory(directory)? {
+        return Ok(());
+    }
+    for entry in fs::read_dir(directory).map_err(|_| ssh_io("SSH directory inspection"))? {
+        let path = entry
+            .map_err(|_| ssh_io("SSH directory inspection"))?
+            .path();
+        if path.extension().is_none_or(|extension| extension != "conf") {
+            continue;
+        }
+        let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+            continue;
+        };
+        let Some(selector) = read_selector(&bytes)? else {
+            continue;
+        };
+        let registration = read_client_registration(&bytes)?;
+        let Some(resources) = registration.kubernetes.as_ref() else {
+            continue;
+        };
+        let target = resources.target();
+        if target.runtime_id() != runtime
+            || !namespaces.iter().eq([
+                target.system_namespace(),
+                target.workload_namespace(),
+                target.engine_namespace(),
+            ])
+        {
+            continue;
+        }
+        let (key, alias) = identity_names(
+            selector.project_id.as_str(),
+            &selector.session,
+            &selector.environment_id,
         );
+        if registration.container.is_some()
+            || selector.project_id != *resources.project_id()
+            || selector.session != *resources.environment_instance_id()
+            || selector.environment_id != *resources.environment_id()
+            || path != directory.join(format!("{key}.conf"))
+        {
+            return Err(HostControlError::invalid(
+                "the SSH registration does not identify its recorded Kubernetes environment",
+            )
+            .into());
+        }
+        let declaration = registration.declaration.as_ref();
+        let desktop_directory = match declaration {
+            Some(declaration) => declaration.directory.clone(),
+            None => super::desktop_project::codex_home()?.join("codex-app"),
+        };
+        if let Some(parent) = desktop_directory.parent() {
+            existing_directory(parent)?;
+        }
+        if unregister_at(
+            directory,
+            &desktop_directory,
+            &selector.project_id,
+            &selector.session,
+            &selector.environment_id,
+            declaration.map(|declaration| declaration.ownership),
+            Some(&bytes),
+        )? {
+            removed_registration_notice(&alias);
+        }
     }
     Ok(())
 }
@@ -395,6 +584,7 @@ fn unregister_at(
     environment_instance: &EnvironmentInstanceId,
     environment_id: &Id,
     ownership: Option<DesktopDeclarationOwnership>,
+    selected_registration: Option<&[u8]>,
 ) -> Result<bool, CommandError> {
     validate_project(project.as_str())?;
     let (key_id, alias) = identity_names(project.as_str(), environment_instance, environment_id);
@@ -404,6 +594,12 @@ fn unregister_at(
     existing_directory(directory)?;
     let path = directory.join(format!("{key_id}.conf"));
     let previous = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)?;
+    if selected_registration.is_some_and(|selected| previous.as_deref() != Some(selected)) {
+        return Err(HostControlError::invalid(
+            "the SSH registration changed after runtime removal selected it",
+        )
+        .into());
+    }
     let endpoint_path = directory.join(format!("{key_id}.endpoint"));
     let previous_endpoint = read_regular_file(&endpoint_path, MAX_SSH_CONFIG_BYTES)?;
     if let Some(bytes) = &previous {
@@ -488,8 +684,58 @@ fn identity_names(
 
 pub(super) fn register(
     identity: &DesktopSshIdentity,
-    ready: DockerDesktopSshReady,
+    ready: RuntimeSshReady,
     selector: Option<&ConnectionSelector>,
+) -> Result<DesktopSshRegistration, CommandError> {
+    let clients = identity.client_registration()?;
+    register_transport(identity, ready, selector, None, &clients)
+}
+
+pub(super) fn register_kubernetes(
+    identity: &DesktopSshIdentity,
+    ready: RuntimeSshReady,
+    selector: &ConnectionSelector,
+    resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
+) -> Result<DesktopSshRegistration, CommandError> {
+    let (key, _) = identity_names(
+        resources.project_id().as_str(),
+        resources.environment_instance_id(),
+        resources.environment_id(),
+    );
+    if key != identity.key_id || !resources.running() {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    let mut clients = identity.client_registration()?;
+    clients.container = None;
+    clients.kubernetes = Some(resources.clone());
+    let executable = env::current_exe().map_err(|_| ssh_io("native executable discovery"))?;
+    let executable = executable
+        .to_str()
+        .filter(|value| !value.contains(['\r', '\n', '\0', '"']))
+        .ok_or_else(|| ssh_io("native executable path"))?;
+    let quote = |value: &str| {
+        let value = value.replace('%', "%%");
+        if cfg!(windows) {
+            format!("\"{}\"", value.replace('\\', "/"))
+        } else {
+            format!("'{}'", value.replace('\'', "'\\''"))
+        }
+    };
+    let proxy = format!(
+        "{} ssh-proxy --registered-project {} --session {}",
+        quote(executable),
+        quote(selector.project_id.as_str()),
+        quote(selector.session.as_str())
+    );
+    register_transport(identity, ready, Some(selector), Some(&proxy), &clients)
+}
+
+fn register_transport(
+    identity: &DesktopSshIdentity,
+    ready: RuntimeSshReady,
+    selector: Option<&ConnectionSelector>,
+    proxy: Option<&str>,
+    clients: &ClientRegistration,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
     let known_hosts = identity
@@ -516,21 +762,21 @@ pub(super) fn register(
         .directory
         .join(format!("{}.endpoint", identity.key_id));
     let known_host = format!("{alias} {}\n", ready.host_public_key);
-    replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
+    if read_regular_file(&known_hosts, MAX_SSH_CONFIG_BYTES)?.as_deref()
+        != Some(known_host.as_bytes())
+    {
+        replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
+    }
     let endpoint_configuration = format!(
-        "{connection}  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n  ProxyCommand none\n  ProxyJump none\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
+        "{connection}  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n  ProxyCommand {}\n  ProxyJump none\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
         ready.endpoint.host_address,
         ready.endpoint.host_port,
         ready.endpoint.runtime_user,
+        proxy.unwrap_or("none"),
         identity.key_id,
         identity.key_id,
     );
-    replace_file(
-        &endpoint_path,
-        endpoint_configuration.as_bytes(),
-        Some(0o600),
-    )?;
-    let (preparation, failed_preparation) = match selector {
+    let (preparation, failed_preparation) = match selector.filter(|_| proxy.is_none()) {
         Some(selector) => {
             let command = preparation_command(
                 &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?,
@@ -543,14 +789,9 @@ pub(super) fn register(
         }
         None => (String::new(), String::new()),
     };
-    let client_registration = match previous.as_deref() {
-        Some(bytes) => format!(
-            "{CLIENT_STATE_PREFIX}{}\n",
-            serde_json::to_string(&read_client_registration(bytes)?)
-                .map_err(|_| ssh_io("client registration encoding"))?
-        ),
-        None => String::new(),
-    };
+    // Publish the exact reconnect and cleanup identity with the wrapper, even
+    // when the subsequent SSH check fails before Desktop enrollment.
+    let client_registration = client_registration_prefix(clients)?;
     let configuration = format!(
         "{client_registration}{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
         identity.key_id,
@@ -560,30 +801,61 @@ pub(super) fn register(
     if previous.as_deref() != Some(configuration.as_bytes()) {
         replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     }
-    verify_connection(&alias, &ready.endpoint, &endpoint_path)?;
+    if read_regular_file(&endpoint_path, MAX_SSH_CONFIG_BYTES)?.as_deref()
+        != Some(endpoint_configuration.as_bytes())
+    {
+        replace_file(
+            &endpoint_path,
+            endpoint_configuration.as_bytes(),
+            Some(0o600),
+        )?;
+    }
+    verify_transport(&alias, &ready.endpoint, &endpoint_path, proxy.is_some())?;
     Ok(DesktopSshRegistration {
         host_alias: alias,
         endpoint: ready.endpoint,
     })
 }
 
+fn client_registration_prefix(state: &ClientRegistration) -> Result<String, CommandError> {
+    // OpenSSH may hold the wrapper open while its preparation command runs.
+    // Include client state on first publication so a retained launch does
+    // not need to replace an otherwise identical wrapper on Windows.
+    Ok(format!(
+        "{CLIENT_STATE_PREFIX}{}\n",
+        serde_json::to_string(state).map_err(|_| ssh_io("client registration encoding"))?
+    ))
+}
+
 pub(super) fn verify_connection(
     alias: &str,
-    endpoint: &DockerDesktopSshEndpoint,
+    endpoint: &RuntimeSshEndpoint,
     configuration: &Path,
 ) -> Result<(), CommandError> {
-    super::ssh_prepare::socket_address(endpoint)?;
+    verify_transport(alias, endpoint, configuration, false)
+}
+
+fn verify_transport(
+    alias: &str,
+    endpoint: &RuntimeSshEndpoint,
+    configuration: &Path,
+    proxy: bool,
+) -> Result<(), CommandError> {
+    if !proxy {
+        super::ssh_prepare::socket_address(endpoint)?;
+    }
     let ssh = find_ssh_program("ssh")?;
     let outcome = ssh_command(&ssh)
         .args([OsString::from("-F"), configuration.as_os_str().to_owned()])
+        .args(if proxy {
+            Vec::<&str>::new()
+        } else {
+            vec!["-o", "ProxyCommand=none", "-o", "ProxyJump=none"]
+        })
         .args([
             "-T",
             "-o",
             "BatchMode=yes",
-            "-o",
-            "ProxyCommand=none",
-            "-o",
-            "ProxyJump=none",
             "-o",
             &format!("HostName={}", endpoint.host_address),
             "-p",
@@ -612,16 +884,26 @@ pub(super) fn verify_connection(
             SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
             CancellationToken::default(),
         )?;
-    if outcome.termination != SupervisedTermination::Natural
-        || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
-        || outcome.stdout != b"spacesuit-ssh-ready"
-    {
-        return Err(HostControlError::invalid(
-            "Desktop SSH authentication or execution failed; the environment is not ready for SSH clients",
-        )
-        .into());
-    }
-    Ok(())
+    let failure = match (outcome.termination, outcome.process) {
+        (SupervisedTermination::TimedOut, _) => "Desktop SSH verification timed out",
+        (SupervisedTermination::Cancelled, _) => "Desktop SSH verification was cancelled",
+        (SupervisedTermination::Backpressure(_), _) => {
+            "Desktop SSH verification exceeded its output limit"
+        }
+        (SupervisedTermination::Natural, NativeProcessTermination::Signal { .. }) => {
+            "Desktop SSH verification process was terminated by a signal"
+        }
+        (SupervisedTermination::Natural, NativeProcessTermination::Exit { exit_code: 0 }) => {
+            if outcome.stdout == b"spacesuit-ssh-ready" {
+                return Ok(());
+            }
+            "Desktop SSH verification returned an unexpected readiness response"
+        }
+        (SupervisedTermination::Natural, NativeProcessTermination::Exit { .. }) => {
+            "Desktop SSH verification process exited unsuccessfully"
+        }
+    };
+    Err(HostControlError::invalid(failure).into())
 }
 
 pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {
@@ -635,7 +917,7 @@ pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {
 
 pub(super) fn saved_endpoint(
     selector: &ConnectionSelector,
-) -> Result<Option<DockerDesktopSshEndpoint>, CommandError> {
+) -> Result<Option<RuntimeSshEndpoint>, CommandError> {
     let path = endpoint_configuration(selector)?;
     let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
         return Ok(None);
@@ -657,7 +939,7 @@ pub(super) fn saved_endpoint(
         }
         Ok(value.trim())
     };
-    Ok(Some(DockerDesktopSshEndpoint {
+    Ok(Some(RuntimeSshEndpoint {
         host_address: field("HostName ")?.to_owned(),
         host_port: field("Port ")?
             .parse()
@@ -1049,6 +1331,14 @@ mod tests {
 
     use super::*;
 
+    #[allow(dead_code)]
+    mod kubernetes_fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../spacesuit-provider-kubernetes/tests/support/mod.rs"
+        ));
+    }
+
     struct Fixture(PathBuf);
 
     impl Fixture {
@@ -1104,7 +1394,35 @@ mod tests {
                 &selector.session,
                 &selector.environment_id,
                 Some(DesktopDeclarationOwnership::Connection),
+                None,
             )
+        }
+
+        fn declare_kubernetes(
+            &self,
+            selector: &ConnectionSelector,
+            resources: spacesuit_provider_kubernetes::KubernetesResourceSet,
+            ownership: DesktopDeclarationOwnership,
+        ) -> PathBuf {
+            let path = self.declare(selector);
+            let registration = ClientRegistration {
+                declaration: Some(DesktopDeclaration {
+                    directory: self.0.join("codex-app"),
+                    ownership,
+                }),
+                kubernetes: Some(resources),
+                ..Default::default()
+            };
+            fs::write(
+                &path,
+                format!(
+                    "{CLIENT_STATE_PREFIX}{}\n{}",
+                    serde_json::to_string(&registration).unwrap(),
+                    registration_text(selector)
+                ),
+            )
+            .unwrap();
+            path
         }
     }
 
@@ -1120,6 +1438,558 @@ mod tests {
             selector.encode().unwrap(),
             selector_alias(selector)
         )
+    }
+
+    fn kubernetes_resources(
+        selector: &ConnectionSelector,
+        runtime: &str,
+    ) -> spacesuit_provider_kubernetes::KubernetesResourceSet {
+        let namespace = |name, number| {
+            serde_json::json!({"name":name,
+            "uid":format!("00000000-0000-0000-0000-{number:012}")})
+        };
+        let workload = namespace("workloads", 2);
+        let handles: Vec<_> = [
+            ("Pod", "", "compute"),
+            ("StatefulSet", "apps", "compute"),
+            ("PersistentVolumeClaim", "", "environment"),
+            ("Service", "", "session-service"),
+        ].into_iter().enumerate().map(|(index, (kind, group, scope))| serde_json::json!({
+            "runtimeId":runtime,"namespaceUid":workload["uid"],"apiGroup":group,
+            "kind":kind,"scope":scope,"name":format!("owned-{index}"),
+            "uid":format!("00000000-0000-0000-0000-{:012}", index + 10),"resourceVersion":"1",
+            "intentDigest":spacesuit_core::configuration::Digest::of_text("SSH registration fixture"),
+            "owner":{"projectId":selector.project_id,"environmentId":selector.environment_id,
+                "generation":1}
+        })).collect();
+        serde_json::from_value(serde_json::json!({
+            "target":{"runtimeId":runtime,"systemNamespace":namespace("system", 1),
+                "workloadNamespace":workload,"engineNamespace":namespace("engine", 3)},
+            "environmentInstanceId":selector.session,"workspaceId":"workspace",
+            "creationNonce":"created","image":format!("registry.example.test/image@sha256:{}", "a".repeat(64)),
+            "runtimeUser":"developer","mode":"default","resources":handles,
+            "termination":"unknown","applicationReady":false
+        })).unwrap()
+    }
+
+    fn namespaces(
+        resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
+    ) -> Vec<spacesuit_provider_kubernetes::NamespaceBinding> {
+        let target = resources.target();
+        vec![
+            target.system_namespace().clone(),
+            target.workload_namespace().clone(),
+            target.engine_namespace().clone(),
+        ]
+    }
+
+    #[test]
+    fn kubernetes_publication_requires_the_locked_ready_original_installation() {
+        use std::sync::mpsc;
+
+        // K27: a delayed native launch cannot recreate client declarations
+        // after removal, publish during pending cleanup, or adopt a successor.
+        let fixture = Fixture::new();
+        let store = OperationsStore::open(fixture.0.join("state")).unwrap();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let resources = kubernetes_resources(&selected, "selected-runtime");
+        let path = fixture.declare_kubernetes(
+            &selected,
+            resources.clone(),
+            DesktopDeclarationOwnership::Connection,
+        );
+        let ssh_before = fs::read(&path).unwrap();
+        let config_path = fixture.0.join("codex-app/config.json");
+        let desktop_before = fs::read(&config_path).unwrap();
+        let target = resources.target();
+        let mut deployment = kubernetes_fixture::deployment();
+        deployment["runtimeId"] = serde_json::json!(target.runtime_id());
+        deployment["systemNamespace"] = serde_json::json!(target.system_namespace());
+        deployment["workloadNamespace"] = serde_json::json!(target.workload_namespace());
+        deployment["networkEngine"]["namespace"] = serde_json::json!(target.engine_namespace());
+        let deployment: spacesuit_provider_kubernetes::Deployment =
+            serde_json::from_value(deployment).unwrap();
+        let connection = spacesuit_provider_kubernetes::RuntimeConnection::new(
+            target.runtime_id().clone(),
+            &fixture.0.join("not-read-kubeconfig"),
+            "selected".into(),
+        )
+        .unwrap();
+        let runtime = spacesuit_core::operations::NamedRuntime {
+            name: Id::new("selected").unwrap(),
+            runtime_id: target.runtime_id().clone(),
+            target: spacesuit_provider_kubernetes::KubernetesTarget::new(
+                &deployment,
+                Some(connection.clone()),
+            )
+            .unwrap(),
+        };
+        let installation = serde_json::json!({"name":runtime.name,"connection":connection,
+            "system":target.system_namespace(),"workload":target.workload_namespace(),
+            "engine":target.engine_namespace(),"deployment":deployment,"ready":true});
+        store.write_runtime(&runtime).unwrap();
+        store
+            .write_project_runtime(&runtime.bind_project(selected.project_id.clone()))
+            .unwrap();
+        store
+            .write_runtime_installation(&runtime.name, &installation)
+            .unwrap();
+
+        let mut incomplete = installation.clone();
+        incomplete["ready"] = serde_json::json!(false);
+        store
+            .write_runtime_installation(&runtime.name, &incomplete)
+            .unwrap();
+        assert!(lock_kubernetes_registration_at(&store, &selected.project_id, target).is_err());
+        let mut replacement = installation.clone();
+        let replacement_uid = serde_json::json!("00000000-0000-0000-0000-000000000099");
+        replacement["system"]["uid"] = replacement_uid.clone();
+        replacement["deployment"]["systemNamespace"]["uid"] = replacement_uid;
+        store
+            .write_runtime_installation(&runtime.name, &replacement)
+            .unwrap();
+        assert!(lock_kubernetes_registration_at(&store, &selected.project_id, target).is_err());
+        let mut rebound = runtime.clone();
+        rebound.target = spacesuit_provider_kubernetes::KubernetesTarget::new(
+            &serde_json::from_value(replacement["deployment"].clone()).unwrap(),
+            runtime.target.connection().cloned(),
+        )
+        .unwrap();
+        store.write_runtime(&rebound).unwrap();
+        store
+            .write_project_runtime(&rebound.bind_project(selected.project_id.clone()))
+            .unwrap();
+        assert!(lock_kubernetes_registration_at(&store, &selected.project_id, target).is_err());
+
+        store.write_runtime(&runtime).unwrap();
+        store
+            .write_project_runtime(&runtime.bind_project(selected.project_id.clone()))
+            .unwrap();
+        store
+            .write_runtime_installation(&runtime.name, &installation)
+            .unwrap();
+        for remove_while_waiting in [false, true] {
+            let contender = store.lock_environment_set().unwrap();
+            let (started_tx, started_rx) = mpsc::channel();
+            let (result_tx, result_rx) = mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    started_tx.send(()).unwrap();
+                    result_tx
+                        .send(lock_kubernetes_registration_at(
+                            &store,
+                            &selected.project_id,
+                            target,
+                        ))
+                        .unwrap();
+                });
+                started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(matches!(
+                    result_rx.recv_timeout(Duration::from_millis(150)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ));
+                if remove_while_waiting {
+                    store.forget_runtime(&runtime, &installation).unwrap();
+                }
+                drop(contender);
+                let result = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                if remove_while_waiting {
+                    assert!(matches!(
+                        result,
+                        Err(CommandError::HostControl(error))
+                            if error.message == "the Kubernetes registration changed before native client publication"
+                    ));
+                } else {
+                    let publication = result.unwrap();
+                    assert!(store.lock_environment_set().is_err());
+                    drop(publication);
+                }
+            });
+        }
+        assert_eq!(fs::read(path).unwrap(), ssh_before);
+        assert_eq!(fs::read(config_path).unwrap(), desktop_before);
+    }
+
+    #[test]
+    fn runtime_cleanup_matches_runtime_and_each_namespace_and_preserves_foreign_connections() {
+        // K27 / TC-ACC-HOST-CONTROL-001: a removed installation retires only
+        // its proven local clients, including when another installation remains.
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let other = fixture.selector(EnvironmentInstanceId::new("other").unwrap());
+        let resources = kubernetes_resources(&selected, "removed-runtime");
+        let runtime = resources.target().runtime_id().clone();
+        let selected_namespaces = namespaces(&resources);
+        let path = fixture.declare_kubernetes(
+            &selected,
+            resources,
+            DesktopDeclarationOwnership::Connection,
+        );
+        let other_path = fixture.declare_kubernetes(
+            &other,
+            kubernetes_resources(&other, "retained-runtime"),
+            DesktopDeclarationOwnership::Connection,
+        );
+        let foreign = fs::read(&other_path).unwrap();
+        let manual = fixture.0.join("ssh/manual.conf");
+        fs::write(&manual, "Host manual\n  HostName manual.example.test\n").unwrap();
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            fs::write(path.with_extension(suffix), b"selected key fixture").unwrap();
+            fs::write(other_path.with_extension(suffix), b"other key fixture").unwrap();
+        }
+        let config_path = fixture.0.join("codex-app/config.json");
+        let other_connection = serde_json::json!({"sshAlias":selector_alias(&other), "projects":[{"remotePath":"/workspace"}]});
+        let manual_connection =
+            serde_json::json!({"sshAlias":"manual", "projects":[{"remotePath":"/manual"}]});
+        let config = serde_json::json!({"version":1,"remoteConnections":[
+            {"sshAlias":selector_alias(&selected), "projects":[{"remotePath":"/workspace"}]},
+            other_connection, manual_connection
+        ]});
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let selected_bytes = fs::read(&path).unwrap();
+        unregister_kubernetes_runtime_at(
+            &fixture.0.join("ssh"),
+            &Id::new("another-runtime").unwrap(),
+            &selected_namespaces,
+        )
+        .unwrap();
+        for index in 0..selected_namespaces.len() {
+            let mut replacement = selected_namespaces.clone();
+            replacement[index].uid = spacesuit_provider_kubernetes::ObjectUid::new(
+                "00000000-0000-0000-0000-000000000099",
+            )
+            .unwrap();
+            unregister_kubernetes_runtime_at(&fixture.0.join("ssh"), &runtime, &replacement)
+                .unwrap();
+        }
+        let mut renamed = selected_namespaces.clone();
+        renamed[0].name = spacesuit_provider_kubernetes::ObjectName::new("renamed-system").unwrap();
+        unregister_kubernetes_runtime_at(&fixture.0.join("ssh"), &runtime, &renamed).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), selected_bytes);
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            assert_eq!(
+                fs::read(path.with_extension(suffix)).unwrap(),
+                b"selected key fixture"
+            );
+        }
+        assert_eq!(
+            fs::read(&config_path).unwrap(),
+            serde_json::to_vec(&config).unwrap()
+        );
+        for _ in 0..2 {
+            unregister_kubernetes_runtime_at(
+                &fixture.0.join("ssh"),
+                &runtime,
+                &selected_namespaces,
+            )
+            .unwrap();
+        }
+        assert!(!path.exists());
+        assert!(!path.with_extension("endpoint").exists());
+        assert_eq!(fs::read(&other_path).unwrap(), foreign);
+        assert!(other_path.with_extension("endpoint").exists());
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            assert!(!path.with_extension(suffix).exists());
+            assert_eq!(
+                fs::read(other_path.with_extension(suffix)).unwrap(),
+                b"other key fixture"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(manual).unwrap(),
+            "Host manual\n  HostName manual.example.test\n"
+        );
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+        assert_eq!(
+            config["remoteConnections"],
+            serde_json::json!([other_connection, manual_connection])
+        );
+    }
+
+    #[test]
+    fn runtime_cleanup_preserves_manual_projects_and_reused_desktop_declarations() {
+        for ownership in [
+            DesktopDeclarationOwnership::Workspace,
+            DesktopDeclarationOwnership::Reused,
+        ] {
+            let fixture = Fixture::new();
+            let selected = fixture.selector(EnvironmentInstanceId::new("review").unwrap());
+            let resources = kubernetes_resources(&selected, "removed-runtime");
+            let runtime = resources.target().runtime_id().clone();
+            let selected_namespaces = namespaces(&resources);
+            let path = fixture.declare_kubernetes(&selected, resources, ownership);
+            let config_path = fixture.0.join("codex-app/config.json");
+            let config = serde_json::json!({"version":1,"remoteConnections":[
+                {"sshAlias":selector_alias(&selected),"projects":[{"remotePath":"/workspace"},{"remotePath":"/manual"}]}
+            ]});
+            fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+            unregister_kubernetes_runtime_at(
+                &fixture.0.join("ssh"),
+                &runtime,
+                &selected_namespaces,
+            )
+            .unwrap();
+            assert!(!path.exists());
+            let remaining: serde_json::Value =
+                serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+            if ownership == DesktopDeclarationOwnership::Reused {
+                assert_eq!(remaining, config);
+            } else {
+                assert_eq!(
+                    remaining["remoteConnections"][0]["projects"],
+                    serde_json::json!([{"remotePath":"/manual"}])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_cleanup_refuses_mismatched_selector_and_noncanonical_filename() {
+        for wrong_filename in [false, true] {
+            let fixture = Fixture::new();
+            let selected = fixture.selector(EnvironmentInstanceId::default());
+            let other = fixture.selector(EnvironmentInstanceId::new("other").unwrap());
+            let resources = kubernetes_resources(
+                if wrong_filename { &selected } else { &other },
+                "removed-runtime",
+            );
+            let runtime = resources.target().runtime_id().clone();
+            let selected_namespaces = namespaces(&resources);
+            let mut path = fixture.declare_kubernetes(
+                &selected,
+                resources,
+                DesktopDeclarationOwnership::Connection,
+            );
+            if wrong_filename {
+                let destination = path.with_file_name("unproven.conf");
+                fs::rename(&path, &destination).unwrap();
+                path = destination;
+            }
+            let before = fs::read(&path).unwrap();
+            let config_path = fixture.0.join("codex-app/config.json");
+            let config = fs::read(&config_path).unwrap();
+            assert!(
+                unregister_kubernetes_runtime_at(
+                    &fixture.0.join("ssh"),
+                    &runtime,
+                    &selected_namespaces
+                )
+                .is_err()
+            );
+            assert_eq!(fs::read(path).unwrap(), before);
+            assert_eq!(fs::read(config_path).unwrap(), config);
+        }
+    }
+
+    #[test]
+    fn runtime_cleanup_preserves_registration_replaced_after_selection() {
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let path = fixture.declare_kubernetes(
+            &selected,
+            kubernetes_resources(&selected, "removed-runtime"),
+            DesktopDeclarationOwnership::Connection,
+        );
+        let original = fs::read(&path).unwrap();
+        fixture.declare_kubernetes(
+            &selected,
+            kubernetes_resources(&selected, "replacement-runtime"),
+            DesktopDeclarationOwnership::Connection,
+        );
+        let replacement = fs::read(&path).unwrap();
+        let config_path = fixture.0.join("codex-app/config.json");
+        let config = fs::read(&config_path).unwrap();
+        assert!(
+            unregister_at(
+                &fixture.0.join("ssh"),
+                &fixture.0.join("codex-app"),
+                &selected.project_id,
+                &selected.session,
+                &selected.environment_id,
+                Some(DesktopDeclarationOwnership::Connection),
+                Some(&original)
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(path).unwrap(), replacement);
+        assert_eq!(fs::read(config_path).unwrap(), config);
+    }
+
+    #[test]
+    fn failed_verification_leaves_published_kubernetes_ownership_for_exact_cleanup() {
+        // K27: verification failure after file publication must not orphan the
+        // generated connection before its Kubernetes ownership is recorded.
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let other = fixture.selector(EnvironmentInstanceId::new("other").unwrap());
+        let other_path = fixture.declare(&other);
+        let other_before = fs::read(&other_path).unwrap();
+        let config_path = fixture.0.join("codex-app/config.json");
+        let desktop_before = fs::read(&config_path).unwrap();
+        let resources = kubernetes_resources(&selected, "removed-runtime");
+        let (key_id, host_alias) = identity_names(
+            selected.project_id.as_str(),
+            &selected.session,
+            &selected.environment_id,
+        );
+        let directory = fixture.0.join("ssh");
+        let path = directory.join(format!("{key_id}.conf"));
+        let key_path = directory.join(format!("{key_id}.key"));
+        fs::write(&key_path, b"reusable identity fixture").unwrap();
+        fs::write(key_path.with_extension("key.pub"), b"public key fixture").unwrap();
+        let identity = DesktopSshIdentity {
+            key_id,
+            host_alias,
+            directory: directory.clone(),
+            public_key: Vec::new(),
+        };
+        let clients = ClientRegistration {
+            kubernetes: Some(resources.clone()),
+            ..Default::default()
+        };
+        // The common writer publishes first. This invalid local port makes its
+        // verifier fail before discovering or executing an external SSH client.
+        let ready = RuntimeSshReady {
+            endpoint: RuntimeSshEndpoint {
+                host_address: "127.0.0.1".into(),
+                host_port: 0,
+                runtime_user: Id::new("developer").unwrap(),
+            },
+            radio_endpoint: None,
+            host_public_key: "unused fixture key".into(),
+        };
+        let invalid_endpoint =
+            "OPS_INVALID_REQUEST: the SSH endpoint must use a nonzero loopback port";
+        assert_eq!(
+            register_transport(&identity, ready.clone(), Some(&selected), None, &clients)
+                .unwrap_err()
+                .to_string(),
+            invalid_endpoint
+        );
+        let published = fs::read(&path).unwrap();
+        let recorded = read_client_registration(&published).unwrap();
+        assert_eq!(recorded.kubernetes.as_ref(), Some(&resources));
+        assert!(recorded.container.is_none());
+        assert_eq!(read_selector(&published).unwrap().as_ref(), Some(&selected));
+        assert!(path.with_extension("endpoint").is_file());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            // K06: retained connection files stay usable while OpenSSH reads them.
+            let paths = [
+                path.with_extension("known_hosts"),
+                path.with_extension("endpoint"),
+            ];
+            let snapshots: Vec<_> = paths.iter().map(|path| fs::read(path).unwrap()).collect();
+            let readers: Vec<_> = paths
+                .iter()
+                .map(|path| {
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(path)
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(
+                register_transport(&identity, ready, Some(&selected), None, &clients)
+                    .unwrap_err()
+                    .to_string(),
+                invalid_endpoint
+            );
+            assert_eq!(fs::read(&path).unwrap(), published);
+            for (path, snapshot) in paths.iter().zip(snapshots) {
+                assert_eq!(fs::read(path).unwrap(), snapshot);
+            }
+            drop(readers);
+        }
+        assert_eq!(fs::read(&key_path).unwrap(), b"reusable identity fixture");
+        assert!(
+            unregister_at(
+                &directory,
+                &fixture.0.join("codex-app"),
+                &selected.project_id,
+                &selected.session,
+                &selected.environment_id,
+                None,
+                Some(&published)
+            )
+            .unwrap()
+        );
+        assert!(!path.exists());
+        assert!(!path.with_extension("endpoint").exists());
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            assert!(!path.with_extension(suffix).exists());
+        }
+        assert_eq!(fs::read(other_path).unwrap(), other_before);
+        assert_eq!(fs::read(config_path).unwrap(), desktop_before);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn initial_client_registration_stays_unchanged_while_openssh_reads_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let fixture = Fixture::new();
+        let selector = fixture.selector(EnvironmentInstanceId::default());
+        let (key_id, host_alias) = identity_names(
+            selector.project_id.as_str(),
+            &selector.session,
+            &selector.environment_id,
+        );
+        let directory = fixture.0.join("ssh");
+        let path = directory.join(format!("{key_id}.conf"));
+        let prefix = client_registration_prefix(&ClientRegistration::default()).unwrap();
+        let contents = format!("{prefix}{}", registration_text(&selector));
+        fs::write(&path, &contents).unwrap();
+        let endpoint = path.with_extension("endpoint");
+        let endpoint_before = format!(
+            "{CONNECTION_PREFIX}{}\n  HostName 127.0.0.1\n  Port 2222\n",
+            selector.encode().unwrap()
+        );
+        fs::write(&endpoint, &endpoint_before).unwrap();
+        // Match the OpenSSH reader: another reader is allowed, replacement is not.
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let identity = DesktopSshIdentity {
+            key_id,
+            host_alias,
+            directory,
+            public_key: Vec::new(),
+        };
+        identity
+            .record_client_registration(&ClientRegistration::default())
+            .unwrap();
+        assert_eq!(
+            client_registration_prefix(&read_client_registration(contents.as_bytes()).unwrap())
+                .unwrap(),
+            prefix
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        let clients = ClientRegistration {
+            kubernetes: Some(kubernetes_resources(&selector, "replacement-runtime")),
+            ..Default::default()
+        };
+        let ready = RuntimeSshReady {
+            endpoint: RuntimeSshEndpoint {
+                host_address: "127.0.0.1".into(),
+                host_port: 0,
+                runtime_user: Id::new("developer").unwrap(),
+            },
+            radio_endpoint: None,
+            host_public_key: "unused fixture key".into(),
+        };
+        // Windows must refuse the changed wrapper before advancing its endpoint.
+        // The invalid port also prevents external SSH if publication regresses.
+        assert!(register_transport(&identity, ready, Some(&selector), None, &clients).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        assert_eq!(fs::read_to_string(&endpoint).unwrap(), endpoint_before);
+        drop(reader);
     }
 
     // TC-ACC-HOST-CONTROL-001: cleanup uses retained ownership, not a live SSH
@@ -1449,9 +2319,7 @@ mod tests {
     #[ignore = "requires SPACESUIT_DESKTOP_CLEANUP_PROJECT and SPACESUIT_DESKTOP_CLEANUP_EXE"]
     fn removal_retires_registrations_after_stop_component_and_external_deletion() {
         use spacesuit_core::configuration::ConfigurationDocument;
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
 
         let root = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_PROJECT").unwrap());
         let executable = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_EXE").unwrap());
@@ -1468,12 +2336,12 @@ mod tests {
                 .unwrap();
         let registered = || {
             let system = crate::commands::radio::radio_system().unwrap();
-            let DockerControllerAdminResponse::Inventory {
+            let ControllerAdminResponse::Inventory {
                 environments,
                 unfinished_environment,
                 ..
             } = system
-                .controller_admin(&DockerControllerAdminRequest::Inventory)
+                .controller_admin(&ControllerAdminRequest::Inventory)
                 .unwrap()
             else {
                 panic!("Controller inventory is unavailable");

@@ -12,17 +12,20 @@ pub fn invoke<P: Provider>(
     journal: &mut Journal,
     intent_timestamp: &str,
     observed_timestamp: &str,
-    request: ProviderRequest<P::Request>,
-) -> Result<ProviderResponse<P::Response>, HostControlError> {
-    reject_changed_intent(journal, &request)?;
-    let operation_id = request.operation_id.clone();
-    let idempotency_key = request.idempotency_key.clone();
+    request: ProviderRequest<P::RequestExtension, P::Request>,
+) -> Result<ProviderResponse<P::ResponseExtension, P::Response>, HostControlError> {
+    request.validate()?;
+    provider.validate_request(&request)?;
+    let idempotency_key = journal_idempotency_key(&request.envelope)?;
+    reject_changed_intent(journal, &request, &idempotency_key)?;
+    let operation_id = request.envelope.operation_id.clone();
+    let expected_envelope = request.envelope.clone();
     journal.append(
         intent_timestamp,
         JournalEvent::Intent {
             operation_id: operation_id.clone(),
             idempotency_key: idempotency_key.clone(),
-            intent_digest: request.intent_digest.clone(),
+            intent_digest: request.envelope.request_fingerprint.clone(),
         },
     )?;
 
@@ -46,39 +49,15 @@ pub fn invoke<P: Provider>(
                     },
                 )?;
             }
-            return Err(HostControlError::new(
-                if failure.may_have_mutated {
-                    HostControlErrorCode::PartialState
-                } else {
-                    HostControlErrorCode::BackendFailure
-                },
-                ErrorCategory::Backend,
-                if failure.may_have_mutated {
-                    "provider outcome is uncertain and requires inspection"
-                } else {
-                    "provider operation failed before a mutation was observed"
-                },
-                failure.retryable && !failure.may_have_mutated,
-            ));
+            return Err(super::effect_failure(failure));
         }
     };
 
-    if response.operation_id != operation_id || response.idempotency_key != idempotency_key {
-        append_post_provider(
-            journal,
-            observed_timestamp,
-            operation_id,
-            ProviderDisposition::ContractMismatch,
-            None,
-        )?;
-        return Err(HostControlError::new(
-            HostControlErrorCode::ProviderContractMismatch,
-            ErrorCategory::Backend,
-            "provider response identities do not match the request",
-            false,
-        ));
-    }
-    if let Err(error) = validate_receipt_shape(&response) {
+    if let Err(error) = response
+        .envelope
+        .validate_for(&expected_envelope, &response.extension)
+        .and_then(|()| provider.validate_response(&expected_envelope, &response))
+    {
         append_post_provider(
             journal,
             observed_timestamp,
@@ -92,8 +71,29 @@ pub fn invoke<P: Provider>(
         journal,
         observed_timestamp,
         operation_id,
-        response.status.into(),
-        response.receipt_digest.clone(),
+        response.envelope.status.into(),
+        matches!(
+            response.envelope.status,
+            ProviderStatus::Succeeded | ProviderStatus::Partial
+        )
+        .then(|| {
+            // The existing journal stores the realized facts digest. Preserve
+            // that reference when all owned receipts bind the same result, so
+            // recovery can compare independently inspected resources. A result
+            // with distinct facts (or no resources) binds the complete response.
+            match response.envelope.receipts.first() {
+                Some(first)
+                    if response
+                        .envelope
+                        .receipts
+                        .iter()
+                        .all(|receipt| receipt.facts_digest == first.facts_digest) =>
+                {
+                    first.facts_digest.clone()
+                }
+                _ => response.envelope.response_fingerprint.clone(),
+            }
+        }),
     )?;
     Ok(response)
 }
@@ -125,9 +125,10 @@ fn append_post_provider(
         })
 }
 
-fn reject_changed_intent<T>(
+fn reject_changed_intent<E, A>(
     journal: &Journal,
-    request: &ProviderRequest<T>,
+    request: &ProviderRequest<E, A>,
+    journal_key: &crate::host_control::Id,
 ) -> Result<(), HostControlError> {
     let mismatch = journal.records().iter().any(|record| {
         matches!(
@@ -136,9 +137,10 @@ fn reject_changed_intent<T>(
                 operation_id,
                 idempotency_key,
                 intent_digest,
-            } if operation_id == &request.operation_id
-                && (idempotency_key != &request.idempotency_key
-                    || intent_digest != &request.intent_digest)
+            } if (operation_id == &request.envelope.operation_id
+                && idempotency_key != journal_key)
+                || (idempotency_key == journal_key
+                    && intent_digest != &request.envelope.request_fingerprint)
         )
     });
     if mismatch {
@@ -153,28 +155,27 @@ fn reject_changed_intent<T>(
     }
 }
 
-fn validate_receipt_shape<T>(response: &ProviderResponse<T>) -> Result<(), HostControlError> {
-    let valid = match response.status {
-        ProviderStatus::Succeeded => response.receipt_digest.is_some(),
-        ProviderStatus::Partial => true,
-        ProviderStatus::Failed | ProviderStatus::Unsupported => response.receipt_digest.is_none(),
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(HostControlError::new(
-            HostControlErrorCode::ProviderContractMismatch,
-            ErrorCategory::Backend,
-            "provider response has an invalid status and receipt combination",
-            false,
-        ))
-    }
+/// The existing journal key owns the provider/environment/idempotency tuple.
+/// No parallel replay index or provider journal is needed.
+fn journal_idempotency_key(
+    envelope: &super::ProviderRequestEnvelope,
+) -> Result<crate::host_control::Id, HostControlError> {
+    let digest = crate::configuration::Digest::of_json(&serde_json::json!({
+        "provider": envelope.provider,
+        "environmentId": envelope.environment_id,
+        "idempotencyKey": envelope.idempotency_key,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    crate::host_control::Id::new(format!("provider-key-{}", &digest.as_str()[7..]))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
+        backend::{
+            Provider, ProviderFailure, ProviderRequest, ProviderRequestEnvelope, ProviderResponse,
+            ProviderResponseEnvelope, ProviderStatus,
+        },
         configuration::Digest,
         host_control::{HostControlErrorCode, Id, Journal, test_support::TestDirectory},
     };
@@ -184,43 +185,85 @@ mod tests {
     struct FakeProvider {
         mismatch: bool,
         uncertain: bool,
+        calls: usize,
     }
 
     impl Provider for FakeProvider {
         type Request = &'static str;
         type Response = &'static str;
+        type RequestExtension = &'static str;
+        type ResponseExtension = &'static str;
+
+        fn validate_request(
+            &self,
+            request: &ProviderRequest<Self::RequestExtension, Self::Request>,
+        ) -> Result<(), crate::host_control::HostControlError> {
+            request.validate()
+        }
+
+        fn validate_response(
+            &self,
+            request: &ProviderRequestEnvelope,
+            response: &ProviderResponse<Self::ResponseExtension, Self::Response>,
+        ) -> Result<(), crate::host_control::HostControlError> {
+            response.envelope.validate_for(request, &response.extension)
+        }
 
         fn invoke(
             &mut self,
-            request: ProviderRequest<Self::Request>,
-        ) -> Result<ProviderResponse<Self::Response>, ProviderFailure> {
+            request: ProviderRequest<Self::RequestExtension, Self::Request>,
+        ) -> Result<ProviderResponse<Self::ResponseExtension, Self::Response>, ProviderFailure>
+        {
+            self.calls += 1;
             if self.uncertain {
                 return Err(ProviderFailure {
+                    diagnostic: None,
                     retryable: true,
                     may_have_mutated: true,
                 });
             }
+            let mut envelope = ProviderResponseEnvelope::new(
+                &request.envelope,
+                ProviderStatus::Succeeded,
+                Vec::new(),
+                crate::network_control::Timestamp::new("2026-10-10T12:00:00Z").unwrap(),
+                None,
+                &"observed",
+            )
+            .unwrap();
+            if self.mismatch {
+                envelope.operation_id = Id::new("wrong-operation").unwrap();
+            }
             Ok(ProviderResponse {
-                operation_id: if self.mismatch {
-                    Id::new("wrong-operation").unwrap()
-                } else {
-                    request.operation_id
-                },
-                idempotency_key: request.idempotency_key,
-                status: ProviderStatus::Succeeded,
-                receipt_digest: Some(Digest::of_text("receipt")),
+                envelope,
+                extension: "observed",
                 payload: "observed",
             })
         }
     }
 
-    fn request() -> ProviderRequest<&'static str> {
-        ProviderRequest {
-            operation_id: Id::new("operation-1").unwrap(),
-            idempotency_key: Id::new("idempotency-1").unwrap(),
-            intent_digest: Digest::of_text("intent"),
-            payload: "create",
-        }
+    fn request() -> ProviderRequest<&'static str, &'static str> {
+        let configuration = crate::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\n",
+        ).unwrap();
+        let plan = crate::configuration::compile_test_plan(&configuration);
+        let envelope: ProviderRequestEnvelope = serde_json::from_value(serde_json::json!({
+            "schema": "spacesuit.provider-request/v2",
+            "contractVersion": "2.0.0",
+            "conformanceFingerprint": crate::backend::PROVIDER_ENVELOPE_CONFORMANCE_FINGERPRINT,
+            "requestId": "request-1", "operationId": "operation-1",
+            "projectId": "project-1", "environmentId": "environment-1",
+            "provider": "docker", "providerContractVersion": "5.0.0",
+            "kind": "create", "targetFingerprint": Digest::of_text("target"),
+            "planFingerprint": plan.fingerprint(), "idempotencyKey": "idempotency-1",
+            "extensionDigest": Digest::of_text("unbound"),
+            "requestFingerprint": Digest::of_text("unbound"),
+            "componentPlans": [{
+                "component": "workspace", "interfaceId": "IFC-WORKSPACE-MANAGED-STATE-001",
+                "contractVersion": "1.0.0", "planDigest": plan.component_plan(crate::configuration::ComponentKind::Workspace).plan_digest(),
+            }],
+        })).unwrap();
+        ProviderRequest::new(envelope, "create", Some(plan), "typed inputs").unwrap()
     }
 
     #[test]
@@ -231,6 +274,7 @@ mod tests {
             &mut FakeProvider {
                 mismatch: false,
                 uncertain: false,
+                calls: 0,
             },
             &mut journal,
             "2026-08-22T10:00:00Z",
@@ -254,6 +298,7 @@ mod tests {
                 &mut FakeProvider {
                     mismatch,
                     uncertain,
+                    calls: 0,
                 },
                 &mut journal,
                 "2026-08-22T10:00:00Z",
@@ -265,5 +310,64 @@ mod tests {
             };
             assert_eq!(error.code, expected);
         }
+    }
+
+    #[test]
+    fn journal_replay_binds_the_provider_environment_and_key_before_effects() {
+        let directory = TestDirectory::new();
+        let path = directory.path().join("journal.jsonl");
+        let mut journal = Journal::open(&path).unwrap();
+        let mut provider = FakeProvider {
+            mismatch: false,
+            uncertain: false,
+            calls: 0,
+        };
+        let timestamp = "2026-10-10T12:00:00Z";
+        invoke(&mut provider, &mut journal, timestamp, timestamp, request()).unwrap();
+        assert_eq!(provider.calls, 1);
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        let mut crossed = request();
+        crossed.envelope.operation_id = Id::new("different-operation").unwrap();
+        crossed.extension = "different-input";
+        crossed.envelope.seal(&crossed.extension).unwrap();
+        let error = invoke(&mut provider, &mut journal, timestamp, timestamp, crossed)
+            .err()
+            .unwrap();
+        assert_eq!(error.code, HostControlErrorCode::IdempotencyMismatch);
+        assert_eq!(provider.calls, 1);
+        assert_eq!(journal.records().len(), 2);
+
+        let mut separate = request();
+        separate.envelope.operation_id = Id::new("another-operation").unwrap();
+        separate.envelope.environment_id = Id::new("another-environment").unwrap();
+        separate.envelope.seal(&separate.extension).unwrap();
+        invoke(&mut provider, &mut journal, timestamp, timestamp, separate).unwrap();
+        assert_eq!(provider.calls, 2);
+    }
+
+    #[test]
+    fn invalid_envelope_has_no_journal_entry_or_provider_effect() {
+        let directory = TestDirectory::new();
+        let mut journal = Journal::open(directory.path().join("journal.jsonl")).unwrap();
+        let mut provider = FakeProvider {
+            mismatch: false,
+            uncertain: false,
+            calls: 0,
+        };
+        let mut invalid = request();
+        invalid.envelope.contract_version = "99.0.0".to_owned();
+        let error = invoke(
+            &mut provider,
+            &mut journal,
+            "2026-10-10T12:00:00Z",
+            "2026-10-10T12:00:00Z",
+            invalid,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.code, HostControlErrorCode::ProviderContractMismatch);
+        assert_eq!(provider.calls, 0);
+        assert!(journal.records().is_empty());
     }
 }

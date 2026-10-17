@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-01'
+updated: '2026-10-09'
 level: contract
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -137,20 +137,28 @@ automated_by: []
    plan-bearing, environment/global-scoped, overwrite-permitting, or backend/
    credential-bearing init variants.
 4. Exercise each exact enforcement tuple. Healthy requires open gates, no
-   unverified origin, a current negative-probe denial proof, and a passed
+   unverified origin, a current installed-state inspection proof, and a passed
    unchanged-plan aggregate. Quiescing requires closed gates and an in-progress
    running, pausing, or unverified origin. Critical-uncontained requires closed
-   gates and a running or unverified origin. Quiesced accepts only
-   independently proven paused/stopped origins. Recovery-verification accepts
+   gates and an explicit `criticalReason`. `origin-halt-unverified` requires a
+   running or unverified origin. `traffic-cutoff-unverified` accepts that inventory
+   or an inventory consisting entirely of independently proven paused/stopped
+   origins. The latter reports halted compute with incomplete shutdown verification;
+   the warning remains until both cutoff and complete halt are verified. Quiesced
+   accepts only verified cutoff and independently proven paused/stopped origins.
+   Recovery-verification accepts
    only proven paused/stopped origins, closed gates, and one internally
    consistent typed aggregate containing stabilized-health,
-   realized-state-inspection, and full-required-negative-probe checks.
+   and realized-state-inspection checks. Degraded on either backend has historical
+   admission, blocked starts/credentials and attachments limited to the authenticated
+   same boot; its binding cannot authorize a replacement or change of authority.
 5. Accept a no-proof unverified observation. Reject one carrying a proof or
    evidence; healthy with an unverified origin or no current denial proof;
-   quiescing/recovery with an open gate; critical-uncontained containing only
-   proven paused/stopped origins; quiesced with running, pausing, or unverified
-   origins; recovery with runnable origins, a changed-plan binding, partial
-   probe coverage, substituted check kinds, or inconsistent aggregate verdict;
+   quiescing/recovery with an open gate; critical-uncontained with a missing or
+   unknown reason, or with `origin-halt-unverified` and only proven paused/stopped
+   origins; a quiesced containment claim while cutoff is unverified; quiesced with running, pausing, or unverified
+   origins; recovery with runnable origins, a changed-plan binding, missing inspection,
+   substituted check kinds, or inconsistent aggregate verdict;
    and healthy before the aggregate passes.
 6. Run old-reader/new-writer and new-reader/old-writer fixtures for every supported compatibility pair.
 7. Regenerate typed bindings and compare schema fingerprints, committed fixtures, redaction behavior, and generated-contract drift.

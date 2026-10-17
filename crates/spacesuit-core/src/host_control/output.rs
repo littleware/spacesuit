@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::process::{NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination};
 
-use super::{HostControlError, Id};
+use super::{EnforcementState, HostControlError, Id};
 
 pub const MACHINE_SCHEMA: &str = "spacesuit.machine/v1";
 
@@ -176,9 +176,21 @@ pub struct MachineEnvelope {
 )]
 enum MachinePayload {
     OperationOutcome { outcome: OperationOutcome },
+    EnforcementState { enforcement: Box<EnforcementState> },
 }
 
 impl MachineEnvelope {
+    #[must_use]
+    pub fn enforcement_state(operation_id: Id, enforcement: EnforcementState) -> Self {
+        Self {
+            schema: MACHINE_SCHEMA,
+            operation_id,
+            payload: MachinePayload::EnforcementState {
+                enforcement: Box::new(enforcement),
+            },
+        }
+    }
+
     #[must_use]
     pub fn operation_outcome(outcome: OperationOutcome) -> Self {
         Self {

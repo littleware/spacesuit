@@ -2,10 +2,11 @@
 use crate::{
     ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
-    DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
-    DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
-    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
+    DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+    DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
+    DockerProviderRequest as ProviderRequest, DockerProviderResponse as ProviderResponse,
+    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureWorkspaceRequest,
 };
 use jiff::Timestamp;
 use serde_json::json;
@@ -15,7 +16,7 @@ use spacesuit_core::{
         HostEngineAccess, PrivateEngineMechanism, PrivateEngineRequirement,
         ReferenceCapabilityFact, ReferenceMechanism, ReferenceProviderSnapshot, RuntimeControl,
     },
-    backend::{ProviderRequest, ProviderResponse, ProviderStatus, invoke},
+    backend::{ProviderStatus, invoke},
     configuration::{
         ConfigurationDocument, ConfigurationError, Digest, ErrorCode, GpuFunctionConfiguration,
         GpuSelectionConfiguration, GpuVendorConfiguration, ObservationConsistency,
@@ -32,7 +33,6 @@ use spacesuit_core::{
         ImageCompatibility, LifecycleState, ResolvedSchemaVersions, ResourceActivity,
         ResourceObservation, TargetArchitecture,
     },
-    projections::{ProjectionError, SecretBytes},
 };
 
 const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
@@ -249,15 +249,11 @@ pub fn invoke_foundation(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
     kind: &str,
-    intent_digest: Digest,
+    plan: &spacesuit_core::configuration::ResolvedPlan,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
     accept_foundation_response(invoke_foundation_response(
-        provider,
-        journal,
-        kind,
-        intent_digest,
-        payload,
+        provider, journal, kind, plan, payload,
     )?)
 }
 
@@ -265,7 +261,7 @@ pub fn invoke_foundation_response(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
     kind: &str,
-    intent_digest: Digest,
+    plan: &spacesuit_core::configuration::ResolvedPlan,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
     let sequence = journal.records().len();
@@ -276,12 +272,12 @@ pub fn invoke_foundation_response(
         journal,
         &timestamp,
         &timestamp,
-        ProviderRequest {
-            idempotency_key: Id::new(format!("{operation_id}-key"))?,
-            operation_id: operation_id.clone(),
-            intent_digest,
-            payload,
-        },
+        payload.bind(
+            provider.target(),
+            plan,
+            operation_id.clone(),
+            Id::new(format!("{operation_id}-key"))?,
+        )?,
     ) {
         Ok(response) => response,
         Err(error) => {
@@ -300,7 +296,7 @@ pub fn invoke_foundation_response(
             return Err(error);
         }
     };
-    let terminal = match response.status {
+    let terminal = match response.envelope.status {
         ProviderStatus::Succeeded => TerminalDisposition::Succeeded,
         ProviderStatus::Partial => TerminalDisposition::Partial,
         ProviderStatus::Failed | ProviderStatus::Unsupported => TerminalDisposition::Failed,
@@ -328,7 +324,7 @@ pub fn accept_foundation_response(
 }
 
 pub fn require_success<T>(response: &ProviderResponse<T>) -> Result<(), HostControlError> {
-    match response.status {
+    match response.envelope.status {
         ProviderStatus::Succeeded => Ok(()),
         ProviderStatus::Unsupported => Err(HostControlError::backend_unsupported()),
         ProviderStatus::Failed => Err(HostControlError::backend_failure(false)),
@@ -371,24 +367,17 @@ pub fn workspace_intent(
 pub fn ensure_started_workspace(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
-    intent: Digest,
+    plan: &spacesuit_core::configuration::ResolvedPlan,
     request: EnsureWorkspaceRequest,
 ) -> Result<DockerResourceSet, HostControlError> {
     ensure_started_workspace_with(request, |kind, payload| {
-        let effect_intent = match &payload {
-            DockerFoundationRequest::Start(resources) => Digest::of_json(&serde_json::json!({
-                "kind": "start-workspace", "resources": resources,
-            }))
-            .map_err(|_| HostControlError::provider_contract_mismatch())?,
-            _ => intent.clone(),
-        };
-        invoke_foundation(provider, journal, kind, effect_intent, payload)
+        invoke_foundation(provider, journal, kind, plan, payload)
     })
 }
 
 /// The operation owner supplies its invocation boundary. Native strong mode
 /// journals effects locally; the Controller already journals the whole request.
-fn ensure_started_workspace_with(
+pub fn ensure_started_workspace_with(
     request: EnsureWorkspaceRequest,
     mut invoke: impl FnMut(
         &str,
@@ -408,27 +397,11 @@ fn ensure_started_workspace_with(
     )?)
 }
 
-pub(crate) fn launch_operation_id(
-    request: &spacesuit_core::runtime_control::CreateFreshRequest,
-) -> Result<Id, HostControlError> {
-    let digest = spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::CreateFresh(
-        request.clone(),
-    )
-    .digest()?;
-    Id::new(format!("runtime-launch-{}", &digest.as_str()[7..39]))
-}
-
-pub(crate) fn effect_identity(operation: &Id, kind: &str) -> Result<(Id, Id), HostControlError> {
-    let identity = Digest::of_text(&format!("{operation}:{kind}"));
-    Ok((
-        Id::new(format!("effect-{}", &identity.as_str()[7..39]))?,
-        Id::new(format!("effect-key-{}", &identity.as_str()[7..39]))?,
-    ))
-}
+pub use spacesuit_core::backend::{at_step, effect_failure, effect_identity, launch_operation_id};
 
 /// Invoke an effect under an already journaled Controller operation. Child
 /// identities are deterministic; there is no second operation journal.
-pub(crate) fn invoke_effect(
+pub fn invoke_effect(
     provider: &mut DockerFoundationProvider,
     operation: &ProviderRequest<EnsureWorkspaceRequest>,
     kind: &str,
@@ -438,75 +411,37 @@ pub(crate) fn invoke_effect(
         .map_err(|error| at_step(kind, error))
 }
 
-pub(crate) fn invoke_effect_response(
+pub fn invoke_effect_response(
     provider: &mut DockerFoundationProvider,
     operation: &ProviderRequest<EnsureWorkspaceRequest>,
     kind: &str,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
     use spacesuit_core::backend::Provider;
-    let (operation_id, idempotency_key) = effect_identity(&operation.operation_id, kind)?;
-    provider
-        .invoke(ProviderRequest {
+    let (operation_id, idempotency_key) = effect_identity(&operation.envelope.operation_id, kind)?;
+    let plan = operation
+        .plan
+        .as_ref()
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let request = match payload {
+        DockerFoundationRequest::Discover => DockerFoundationRequest::discovery(
+            provider.target(),
+            operation.envelope.project_id.clone(),
+            operation.envelope.environment_id.clone(),
             operation_id,
             idempotency_key,
-            intent_digest: operation.intent_digest.clone(),
-            payload,
-        })
-        .map_err(|failure| at_step(kind, effect_failure(failure)))
+        )?,
+        payload => payload.bind(provider.target(), plan, operation_id, idempotency_key)?,
+    };
+    let envelope = request.envelope.clone();
+    let response = provider
+        .invoke(request)
+        .map_err(|failure| at_step(kind, effect_failure(failure)))?;
+    crate::validate_provider_response(&envelope, &response)?;
+    Ok(response)
 }
 
-/// Context comes from Spacesuit's operation names, never command output.
-pub(crate) fn at_step(step: &str, mut error: HostControlError) -> HostControlError {
-    error.message = format!("{step}: {}", error.message);
-    error
-}
-
-pub fn effect_failure(failure: spacesuit_core::backend::ProviderFailure) -> HostControlError {
-    if failure.may_have_mutated {
-        HostControlError::partial_state()
-    } else {
-        HostControlError::backend_failure(failure.retryable)
-    }
-}
-
-/// Bind the existing component selection to exact recorded resources. Cleanup
-/// observes ownership again after stopping; activity alone is not part of consent.
-pub(crate) fn removal_preview(
-    operation: spacesuit_core::operations::DestructiveOperation,
-    resources: &DockerResourceSet,
-    plan: &Digest,
-    components: Vec<DurabilityScope>,
-) -> Result<spacesuit_core::operations::DestructivePreview, HostControlError> {
-    use spacesuit_core::operations::{DestructiveOperation, DestructivePreview, OperationScope};
-    if components.is_empty()
-        || components.iter().any(|scope| {
-            !matches!(
-                scope,
-                DurabilityScope::Compute
-                    | DurabilityScope::Workspace
-                    | DurabilityScope::CodexSession
-                    | DurabilityScope::Engine
-            )
-        })
-    {
-        return Err(HostControlError::destructive_refused());
-    }
-    let mut observations = resource_observations(resources)?;
-    for resource in &mut observations {
-        resource.activity = ResourceActivity::Inactive;
-    }
-    DestructivePreview::new(
-        operation,
-        OperationScope::Environment {
-            project_id: resources.owner_id.clone(),
-            environment_id: resources.environment_id.clone(),
-        },
-        (operation != DestructiveOperation::GarbageCollection).then(|| plan.clone()),
-        components,
-        &observations,
-    )
-}
+pub use spacesuit_core::backend::removal_preview;
 
 pub fn docker_cleanup_scopes(
     preview: &spacesuit_core::operations::DestructivePreview,
@@ -628,60 +563,7 @@ fn resource_observation(
     })
 }
 
-/// Selected files and services, using the same provider operations as native
-/// strong launch. This function owns no admission, inventory or progress state.
-pub(crate) fn prepare_runtime_workspace(
-    provider: &mut DockerFoundationProvider,
-    project: &crate::DockerPreparedProject,
-    operation: &ProviderRequest<EnsureWorkspaceRequest>,
-    applied_inputs: Option<&crate::DockerPreparedProject>,
-) -> Result<DockerResourceSet, HostControlError> {
-    let mut projections = project.projections.clone();
-    configure_workspace_credentials(
-        provider,
-        &operation.payload.workspace,
-        &projections.files,
-        &mut projections.forwarded_secrets,
-    )?;
-    if !projections.forwarded_secrets.is_empty() {
-        return Err(HostControlError::invalid(
-            "selected secret has no runtime consumer",
-        ));
-    }
-    let resources = ensure_started_workspace_with(operation.payload.clone(), |kind, payload| {
-        invoke_effect(provider, operation, kind, payload)
-    })?;
-    let previous_files = applied_inputs
-        .into_iter()
-        .flat_map(|applied| &applied.projections.files)
-        .map(crate::DockerProjectionFileRecord::from)
-        .collect::<Vec<_>>();
-    materialize_projections(
-        provider,
-        &resources,
-        &previous_files,
-        projections.files,
-        projections.context_injection,
-        projections.managed_codex_requirements,
-    )
-    .map_err(|failure| at_step("materialize-project-inputs", effect_failure(failure)))?;
-    Ok(resources)
-}
-
-/// Apply captured inputs through the existing exact-target provider operations.
-pub fn materialize_projections(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    previous: &[crate::DockerProjectionFileRecord],
-    files: Vec<spacesuit_core::projections::ProjectionFile>,
-    context: Vec<spacesuit_core::projections::ContextInjectionFile>,
-    requirements: Option<spacesuit_core::projections::PreparedManagedCodexRequirements>,
-) -> Result<Vec<crate::DockerProjectionFileRecord>, spacesuit_core::backend::ProviderFailure> {
-    let files = provider.reconcile_projection_files(resources, previous, files)?;
-    provider.publish_context_injection(resources, context)?;
-    provider.reconcile_codex_managed_requirements(resources, requirements)?;
-    Ok(files)
-}
+pub use spacesuit_core::backend::materialize_projections;
 
 /// Select only the captured credential belonging to the configured workspace.
 pub fn configure_workspace_credentials(
@@ -690,147 +572,27 @@ pub fn configure_workspace_credentials(
     files: &[spacesuit_core::projections::ProjectionFile],
     forwarded: &mut Vec<spacesuit_core::projections::ForwardedSecret>,
 ) -> Result<(), HostControlError> {
-    use spacesuit_core::workspace::GitRemoteKind;
-    let Some(intent) = workspace.remote_intent() else {
-        return Ok(());
+    use spacesuit_core::workspace::credentials::{
+        WorkspaceCredential, select_workspace_credential,
     };
-    match intent.repository().canonical_remote().kind() {
-        GitRemoteKind::Https => {
-            if let Some(handle) = intent.repository().credential_handle() {
-                let position = forwarded
-                    .iter()
-                    .position(|secret| secret.projection_id().as_str() == handle)
-                    .ok_or_else(|| {
-                        HostControlError::invalid(
-                            "the selected workspace credential is unavailable",
-                        )
-                    })?;
-                let (id, _claim, consumer, value) = forwarded.remove(position).into_parts();
-                provider.configure_workspace_https_credential(id, consumer, value)?;
-            }
-        }
-        GitRemoteKind::Ssh => {
-            let handle = intent.repository().credential_handle().ok_or_else(|| {
-                HostControlError::invalid(
-                    "an SSH workspace requires an explicit selected SSH context",
-                )
-            })?;
-            let (key, known_hosts) = selected_workspace_ssh_material(files, handle)
-                .map_err(|error| HostControlError::invalid(error.to_string()))?;
-            let host = crate::provider::ssh_remote_authority(intent.repository())
-                .ok_or_else(|| HostControlError::invalid("an SSH workspace remote is invalid"))?;
-            provider.configure_workspace_ssh_credential(
-                Id::new(handle)?,
-                host.to_owned(),
-                key,
-                known_hosts,
-            )?;
-        }
+    match select_workspace_credential(workspace, files, forwarded)? {
+        Some(WorkspaceCredential::Https {
+            handle,
+            authority,
+            token,
+        }) => provider.configure_workspace_https_credential(handle, authority, token),
+        Some(WorkspaceCredential::Ssh {
+            handle,
+            host,
+            key,
+            known_hosts,
+        }) => provider.configure_workspace_ssh_credential(handle, host, key, known_hosts),
+        None => Ok(()),
     }
-    Ok(())
-}
-
-fn selected_workspace_ssh_material(
-    projection_files: &[spacesuit_core::projections::ProjectionFile],
-    handle: &str,
-) -> Result<(SecretBytes, SecretBytes), ProjectionError> {
-    let selected = projection_files
-        .iter()
-        .filter(|file| file.projection_id().as_str() == handle)
-        .collect::<Vec<_>>();
-    if selected.is_empty() || selected.iter().any(|file| file.permissions() != 0o400) {
-        return Err(ProjectionError::context(
-            "the selected SSH context must contain read-only files",
-        ));
-    }
-    let known_hosts = selected
-        .iter()
-        .copied()
-        .filter(|file| file.target_path().ends_with("/.ssh/known_hosts"))
-        .collect::<Vec<_>>();
-    let private_keys = selected
-        .iter()
-        .copied()
-        .filter(|file| {
-            let Some((parent, name)) = file.target_path().rsplit_once('/') else {
-                return false;
-            };
-            parent.ends_with("/.ssh")
-                && name != "known_hosts"
-                && name != "config"
-                && !name.ends_with(".pub")
-        })
-        .collect::<Vec<_>>();
-    if known_hosts.len() != 1 || private_keys.len() != 1 {
-        return Err(ProjectionError::context(
-            "the selected SSH context must contain one key and one known_hosts file",
-        ));
-    }
-    Ok((
-        private_keys[0].try_clone_content()?,
-        known_hosts[0].try_clone_content()?,
-    ))
-}
-
-/// Register the selected workspace through the existing Remote bootstrap
-/// connection. The app-server owns the project; no local catalog is retained.
-pub fn register_remote_project(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    process: &crate::AppServerProcess,
-    label: &str,
-) -> Result<(), HostControlError> {
-    spacesuit_core::codex::ensure_workspace_project(
-        &resources.environment_id,
-        label,
-        |method, params| {
-            crate::app_server_requests(provider, resources, process, &[(method, params)])
-                .map_err(|error| HostControlError {
-                    message: error.message().to_owned(),
-                    ..HostControlError::backend_failure(error.retryable)
-                })?
-                .pop()
-                .ok_or_else(HostControlError::provider_contract_mismatch)
-        },
-    )
 }
 
 /// Build a transient report from inspected Docker facts; this grants no lifecycle authority.
-pub fn environment_state(
-    discovery: &crate::DockerDiscovery,
-    resources: &DockerResourceSet,
-    plan_fingerprint: Digest,
-    resource_evidence: ContractRecordReference,
-    codex: Option<CodexCompatibility>,
-    updated_at: String,
-) -> Result<EnvironmentStateRecord, HostControlError> {
-    let discovery_evidence = ContractRecordReference::new(
-        "IFC-BACKEND-DOCKER-PROVIDER-001",
-        "4.0.0",
-        "docker-discovery",
-        discovery.target.target_id().as_str(),
-        Digest::of_json(
-            &serde_json::to_value(discovery)
-                .expect("a typed Docker discovery result always serializes"),
-        )
-        .map_err(|_| HostControlError::provider_contract_mismatch())?,
-    )?;
-    observed_environment_state(
-        backend_compatibility(
-            &discovery.target,
-            &discovery.runtime.version,
-            discovery_evidence,
-        )?,
-        discovery.runtime.host_architecture,
-        resources,
-        plan_fingerprint,
-        resource_evidence,
-        codex,
-        updated_at,
-    )
-}
-
-pub(crate) fn engine_environment_state(
+pub fn engine_environment_state(
     engine: &crate::provider::DockerEngineObservation,
     resources: &DockerResourceSet,
     plan_fingerprint: Digest,
@@ -839,7 +601,7 @@ pub(crate) fn engine_environment_state(
 ) -> Result<EnvironmentStateRecord, HostControlError> {
     let evidence = ContractRecordReference::new(
         "IFC-BACKEND-DOCKER-PROVIDER-001",
-        "4.0.0",
+        "5.0.0",
         "docker-engine-observation",
         engine.target.target_id().as_str(),
         Digest::of_json(&json!(engine))
@@ -878,7 +640,7 @@ fn backend_compatibility(
 
 fn observed_environment_state(
     backend: BackendCompatibility,
-    architecture: DockerHostArchitecture,
+    architecture: TargetArchitecture,
     resources: &DockerResourceSet,
     plan_fingerprint: Digest,
     resource_evidence: ContractRecordReference,
@@ -888,10 +650,6 @@ fn observed_environment_state(
     if backend.target_fingerprint != resources.target_fingerprint {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    let architecture = match architecture {
-        DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
-        DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
-    };
     let observations = resource_observations(resources)?;
     EnvironmentStateRecord::new(
         resources.owner_id.clone(),
@@ -922,13 +680,13 @@ pub fn backend_observations(
     observed_backend_capabilities(
         configuration,
         &json!(discovery),
-        discovery.runtime.nvidia_gpu_support,
+        discovery.nvidia_gpu_support,
         observed_at,
         valid_until,
     )
 }
 
-pub(crate) fn engine_backend_observations(
+pub fn engine_backend_observations(
     configuration: &ConfigurationDocument,
     engine: &crate::provider::DockerEngineObservation,
     observed_at: &str,

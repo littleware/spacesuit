@@ -162,8 +162,10 @@ conversation.
 - Ordinary transport loss may reconnect the same app-server and thread.
 - Radio-only recovery never creates a Remote listener, and Remote loss does not
   destroy the canonical app-server thread.
-- Enforcement loss disconnects immediately and blocks reconnect until the
-  unchanged plan and denial evidence are verified again.
+- Losing sight of the Controller or its inspection keeps the same app-server,
+  thread, and authenticated reconnect available. Observed protection drift
+  disconnects immediately and blocks reconnect until the unchanged plan and
+  installed state are verified again.
 - Authentication rejection remains official Codex behavior; Spacesuit owns
   only safe one-way delivery of the host authentication snapshot.
 

@@ -562,7 +562,8 @@ impl EnvironmentStateRecord {
         if self.schema != ENVIRONMENT_STATE_SCHEMA
             || Timestamp::from_str(&self.updated_at).is_err()
             || self.backend.as_ref().is_some_and(|value| {
-                value.provider != "docker" || !is_safe_token(&value.runtime_version, 128)
+                !matches!(value.provider.as_str(), "docker" | "kubernetes")
+                    || !is_safe_token(&value.runtime_version, 128)
             })
             || self.codex.as_ref().is_some_and(|value| {
                 !is_semver(&value.native_client_version)
@@ -662,7 +663,8 @@ impl EnvironmentCompatibilityReport {
             || Timestamp::from_str(&self.evaluated_at).is_err()
             || self.verdict != expected
             || self.backend.as_ref().is_some_and(|value| {
-                value.provider != "docker" || !is_safe_token(&value.runtime_version, 128)
+                !matches!(value.provider.as_str(), "docker" | "kubernetes")
+                    || !is_safe_token(&value.runtime_version, 128)
             })
             || self.codex.as_ref().is_some_and(|value| {
                 !is_semver(&value.native_client_version)
@@ -855,9 +857,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CompatibilityVerdict, DurabilityDecision, DurabilityDisposition, DurabilityScope,
-        EnvironmentCompatibilityReport, EnvironmentStateRecord, LifecycleState, ProductBuild,
-        ResolvedSchemaVersions, SchemaSupport, TargetArchitecture, TargetOs, VersionReport,
+        BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DurabilityDecision,
+        DurabilityDisposition, DurabilityScope, EnvironmentCompatibilityReport,
+        EnvironmentStateRecord, LifecycleState, ProductBuild, ResolvedSchemaVersions,
+        SchemaSupport, TargetArchitecture, TargetOs, VersionReport,
     };
     use crate::{configuration::Digest, host_control::Id};
 
@@ -914,6 +917,49 @@ mod tests {
         .unwrap();
         assert_eq!(report.verdict, CompatibilityVerdict::Unverified);
         assert!(report.session.is_none());
+    }
+
+    #[test]
+    fn environment_status_accepts_supported_providers_and_rejects_unknown_providers() {
+        let version = version();
+        let mut report =
+            EnvironmentCompatibilityReport::from_state(&version, &state(), "2026-08-22T12:00:01Z")
+                .unwrap();
+        for (provider, accepted) in [("docker", true), ("kubernetes", true), ("unknown", false)] {
+            let mut observed = state();
+            observed.backend = Some(BackendCompatibility {
+                provider: provider.into(),
+                runtime_name: Id::new("runtime-1").unwrap(),
+                runtime_version: "1.36.2".into(),
+                target_fingerprint: Digest::of_text("target"),
+                evidence: ContractRecordReference::new(
+                    "IFC-HOST-CONTROL-OPERATIONS-001",
+                    "1.0.0",
+                    "runtime-resource-inspection",
+                    "environment-1",
+                    Digest::of_text("inspection"),
+                )
+                .unwrap(),
+                verdict: CompatibilityVerdict::Compatible,
+            });
+            assert_eq!(observed.validate().is_ok(), accepted, "{provider}");
+            assert_eq!(
+                EnvironmentCompatibilityReport::from_state(
+                    &version,
+                    &observed,
+                    "2026-08-22T12:00:01Z",
+                )
+                .is_ok(),
+                accepted,
+                "{provider}"
+            );
+            report.backend = observed.backend;
+            assert_eq!(
+                report.validate(&version.supported_schemas).is_ok(),
+                accepted,
+                "{provider}"
+            );
+        }
     }
 
     #[test]

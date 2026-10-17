@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-22'
+updated: '2026-10-10'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -22,6 +22,12 @@ automated_by: []
 - `spec/system/interfaces/network-control/schema.json`
 - The corresponding Rust types and semantic validators.
 
+Kubernetes desired targets and observations use the same closed physical bindings.
+Validate exact logical-route realization, role-specific policy/peer requirements,
+and rejection of crossed identities before compilation. Kernel read-back compares
+all semantic expressions, chain hooks/priorities and rule order with the compiled
+program; preserving a rule count or identity comment cannot conceal changed rules.
+
 ## Steps
 
 1. Validate canonical positive examples and reject missing fields, unknown
@@ -32,6 +38,12 @@ automated_by: []
    prefixes, and host bits in a CIDR network value before external I/O.
 3. Validate exact DNS/IP/CIDR destinations, transport/ICMP rules, DNS grants,
    governed origins, publications, and deterministic canonical digests.
+   Accept the fixed Docker Desktop SSH request and its exactly matching
+   realization in both schema and Rust. Reject changed publication/service
+   identity, protocol, environment port, host address, scope, explicit requested
+   host port or public acknowledgement before effects. An invalid request
+   cannot authorize a matching realization. App-server and private Radio
+   publications remain forbidden; ordinary service publications remain valid.
 4. Validate `CodexEgressRequirement`:
    - `none` is valid only when strong mode does not require Codex egress;
    - `active-endpoints` contains exactly one model route and at most one
@@ -102,3 +114,16 @@ automated_by: []
   client-version allowlist, route manifest, or candidate-update workflow.
 - No test runner, verifier service, fixture corpus, or retained generated
   evidence hierarchy is introduced.
+
+
+## WP-026 hosting realization
+
+Validate network v5's separate baseline/restricted cases, external namespace
+installer, typed listener/peer bindings and current Pod/container/restart/boot,
+namespace and engine-process observations. Reject stale/mismatched proof,
+baseline strong claims, unsupported workload authority, generic proxies, TLS
+interception and unknown physical variants. Use the same compiler/inspector,
+route, eligibility and admission logic with both adapters. Docker retains its local
+installer/removal; both share ADR-013 continuation and authenticated same-boot control.
+
+TC-ACC-NETWORK-CONTROL-001 owns the K15 and K33-K35 traffic assertions.

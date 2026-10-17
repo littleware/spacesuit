@@ -6,7 +6,7 @@ title: Opaque credential gating and selected authentication sharing
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-10-09'
 satisfies_nfrs: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
 compliance: []
 scope: system
@@ -29,7 +29,8 @@ allowing writes beyond an explicitly selected live read/write binding.
 - Use opaque handles across module interfaces and restrictive owned storage at
   the final environment location.
 - Gate initial delivery and refresh on readiness, realized-state inspection,
-  and all required uncredentialed negative probes.
+  and compiled/installed-state comparison. During degraded continuation, existing
+  grants remain usable but new delivery and projection changes are blocked (ADR-013).
 - The optional Codex builder receives no runtime-data or credential mount;
   its only additional authority is the owner-approved existing engine credential.
   Preparation and activation preserve selected authentication sharing.

@@ -1308,6 +1308,7 @@
           ]
         },
         "launchMode": {
+          "description": "Controller-owned runtime realization includes qualified Kubernetes strong mode; native-strong selects the Docker native-worker admission path. This is advertised server authority, never a caller override.",
           "enum": [
             "runtime",
             "native-strong"

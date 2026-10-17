@@ -85,7 +85,8 @@ infrastructure.
 Optionally seed a kubeconfig into the environment, allow the required engine
 and network access, and instruct the agent to obtain and use `k3d`, `kubectl`,
 or other project tools. Cluster creation, resource operations, and cleanup are
-ordinary agent work; Kubernetes is not a Spacesuit backend or control plane.
+ordinary agent work. Running Spacesuit itself in a cluster is a separate
+feature; see [Kubernetes hosting](../concepts/kubernetes.md).
 
 ## Leave the desk and continue through Radio
 
