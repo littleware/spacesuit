@@ -556,8 +556,8 @@ mod tests {
 
     #[test]
     fn storage_readiness_watches_binding_and_refuses_a_replaced_claim() {
-        // K01 / TC-CON-BACKEND-KUBERNETES-001: delayed provisioning must
-        // finish on the original claim before the installation check starts.
+        // K01/K19: expiration and disconnects relist the original claim.
+        // A watch is consumed one event at a time, without collecting history.
         for replaced in [false, true] {
             let deployment: Deployment =
                 serde_json::from_value(crate::test_support::deployment()).unwrap();
@@ -577,11 +577,11 @@ mod tests {
             let mut bound = pending.clone();
             bound["status"]["phase"] = "Bound".into();
             bound["spec"]["volumeName"] = "check-volume".into();
-            bound["metadata"]["resourceVersion"] = "8".into();
+            bound["metadata"]["resourceVersion"] = "11".into();
             if replaced {
                 bound["metadata"]["uid"] = "00000000-0000-0000-0000-000000000081".into();
             }
-            let observed = Arc::new(Mutex::new((pending, 0)));
+            let observed = Arc::new(Mutex::new((pending, 0, 0)));
             let state = observed.clone();
             let namespaces = [
                 deployment.system_namespace.clone(),
@@ -596,6 +596,7 @@ mod tests {
                 assert_eq!(request.method(), http::Method::GET);
                 let mut state = state.lock().unwrap();
                 let path = request.uri().path();
+                let mut status = http::StatusCode::OK;
                 let body = if let Some(namespace) = namespaces.iter().find(|namespace| {
                     path == format!("/api/v1/namespaces/{}", namespace.name.as_str())
                 }) {
@@ -604,15 +605,48 @@ mod tests {
                     .to_string()
                 } else if path == claim_path {
                     let query = request.uri().query().unwrap();
-                    assert!(query.contains("watch=true") && query.contains("resourceVersion=7"));
-                    state.0 = bound.clone();
+                    let watch = state.1;
+                    assert!(
+                        watch < 4,
+                        "watch recovery exceeded its expected request bound"
+                    );
+                    assert_eq!(state.2, watch + 1, "a watch did not follow an exact GET");
+                    assert!(
+                        query.contains("watch=true")
+                            && query.contains(&format!("resourceVersion={}", 7 + watch))
+                            && query
+                                .replace("%3D", "=")
+                                .contains("fieldSelector=metadata.name=check-storage")
+                    );
                     state.1 += 1;
-                    format!("{}\n", json!({"type":"MODIFIED", "object":bound}))
+                    state.0["metadata"]["resourceVersion"] = json!((8 + watch).to_string());
+                    let expired = json!({"apiVersion":"v1", "kind":"Status", "status":"Failure",
+                        "reason":"Expired", "message":"selected watch expired", "code":410});
+                    match watch {
+                        0 => {
+                            status = http::StatusCode::GONE;
+                            expired.to_string()
+                        }
+                        1 => format!("{}\n", json!({"type":"ERROR", "object":expired})),
+                        2 => String::new(),
+                        3 => {
+                            state.0 = bound.clone();
+                            format!(
+                                "{}\nthis second event must not be consumed\n",
+                                json!({"type":"MODIFIED", "object":bound})
+                            )
+                        }
+                        _ => unreachable!(),
+                    }
                 } else {
                     assert_eq!(path, format!("{claim_path}/check-storage"));
+                    state.2 += 1;
                     state.0.to_string()
                 };
-                let response = http::Response::new(Body::from(body.into_bytes()));
+                let response = http::Response::builder()
+                    .status(status)
+                    .body(Body::from(body.into_bytes()))
+                    .unwrap();
                 async move { Ok::<_, Infallible>(response) }
             });
             let api = {
@@ -630,7 +664,8 @@ mod tests {
             } else {
                 result.unwrap();
             }
-            assert_eq!(observed.lock().unwrap().1, 1);
+            let observed = observed.lock().unwrap();
+            assert_eq!((observed.1, observed.2), (4, 5));
         }
     }
 }

@@ -194,25 +194,41 @@ mod tests {
 
     #[test]
     fn strong_mode_rejects_non_https_or_implicit_custom_endpoints() {
-        for configuration in [
-            json!({
-                "model_provider": "internal",
-                "model_providers": {"internal": {"base_url": "http://model.example.test/v1"}}
-            }),
-            json!({"model_provider": "internal", "model_providers": {"internal": {}}}),
-            json!({
-                "model_provider": "internal",
-                "model_providers": {
-                    "internal": {"base_url": "https://model.example.test/v1?api_key=secret"}
-                }
-            }),
+        let invalid_endpoint = "strong network control requires an exact HTTPS DNS model endpoint without embedded credentials";
+        let missing_base_url = "strong network control requires an exact HTTPS base_url for the selected custom model provider";
+        for (configuration, field, message) in [
+            (
+                json!({
+                    "model_provider": "internal",
+                    "model_providers": {"internal": {"base_url": "http://model.example.test/v1"}}
+                }),
+                "/codex/configuration",
+                invalid_endpoint,
+            ),
+            (
+                json!({"model_provider": "internal", "model_providers": {"internal": {}}}),
+                "/codex/configuration/model_providers",
+                missing_base_url,
+            ),
+            (
+                json!({
+                    "model_provider": "internal",
+                    "model_providers": {
+                        "internal": {"base_url": "https://model.example.test/v1?api_key=secret"}
+                    }
+                }),
+                "/codex/configuration",
+                invalid_endpoint,
+            ),
         ] {
-            assert!(
-                resolve_active_codex_egress(
-                    &document(configuration),
-                    CodexAuthenticationMode::ApiKey,
-                )
-                .is_err()
+            let error = resolve_active_codex_egress(
+                &document(configuration),
+                CodexAuthenticationMode::ApiKey,
+            )
+            .unwrap_err();
+            assert_eq!(
+                (error.code.as_str(), error.field, error.message),
+                ("NET_ACTIVE_ENDPOINT_INVALID", field, message),
             );
         }
     }

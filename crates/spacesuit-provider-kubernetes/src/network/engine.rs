@@ -296,14 +296,18 @@ pub fn serve() -> io::Result<()> {
             }
         })?;
     for stream in listener.incoming() {
-        let stream = stream?;
-        stream.set_read_timeout(Some(IO_TIMEOUT))?;
-        stream.set_write_timeout(Some(IO_TIMEOUT))?;
-        // A full queue closes the extra channel. Its caller observes uncertainty;
-        // no namespace was selected and no operation was partially executed.
-        let _ = queue.try_send(stream);
+        queue_connection(&queue, stream?)?;
     }
     Err(invalid("engine listener closed"))
+}
+
+fn queue_connection(queue: &mpsc::SyncSender<UnixStream>, stream: UnixStream) -> io::Result<()> {
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    // A full queue closes the extra channel. Its caller observes uncertainty;
+    // no namespace was selected and no operation was partially executed.
+    let _ = queue.try_send(stream);
+    Ok(())
 }
 
 fn handle_connection(
@@ -603,4 +607,48 @@ fn now() -> Timestamp {
 }
 fn invalid(detail: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn saturated_request_queue_closes_only_excess_channels_and_recovers() {
+        // TC-SEC-BACKEND-KUBERNETES-001 / K35: exercise the serving admission
+        // path with its worker held, including actual peer EOF and recovery.
+        let (queue, pending) = mpsc::sync_channel(MAX_QUEUED_REQUESTS);
+        let mut peers = Vec::new();
+        for index in 0..MAX_QUEUED_REQUESTS {
+            let (mut peer, stream) = UnixStream::pair().unwrap();
+            peer.write_all(&[index as u8]).unwrap();
+            queue_connection(&queue, stream).unwrap();
+            peers.push(peer);
+        }
+        let (mut rejected, stream) = UnixStream::pair().unwrap();
+        rejected
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        queue_connection(&queue, stream).unwrap();
+        assert_eq!(rejected.read(&mut [0]).unwrap(), 0);
+        let mut first = pending.try_recv().unwrap();
+        assert_eq!(first.read_timeout().unwrap(), Some(IO_TIMEOUT));
+        assert_eq!(first.write_timeout().unwrap(), Some(IO_TIMEOUT));
+        let mut byte = [u8::MAX];
+        first.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [0]);
+        let (mut recovered, stream) = UnixStream::pair().unwrap();
+        recovered.write_all(&[MAX_QUEUED_REQUESTS as u8]).unwrap();
+        queue_connection(&queue, stream).unwrap();
+        let mut received = Vec::new();
+        for mut stream in pending.try_iter() {
+            stream.read_exact(&mut byte).unwrap();
+            received.push(byte[0]);
+        }
+        assert_eq!(
+            received,
+            (1..=MAX_QUEUED_REQUESTS as u8).collect::<Vec<_>>()
+        );
+    }
 }

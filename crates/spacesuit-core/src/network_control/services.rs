@@ -1339,6 +1339,154 @@ mod tests {
         }
     }
 
+    // TC-CON-NETWORK-CONTROL-001 / K35: preserve accepted boundary inputs and
+    // refuse overflow before creating listeners or compiling a truncated plan.
+    #[test]
+    fn kubernetes_route_and_expanded_listener_bounds_preserve_every_grant() {
+        use crate::{configuration::Digest, network_control::*};
+        use serde_json::{Value, json};
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../../spec/system/interfaces/network-control/schema.json"
+        ))
+        .unwrap();
+        let listener_limit =
+            schema["$defs"]["KubernetesPolicyListenerBinding"]["properties"]["routes"]["maxItems"]
+                .as_u64()
+                .unwrap() as usize;
+        let route_limit = schema["$defs"]["NetworkPolicyPlan"]["allOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|case| case.pointer("/then/properties/input/properties/routes/maxItems"))
+            .unwrap()
+            .as_u64()
+            .unwrap() as usize;
+        let route = |id: String, destination, ports, routing_mode| {
+            NetworkRoute::Transport(TransportRoute {
+                route_id: NetworkId::new(id).unwrap(),
+                destination,
+                protocols: vec![TransportProtocol::Tcp],
+                ports,
+                routing_mode,
+            })
+        };
+        for count in [route_limit - 1, route_limit, route_limit + 1] {
+            let mut input = recovery_policy().input;
+            input.governed_origins[0].provider = NetworkProvider::KubernetesHosting;
+            input.routes = (0..count)
+                .map(|index| {
+                    route(
+                        format!("direct-{index}"),
+                        Destination::Ip {
+                            address: IpAddress::Ipv4 {
+                                address: Ipv4Addr::new(192, 0, 2, 1),
+                            },
+                        },
+                        vec![1000 + index as u16],
+                        RoutingMode::DirectExplicitAddress,
+                    )
+                })
+                .collect();
+            let listeners = super::kubernetes_policy_routes(&input).unwrap();
+            let binding = serde_json::from_value::<KubernetesPolicyListenerBinding>(json!({
+                "kind":"kubernetes-policy-pod", "policyId":kubernetes_policy_id(&input).unwrap(),
+                "serviceUid":"00000000-0000-0000-0000-000000000001",
+                "serviceAddress":{"family":"ipv4","address":"10.43.0.5"},
+                "policyPodUid":"00000000-0000-0000-0000-000000000002",
+                "policyContainerId":"containerd://policy", "policyBootNonceDigest":Digest::of_text("boot"),
+                "endpointInventoryDigest":Digest::of_text("endpoints"),
+                "resolverServicePort":53, "resolverTargetPort":1053,
+                "translationDigest":KubernetesPolicyListenerBinding::translation_digest_for(&listeners).unwrap(),
+                "baselineProgramDigest":Digest::of_text("baseline"), "routes":listeners,
+            })).unwrap();
+            let compiled = compile_kubernetes_network_control(
+                input,
+                Digest::of_text("interfaces"),
+                vec![],
+                binding,
+            );
+            assert_eq!(compiled.is_ok(), count <= route_limit);
+            if let Ok(compiled) = compiled {
+                assert_eq!(compiled.policy.input.routes.len(), count);
+                assert_eq!(compiled.policy.rules.len(), count + 1);
+                compiled.policy.validate().unwrap();
+            }
+        }
+        // One hostname expands across ports; distinct logical grants can also
+        // share one physical listener. Both count toward the serialized bound.
+        for shared in [false, true] {
+            for count in [listener_limit - 1, listener_limit, listener_limit + 1] {
+                let mut input = recovery_policy().input;
+                input.governed_origins[0].provider = NetworkProvider::KubernetesHosting;
+                let ordinary = count - 1; // One independent managed Codex route.
+                let destination = Destination::DnsName {
+                    value: DnsName::new("listener.example.test").unwrap(),
+                };
+                input.routes = if shared {
+                    (0..ordinary)
+                        .map(|index| {
+                            route(
+                                format!("ordinary-{index}"),
+                                destination.clone(),
+                                vec![443],
+                                RoutingMode::HostPolicyGateway,
+                            )
+                        })
+                        .collect()
+                } else {
+                    vec![route(
+                        "ordinary".into(),
+                        destination,
+                        (1..=ordinary as u16).collect(),
+                        RoutingMode::HostPolicyGateway,
+                    )]
+                };
+                let result = super::kubernetes_policy_routes(&input);
+                assert_eq!(result.is_ok(), count <= listener_limit);
+                if let Ok(listeners) = result {
+                    assert_eq!(listeners.len(), count);
+                    let mut expected: Vec<_> = if shared {
+                        (0..ordinary)
+                            .map(|index| {
+                                (
+                                    format!("ordinary-{index}"),
+                                    443,
+                                    PolicyUpstreamTls::RouteDeclared,
+                                )
+                            })
+                            .collect()
+                    } else {
+                        (1..=ordinary as u16)
+                            .map(|port| ("ordinary".into(), port, PolicyUpstreamTls::RouteDeclared))
+                            .collect()
+                    };
+                    expected.push(("model".into(), 443, PolicyUpstreamTls::RequiredExactSni));
+                    let mut actual: Vec<_> = listeners
+                        .iter()
+                        .map(|listener| {
+                            assert_eq!(listener.protocol, TransportProtocol::Tcp);
+                            assert_eq!(listener.service_port, listener.target_port);
+                            assert!(listener.service_port >= 1024);
+                            (
+                                listener.route_id.as_str().to_owned(),
+                                listener.route_port,
+                                listener.upstream_tls,
+                            )
+                        })
+                        .collect();
+                    expected.sort_by_key(|item| (item.0.clone(), item.1));
+                    actual.sort_by_key(|item| (item.0.clone(), item.1));
+                    assert_eq!(actual, expected);
+                    let physical: std::collections::BTreeSet<_> = listeners
+                        .iter()
+                        .map(|listener| (listener.synthetic_address.clone(), listener.service_port))
+                        .collect();
+                    assert_eq!(physical.len(), if shared { 2 } else { count });
+                }
+            }
+        }
+    }
+
     // FR-NETWORK-CONTROL-004-HEALTH AC-4: restore the same routes; an unavailable
     // recorded endpoint cannot cause fallback or strand a partial listener.
     #[test]
@@ -1557,13 +1705,13 @@ mod tests {
             upstream.read_exact(&mut chunk).unwrap();
             assert!(chunk.iter().all(|byte| *byte == 0x5a));
         }
+        producer.join().unwrap();
         assert_eq!(upstream.read(&mut [0; 1]).unwrap(), 0);
         upstream.write_all(b"complete").unwrap();
         upstream.shutdown(Shutdown::Write).unwrap();
         let mut response = [0; 8];
         relay.client.read_exact(&mut response).unwrap();
         assert_eq!(&response, b"complete");
-        producer.join().unwrap();
     }
 
     #[test]

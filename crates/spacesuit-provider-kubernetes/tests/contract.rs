@@ -206,6 +206,53 @@ fn engine_messages_round_trip_the_canonical_one_target_contract() {
     );
 
     let target = request.target().unwrap().clone();
+    let mut observation = support::physical_response()["physical"]["network"].clone();
+    observation["programDigest"] = json!(request.desired.as_ref().unwrap().expected_program_digest);
+    let installed = json!({
+        "schemaVersion": "spacesuit.namespace-engine/v1", "kind": "response", "requestId": request.request_id,
+        "runtimeId": request.runtime_id, "workloadNamespaceUid": request.workload_namespace_uid,
+        "engine": request.engine, "operation": "apply", "observedAt": observation["observedAt"],
+        "result": {"target": target, "state": "installed", "observation": observation}
+    });
+    validator("NetworkEngineResponse")
+        .validate(&installed)
+        .unwrap();
+    serde_json::from_value::<NetworkEngineResponse>(installed.clone())
+        .unwrap()
+        .validate_for(&request)
+        .unwrap();
+    let different_digest = json!(spacesuit_core::configuration::Digest::of_text(
+        "different evidence"
+    ));
+    for (pointer, replacement) in [
+        (
+            "/result/observation/programDigest",
+            different_digest.clone(),
+        ),
+        ("/engine/incarnationDigest", different_digest),
+        (
+            "/result/target/podUid",
+            json!("00000000-0000-0000-0000-000000000099"),
+        ),
+        (
+            "/result/target/containerId",
+            json!("containerd://replacement"),
+        ),
+        ("/result/observation/programState", json!("unverifiable")),
+    ] {
+        let mut changed = installed.clone();
+        *changed.pointer_mut(pointer).unwrap() = replacement;
+        let changed: NetworkEngineResponse = serde_json::from_value(changed).unwrap();
+        assert!(changed.validate_for(&request).is_err(), "{pointer}");
+    }
+    let mut missing = installed;
+    missing["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("observation");
+    let missing: NetworkEngineResponse = serde_json::from_value(missing).unwrap();
+    assert!(missing.validate_for(&request).is_err());
+
     for operation in [
         NetworkEngineOperation::Inspect,
         NetworkEngineOperation::Remove,
