@@ -1633,8 +1633,10 @@ mod tests {
         let foreign = fs::read(&other_path).unwrap();
         let manual = fixture.0.join("ssh/manual.conf");
         fs::write(&manual, "Host manual\n  HostName manual.example.test\n").unwrap();
-        let key = path.with_extension("key");
-        fs::write(&key, b"reusable identity fixture").unwrap();
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            fs::write(path.with_extension(suffix), b"selected key fixture").unwrap();
+            fs::write(other_path.with_extension(suffix), b"other key fixture").unwrap();
+        }
         let config_path = fixture.0.join("codex-app/config.json");
         let other_connection = serde_json::json!({"sshAlias":selector_alias(&other), "projects":[{"remotePath":"/workspace"}]});
         let manual_connection =
@@ -1664,6 +1666,12 @@ mod tests {
         renamed[0].name = spacesuit_provider_kubernetes::ObjectName::new("renamed-system").unwrap();
         unregister_kubernetes_runtime_at(&fixture.0.join("ssh"), &runtime, &renamed).unwrap();
         assert_eq!(fs::read(&path).unwrap(), selected_bytes);
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            assert_eq!(
+                fs::read(path.with_extension(suffix)).unwrap(),
+                b"selected key fixture"
+            );
+        }
         assert_eq!(
             fs::read(&config_path).unwrap(),
             serde_json::to_vec(&config).unwrap()
@@ -1680,7 +1688,13 @@ mod tests {
         assert!(!path.with_extension("endpoint").exists());
         assert_eq!(fs::read(&other_path).unwrap(), foreign);
         assert!(other_path.with_extension("endpoint").exists());
-        assert_eq!(fs::read(&key).unwrap(), b"reusable identity fixture");
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            assert!(!path.with_extension(suffix).exists());
+            assert_eq!(
+                fs::read(other_path.with_extension(suffix)).unwrap(),
+                b"other key fixture"
+            );
+        }
         assert_eq!(
             fs::read_to_string(manual).unwrap(),
             "Host manual\n  HostName manual.example.test\n"
@@ -1823,6 +1837,7 @@ mod tests {
         let path = directory.join(format!("{key_id}.conf"));
         let key_path = directory.join(format!("{key_id}.key"));
         fs::write(&key_path, b"reusable identity fixture").unwrap();
+        fs::write(key_path.with_extension("key.pub"), b"public key fixture").unwrap();
         let identity = DesktopSshIdentity {
             key_id,
             host_alias,
@@ -1890,6 +1905,7 @@ mod tests {
             }
             drop(readers);
         }
+        assert_eq!(fs::read(&key_path).unwrap(), b"reusable identity fixture");
         assert!(
             unregister_at(
                 &directory,
@@ -1904,7 +1920,9 @@ mod tests {
         );
         assert!(!path.exists());
         assert!(!path.with_extension("endpoint").exists());
-        assert_eq!(fs::read(key_path).unwrap(), b"reusable identity fixture");
+        for suffix in ["key", "key.pub", "known_hosts"] {
+            assert!(!path.with_extension(suffix).exists());
+        }
         assert_eq!(fs::read(other_path).unwrap(), other_before);
         assert_eq!(fs::read(config_path).unwrap(), desktop_before);
     }

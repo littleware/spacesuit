@@ -3776,9 +3776,16 @@ mod tests {
     fn unfinished_launch_owns_capability_when_an_environment_registration_remains() {
         let directory = TestDirectory::new();
         let (mut controller, _lease) = fresh_controller(&directory);
+        let quota = RuntimeControllerQuota {
+            max_environments: 1,
+            max_running_environments: 1,
+        };
+        controller.state.installation_quota = quota;
+        controller.state.fresh_host.as_mut().unwrap().templates[0].project_quota = quota;
         run_fresh(&mut controller, fresh_create("initial-launch"));
         let claim = fresh_claim(&mut controller);
-        let (profile, environment) = fresh_import(&claim);
+        let (mut profile, environment) = fresh_import(&claim);
+        profile.project_quota = quota;
         controller
             .finish_fresh_created(&claim.fence(), profile, environment.clone(), connection())
             .unwrap();
@@ -3800,7 +3807,7 @@ mod tests {
             launch_mode: RuntimeProjectLaunchMode::Runtime,
             available: true,
         };
-        controller
+        let RuntimeControllerRemoteReceipt::Fresh(pending) = controller
             .handle_prepared_launch(
                 request.clone(),
                 claim.environment_instance_id,
@@ -3809,8 +3816,12 @@ mod tests {
                 project,
                 &mut FakeBackend::default(),
             )
-            .unwrap();
-        controller
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(pending.outcome, FreshOutcome::Pending);
+        let uncertain = controller
             .finish_runtime_launch_failure(
                 &request.idempotency_key,
                 RuntimeControllerErrorCode::Runtime,
@@ -3818,10 +3829,13 @@ mod tests {
                 Some("workspace preparation failed".to_owned()),
             )
             .unwrap();
+        assert_eq!(uncertain.outcome, FreshOutcome::Uncertain);
+        assert_eq!(uncertain.operation_id, pending.operation_id);
         drop(controller);
         let controller =
-            RuntimeController::open(directory.path().join("fresh"), id("runtime-1"), quota())
+            RuntimeController::open(directory.path().join("fresh"), id("runtime-1"), quota)
                 .unwrap();
+        assert_eq!(controller.pending_launch_receipt(), Some(&uncertain));
         let capability = controller.capability_snapshot().unwrap();
         assert!(capability.environments.is_empty());
         let unfinished = capability.unfinished_launch.unwrap();
@@ -4088,11 +4102,41 @@ mod tests {
             Some(RuntimeControllerErrorCode::Registration)
         );
         assert!(journal_events(&directory.path().join("fresh")).is_empty());
-        run_fresh(&mut controller, fresh_create("create-1"));
+        let request = fresh_create("create-1");
+        let pending = run_fresh(&mut controller, request.clone());
         let claim = fresh_claim(&mut controller);
+        for (key, outcome) in [
+            ("while-pending", FreshOutcome::Pending),
+            ("while-uncertain", FreshOutcome::Uncertain),
+        ] {
+            let original = if outcome == FreshOutcome::Uncertain {
+                controller.finish_fresh_uncertain(&claim.fence()).unwrap()
+            } else {
+                pending.clone()
+            };
+            assert_eq!(original.outcome, outcome);
+            assert_eq!(original.operation_id, pending.operation_id);
+            assert!(controller.project_native_host_available(&id("project-1")));
+            let mut competing = fresh_create(key);
+            if let RuntimeControllerRemoteRequest::CreateFresh(create) = &mut competing {
+                create.session_name =
+                    Some(crate::environment::EnvironmentInstanceId::new("second").unwrap());
+            }
+            let rejected = run_fresh(&mut controller, competing);
+            assert_eq!(rejected.outcome, FreshOutcome::Failed);
+            assert_ne!(
+                rejected.error_code,
+                Some(RuntimeControllerErrorCode::Registration)
+            );
+            assert!(rejected.operation_id.is_none());
+            assert_eq!(controller.pending_launch_receipt(), Some(&original));
+            assert_eq!(run_fresh(&mut controller, request.clone()), original);
+            assert_eq!(controller.state.fresh_creations.len(), 1);
+            assert_eq!(journal_events(&directory.path().join("fresh")).len(), 1);
+        }
         let (mut profile, environment) = fresh_import(&claim);
         profile.project_quota = controller.state.installation_quota;
-        controller
+        let created = controller
             .finish_fresh_created(
                 &claim.fence(),
                 profile.clone(),
@@ -4100,6 +4144,8 @@ mod tests {
                 connection(),
             )
             .unwrap();
+        assert_eq!(created.outcome, FreshOutcome::Created);
+        assert_eq!(created.operation_id, pending.operation_id);
         let mut rejected_request = fresh_create("create-2");
         if let RuntimeControllerRemoteRequest::CreateFresh(create) = &mut rejected_request {
             create.session_name =
