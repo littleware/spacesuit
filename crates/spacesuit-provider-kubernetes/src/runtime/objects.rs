@@ -623,7 +623,7 @@ fn build(
     // mount. That mount and its immutable image parent protect the selected
     // keys; OpenSSH's ordinary writable-directory check cannot describe it.
     let ssh = format!(
-        "Port 2222\nListenAddress 0.0.0.0\nHostKey /home/{user}/.codex/spacesuit-ssh/host_key\nPidFile /run/sshd.pid\nAuthorizedKeysFile /spacesuit/keys/authorized_keys\nAllowUsers {user}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes no\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME=/home/{user}/.codex\nSubsystem sftp internal-sftp\n"
+        "Port 2222\nListenAddress 0.0.0.0\nHostKey /home/{user}/.codex/spacesuit-ssh/host_key\nPidFile /run/sshd.pid\nAuthorizedKeysFile /spacesuit/keys/authorized_keys\nAllowUsers {user}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes no\nAllowTcpForwarding local\nPermitOpen 127.0.0.1:*\nAllowStreamLocalForwarding no\nAllowAgentForwarding no\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME=/home/{user}/.codex\nSubsystem sftp internal-sftp\n"
     );
     let mut bootstrap_data = BTreeMap::from([("sshd_config".to_owned(), ssh)]);
     if let Some(content) = requirements {

@@ -119,38 +119,75 @@ impl StatusCommand {
             &state,
             current_timestamp(),
         )?;
-        match self.format {
-            StatusFormat::Human => println!(
-                "environment {} project={} lifecycle={:?} compatibility={:?}",
-                report.environment_id, state.project_id, state.lifecycle, report.verdict
-            ),
-            StatusFormat::Json => println!(
-                "{}",
-                serde_json::to_string(&report)
-                    .expect("the validated compatibility report always serializes")
-            ),
+        render_status(
+            &state,
+            &report,
+            enforcement,
+            self.format,
+            &mut io::stdout().lock(),
+            &mut io::stderr().lock(),
+        )
+    }
+}
+
+fn render_status(
+    state: &EnvironmentStateRecord,
+    report: &EnvironmentCompatibilityReport,
+    enforcement: Option<EnforcementState>,
+    format: StatusFormat,
+    output: &mut impl io::Write,
+    error_output: &mut impl io::Write,
+) -> Result<(), CommandError> {
+    let stdout_error = |error| panic!("failed printing to stdout: {error}");
+    let stderr_error = |error| panic!("failed printing to stderr: {error}");
+    match format {
+        StatusFormat::Human => writeln!(
+            output,
+            "environment {} project={} lifecycle={:?} compatibility={:?}",
+            report.environment_id, state.project_id, state.lifecycle, report.verdict
+        ),
+        StatusFormat::Json => writeln!(
+            output,
+            "{}",
+            serde_json::to_string(report)
+                .expect("the validated compatibility report always serializes")
+        ),
+    }
+    .unwrap_or_else(stdout_error);
+    if report
+        .backend
+        .as_ref()
+        .is_some_and(|backend| backend.provider == "kubernetes")
+    {
+        let note = "Container-engine access is unavailable on Kubernetes; default-mode engine requests are ineffective.";
+        match format {
+            StatusFormat::Human => writeln!(output, "{note}").unwrap_or_else(stdout_error),
+            StatusFormat::Json => writeln!(error_output, "{note}").unwrap_or_else(stderr_error),
         }
-        if let Some(enforcement) = enforcement {
-            match self.format {
-                StatusFormat::Human => println!("{}", enforcement.summary()),
-                StatusFormat::Json => {
-                    let digest = Digest::of_json(
-                        &serde_json::json!({"enforcement": &enforcement, "evaluatedAt": report.evaluated_at}),
-                    )?;
-                    let envelope = MachineEnvelope::enforcement_state(
-                        Id::new(format!("status:{}", &digest.as_str()[7..]))?,
-                        enforcement,
-                    );
-                    eprintln!(
-                        "{}",
-                        serde_json::to_string(&envelope)
-                            .expect("typed enforcement output serializes")
-                    );
-                }
+    }
+    if let Some(enforcement) = enforcement {
+        match format {
+            StatusFormat::Human => {
+                writeln!(output, "{}", enforcement.summary()).unwrap_or_else(stdout_error);
+            }
+            StatusFormat::Json => {
+                let digest = Digest::of_json(
+                    &serde_json::json!({"enforcement": &enforcement, "evaluatedAt": report.evaluated_at}),
+                )?;
+                let envelope = MachineEnvelope::enforcement_state(
+                    Id::new(format!("status:{}", &digest.as_str()[7..]))?,
+                    enforcement,
+                );
+                writeln!(
+                    error_output,
+                    "{}",
+                    serde_json::to_string(&envelope).expect("typed enforcement output serializes")
+                )
+                .unwrap_or_else(stderr_error);
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Args)]
@@ -3781,6 +3818,95 @@ mod tests {
             ])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn status_routes_engine_limitation_only_for_observed_kubernetes() {
+        use super::{StatusFormat, render_status};
+        use spacesuit_core::operations::{
+            BackendCompatibility, CompatibilityVerdict, ContractRecordReference,
+            EnvironmentCompatibilityReport, VersionReport,
+        };
+
+        let note = "Container-engine access is unavailable on Kubernetes; default-mode engine requests are ineffective.";
+        let version = VersionReport::current().unwrap();
+        let mut state = EnvironmentStateRecord::new(
+            Id::new("project-status").unwrap(),
+            Id::new("environment-status").unwrap(),
+            LifecycleState::Absent,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-10-14T00:00:00Z",
+        )
+        .unwrap();
+        for (provider, format, stdout_notes, stderr_notes) in [
+            (None, StatusFormat::Human, 0, 0),
+            (None, StatusFormat::Json, 0, 0),
+            (Some("docker"), StatusFormat::Human, 0, 0),
+            (Some("docker"), StatusFormat::Json, 0, 0),
+            (Some("kubernetes"), StatusFormat::Human, 1, 0),
+            (Some("kubernetes"), StatusFormat::Json, 0, 1),
+        ] {
+            state.backend = provider.map(|provider| BackendCompatibility {
+                provider: provider.to_owned(),
+                runtime_name: Id::new("runtime-status").unwrap(),
+                runtime_version: "1.36.2".to_owned(),
+                target_fingerprint: Digest::of_text("status-target"),
+                evidence: ContractRecordReference::new(
+                    "IFC-HOST-CONTROL-OPERATIONS-001",
+                    "1.0.0",
+                    "runtime-resource-inspection",
+                    "environment-status",
+                    Digest::of_text("status-inspection"),
+                )
+                .unwrap(),
+                verdict: CompatibilityVerdict::Compatible,
+            });
+            let report = EnvironmentCompatibilityReport::from_state(
+                &version,
+                &state,
+                "2026-10-14T00:00:01Z",
+            )
+            .unwrap();
+            let (mut output, mut error_output) = (Vec::new(), Vec::new());
+            render_status(
+                &state,
+                &report,
+                None,
+                format,
+                &mut output,
+                &mut error_output,
+            )
+            .unwrap();
+            let stdout = std::str::from_utf8(&output).unwrap();
+            let stderr = std::str::from_utf8(&error_output).unwrap();
+            assert_eq!(
+                stdout.lines().filter(|line| *line == note).count(),
+                stdout_notes
+            );
+            assert_eq!(
+                stderr.lines().filter(|line| *line == note).count(),
+                stderr_notes
+            );
+            if format == StatusFormat::Json {
+                let parsed: EnvironmentCompatibilityReport =
+                    serde_json::from_slice(&output).unwrap();
+                parsed.validate(&version.supported_schemas).unwrap();
+                assert_eq!(parsed, report);
+            } else {
+                assert_eq!(
+                    stdout.lines().next(),
+                    Some(
+                        "environment environment-status project=project-status lifecycle=Absent compatibility=Unverified"
+                    )
+                );
+            }
+        }
     }
 
     #[test]
