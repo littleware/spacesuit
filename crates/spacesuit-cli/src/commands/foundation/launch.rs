@@ -376,7 +376,11 @@ pub(crate) fn launch_registered_environment(
         project.as_str(),
         instance,
     )?)?;
-    let identity = desktop_ssh::prepare_identity(project.as_str(), instance, &environment)?;
+    let identity = {
+        let store = OperationsStore::for_current_user()?;
+        let _environment_set = super::lock_environment_set(&store)?;
+        desktop_ssh::prepare_identity(project.as_str(), instance, &environment)?
+    };
     let public_key = std::str::from_utf8(identity.public_key())
         .map_err(|_| HostControlError::provider_contract_mismatch())?
         .trim()
@@ -552,7 +556,11 @@ pub(crate) fn launch_runtime_environment(
     let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
         project, instance,
     )?)?;
-    let identity = desktop_ssh::prepare_identity(project, instance, &environment_id)?;
+    let identity = {
+        let store = OperationsStore::for_current_user()?;
+        let _environment_set = super::lock_environment_set(&store)?;
+        desktop_ssh::prepare_identity(project, instance, &environment_id)?
+    };
     let public_key = std::str::from_utf8(identity.public_key())
         .map_err(|_| HostControlError::provider_contract_mismatch())?
         .trim()
@@ -624,7 +632,11 @@ pub(crate) fn launch_kubernetes_environment(
     let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
         &project, instance,
     )?)?;
-    let identity = desktop_ssh::prepare_identity(&project, instance, &environment_id)?;
+    let identity = {
+        let store = OperationsStore::for_current_user()?;
+        let _environment_set = super::lock_environment_set(&store)?;
+        desktop_ssh::prepare_identity(&project, instance, &environment_id)?
+    };
     let public_key = std::str::from_utf8(identity.public_key())
         .map_err(|_| HostControlError::provider_contract_mismatch())?
         .trim()

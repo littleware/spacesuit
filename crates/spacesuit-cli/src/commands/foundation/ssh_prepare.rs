@@ -166,11 +166,16 @@ fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint,
                 "the selected SSH environment is not running; run spacesuit launch",
             ));
         }
-        let identity = desktop_ssh::prepare_identity(
-            selector.project_id.as_str(),
-            &selector.session,
-            &selector.environment_id,
-        )?;
+        let identity = {
+            let store = OperationsStore::for_current_user()?;
+            // Match-exec must not wait while OpenSSH holds the configuration open.
+            let _environment_set = store.lock_environment_set()?;
+            desktop_ssh::prepare_identity(
+                selector.project_id.as_str(),
+                &selector.session,
+                &selector.environment_id,
+            )?
+        };
         let registration = desktop_ssh::register(&identity, current.ssh, Some(selector))?;
         identity.record_container(
             &runtime::runtime_for_project(&selector.project_id)?.target,

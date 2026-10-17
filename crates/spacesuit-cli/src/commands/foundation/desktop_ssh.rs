@@ -752,7 +752,11 @@ fn register_transport(
         .directory
         .join(format!("{}.endpoint", identity.key_id));
     let known_host = format!("{alias} {}\n", ready.host_public_key);
-    replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
+    if read_regular_file(&known_hosts, MAX_SSH_CONFIG_BYTES)?.as_deref()
+        != Some(known_host.as_bytes())
+    {
+        replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
+    }
     let endpoint_configuration = format!(
         "{connection}  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n  ProxyCommand {}\n  ProxyJump none\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
         ready.endpoint.host_address,
@@ -787,11 +791,15 @@ fn register_transport(
     if previous.as_deref() != Some(configuration.as_bytes()) {
         replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     }
-    replace_file(
-        &endpoint_path,
-        endpoint_configuration.as_bytes(),
-        Some(0o600),
-    )?;
+    if read_regular_file(&endpoint_path, MAX_SSH_CONFIG_BYTES)?.as_deref()
+        != Some(endpoint_configuration.as_bytes())
+    {
+        replace_file(
+            &endpoint_path,
+            endpoint_configuration.as_bytes(),
+            Some(0o600),
+        )?;
+    }
     verify_transport(&alias, &ready.endpoint, &endpoint_path, proxy.is_some())?;
     Ok(DesktopSshRegistration {
         host_alias: alias,
@@ -1826,12 +1834,52 @@ mod tests {
             radio_endpoint: None,
             host_public_key: "unused fixture key".into(),
         };
-        assert!(register_transport(&identity, ready, Some(&selected), None, &clients).is_err());
+        let invalid_endpoint =
+            "OPS_INVALID_REQUEST: the SSH endpoint must use a nonzero loopback port";
+        assert_eq!(
+            register_transport(&identity, ready.clone(), Some(&selected), None, &clients)
+                .unwrap_err()
+                .to_string(),
+            invalid_endpoint
+        );
         let published = fs::read(&path).unwrap();
         let recorded = read_client_registration(&published).unwrap();
         assert_eq!(recorded.kubernetes.as_ref(), Some(&resources));
         assert!(recorded.container.is_none());
+        assert_eq!(read_selector(&published).unwrap().as_ref(), Some(&selected));
         assert!(path.with_extension("endpoint").is_file());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            // K06: retained connection files stay usable while OpenSSH reads them.
+            let paths = [
+                path.with_extension("known_hosts"),
+                path.with_extension("endpoint"),
+            ];
+            let snapshots: Vec<_> = paths.iter().map(|path| fs::read(path).unwrap()).collect();
+            let readers: Vec<_> = paths
+                .iter()
+                .map(|path| {
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(path)
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(
+                register_transport(&identity, ready, Some(&selected), None, &clients)
+                    .unwrap_err()
+                    .to_string(),
+                invalid_endpoint
+            );
+            assert_eq!(fs::read(&path).unwrap(), published);
+            for (path, snapshot) in paths.iter().zip(snapshots) {
+                assert_eq!(fs::read(path).unwrap(), snapshot);
+            }
+            drop(readers);
+        }
         assert!(
             unregister_at(
                 &directory,
