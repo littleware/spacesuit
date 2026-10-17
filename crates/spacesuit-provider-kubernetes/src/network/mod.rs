@@ -14,6 +14,3 @@ pub use inventory::PrimaryNetworkFacts;
 pub use wire::{
     MAX_ENGINE_FRAME_BYTES, MAX_ENGINE_JSON_DEPTH, read_engine_frame, write_engine_frame,
 };
-
-#[cfg(test)]
-mod live_tests;

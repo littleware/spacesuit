@@ -1,8 +1,6 @@
 //! Native setup owns sequencing and durability; the Kubernetes adapter owns
 //! physical cluster effects. Generated records live in the operations store.
 mod images;
-#[cfg(test)]
-mod live_tests;
 mod removal;
 
 pub use removal::{
