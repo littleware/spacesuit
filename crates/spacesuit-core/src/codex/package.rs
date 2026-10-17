@@ -153,6 +153,14 @@ PROCESSES
 exit 0
 "#;
 pub const CODEX_RUNTIME_FACTS_SCRIPT: &str = r#"set -eu
+auxiliary="$3/codex-resources/zsh/bin/zsh"
+if test ! -e "$3/codex-resources/zsh" && test ! -L "$3/codex-resources/zsh"; then
+    auxiliary="$3/codex-resources/voice/bin/codex-voice-host"
+fi
+for path in "$3/codex-resources" "$(dirname "$(dirname "$auxiliary")")" "$(dirname "$auxiliary")" "$auxiliary"; do
+    test ! -L "$path"
+done
+test -f "$auxiliary"
 cat -- "$1"
 printf '\0'
 cat -- "$2"
@@ -162,7 +170,8 @@ printf '\0'
 cat -- "$4"
 printf '\0'
 shift 4
-stat --dereference --format=%u:%a -- "$@"
+stat --dereference --format=%u:%a -- "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" \
+    "$auxiliary" "${10}" "${11}" "${12}" "${13}"
 "#;
 
 pub const CODEX_RUNTIME_USER_CHECK_SCRIPT: &str = r#"set -eu
@@ -201,9 +210,17 @@ inspect_codex_package() {
     jq -e --arg release "$inspect_release" --arg target "$inspect_target" \
         '.layoutVersion == 1 and .version == $release and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
         "$active/codex-package.json" >/dev/null || return 1
+    auxiliary="$active/codex-resources/zsh/bin/zsh"
+    if test ! -e "$active/codex-resources/zsh" && test ! -L "$active/codex-resources/zsh"; then
+        auxiliary="$active/codex-resources/voice/bin/codex-voice-host"
+    fi
+    for path in "$active/codex-resources" "$(dirname "$(dirname "$auxiliary")")" "$(dirname "$auxiliary")" "$auxiliary"; do
+        test ! -L "$path" || return 1
+    done
+    test -f "$auxiliary" || return 1
     for path in "$active" "$active/bin" "$active/codex-path" "$active/codex-resources" \
         "$active/bin/codex" "$active/bin/codex-code-mode-host" "$active/codex-path/rg" \
-        "$active/codex-resources/bwrap" "$active/codex-resources/zsh/bin/zsh"; do
+        "$active/codex-resources/bwrap" "$auxiliary"; do
         test "$(stat -Lc '%u:%a' "$path")" = 0:555 || return 1
     done
     for path in "$active/.spacesuit-runtime.json" "$active/codex-package.json"; do
@@ -314,7 +331,8 @@ core_members=$(printf '%s\n' \
     'codex-path/' \
     'codex-path/rg' \
     'codex-resources/' \
-    'codex-resources/bwrap' \
+    'codex-resources/bwrap' | LC_ALL=C sort)
+zsh_members=$(printf '%s\n' \
     'codex-resources/zsh/' \
     'codex-resources/zsh/bin/' \
     'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)
@@ -362,7 +380,9 @@ voice_members=$(printf '%s\n' \
     'codex-resources/voice/manifest.json' \
     'codex-resources/voice/runtime.json' \
     'codex-resources/voice/sources.json')
-test "$package_members" = "$core_members" \
+legacy_members=$(printf '%s\n' "$core_members" "$zsh_members" | LC_ALL=C sort)
+test "$package_members" = "$legacy_members" \
+    || test "$package_members" = "$(printf '%s\n' "$legacy_members" "$voice_members" | LC_ALL=C sort)" \
     || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"
 package_listing=$(tar --list --verbose --gzip --file "$archive")
 test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"
@@ -388,8 +408,10 @@ chmod 0555 \
     "$stage/bin/codex" \
     "$stage/bin/codex-code-mode-host" \
     "$stage/codex-path/rg" \
-    "$stage/codex-resources/bwrap" \
-    "$stage/codex-resources/zsh/bin/zsh"
+    "$stage/codex-resources/bwrap"
+if test -f "$stage/codex-resources/zsh/bin/zsh"; then
+    chmod 0555 "$stage/codex-resources/zsh/bin/zsh"
+fi
 if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
     chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
 fi

@@ -229,7 +229,8 @@ RUN set -eux; \
         'codex-path/' \
         'codex-path/rg' \
         'codex-resources/' \
-        'codex-resources/bwrap' \
+        'codex-resources/bwrap' | LC_ALL=C sort)"; \
+    zsh_members="$(printf '%s\n' \
         'codex-resources/zsh/' \
         'codex-resources/zsh/bin/' \
         'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)"; \
@@ -277,7 +278,9 @@ RUN set -eux; \
         'codex-resources/voice/manifest.json' \
         'codex-resources/voice/runtime.json' \
         'codex-resources/voice/sources.json')"; \
-    test "$package_members" = "$core_members" \
+    legacy_members="$(printf '%s\n' "$core_members" "$zsh_members" | LC_ALL=C sort)"; \
+    test "$package_members" = "$legacy_members" \
+        || test "$package_members" = "$(printf '%s\n' "$legacy_members" "$voice_members" | LC_ALL=C sort)" \
         || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"; \
     package_listing="$(tar --list --verbose --gzip --file /tmp/codex-package.tar.gz)"; \
     test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"; \
@@ -309,8 +312,10 @@ RUN set -eux; \
         /opt/spacesuit/codex-package-image/bin/codex \
         /opt/spacesuit/codex-package-image/bin/codex-code-mode-host \
         /opt/spacesuit/codex-package-image/codex-path/rg \
-        /opt/spacesuit/codex-package-image/codex-resources/bwrap \
-        /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
+        /opt/spacesuit/codex-package-image/codex-resources/bwrap; \
+    if test -f /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; then \
+        chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
+    fi; \
     if test -f /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; then \
         chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; \
     fi; \
