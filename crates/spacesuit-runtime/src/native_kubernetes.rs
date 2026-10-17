@@ -72,9 +72,6 @@ where
     } else {
         compose_default_image_reference(root)?
     };
-    // Resolve before any registration or source mutation. The
-    // Controller receives the immutable platform manifest rather than a tag.
-    let image = ContainerImage::new(resolve_image(&reference)?.as_str())?;
     let configuration = configuration.with_kubernetes_backend(
         &deployment
             .backend_configuration()
@@ -94,22 +91,28 @@ where
         .map_err(HostControlError::from)?;
     let mut provider = KubernetesRuntimeProvider::new(system.client().clone(), deployment.clone())
         .map_err(HostControlError::from)?;
-    system.ensure_controller()?;
-    let ControllerAdminResponse::InstallationQuota { quota } =
-        system.controller_admin(&ControllerAdminRequest::QueryInstallationQuota)?
-    else {
-        return Err(
-            HostControlError::backend_rejected("selected Controller quota is unavailable").into(),
-        );
-    };
     let (project, ()) = crate::preparation::prepare_project(
         root,
         configuration,
         runtime,
         &mut provider,
         Some(&binding),
-        |_| Ok::<_, E>((image, false)),
-        || Ok((quota, ())),
+        |_| {
+            let image = ContainerImage::new(resolve_image(&reference)?.as_str())?;
+            Ok::<_, E>((image, false))
+        },
+        || {
+            system.ensure_controller()?;
+            let ControllerAdminResponse::InstallationQuota { quota } =
+                system.controller_admin(&ControllerAdminRequest::QueryInstallationQuota)?
+            else {
+                return Err(HostControlError::backend_rejected(
+                    "selected Controller quota is unavailable",
+                )
+                .into());
+            };
+            Ok((quota, ()))
+        },
     )?;
     if project.projections.mounts != mounts {
         return Err(HostControlError::backend_rejected(

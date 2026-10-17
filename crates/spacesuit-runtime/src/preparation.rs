@@ -17,10 +17,13 @@ use spacesuit_core::{
         OperationalSelector, ResolvedPlan, compile_resolved_plan,
     },
     host_control::HostControlError,
+    network_control::CodexEgressRequirement,
     operations::{NamedRuntime, TargetArchitecture},
     projections::{
-        PreparedGitContext, PreparedProjectionSet, ProjectionError, compile_projection_manifest,
-        prepare_projection_set_with_git_contexts_and_manager, projection_target_claims,
+        AuthenticationCapture, AuthenticationDelivery, AuthenticationSnapshot, PreparedGitContext,
+        PreparedProjectionSet, ProjectionError, capture_authentication,
+        compile_projection_manifest, prepare_projection_set_with_git_contexts_and_manager,
+        projection_target_claims,
     },
     runtime_control::RuntimeControllerQuota,
     workspace::{WorkspaceError, prepare_workspace},
@@ -133,9 +136,11 @@ where
         !git_context_credential_ids.contains(secret.projection_id().as_str())
             || Some(secret.projection_id().as_str()) == workspace_credential
     });
+    let (authentication, codex_egress) =
+        capture_project_authentication(&configuration, &mut projections)?;
     let (image, codex_image_refresh_allowed) = prepare_image(discovery.architecture())?;
     let (project_quota, connection) = connect()?;
-    let mut project = PreparedProject {
+    let project = PreparedProject {
         runtime_id: runtime.runtime_id.clone(),
         target_fingerprint: runtime.target.fingerprint().clone(),
         configuration,
@@ -145,12 +150,61 @@ where
         codex_image_refresh_allowed,
         workspace,
         projections,
-        authentication: None,
-        codex_egress: None,
+        authentication,
+        codex_egress,
         dev_container_attach: DevContainerAttachIdentity::for_project_root(project_root)?,
         project_quota,
     };
-    project.capture_authentication()?;
     project.validate(&project.runtime_id, &runtime.target)?;
     Ok((project, connection))
+}
+
+/// Capture authentication and its routing metadata before provider effects.
+fn capture_project_authentication(
+    configuration: &ConfigurationDocument,
+    projections: &mut PreparedProjectionSet,
+) -> Result<
+    (
+        Option<AuthenticationSnapshot>,
+        Option<CodexEgressRequirement>,
+    ),
+    HostControlError,
+> {
+    let mut codex_egress = None;
+    let authentication = match projections.authentication.take() {
+        Some(intent)
+            if intent.delivery() == AuthenticationDelivery::Copy
+                || configuration.network_control_enabled() =>
+        {
+            let copy = intent.delivery() == AuthenticationDelivery::Copy;
+            match capture_authentication(intent, None) {
+                AuthenticationCapture::Available(snapshot) => {
+                    if configuration.network_control_enabled() {
+                        let mode = snapshot.codex_authentication_mode().map_err(|_| HostControlError::invalid("selected authentication mode is unavailable for network compilation"))?;
+                        codex_egress = Some(
+                            spacesuit_core::network_control::resolve_active_codex_egress(
+                                configuration,
+                                mode,
+                            )
+                            .map_err(|error| HostControlError::invalid(error.message))?,
+                        );
+                    }
+                    copy.then_some(snapshot)
+                }
+                AuthenticationCapture::Unavailable(_) => {
+                    if configuration.network_control_enabled() {
+                        return Err(HostControlError::invalid(
+                            "strong network registration requires the selected Codex authentication mode",
+                        ));
+                    }
+                    eprintln!(
+                        "Selected copy-auth source is unavailable; no replacement will be published and any retained environment authentication will be preserved."
+                    );
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    Ok((authentication, codex_egress))
 }

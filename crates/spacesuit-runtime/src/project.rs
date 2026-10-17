@@ -8,10 +8,7 @@ use spacesuit_core::{
     },
     configuration::{ConfigurationDocument, Digest, ResolvedPlan},
     host_control::{HostControlError, Id},
-    projections::{
-        AuthenticationCapture, AuthenticationDelivery, AuthenticationSnapshot,
-        PreparedProjectionSet, capture_authentication, validate_prepared_projections,
-    },
+    projections::{AuthenticationSnapshot, PreparedProjectionSet, validate_prepared_projections},
     runtime_control::{FreshTemplateCapability, RuntimeControllerQuota},
     workspace::PreparedWorkspace,
 };
@@ -61,53 +58,6 @@ impl std::fmt::Debug for PreparedProject {
 }
 
 impl PreparedProject {
-    /// Finish native capture before transport. Strong networking captures the
-    /// selected auth mode's public endpoints. Live credentials remain a mount;
-    /// only explicit copy delivery retains credential bytes.
-    pub fn capture_authentication(&mut self) -> Result<(), HostControlError> {
-        self.codex_egress = None;
-        self.authentication = match self.projections.authentication.take() {
-            Some(intent)
-                if intent.delivery() == AuthenticationDelivery::Copy
-                    || self.configuration.network_control_enabled() =>
-            {
-                let copy = intent.delivery() == AuthenticationDelivery::Copy;
-                match capture_authentication(intent, None) {
-                    AuthenticationCapture::Available(snapshot) => {
-                        if self.configuration.network_control_enabled() {
-                            let mode = snapshot.codex_authentication_mode().map_err(|_| HostControlError::invalid("selected authentication mode is unavailable for network compilation"))?;
-                            self.codex_egress = Some(
-                                spacesuit_core::network_control::resolve_active_codex_egress(
-                                    &self.configuration,
-                                    mode,
-                                )
-                                .map_err(|_| {
-                                    HostControlError::invalid(
-                                        "selected Codex endpoint cannot be compiled exactly",
-                                    )
-                                })?,
-                            );
-                        }
-                        copy.then_some(snapshot)
-                    }
-                    AuthenticationCapture::Unavailable(_) => {
-                        if self.configuration.network_control_enabled() {
-                            return Err(HostControlError::invalid(
-                                "strong network registration requires the selected Codex authentication mode",
-                            ));
-                        }
-                        eprintln!(
-                            "Selected copy-auth source is unavailable; no replacement will be published and any retained environment authentication will be preserved."
-                        );
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
-        Ok(())
-    }
-
     pub fn validate(
         &self,
         runtime_id: &Id,
