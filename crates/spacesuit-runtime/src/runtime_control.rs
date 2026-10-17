@@ -689,7 +689,10 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     prior: Option<&RuntimeEnvironmentState<P::ResourceSet>>,
     applied_inputs: Option<&PreparedProject>,
     cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
-    cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
+    cached: Option<(
+        crate::codex_update::OfficialCodexRelease,
+        impl FnOnce(&crate::codex_update::OfficialCodexRelease) -> Option<Vec<u8>>,
+    )>,
 ) -> Result<(LaunchedEnvironment<P::ResourceSet>, Option<String>), HostControlError> {
     use crate::project::prepare_runtime_workspace;
     use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
@@ -786,7 +789,8 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             release: runtime.release.clone(),
             reason: None,
         });
-    if let Some((release, archive)) = cached.filter(|_| !resources.defers_runtime_activation()) {
+    if let Some((release, load_archive)) = cached.filter(|_| !resources.defers_runtime_activation())
+    {
         timing.next("runtime.update-selection");
         if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
             && release.architecture == runtime.architecture
@@ -794,26 +798,28 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
                 .runtime_is_quiescent(&resources)
                 .map_err(effect_failure)?
         {
-            let prepared = crate::codex_update::PreparedCodexUpdate::Package {
-                current: runtime.clone(),
-                release,
-                explicit: false,
-            };
-            let (updated, result) = crate::codex_update::apply_prepared(
-                provider.as_mut(),
-                &resources,
-                &operation.operation_id,
-                &project.plan,
-                prepared,
-                Some(archive),
-            )?;
-            runtime = updated;
-            last_launch_codex_update = Some(result);
-            // Reobserve across the package mutation boundary; ordinary
-            // launches retain the combined inspection from the base.
-            existing_process = provider
-                .discover_app_server(&resources, &instance, &runtime.runtime_digest)
-                .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
+            if let Some(archive) = load_archive(&release) {
+                let prepared = crate::codex_update::PreparedCodexUpdate::Package {
+                    current: runtime.clone(),
+                    release,
+                    explicit: false,
+                };
+                let (updated, result) = crate::codex_update::apply_prepared(
+                    provider.as_mut(),
+                    &resources,
+                    &operation.operation_id,
+                    &project.plan,
+                    prepared,
+                    Some(archive),
+                )?;
+                runtime = updated;
+                last_launch_codex_update = Some(result);
+                // Reobserve across the package mutation boundary; ordinary
+                // launches retain the combined inspection from the base.
+                existing_process = provider
+                    .discover_app_server(&resources, &instance, &runtime.runtime_digest)
+                    .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
+            }
         } else {
             last_launch_codex_update = Some(crate::codex_update::CodexUpdateResult::retained(&runtime,
                     (crate::codex_update::is_newer(&release.release, &runtime.release) != Some(false))
@@ -6306,25 +6312,21 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .as_ref()
             .map(|release| release.package_digest.clone());
         self.backend.store.save(&self.backend.state)?;
+        let cache_root = crate::codex_preparation::cache_root(&self.backend.store.root);
+        let mut cache_unavailable = false;
+        let load_archive = |release: &crate::codex_update::OfficialCodexRelease| {
+            let archive = crate::codex_preparation::read_archive(&cache_root, release);
+            cache_unavailable = archive.is_err();
+            archive.ok()
+        };
         let cached = if automatic && latest_policy.configuration.codex_update_on_start() {
-            selection.package.as_ref().and_then(|release| {
-                crate::codex_preparation::read_archive(
-                    &crate::codex_preparation::cache_root(&self.backend.store.root),
-                    release,
-                )
-                .ok()
-                .map(|archive| (release.clone(), archive))
-            })
+            selection
+                .package
+                .clone()
+                .map(|release| (release, load_archive))
         } else {
             None
         };
-        if automatic && selection.package.is_some() && cached.is_none() {
-            self.backend.state.codex_preparation.phase = crate::CodexUpdatePhase::Deferred;
-            self.backend.state.codex_preparation.reason = Some(
-                "the verified package cache is unavailable; request preparation again".to_owned(),
-            );
-            self.backend.store.save(&self.backend.state)?;
-        }
         timing.next("runtime.launch-workspace-request");
         let retained_prior = self.backend.state.environments.get(environment_id).cloned();
         let prior = retained_prior.as_ref();
@@ -6401,7 +6403,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .map(|snapshot| snapshot.source_version().clone())
             .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
         timing.next("runtime.launch-effects");
-        let (launched, key) = self.backend.with_physical_progress(None, |provider| {
+        let launched = self.backend.with_physical_progress(None, |provider| {
             launch_environment(
                 provider,
                 project,
@@ -6413,7 +6415,15 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 launch.cleanup.as_ref(),
                 cached,
             )
-        })??;
+        });
+        if cache_unavailable {
+            self.backend.state.codex_preparation.phase = crate::CodexUpdatePhase::Deferred;
+            self.backend.state.codex_preparation.reason = Some(
+                "the verified package cache is unavailable; request preparation again".to_owned(),
+            );
+            self.backend.store.save(&self.backend.state)?;
+        }
+        let (launched, key) = launched??;
         timing.next("runtime.environment-publication");
         let readiness = EnvironmentReadinessRegistration::for_clients(
             &launched.process,
@@ -8891,27 +8901,28 @@ mod tests {
             instance_id: &Id,
         ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>
         {
-            let process = self
-                .state
-                .lock()
-                .unwrap()
-                .app_servers
-                .get(&resources.environment_id)
-                .cloned()
+            let state = self.state.lock().unwrap();
+            let runtime = state
+                .codex_runtime
+                .clone()
+                .or_else(|| {
+                    state
+                        .app_servers
+                        .get(&resources.environment_id)
+                        .map(|process| crate::CodexRuntimeIdentity {
+                            primary_container_id: resources.container_ownership.resource_id.clone(),
+                            installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+                            release: "0.153.2".to_owned(),
+                            architecture: crate::TargetArchitecture::Arm64,
+                            runtime_digest: process.runtime_digest.clone(),
+                        })
+                })
                 .ok_or(ProviderFailure {
                     diagnostic: None,
                     retryable: false,
                     may_have_mutated: false,
                 })?;
-            let runtime = self.state.lock().unwrap().codex_runtime.clone().unwrap_or(
-                crate::CodexRuntimeIdentity {
-                    primary_container_id: resources.container_ownership.resource_id.clone(),
-                    installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
-                    release: "0.153.2".to_owned(),
-                    architecture: crate::TargetArchitecture::Arm64,
-                    runtime_digest: process.runtime_digest,
-                },
-            );
+            drop(state);
             let process =
                 self.discover_app_server(resources, instance_id, &runtime.runtime_digest)?;
             Ok((runtime, process))
@@ -8923,34 +8934,85 @@ mod tests {
         }
         fn realize(
             &mut self,
-            _: &RuntimeEffect<'_>,
-            _: spacesuit_core::backend::RuntimeWorkspaceRequest<DockerResourceSet>,
+            effect: &RuntimeEffect<'_>,
+            input: spacesuit_core::backend::RuntimeWorkspaceRequest<DockerResourceSet>,
         ) -> Result<RuntimeEffectResponse<DockerResourceSet, DockerResourceSet>, ProviderFailure>
         {
-            panic!("unexpected workspace realization")
+            let environment = Id::new(
+                spacesuit_core::environment::derive_environment_id(
+                    input.configuration.project_id(),
+                    &input.environment_instance,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let mut state = self.state.lock().unwrap();
+            let resources = state
+                .environments
+                .get(&environment)
+                .expect("seeded launch resources")
+                .clone();
+            assert_eq!(resources.image, input.image);
+            assert_eq!(
+                resources.network_access == DockerNetworkAccess::Isolated,
+                input.configuration.network_control_enabled()
+            );
+            state.calls.push("realize");
+            let envelope = spacesuit_core::backend::ProviderRequestEnvelope::new(
+                spacesuit_core::backend::ProviderKind::Docker,
+                if input.prior.is_some() {
+                    ProviderOperation::Reconcile
+                } else {
+                    ProviderOperation::Create
+                },
+                effect.operation_id.clone(),
+                effect.idempotency_key.clone(),
+                resources.owner_id.clone(),
+                environment,
+                target().fingerprint().clone(),
+                Some(effect.plan),
+                None,
+            )
+            .unwrap();
+            let response = DockerFoundationResponse::Workspace(Box::new(resources.clone()))
+                .bind(
+                    &envelope,
+                    &target(),
+                    input.prior.as_ref(),
+                    ProviderStatus::Succeeded,
+                )
+                .unwrap();
+            Ok(spacesuit_core::backend::ProviderResponse {
+                envelope: response.envelope,
+                extension: response.extension,
+                payload: Some(resources),
+            })
         }
         fn reconcile_projection_files(
             &mut self,
             _: &DockerResourceSet,
-            _: &[spacesuit_core::projections::ProjectionFileRecord],
-            _: Vec<spacesuit_core::projections::ProjectionFile>,
+            previous: &[spacesuit_core::projections::ProjectionFileRecord],
+            files: Vec<spacesuit_core::projections::ProjectionFile>,
         ) -> Result<Vec<spacesuit_core::projections::ProjectionFileRecord>, ProviderFailure>
         {
-            panic!("unexpected projection reconciliation")
+            assert!(previous.is_empty() && files.is_empty());
+            Ok(Vec::new())
         }
         fn publish_context_injection(
             &mut self,
             _: &DockerResourceSet,
-            _: Vec<spacesuit_core::projections::ContextInjectionFile>,
+            files: Vec<spacesuit_core::projections::ContextInjectionFile>,
         ) -> Result<(), ProviderFailure> {
-            panic!("unexpected context publication")
+            assert!(files.is_empty());
+            Ok(())
         }
         fn reconcile_codex_managed_requirements(
             &mut self,
             _: &DockerResourceSet,
-            _: Option<spacesuit_core::projections::PreparedManagedCodexRequirements>,
+            requirements: Option<spacesuit_core::projections::PreparedManagedCodexRequirements>,
         ) -> Result<(), ProviderFailure> {
-            panic!("unexpected requirements publication")
+            assert!(requirements.is_none());
+            Ok(())
         }
         fn has_authentication(&mut self, _: &DockerResourceSet) -> Result<bool, ProviderFailure> {
             panic!("unexpected authentication metadata inspection")
@@ -9637,7 +9699,8 @@ mod tests {
 
     #[test]
     fn project_preparation_checks_the_image_before_provisioning() {
-        // TC-CON-CONFIGURATION-POLICY-001: unavailable images have no provisioning effects.
+        // TC-CON-CONFIGURATION-POLICY-001 / TC-SEC-BACKEND-KUBERNETES-001:
+        // incompatible inputs and unavailable images have no provisioning effects.
         let (root, mut service, fake) = recovery_fixture(false);
         let runtime = spacesuit_core::operations::NamedRuntime {
             name: Id::new("docker").unwrap(),
@@ -9645,13 +9708,31 @@ mod tests {
             target: target(),
         };
         let quota = service.installation_quota();
-        for available in [false, true] {
+        let authentication = root.join("preparation-auth.json");
+        fs::write(&authentication, br#"{"auth_mode":"apikey"}"#).unwrap();
+        for (valid_endpoint, available) in [(false, true), (true, false), (true, true)] {
             fake.lock().unwrap().calls.clear();
             let checked = std::cell::Cell::new(false);
             let connected = std::cell::Cell::new(false);
-            let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
-                b"schema_version: '1'\nproject: {name: preparation}\nworkspace: {mode: local-only}\ncontainer: {engine: {host: deny}}\n",
-            ).unwrap();
+            let mut configuration = serde_json::json!({
+                "schema_version":"1", "project":{"name":"preparation"},
+                "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}}
+            });
+            if !valid_endpoint {
+                configuration["authentication"] = serde_json::json!({
+                    "codex":{"file":authentication,"mode":"copy"}
+                });
+                configuration["network"] = serde_json::json!({"mode":"default-deny"});
+                configuration["agents"] = serde_json::json!({"codex":{"configuration":{
+                    "model_provider":"internal",
+                    "model_providers":{"internal":{"base_url":"http://model.example.test/v1"}}
+                }}});
+            }
+            let configuration =
+                spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                    &serde_json::to_vec(&configuration).unwrap(),
+                )
+                .unwrap();
             let result = crate::preparation::prepare_project::<_, (), Box<dyn std::error::Error>>(
                 &root,
                 configuration,
@@ -9677,9 +9758,17 @@ mod tests {
                     Ok((quota, ()))
                 },
             );
-            assert!(checked.get());
-            assert_eq!(connected.get(), available);
-            assert_eq!(result.is_ok(), available, "{result:?}");
+            assert_eq!(checked.get(), valid_endpoint);
+            assert_eq!(connected.get(), valid_endpoint && available);
+            assert_eq!(result.is_ok(), valid_endpoint && available, "{result:?}");
+            if !valid_endpoint {
+                let error = result.unwrap_err().downcast::<HostControlError>().unwrap();
+                assert_eq!(error.code.as_str(), "OPS_INVALID_REQUEST");
+                assert_eq!(
+                    error.message,
+                    "strong network control requires an exact HTTPS DNS model endpoint without embedded credentials"
+                );
+            }
             assert_eq!(fake.lock().unwrap().calls, ["observe-engine"]);
         }
         drop(service);
@@ -11737,6 +11826,181 @@ mod tests {
             runtime_digest: environment.readiness.app_server_runtime_digest.clone(),
         });
         release
+    }
+
+    fn cached_native_launch(
+        service: &mut RuntimeControllerService,
+        fake: &Arc<Mutex<FakeDockerState>>,
+    ) -> (
+        crate::PreparedLaunch,
+        crate::codex_update::OfficialCodexRelease,
+    ) {
+        codex_policy(service, true, "on-start");
+        let release = stage_codex_test_package(service, fake);
+        let launch = crate::PreparedLaunch {
+            project: service
+                .prepared_project(&Id::new("project-1").unwrap())
+                .unwrap(),
+            environment_instance: EnvironmentInstanceId::default(),
+            idempotency_key: Id::new("cached-native-launch").unwrap(),
+            rebuild: false,
+            cleanup: None,
+            desktop_public_key: Some(public_key(20)),
+            source_ref: None,
+        };
+        let environment = spacesuit_core::environment::derive_environment_id(
+            "project-1",
+            &launch.environment_instance,
+        )
+        .unwrap();
+        let mut resources = fake_resources_for(&target(), &environment, "native-launch", true);
+        resources.private_control_ingress = None;
+        let mut state = fake.lock().unwrap();
+        state.codex_runtime.as_mut().unwrap().primary_container_id =
+            resources.container_ownership.resource_id.clone();
+        state
+            .environments
+            .insert(resources.environment_id.clone(), resources);
+        (launch, release)
+    }
+
+    // TC-ACC-HOST-CONTROL-003: unused candidates do not load; eligible packages
+    // still pass full cache validation before publication.
+    #[test]
+    fn native_launch_loads_cached_package_only_when_eligible() {
+        for (case, current, strong, busy, loads) in [
+            ("current", "1.2.3", false, false, 0),
+            ("strong", "1.0.0", true, false, 0),
+            ("busy", "1.0.0", false, true, 0),
+            ("eligible", "1.0.0", false, false, 1),
+        ] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            let (mut launch, release) = cached_native_launch(&mut service, &fake);
+            if strong {
+                // Docker strong networking enters through its native owner;
+                // this exercises only the shared launch helper's deferral gate.
+                launch.project.configuration =
+                    native_project(&root, service.installation_quota()).configuration;
+                launch.project.plan = plan_fixture::compile(&launch.project.configuration);
+                launch.project.plan_fingerprint = launch.project.plan.fingerprint().clone();
+            }
+            let input = launch
+                .project
+                .workspace_request(&target(), &launch.environment_instance, None, None, false)
+                .unwrap();
+            let environment = Id::new(
+                spacesuit_core::environment::derive_environment_id(
+                    "project-1",
+                    &launch.environment_instance,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            {
+                let mut state = fake.lock().unwrap();
+                state.codex_runtime.as_mut().unwrap().release = current.to_owned();
+                let digest = state.codex_runtime.as_ref().unwrap().runtime_digest.clone();
+                let resources = state.environments.get_mut(&environment).unwrap();
+                if strong {
+                    resources.network_access = DockerNetworkAccess::Isolated;
+                }
+                if busy {
+                    let request = AppServerRequest::new(
+                        resources.clone(),
+                        Id::new(format!("app-server-{environment}")).unwrap(),
+                        1,
+                        digest,
+                    )
+                    .unwrap();
+                    state
+                        .app_servers
+                        .insert(environment.clone(), fake_app_server(&request, true));
+                }
+            }
+            let operation =
+                RuntimeEffect::new(&launch.idempotency_key, "launch", &launch.project.plan)
+                    .unwrap();
+            let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+            let mut loaded = 0;
+            let result = launch_environment(
+                service.backend.provider.as_ref(),
+                &launch.project,
+                &operation,
+                input,
+                None,
+                None,
+                None,
+                None,
+                Some((
+                    release,
+                    |release: &crate::codex_update::OfficialCodexRelease| {
+                        loaded += 1;
+                        crate::codex_preparation::read_archive(&cache, release).ok()
+                    },
+                )),
+            );
+            let error = result.err().unwrap();
+            assert!(
+                error.message.starts_with("register-remote-project:"),
+                "{case}"
+            );
+            assert_eq!(loaded, loads, "{case}");
+            let state = fake.lock().unwrap();
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "publish-codex")
+                    .count(),
+                loads,
+                "{case}"
+            );
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    // TC-ACC-HOST-CONTROL-003: cache loss retains the installed runtime and its
+    // persisted preparation diagnosis even when later launch work fails.
+    #[test]
+    fn native_launch_persists_cache_deferral_after_later_failure() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let (launch, release) = cached_native_launch(&mut service, &fake);
+        crate::codex_preparation::remove_archive(
+            &crate::codex_preparation::cache_root(&service.backend.store.root),
+            &release,
+        )
+        .unwrap();
+        assert_eq!(
+            service.launch_prepared(launch).unwrap().outcome,
+            spacesuit_core::runtime_control::FreshOutcome::Pending
+        );
+        let receipt = service.execute_pending_runtime_launch().unwrap().unwrap();
+        assert_eq!(
+            receipt.outcome,
+            spacesuit_core::runtime_control::FreshOutcome::Uncertain
+        );
+        assert!(
+            receipt
+                .diagnostic
+                .as_deref()
+                .unwrap()
+                .contains("register-remote-project")
+        );
+        assert!(!fake.lock().unwrap().calls.contains(&"publish-codex"));
+        drop(service);
+        let service = open_recovery_service(&root, &fake);
+        assert_eq!(
+            service.backend.state.codex_preparation.phase,
+            crate::CodexUpdatePhase::Deferred
+        );
+        assert_eq!(
+            service.backend.state.codex_preparation.reason.as_deref(),
+            Some("the verified package cache is unavailable; request preparation again")
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     // TC-ACC-HOST-CONTROL-003: recovery confirms a published package even after
