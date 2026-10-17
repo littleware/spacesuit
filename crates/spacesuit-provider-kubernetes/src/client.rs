@@ -8,7 +8,7 @@ use kube::{
 };
 use serde::de::DeserializeOwned;
 use spacesuit_core::host_control::Id;
-use std::{fmt::Debug, future::Future, sync::OnceLock, time::Duration};
+use std::{fmt::Debug, future::Future, io::Write as _, sync::OnceLock, time::Duration};
 use tokio::runtime::{Builder, Runtime};
 
 pub(crate) const API_DEADLINE: Duration = Duration::from_secs(30);
@@ -344,14 +344,33 @@ impl KubernetesClient {
         request: impl Future<Output = Result<T, kube::Error>>,
     ) -> Result<T, KubernetesError> {
         executor()?.block_on(async {
+            let started = std::time::Instant::now();
             tokio::time::timeout(API_DEADLINE, request)
                 .await
-                .map_err(|_| KubernetesError {
-                    reason: KubernetesReason::ApiUnavailable,
-                    detail: action,
-                    may_have_mutated: mutation,
+                .map_err(|_| {
+                    let _ = writeln!(std::io::stderr().lock(),
+                        "spacesuit-diagnostic scope=kubernetes-api action={action:?} category=timeout http_status=none elapsed_ms={}",
+                        started.elapsed().as_millis());
+                    KubernetesError {
+                        reason: KubernetesReason::ApiUnavailable,
+                        detail: action,
+                        may_have_mutated: mutation,
+                    }
                 })?
-                .map_err(|error| KubernetesError::api(&error, action, mutation))
+                .map_err(|error| {
+                    let (category, status) = match &error {
+                        kube::Error::Api(response) => ("api", Some(response.code)),
+                        kube::Error::UpgradeConnection(
+                            kube::client::UpgradeConnectionError::ProtocolSwitch(status),
+                        ) => ("upgrade", Some(status.as_u16())),
+                        kube::Error::UpgradeConnection(_) => ("upgrade", None),
+                        _ => ("transport-other", None),
+                    };
+                    let _ = writeln!(std::io::stderr().lock(),
+                        "spacesuit-diagnostic scope=kubernetes-api action={action:?} category={category} http_status={status:?} elapsed_ms={}",
+                        started.elapsed().as_millis());
+                    KubernetesError::api(&error, action, mutation)
+                })
         })
     }
 

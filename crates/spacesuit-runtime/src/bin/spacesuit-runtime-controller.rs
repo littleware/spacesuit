@@ -601,9 +601,18 @@ fn admin_response<R: RuntimeResources>(
         ControllerAdminRequest::QueryLaunch { idempotency_key } => {
             match service.query_launch(&idempotency_key) {
                 Ok(response) => response,
-                Err(error) => ControllerAdminResponse::Failed {
-                    failure: classify_error(&error),
-                },
+                Err(error) => {
+                    let failure = classify_error(&error);
+                    let _ = writeln!(
+                        io::stderr().lock(),
+                        "spacesuit-diagnostic scope=query-launch category={:?} code={} retryable={} failure={failure:?} request={}",
+                        error.category,
+                        error.code,
+                        error.retryable,
+                        spacesuit_core::configuration::Digest::of_text(idempotency_key.as_str())
+                    );
+                    ControllerAdminResponse::Failed { failure }
+                }
             }
         }
         ControllerAdminRequest::CheckProjectName {

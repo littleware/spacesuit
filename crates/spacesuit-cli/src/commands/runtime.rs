@@ -2107,7 +2107,7 @@ pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
     environment_id: Id,
     mut response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
 ) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
-    use spacesuit_core::runtime_control::FreshOutcome;
+    use spacesuit_core::runtime_control::{FreshOutcome, RuntimeControllerControlFailure};
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     loop {
         let ControllerAdminResponse::Launch {
@@ -2115,9 +2115,17 @@ pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
             connection,
         } = response
         else {
-            return Err(HostControlError::backend_rejected(
-                "Controller did not accept the launch request",
-            )
+            let category = match response {
+                ControllerAdminResponse::Failed { failure } => match failure {
+                    RuntimeControllerControlFailure::Invalid => "failed-invalid",
+                    RuntimeControllerControlFailure::Unavailable => "failed-unavailable",
+                },
+                _ => "unexpected-response",
+            };
+            return Err(HostControlError::backend_rejected(format!(
+                "Controller launch status failed: response={category} request={}",
+                Digest::of_text(key.as_str()),
+            ))
             .into());
         };
         if receipt.idempotency_key != key
@@ -4362,6 +4370,11 @@ mod tests {
 
     #[test]
     fn failed_launch_displays_the_controller_diagnostic() {
+        use spacesuit_core::runtime_control::RuntimeControllerControlFailure::{
+            Invalid, Unavailable,
+        };
+        use spacesuit_runtime::ControllerAdminResponse::{Failed, ProjectNameAvailable};
+
         let root = std::env::temp_dir().join(format!(
             "spacesuit-launch-diagnostic-{}-{}",
             std::process::id(),
@@ -4397,6 +4410,29 @@ mod tests {
                 .to_string();
             assert!(error.contains("ensure-workspace: selected image is unavailable"));
             assert!(error.contains("launch again"));
+        }
+        let key = Id::new("private-launch-key").unwrap();
+        for (response, category) in [
+            (Failed { failure: Invalid }, "failed-invalid"),
+            (
+                Failed {
+                    failure: Unavailable,
+                },
+                "failed-unavailable",
+            ),
+            (ProjectNameAvailable, "unexpected-response"),
+        ] {
+            let error = super::await_runtime_launch(
+                &system,
+                key.clone(),
+                Id::new("environment-1").unwrap(),
+                response,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains(&format!("response={category}")));
+            assert!(error.contains(Digest::of_text(key.as_str()).as_str()));
+            assert!(!error.contains(key.as_str()));
         }
         fs::remove_dir_all(root).unwrap();
     }
