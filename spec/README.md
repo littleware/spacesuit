@@ -10,7 +10,8 @@ Docker-compatible realization. Kubernetes realization belongs to the active
 [WP-026 Kubernetes hosting package](work-packages/026-kubernetes-hosting/spec.md), which
 specifies the same components on a cluster, a bounded provider adapter and
 strong network control through one external namespace engine. Its acceptance scenarios
-run automatically on local k3d; G12 is separate from G9. Existing
+use the execution modes in WP-026's qualification rules on local k3d; G12 is
+separate from G9. Existing
 kubeconfig projection and external-cluster operation remain unchanged.
 G8R and G10 are accepted; their deferred cells stay
 mandatory for final G9. The owner initially activated WP-022 on 2026-10-01,
@@ -49,6 +50,11 @@ correction in PR #112 keeps `spec-tools/` local and ignored. `.skills/`,
 `bin/spec-tools`, and their policy files remain tracked at their separate paths.
 The framework is authoring and validation tooling, not a duplicate product
 contract or a product runtime dependency.
+
+WP-026's later owner direction keeps its qualification harness and evidence local
+and outside product commits; its canonical contract and test intent remain tracked.
+Its [acceptance rules](work-packages/026-kubernetes-hosting/acceptance.md#fixture-and-evidence-rules)
+preserve every required qualification and gate assertion.
 
 Validation consumes the canonical files in the same checkout as the code.
 Record that checkout's revision and any local amendments with the result.

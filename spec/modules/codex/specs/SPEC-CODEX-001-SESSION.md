@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-16'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -141,12 +141,30 @@ race with shutdown; recovery and an owner-visible update notice are required.
    The path-metadata shim never scans or changes prompts, model content,
    commands, tool input/output, authentication data, errors, or unknown fields.
 7. For headless use, preserve prompt argument/file/stdin, event order, final
-   output, cancellation, timeout, upstream signal and exit status, and
+   output, cancellation, timeout, observed process termination, and
    stdout/stderr semantics in the versioned envelope. Require positive buffer,
    retained-byte, retention-time, and consumer-stall limits before launch.
-   When a limit is exhausted, terminate with the discriminated backpressure
-   reason, bounded accounting, and observed process result without dropping,
-   reordering, fabricating, or decoding upstream events.
+   When a limit is exhausted, bound local supervision and report the discriminated
+   backpressure reason, bounded accounting and observed process result only when
+   termination is confirmed, without dropping, reordering, fabricating, or decoding
+   upstream events. Apply FR-CODEX-004-HEADLESS and IFC-CODEX-SESSION-001's
+   confirmed-versus-unknown boundary. For Kubernetes, the immutable supervisor
+   emits a bounded PID/start-time prefix consumed by the provider, then replaces
+   itself with the literal owner command using exec and the same PID. Ctrl+C
+   opens one cancellation exec against the original Pod/container/admission
+   binding, validates that PID/start time with a pidfd, sends SIGKILL and observes
+   leader exit within the provider's bound. Report cancelled only after confirmed
+   exit and receipt of the original exec's numeric exit, without inferring a
+   signal. Unconfirmed exit is a non-retryable unknown-completion failure;
+   confirmed stop without that numeric result is a non-retryable failure with
+   no fabricated terminal record. This process stop provides no interrupted-thread
+   continuity guarantee and does not alter interactive interruption.
+   Generic deadline/backpressure abort does not request
+   cancellation and preserves admitted work with unknown completion.
+   After automatic runtime updates, qualify fresh headless tasks independently
+   from interactive continuation. Pass explicit headless resume arguments
+   unchanged, but do not guarantee their success across the update; preserve
+   an upstream refusal as an ordinary failure without replay or substitution.
 8. Ordinary transport loss reconnects the exact app-server thread, runtime and
    authenticated identity within the performance contract. ADR-013 permits
    authenticated remote control and reconnect to the exact independently protected
@@ -207,7 +225,7 @@ race with shutdown; recovery and an owner-visible update notice are required.
   identity, environment/session/app-server placement and generations, and
   the Radio-local fence on Radio-bound operations.
   Raw app-server messages remain process-local implementation data.
-- Events: session lifecycle and headless wrapper events have stable sequence
+- Events: session lifecycle and headless event envelopes have stable sequence
   numbers; upstream event payload remains upstream-owned. Explicit headless
   stdout is a caller data plane and is not copied into controller logs,
   evidence, diagnostics, or archives.
@@ -222,12 +240,29 @@ race with shutdown; recovery and an owner-visible update notice are required.
 
 ## Failure modes and recovery
 
-- Managed updates accept the same complete known official package layouts as
-  the maintained image, including native resources and notices. Validate the
-  published digest, exact member inventory, regular-file/directory types,
-  metadata, target and reported version before atomic publication. An observed
-  rejection before publication leaves the valid current package authoritative;
-  automatic updates report deferral. Uncertain publication remains visible.
+- Managed-update archive validation and maintained-image construction accept
+  exactly three complete known official inventories. The common eight members
+  are `bin/`, `bin/codex`, `bin/codex-code-mode-host`, `codex-package.json`,
+  `codex-path/`, `codex-path/rg`, `codex-resources/` and `codex-resources/bwrap`.
+  Together with the three members under `codex-resources/zsh/` they form the
+  existing 11-member layout; adding the complete 43-member voice subtree forms
+  the existing 54-member layout. The common eight plus that complete voice
+  subtree, without zsh, form the verified 51-member layout. The common eight
+  alone are unsupported. Select by exact inventory, without a release-number
+  cutoff or treating the two subtrees as independently optional. Preserve the
+  seven-field package manifest and `layoutVersion: 1`. Validate the published
+  digest, exact member inventory, regular-file/directory types, metadata, target
+  and reported version before atomic publication. An observed rejection before
+  publication leaves the valid current package authoritative; automatic updates
+  report deferral. Uncertain publication remains visible.
+- Active-runtime inspection preserves its existing five NUL-delimited facts
+  fields and thirteen ownership/mode observations. The existing auxiliary-helper
+  position observes `codex-resources/zsh/bin/zsh` when the zsh subtree is present.
+  A present subtree, including a malformed path or dangling link, must pass the
+  required path, file, ownership and mode checks; it cannot fall through to voice.
+  Only complete zsh absence selects `codex-resources/voice/bin/codex-voice-host`
+  with the same protections. Absence of both helpers fails inspection. These
+  bounded runtime facts do not establish the complete archive inventory.
 - Every managed updater holds the same exclusive package lock through fresh
   ownership-checked package inspection and publication. Recheck quiescence under
   that lock; active Codex work still defers replacement. An interrupted update

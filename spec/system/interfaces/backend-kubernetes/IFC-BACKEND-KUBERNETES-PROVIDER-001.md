@@ -7,8 +7,8 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
-version: 1.0.0
+updated: '2026-10-14'
+version: 1.1.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
@@ -111,6 +111,46 @@ variants; an adapter cannot accept a whole lifecycle command and run its own set
 Exec accepts the current typed owner argv/stdio intent, never a Pod spec, kubectl
 command, arbitrary API URL or operation. Trusted bootstrap/file/update effects
 use fixed implementation entrypoints.
+
+### Foreground native process stop
+
+Foreground Kubernetes `spacesuit codex` and `spacesuit exec` use ordinary API
+exec with literal argv and binary stdin/stdout/stderr. A fixed command in the
+existing immutable admission-supervisor executable writes a bounded PID and
+process-start-time prefix, then execs the requested command in `/workspace`.
+The PID remains the same. The provider consumes only that prefix; it is not user
+output. No waiting wrapper, control socket, completion protocol or run store is
+created. Both commands run as the normal environment user without added privilege.
+
+Explicit Ctrl+C requests one stop of that process. The provider retains the
+original RuntimeId, namespace UID, Pod UID, container identity/restart count and
+admission binding. Before and after opening the one-shot stop exec it checks
+those original facts, refusing a mismatch without selecting a successor. The
+stop command pins the captured PID with a pidfd, verifies its recorded start
+time, sends SIGKILL to that lifetime, and waits at most five seconds for its exit.
+Both fixed commands verify the original admission nonce through the existing
+authenticated supervisor inspection before acting, closing the replacement race
+between the API identity check and exec delivery.
+It never signals a process group, shared app-server or Pod. Blocked application
+input or output cannot block this separate short operation. Repeated caller
+interrupts coalesce. There is no graceful sequence or interrupted-thread
+continuity guarantee, and arbitrary detached descendants are outside this claim.
+
+Normal completion uses Kubernetes' observed numeric exit status. Do not infer a
+signal from 130, 137 or another shell-style number. Cancellation is a failed run
+and is classified as cancelled only when the selected process's exit is confirmed
+and its numeric status is observed on the original stream. A confirmed stop with
+no process status returns failure without a fabricated terminal event.
+If identity, signalling or termination cannot be confirmed, report the existing
+non-retryable `OPS_BACKEND_FAILURE` with unknown completion. Never invent an exit
+or signal, retry an uncertain launch or substitute another thread. Preserve an
+already observed natural result and release bounded local I/O on every outcome.
+
+Ordinary transport loss, stdin EOF, timeout and output backpressure do not request
+this explicit stop. Existing K13 admitted-work and unknown-completion behavior
+continues to apply to those cases. Explicitly interrupted headless runs require
+no resume, recovery turn or continuity qualification. Interactive clients retain
+their existing cancellation and continuity behavior.
 
 ### Private Controller-to-Hub transport
 
@@ -303,6 +343,9 @@ the peer address through that entrypoint when the environment's address is known
 - INV-10: Transport reaches only the selected process and grants no lifecycle authority.
 - INV-11: Preserve upstream history; never replay uncertain task input automatically.
 - INV-12: Report bounded redacted outcomes; API object acceptance is not useful readiness.
+- INV-13: Explicit native cancellation stops only the original process lifetime;
+  unknown completion never becomes a fabricated exit or signal, and interrupted
+  headless runs have no continuity guarantee.
 
 ### Error model
 
@@ -329,8 +372,10 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-Provider v1 uses generated Deployment v1, RuntimeConnection v1, PreparedSourceBindings
-v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
+The additive interface revision is 1.1.0; the provider schema bundle stays at
+1.0.0 with unchanged records and consumers. Existing lifecycle shapes and semantics keep
+provider contract `1.0.0`, generated Deployment v1, RuntimeConnection v1,
+PreparedSourceBindings v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
 Update the adapter, automatic setup, shared runtime, registration, configuration,
 projection and network consumers together. Current Runtime Controller frames remain
 v5 and Radio session frames v3; transport adds no alternate operation vocabulary.

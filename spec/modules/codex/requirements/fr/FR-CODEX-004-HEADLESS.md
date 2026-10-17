@@ -9,9 +9,9 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-07-20'
+updated: '2026-10-14'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-005]
-depends_on: []
+depends_on: [IFC-CODEX-SESSION-001]
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-002]
 ---
 
@@ -20,6 +20,12 @@ applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-002]
 ## Requirement statement
 
 The system SHALL support official headless argument, prompt-file, and stdin input; ordered native events; final output; timeout; cancellation; signals; backpressure; and exact exit semantics in versioned JSON and JSONL envelopes.
+
+After an automatic Codex update, a fresh headless task SHALL remain supported.
+Resuming an earlier headless task is not guaranteed across that update. Explicit
+official resume arguments remain supported; an upstream refusal SHALL retain
+the ordinary failed outcome without automatic replay or a substitute task.
+This exception does not relax interactive same-thread continuation.
 
 ## Scenarios / acceptance criteria (source of truth)
 
@@ -34,39 +40,78 @@ Then stdout validates as the selected versioned envelope events have contiguous 
 ```gherkin
 Given a headless run is active
 When the caller explicitly cancels it
-Then the documented cancellation signal reaches the official process and the terminal outcome is cancelled rather than timed-out or failed
+Then cancellation follows the backend process-stop contract and reports cancelled only when process exit and its result are confirmed otherwise failure is reported without a fabricated terminal event or automatic replay
 ```
+
+For foreground Kubernetes `spacesuit codex`, Ctrl+C is the native caller channel.
+The same channel stops foreground `spacesuit exec`. It requests a one-shot
+SIGKILL of the exact command process through the original Pod, container and
+admission binding, as defined by IFC-BACKEND-KUBERNETES-PROVIDER-001. Cancellation
+remains available while command input or output is blocked. The process identity
+and bounded exit observation belong to that interface, not application stdin.
+No separate public cancel command or durable run registry is introduced.
+
+Only confirmed exit of that command process together with the original exec's
+numeric exit result supports a cancelled terminal record. Preserve that numeric
+code without inferring a signal from values such as 137 or 130. An unconfirmed
+stop reports the existing non-retryable unknown-completion error. A confirmed
+stop without the original numeric exit result also reports a non-retryable
+failure without fabricating a terminal record. Neither failure replays work.
+An already observed natural completion wins a cancellation race. Repeated Ctrl+C
+coalesces for the same invocation. Losing a connection, reaching a native wait
+deadline, or closing stdin does not request cancellation.
+
+Stopping a headless process does not guarantee that its interrupted Codex thread
+can be resumed. Explicit official resume arguments remain accepted, with ordinary
+failure reporting and no automatic replay. Normal interactive Codex interruption
+retains its existing behavior.
 
 ### AC-3: Timeout
 ```gherkin
 Given a headless run exceeds its configured positive timeout
 When supervision reaches the timeout deadline
-Then the official process is terminated through the documented timeout sequence and the terminal outcome is timed-out rather than cancelled or failed
+Then supervision attempts the documented backend abort and reports timed-out only when process termination is confirmed otherwise completion remains unknown without automatic replay
 ```
 
 ### AC-4: Output backpressure
 ```gherkin
 Given a headless run emits more output than a non-reading consumer can accept
 When the bounded output capacity is exhausted
-Then memory and retained output stay within the limits declared before launch and the run terminates with a backpressure reason buffer high-water count retained-byte count and observed process result without reordered dropped or fabricated events
+Then memory and retained output stay within the limits declared before launch and confirmed termination reports a backpressure reason buffer high-water count retained-byte count and observed process result otherwise completion remains unknown without reordered dropped or fabricated events or automatic replay
 ```
+
+For Kubernetes, an ordinary native deadline or output-capacity failure closes
+generic supervision without sending the explicit cancellation request. Admitted
+work remains alive unless its own termination is observed. A lost termination
+observation produces the existing non-retryable unknown-completion error; it does
+not assert a timed-out or backpressure terminal result. This preserves K13's
+ordinary transport-loss behavior while retaining bounded local resources.
 
 ### AC-5: Upstream signal or exit
 ```gherkin
 Given the official process terminates from an upstream signal or nonzero exit unrelated to cancellation or timeout
 When supervision records the terminal event
-Then the signal or exact upstream exit is preserved as a failed outcome distinct from controller cancellation and timeout
+Then the observed signal or exact numeric exit is preserved as a failed outcome distinct from controller cancellation and timeout without inferring a signal from an exit code
+```
+
+### AC-6: Headless tasks after automatic update
+```gherkin
+Given an automatic Codex update has restored service readiness
+When the caller starts a fresh headless task
+Then the task completes through the ordinary input output and termination contract
+When an explicit resume of an earlier headless task fails upstream
+Then the failure is reported normally without replay or a substitute task
 ```
 
 ## Data requirements
 
 - Inputs: Ready headless session, exactly one typed input source, JSON or JSONL output selection, positive timeout, cancellation channel, and declared output-buffer and retention limits.
-- Outputs: Run handle, the declared output limits, contiguous versioned event envelopes, identifiable final output, terminal disposition, buffer and retained-output accounting for backpressure, exact upstream exit or signal when applicable, and stable stdout/stderr separation.
+- Outputs: Run handle, the declared output limits, contiguous versioned event envelopes, identifiable final output, terminal disposition, buffer and retained-output accounting for backpressure, the observed backend exit result, and stable stdout/stderr separation.
 - Validation rules: Preserve opaque upstream payloads and order; reject conflicting input modes; bound every queue and retained stream; distinguish success, failure, cancellation, timeout, signal, and backpressure outcomes without synthesizing upstream events.
 
 ## Error handling
 
-- Input and output contract errors fail before launch. Timeout, cancellation, backpressure, signal, and upstream exit are terminal classified outcomes and are never silently retried.
+- Input and output contract errors fail before launch. Confirmed timeout, cancellation, backpressure, signal, and upstream exit are terminal classified outcomes and are never silently retried. Unconfirmed termination reports completion as unknown without fabricating a process result or terminal event.
 - A caller may start a new run explicitly; it receives a new run ID and cannot append to the prior event sequence.
 
 ## Edge cases to test
@@ -75,6 +120,10 @@ Then the signal or exact upstream exit is preserved as a failed outcome distinct
 2. cancellation or timeout while an upstream event is partially buffered.
 3. consumer disconnect after final output but before reading the terminal envelope.
 4. platform-specific process exit values and signals outside an eight-bit shell range.
+5. native Ctrl+C racing process identification and during blocked stdin/output;
+   ordinary transport loss without cancellation; exact-target replacement,
+   unconfirmed exit, confirmed exit without its numeric result, and cancellation
+   races with real natural exit.
 
 ## Observability evidence
 

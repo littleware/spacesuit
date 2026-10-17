@@ -19,7 +19,7 @@ automated_by: [crates/spacesuit-runtime/src/installation/live_tests/quota.rs::na
 
 ## Preconditions
 
-Use the frozen bounded fixture and automatic real-client paths in the
+Use the frozen bounded fixture and client execution modes in the
 [qualification rules](../../../../work-packages/026-kubernetes-hosting/acceptance.md#fixture-and-evidence-rules).
 No user work or real credentials belong in fixtures or reports.
 
@@ -42,8 +42,9 @@ Required cases: [K01](../../../../work-packages/026-kubernetes-hosting/acceptanc
 
 Retain exact commands, concise assertions, versions, identity comparisons and
 timings. Keep secrets, private paths, raw transcripts and bulk output private.
-PASS requires every required assertion; missing behavior or automation is
-BLOCKED and contradiction is FAIL. Schema validity alone proves no runtime claim.
+PASS requires every required assertion; missing behavior, required automation or
+owner-manual evidence is BLOCKED and contradiction is FAIL. Schema validity alone
+proves no runtime claim.
 The [installation command tests](../../../../../crates/spacesuit-runtime/src/installation/live_tests.rs)
 cover public setup, retained reinstall and removal. The
 [model journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model.rs)
@@ -55,10 +56,14 @@ qualification are recorded in the installation report. The
 requires an activation-specific refusal, closed supervision without a child,
 and unchanged active package and claims after an admitted agent modifies the
 staged archive. The
-[Controller upgrade journey](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/system_upgrade.rs)
-checks private installed Controller compatibility through public exec and actual
-same-thread edits across upgrade and rollback, unsupported retained-state refusal,
-exact state preservation and guarded restoration. The
+[system upgrade journeys](../../../../../crates/spacesuit-runtime/src/installation/live_tests/model/system_upgrade.rs)
+use separate Controller and Hub selectors with one shared runner. Each checks
+private installed compatible upgrade/rollback through public exec and independently
+verified same-thread edits, unsupported retained-state refusal, exact preservation
+and guarded restoration. Hub transitions also retain a synthetic fixture credential
+in the actual Hub store, read it back, and leave the Controller unchanged. Protected
+work and environment, app-server, runtime, registration and claim identities remain
+intact, within the qualification rules' 4 MiB aggregate capture bound. The
 [cached measurement runner](../../../../../crates/spacesuit-runtime/src/installation/live_tests/performance.rs)
 implements separate start, actual Codex-client, SSH-shell and status series with
 independent useful-work checks and ten-minute resource windows. Its private cached

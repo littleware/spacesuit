@@ -1,17 +1,44 @@
 # WP-026 acceptance
 
 These are required assertions for the implementation. Each backend-kubernetes
-testcase lists the cases it requires. All cases below run automatically on the local
-k3d cell described below, including the real-client actions. A missing required
-observable or automation path is BLOCKED; a contradictory result is FAIL. PASS
-requires every assertion in a cell.
+testcase lists the cases it requires. Cases below run automatically on the local
+k3d cell except the owner-manual observations in the qualification rules. Missing
+required observations, required automation or owner-manual evidence is BLOCKED;
+a contradictory result is FAIL. PASS requires every assertion in a cell.
 
 ## Fixture and evidence rules
+
+The WP-026 qualification harness and evidence are retained locally and excluded
+from product commits at the owner's direction. Product source, ordinary focused
+regression tests and canonical test intent remain versioned. This storage rule
+does not waive an assertion or establish a case, task or G12 PASS.
 
 Freeze the candidate commit, immutable image digests, actual Codex/client versions,
 Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and storage.
 The reference cell uses Linux amd64 workers and Windows native clients. Each
 additional advertised platform needs its own complete cell.
+
+The owner will manually execute the physical-iPhone checks and actual offline-client
+observations: K06's offline Slack Fresh, K08, K09, T005's offline-client portion of
+K10, and K33's offline-native Slack Fresh. These results remain pending. Every
+existing behavior, useful-work assertion, identity comparison, independent test,
+interruption/reconnect check and cleanup requirement remains mandatory. All other
+native, protocol, security, standalone online-client and K25 checks remain automated.
+Manual evidence must identify the frozen candidate, reference cell and actual
+client versions. Missing manual results cannot establish a complete-case PASS,
+task completion or G12 acceptance. Once T005's automatic assertions and exact
+cleanup pass, automatic T006 may proceed while T005's owner-manual results remain
+pending. Automatic T007 may then proceed after all T006 automatic assertions and
+exact cleanup pass, while only T006's owner-manual K33 result remains pending.
+These execution exceptions do not complete T005 or T006; all required owner-manual
+results must be recorded before T008 and remain mandatory for G12.
+
+For K15, Slack channel cleanup remains owner-managed. On 2026-10-15
+(America/Los_Angeles), the owner directed that repeated channel-cleanup
+verification and owner confirmation no longer gate further qualification.
+Do not repeat those checks or infer that the channels were deleted. All K15
+network, authenticated Hub SSH, exact local/cluster cleanup and public runtime
+uninstall checks remain automatic and mandatory.
 
 Current qualification uses private, unsigned candidates. Public image distribution
 and image/release signatures are deferred to later public-release preparation.
@@ -51,18 +78,19 @@ Primary Codex journeys retain Spacesuit's forced approval/sandbox bypass
 sandbox use is a separate compatibility qualification, not an installation,
 launch or primary useful-work prerequisite.
 
-Real-client cases drive the actual clients: VS Code through its own extension test
+For automated real-client actions, drive VS Code through its own extension test
 runner with the Remote SSH extension; the Desktop app through Windows UI Automation;
-Slack through the owner's signed-in Chrome session in the selected test workspace;
-the phone through the supported official iOS client on a physical iPhone. The
-Desktop app and iPhone must be signed in. The physical iPhone's automatic interaction
-path remains unqualified and must be established before its cases can pass; missing
-device access or automation leaves those cases BLOCKED. Slack browser qualification
+and Slack through the owner's signed-in Chrome session in the selected test workspace.
+The owner performs the physical-iPhone checks manually through the supported
+official iOS client on a physical iPhone. Owner-manual offline-client actions use
+the required actual clients, including the owner's signed-in Chrome session in
+the selected test workspace for Slack. The Desktop app and iPhone must be signed in; their
+required results remain pending until recorded. Slack browser qualification
 does not require a separate user API token. Headless execution cannot establish a GUI or managed
 app-server journey; a mock, bot echo, wrapper ID or direct protocol substitute
-does not satisfy a real-client assertion. The implementation supplies the automatic
-client actions and exact commands before T008. No partial subcheck can emit a
-complete-case or G12 PASS.
+does not satisfy a real-client assertion. The implementation supplies the required
+automatic client actions, owner-manual procedure and exact commands before T008.
+No partial subcheck can emit a complete-case or G12 PASS.
 
 Each useful-work claim requires a real changed file and independently executed
 test. Each continuation claim compares the actual upstream thread and a second
@@ -143,12 +171,18 @@ transport. A replaced target cannot receive a stale exec or attachment.
 
 ## K06 — Preserve Fresh occupancy replay and concurrency
 
-Run native and real Slack Fresh while native clients are offline. Prove selected
-authentication, setup, useful edit/test and one completion. Repeat the same request,
-lose its response and race two Fresh requests for one name: one resource/claim and
-one logical effect, with an explicit conflict for a distinct occupied request.
-An occupied name never mutates existing work. Pending and uncertain creations keep
-quota reservations. Invalid or stale authority cannot create an environment.
+Native `spacesuit launch` selects `default` when `--session` is omitted and the
+named session when it is supplied. It creates an absent environment and reuses an
+existing one. Real Slack Fresh runs while native clients are offline and uses the
+existing remote create-only operation. Prove selected authentication, setup,
+useful edit/test and one completion through each path.
+
+Repeat the original request after losing its response and race requests for one
+name: one resource/claim and one logical creation. A distinct occupied Slack Fresh
+request returns an explicit conflict; native launch reuses the selected session.
+Neither selection nor replay replaces or mutates existing work. Pending and
+uncertain creations keep quota reservations. Invalid or stale authority cannot
+create an environment.
 
 <a id="k07"></a>
 
@@ -189,10 +223,19 @@ environment's history. A protocol substitute cannot prove the client journey.
 ## K10 — Edit and test through VS Code SSH
 
 Open the existing environment through real VS Code Remote SSH and the private
-SSH proxy. Edit /workspace and run its test; reconnect without a second environment.
-Test wrong/replaced host keys, stale environment generation, unauthorized user and
-arbitrary forwarding. Preserve pinned host identity and restrict transport to the
-exact current primary/port. No public listener or resident workstation bridge.
+SSH proxy, using VS Code's extension test runner. Save an edit in `/workspace`,
+execute its test through a task scoped to that remote workspace, and independently
+verify the file and test outcome. Close the first client, observe its exit, and
+reopen the saved SSH alias for a second distinguishable edit and test. Preserve
+environment, primary, storage and boot identity throughout.
+
+Test wrong and replaced host keys, stale environment generation and unauthorized
+user access separately. Prove permitted owner loopback forwarding and denial
+outside the native SSH policy in hosting section 9, including the Hub key's
+forwarding restriction. Preserve pinned host identity and the outer proxy's exact
+current primary/port binding. No public listener or resident workstation bridge.
+Record online automation separately from the required owner-manual offline check;
+closing and reopening the client does not establish automatic outage recovery.
 
 <a id="k11"></a>
 
@@ -292,12 +335,17 @@ concurrent authentication renewal with private credentials.
 
 ## K17 — Reject incompatible requests with an exact reason
 
-At registration, exercise every strong restriction in the package table: requested
-root/capabilities/escalation, engine access, incompatible destinations/protocols,
-dynamic grants and incompatible update or connection behavior. Apply one rejection
-rule with the precise incompatibility before effects. Default Docker grants remain
-accepted but ineffective/reported. Unknown fields, malformed identity, unsafe source
-authority and unqualified runtime/storage fail closed; no weaker profile is selected.
+At registration, exercise incompatible requests expressible through the public
+project contract, including container-engine access and selected Codex endpoints.
+Reject each with its precise incompatibility before effects. Separately verify
+closed-schema rejection of forbidden authority fields. Strong restrictions with
+no public setting are fixed runtime invariants, not registration options. Verify
+running-grant immutability, update activation and connection restrictions at their
+own execution boundaries; valid declarative settings remain subject to the required
+stop/fresh-start or update deferral behavior. Add no settings solely for testing.
+Default Docker grants remain accepted but ineffective/reported. Unknown fields,
+malformed identity, unsafe source authority and unqualified runtime/storage fail
+closed; no weaker profile is selected.
 Logical IDs/session names retain the shared accepted grammar.
 
 <a id="k18"></a>
@@ -372,7 +420,10 @@ Install a tool with sudo and start a real default task. While busy or activity i
 unknown, stage the verified update once and defer activation. At observed idle,
 stop Codex, switch to the durable staged version and restart it inside the same
 Pod. Verify unchanged Pod UID, usable installed tool, workspace and upstream thread,
-then perform a second useful edit. Default agent writes to Codex files are allowed.
+then perform a second useful edit through the official interactive CLI. Also prove
+a fresh native headless task completes; headless resume across the automatic
+update is not guaranteed under FR-CODEX-004-HEADLESS. Default agent writes to
+Codex files are allowed.
 Unrelated operating-system processes do not prevent checking the managed
 app-server's identity or its thread/background-command activity.
 Exercise invalid package, lost reply and recoverable activation failure. Strong
@@ -446,8 +497,16 @@ Never reuse hosting authority as project authority; remove only owned fixtures.
 
 ## K29 — Preserve optional collaboration authorization
 
-Collaboration is off by default. Exercise denied child/session access and unchanged
-ordinary behavior. If advertised, require G11 and real authorized cross-session
+Collaboration is off by default. Submit a valid collaboration-environment readiness
+registration for the exact current environment and require refusal at the
+unconfigured collaboration gate. Separately cross an actual `EnvironmentSession`
+identity and require refusal, then prove the exact authorized route still works.
+Compare inactive collaboration state and environment, boot, process, storage and
+routing identities before and after. Two ordinary native edits and independent
+tests on the same actual upstream thread bracket these denials and prove useful
+work continues.
+
+If advertised, require G11 and real authorized cross-session
 useful work under existing permissions, routing, state and cleanup rules. Unauthorized
 peers cannot gain filesystem, network, runtime or session authority. Optional feature
 absence cannot skip the required default-off denial assertions.
@@ -490,11 +549,11 @@ Verify immutable image identities, SBOMs/licenses, dependency/MSRV bounds,
 installation instructions and clean secret/public-content scans. Public image
 delivery and image/release signatures are deferred to public-release preparation.
 Run trusted full specification validation at the candidate head.
-Execute every case in this document automatically
-in the frozen cell and report every assertion. G12 may cover only fully passing
-cells, independently of G9; missing prerequisites/automation are visible BLOCKED
-results. Do not claim physical power/storage-array or production-HA qualification
-from containerized workers.
+Execute every case using the qualification rules' specified execution mode in the
+frozen cell and report every assertion. G12 may cover only fully passing cells,
+independently of G9; missing prerequisites, required automation or owner-manual
+evidence are visible BLOCKED results. Do not claim physical power/storage-array or
+production-HA qualification from containerized workers.
 
 <a id="k33"></a>
 

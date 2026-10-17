@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-10-02'
-updated: '2026-10-02'
+updated: '2026-10-14'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-010]
 depends_on: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-CODEX-001-PAIR, FR-ENVIRONMENT-001-IMAGES]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-002]
@@ -49,8 +49,10 @@ NOT authorize force-killing a process or replaying an uncertain operation.
 `on-start` SHALL apply only
 after another authorized lifecycle operation already stopped the process and
 before its successor starts. No update-driven container stop is permitted.
-Restored service readiness and actual same-task continuation are required for
-successful live-update acceptance; a staged package is not that result. After
+Restored service readiness, actual interactive same-task continuation and fresh
+headless task execution are required for successful live-update acceptance;
+a staged package is not that result. Headless resume across an automatic update
+has the explicit limitation in FR-CODEX-004-HEADLESS. After
 successful activation, the owner SHALL receive a concise user-visible update
 notice identifying the prior and current release, including on reconnect. The
 notice SHALL NOT start a model turn or report success before service recovery.
@@ -84,7 +86,8 @@ Given a conversation is streaming or awaiting approval
 When a periodic check finds a newer verified release
 Then preparation completes without restarting or preventing the interaction
 When the configured observed-idle interval and final check succeed
-Then one serialized activation preserves and continues the exact task
+Then one serialized activation preserves and continues the exact interactive task
+And a fresh headless task remains usable under FR-CODEX-004-HEADLESS
 And the owner sees the completed-update notice
 And any racing interrupted operation has a visible outcome without blind replay
 ```

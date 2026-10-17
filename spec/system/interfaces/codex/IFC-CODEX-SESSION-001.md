@@ -7,8 +7,8 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
-version: 10.0.0
+updated: '2026-10-14'
+version: 10.0.1
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
@@ -24,6 +24,10 @@ This revision specifies ADR-013 same-boot continuation during observation loss.
 The existing session records and provider-root schema need no new fields or state
 conversion. Deploy affected Controller, provider and client consumers together;
 retain exact session identities and the independent Radio driver contract.
+The patch defines Kubernetes foreground cancellation as an exact process stop
+with confirmed leader exit and the original exec's numeric exit result. It adds
+no interrupted-thread continuity guarantee. Public headless record shapes and
+the shared Codex provider-root schema bundle version remain unchanged.
 
 - The Codex provider-root `schema.json` is the versioned Codex contract bundle.
   The definitions listed below belong to this interface. The same provider
@@ -106,13 +110,29 @@ fingerprint and requires all affected interface reviews.
   this module does not acquire or serialize credential values. Launch records
   either the exact snapshot handle or an explicit no-snapshot disposition.
 - INV-9: Every headless run declares positive in-memory buffer, retained-byte,
-  retention-time, and consumer-stall limits before launch. A terminated run
-  has exactly one discriminated outcome: natural process exit or signal,
-  cancellation, timeout, backpressure, or launch failure. Cancellation,
-  timeout, and backpressure preserve whether the process never started,
-  exited with its full platform code, or terminated by signal. Backpressure
-  additionally records the bounded buffer high-water and retained-byte counts;
-  active runs have no terminal outcome.
+  retention-time, and consumer-stall limits before launch. A run with confirmed
+  termination and its observed backend result has exactly one discriminated
+  outcome: natural process exit or signal,
+  cancellation, timeout, backpressure, or launch failure. Preserve the observed
+  backend process result; a numeric exit code cannot supply signal provenance.
+  Backpressure additionally records the bounded buffer high-water and
+  retained-byte counts; active runs have no terminal outcome.
+  Foreground Kubernetes Ctrl+C requests one SIGKILL of the exact command process
+  through IFC-BACKEND-KUBERNETES-PROVIDER-001's one-shot cancellation exec.
+  Blocked stdin or output cannot block that request. A cancelled terminal record
+  requires confirmed leader exit and the original exec's numeric exit result.
+  Missing confirmation remains the existing non-retryable unknown-completion
+  error; confirmed stop without that numeric result is also a non-retryable
+  failure with no fabricated terminal record. Never infer a signal from 137,
+  130 or another exit code. Natural completion already observed before
+  cancellation wins. This stop does not guarantee interrupted-thread continuation;
+  ordinary interactive
+  interruption and explicit official resume arguments retain their contracts.
+  EOF and ordinary transport loss never request cancellation or replay uncertain
+  input. Timeout and backpressure dispositions require confirmed process
+  termination. For Kubernetes, generic abort on a native deadline or
+  output-capacity failure releases local supervision without sending cancellation;
+  unconfirmed remote completion remains unknown and admitted work is preserved.
 - INV-10: A caller that explicitly selects headless output receives ordered
   opaque upstream and final-output JSON values, including scalar final text,
   through the versioned stdout data plane. Those payloads are not controller

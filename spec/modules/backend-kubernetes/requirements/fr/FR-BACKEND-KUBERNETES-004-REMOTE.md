@@ -50,6 +50,7 @@ And a Kubernetes strong environment can restart remotely with client A still off
 ## Data, errors and verification
 
 K08-K10, K12, K23 and K28-K29 require real clients and independently verified useful
-work. A connection or handshake alone is insufficient. Unavailable automation is
+work. A connection or handshake alone is insufficient. Unavailable required
+automation or missing owner-manual evidence under WP-026's qualification rules is
 a visible acceptance blocker. Credentials, pairing codes and task content are
 excluded from reports.

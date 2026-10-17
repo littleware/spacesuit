@@ -7,8 +7,8 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
-implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
+updated: '2026-10-15'
+implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-CODEX-004-HEADLESS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
   consumes: [IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -55,6 +55,7 @@ This is the single list of backend differences:
 | Rule drift | Shared drop-all and stop semantics | Drop-all cuts existing connections, then normal stop |
 | Private Hub control | Existing Unix sockets | Existing bounded requests over mutual TLS in each direction; Controller calls only the Hub lifecycle subset |
 | Native admin and SSH transport | Existing local transport | Authenticated API exec/forward to exact private endpoints |
+| Foreground native execution | Existing backend realization | Literal API exec and one short exact-process stop on explicit interruption; ordinary numeric exit observations |
 | Live input materialization | Selected native source | Automatically bound directory in the installation's shared source claim; same shared path/access/refresh semantics |
 | Radio file transfer | Existing protected drop paths | Bounded runtime-user file snapshots, always untrusted content |
 | Node recovery | Existing local runtime recovery | Cluster-controlled release and automatic Controller reconciliation |
@@ -397,6 +398,40 @@ through reachable transports. New boots, credential delivery and authority chang
 stay blocked. Restore a lost transport automatically without restarting the agent
 or replaying uncertain requests. ADR-013 applies equally to both backends.
 
+Within native owner SSH access, allow client-originated TCP forwarding only to
+literal `127.0.0.1` inside the current primary, on any TCP port; no fixed server
+port is required.
+Deny non-loopback destinations, reverse TCP, StreamLocal, agent, X11 and
+tunnel-device forwarding. The Hub key retains its restricted forced-command
+authority and permits no forwarding. The outer Kubernetes API proxy remains
+restricted to the exact current Pod and port 2222, without a public listener.
+
+### Foreground execution and caller cancellation
+
+The CLI maps Ctrl+C to the foreground invocation's cancellation token. The
+provider retains the original Pod/container/admission binding and uses the
+simple process-stop contract in IFC-BACKEND-KUBERNETES-PROVIDER-001. Shared
+supervision retains bounded literal I/O and public failure classification.
+
+The existing immutable executable writes one bounded PID/start-time prefix and
+execs the literal requested command in /workspace. A one-shot command on explicit
+interruption checks the same admitted boot and process lifetime, sends SIGKILL
+through a pidfd, and observes exit within the interface's bound. Neither path
+stops the managed app-server or scans for commands by argv. The launcher becomes
+the actual command; only the short stop action adds a temporary remote process.
+No invocation socket, waiting wrapper, control protocol, registry, service or
+persistent record is required. Existing process and transport dependencies suffice;
+the CLI retains its one cross-platform signal handler.
+
+Use the original Kubernetes numeric exit result when available; do not infer a
+signal. If stopping or observing the result fails, return failure without replay
+or a fabricated terminal event. Explicitly interrupted headless runs have no
+continuity requirement. Ordinary deadline, backpressure and transport-loss
+semantics remain unchanged, including bounded local I/O release and K13's
+unknown-completion behavior. Interactive cancellation remains upstream-owned.
+
+### Hub and official remote clients
+
 `radio ensure` starts an installed Hub; `radio stop` flushes and stops only the
 Hub, retaining its state and the Controller listener. Enable/disable and remote
 lifecycle authorization retain their existing meanings. First Radio provisioning
@@ -490,8 +525,9 @@ clients. Pin exact runtime/kernel/storage/image/client versions and resources.
 The storage fixture must prove user namespaces, SQLite durability and cross-node
 reattachment. The owner and cluster remain trusted.
 
-All cases in the package's acceptance document execute automatically, including real CLI, Desktop, VS Code,
-Slack and phone actions. Useful work changes a synthetic file and runs a test
-checked independently; task continuation compares upstream identity. Missing
-automation or an unproven required behavior blocks acceptance. G12 covers only
+All cases in the package's acceptance document execute using its specified
+execution modes, including actual CLI, Desktop, VS Code, Slack and phone actions.
+Useful work changes a synthetic file and runs a test checked independently;
+task continuation compares upstream identity. Missing required automation,
+owner-manual evidence or an unproven required behavior blocks acceptance. G12 covers only
 the fully qualified cell; additional cells require their own complete acceptance.

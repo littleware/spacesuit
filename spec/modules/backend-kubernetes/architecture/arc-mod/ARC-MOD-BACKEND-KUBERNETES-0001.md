@@ -34,6 +34,13 @@ outside I/O workers. Bound queues, watch reconnect/relist, streams and cancellat
 The shared journal owns mutation retry/reconciliation. No resident kubectl,
 informer store, custom SDK or runtime started by Docker/Hub selection.
 
+Foreground native Ctrl+C uses a one-shot stop in the original admitted container.
+The existing immutable executable launches literal argv by exec and stops only
+the captured PID/start-time lifetime through a pidfd. Core retains bounded I/O
+and public failure classification. There is no waiting wrapper, invocation
+socket, run store or completion protocol. Interrupted headless runs require no
+continuity; ordinary transport-loss and interactive behavior remain unchanged.
+
 ## Compute storage and network realization
 
 One command installs the three namespaces, discovers their identities, prepares

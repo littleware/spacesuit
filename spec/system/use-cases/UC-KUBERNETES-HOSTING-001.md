@@ -56,9 +56,9 @@ sequenceDiagram
 ## Preconditions and action
 
 Use the finite WP-026 local k3d matrix, synthetic repository and canaries.
-Every action and check is automated, including the real clients, through the
-package's automation contract. No separate VM environment or manual tier is
-required. An unavailable real-client automation path is a visible blocker.
+Every action and check follows the execution mode and evidence requirements in
+the package's qualification rules. No separate VM environment is required.
+Missing required automation or owner-manual evidence is a visible blocker.
 Keep client B free of project A checkout and local Docker. Obtain real upstream
 auth/MFA and the owner's Slack app through their existing private setup paths.
 No provider credential or device code belongs in the report.

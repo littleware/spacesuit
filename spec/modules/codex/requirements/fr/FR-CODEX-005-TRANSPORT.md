@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-14'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001]
@@ -52,6 +52,10 @@ and methods SHALL arbitrate active turns, pending server requests, and stale
 controls. A
 Radio-local fence SHALL protect only Radio controller commands and recovery
 from stale Radio work; it SHALL NOT govern an official client.
+
+These interactive connection and same-thread guarantees remain unchanged by
+FR-CODEX-004-HEADLESS's allowance for an explicit headless resume to fail after
+an automatic Codex update.
 
 ## Scenarios / acceptance criteria (source of truth)
 

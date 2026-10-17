@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-14'
 category: operability
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -53,7 +53,8 @@ ready environment. Record the exact command and readiness/completion boundary fo
 each series and report its p50/p95/max separately, plus the ten-minute idle window.
 Missing samples block a claim. API-outage diagnostics appear within 30 seconds.
 
-Setup, recovery, updates, cleanup and all real-client acceptance actions are
-automatic. Quotas enforce admission and do not imply availability. Tests use
+Setup, recovery, updates and cleanup are automatic. Real-client acceptance
+actions follow WP-026's qualification rules; K25 remains fully automatic.
+Quotas enforce admission and do not imply availability. Tests use
 ordinary process/API observations and the existing harness, with no monitoring
 service or retained event archive.

@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-16'
 level: contract
 verifies: [FR-CODEX-001-PAIR, FR-CODEX-002-REMOTE, FR-CODEX-003-INTERACTIVE, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, IFC-CODEX-SESSION-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CODEX-001-SESSION]
@@ -88,7 +88,13 @@ candidate release.
    of the image's original release, reject contradictory reported versions,
    and reconnect to a retained container with a large developed workspace.
    Unrelated filesystem changes must not affect inspection or trigger workspace
-   enumeration; retain the same container and workspace.
+   enumeration; retain the same container and workspace. Exercise the actual
+   facts script for valid zsh and for complete zsh absence with the voice helper.
+   A partial or linked zsh subtree fails even when the voice helper is valid.
+   Missing both helpers, a linked selected helper, and invalid selected-helper
+   ownership or mode fail without changing facts framing or observation count.
+   Fabricated facts alone do not prove helper selection; runtime facts do not
+   claim complete archive membership.
 8. Through the public managed native connection, exercise official new, explicit
    resume, interactive `/resume`, and fork with the qualified client/runtime.
    Verify saved task permissions remain authoritative, an active command
@@ -96,8 +102,10 @@ candidate release.
    result. Spacesuit supplies no native approval or sandbox override. Explicit
    user options remain literal, and the outer containment plan stays unchanged.
 9. Update an owned environment with the verified complete official package,
-   covering both accepted core and core-plus-voice layouts. Reject unexpected,
-   duplicate, missing, linked or special archive members and inconsistent
+   covering all three inventories in SPEC-CODEX-001-SESSION: the existing
+   11- and 54-member layouts and the 51-member layout with complete voice and no
+   zsh. Reject the common eight alone and partial zsh or voice subtrees. Reject
+   unexpected, duplicate, missing, linked or special archive members and inconsistent
    digest/metadata/version before publication. Confirm native helpers retain
    executable permissions and resources/notices remain present. Distinguish
    proven rejection from uncertain publication; a rejected automatic update

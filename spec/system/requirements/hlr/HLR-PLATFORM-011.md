@@ -49,7 +49,8 @@ not an installation or execution prerequisite.
   enforces permitted servers, ports and protocols while preserving encryption.
 - Stop, automatic recovery, independent Hub control, upgrade, rollback and exact
   removal preserve identity, retention and uncertainty semantics.
-- All package acceptance cases pass automatically in the frozen reference cell before G12 acceptance.
+- All package acceptance cases pass in the frozen reference cell using the execution
+  modes in WP-026's qualification rules before G12 acceptance.
 
 ## Stakeholders
 

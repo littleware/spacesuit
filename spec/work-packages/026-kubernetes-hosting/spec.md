@@ -5,10 +5,10 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-13'
+updated: '2026-10-16'
 modules_touched: [platform, host-control, configuration-policy, backend-docker, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
-requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-005-TRANSPORT]
+requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 use_cases_impacted: [UC-KUBERNETES-HOSTING-001]
 requires_arb_review: true
 security_sensitive: true
@@ -58,9 +58,10 @@ and is not required for installation or execution.
 | Explicit volumes | Separate claims with the existing explicit retention of each selected scope |
 | Inputs | Automatic binding of selected live sources across environments from one shared claim; exact file/directory and RO/RW semantics; explicit one-way host seed/refresh |
 | Launch | Closed supervisor; policy Pod created together with the environment Pod; install/read back/compare rules; open after matching rules and policy readiness; shared setup |
-| Updates | Default mode switches Codex at observed idle inside the same Pod, preserving tools and the thread; strong mode defers while running and the closed supervisor applies the verified package at the next start |
+| Updates | Default mode switches Codex at observed idle inside the same Pod, preserving tools and interactive thread continuation; fresh headless tasks remain supported, while headless resume across automatic updates is not guaranteed. Strong mode defers while running and the closed supervisor applies the verified package at the next start |
 | Recovery | Kubernetes releases failed-node compute/storage; Controller continues automatically with the same data and a fresh closed boot, without force deletion or replay |
 | Clients | Real CLI, Desktop SSH, Slack, phone Remote and VS Code SSH reach the same environment and applicable clients continue the same task |
+| Native cancellation | Foreground Ctrl+C stops the exact Kubernetes headless process and fails the run, with no interrupted-thread continuity guarantee; ordinary connection loss retains its existing unknown-completion behavior |
 | Latency | Non-blocking warm launch goal 2–3 seconds and p95 targets: start 15 s, Codex-client attachment 6 s, SSH-shell attachment 6 s, status 1 s; attachment series measured independently and target misses reported; first pull/provisioning/storage attach reported separately |
 
 The owner and cluster are trusted. The first reference cell is Kubernetes 1.36,
@@ -111,6 +112,13 @@ preparation and do not block the current tasks. Installed behavior, ownership,
 data preservation and cleanup remain required; a private-candidate result does
 not claim anonymous registry delivery or signed release qualification.
 
+The bounded Codex compatibility correction includes the verified 0.163.0
+package without bundled zsh under SPEC-CODEX-001-SESSION, while retaining both
+existing supported inventories. It reconciles the existing shared package and
+runtime inspection plus maintained-base checks. The package manifest, public
+schemas and supervisor admission contract stay unchanged. A full 0.163.0 base-image
+release and third-party notice refresh remain outside this correction.
+
 Read the [hosting design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-001-HOSTING.md),
 [network design](../../modules/backend-kubernetes/specs/SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK.md),
 [provider contract](../../system/interfaces/backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md),
@@ -123,10 +131,12 @@ production work is open from T002. Usable WP-024/WP-025 behavior is a dependency
 G11 is required only when collaboration is advertised. G12 is separate from G9.
 Ratification does not claim a qualified implementation.
 
-All acceptance cases run automatically on local k3d, including real-client behavior and
-node recovery. Each useful-work claim needs an actual file change and independent
-test, and each continuation claim needs the same upstream thread. Missing required
-behavior, storage support or client automation is BLOCKED; contradiction is FAIL.
+All acceptance cases run on local k3d using the execution modes in the qualification
+rules, including real-client behavior and node recovery. Each useful-work claim
+needs an actual file change and independent test, and each continuation claim
+needs the same upstream thread. Missing required
+behavior, storage support, required client automation or owner-manual evidence is
+BLOCKED; contradiction is FAIL.
 G12 covers only the fully passing frozen cell, with no skipped required assertion.
 
 ## ADDED
@@ -148,63 +158,55 @@ qualification contract:
 
 ## MODIFIED
 
-Shared runtime selection and physical effects, input materialization, network
-admission/hostname routing and ADR-013 continuation on both backends:
+Shared runtime selection, physical effects, input materialization, admission,
+hostname routing and ADR-013 continuation retain one implementation on both backends.
+The current behavior and directly affected artifacts are:
 
-- The owner-approved K25 measurement clarification amends NFR-PLATFORM-OPS-005
-  and SPEC-BACKEND-KUBERNETES-001-HOSTING: measure actual Codex-client and
-  SSH-shell attachment separately and report non-blocking latency targets;
-  measurement, useful-work evidence and resource/security bounds remain required.
-- The owner-approved strong requirements mount amends
-  SPEC-PROJECTIONS-001-MATERIALIZATION, SPEC-BACKEND-KUBERNETES-001-HOSTING,
-  TC-ACC-PROJECTIONS-002 and TC-CON-BACKEND-KUBERNETES-001. The shared prepared
-  content remains authoritative; strong publication uses the existing protected
-  bootstrap configuration at the next start.
-- The owner-approved readiness wording aligns FR-PROJECTIONS-002-CONTEXT,
-  SPEC-PROJECTIONS-001-MATERIALIZATION and TC-ACC-PROJECTIONS-002 with completed
-  input publication before client access to a new default Kubernetes boot,
-  preserving Docker process ordering and strong verification before opening.
-- The owner-directed process inspection correction limits observation to the
-  supervisor's managed app-server child and keeps shared Codex activity checks.
-  It amends IFC-BACKEND-KUBERNETES-PROVIDER-001 and its schema,
-  SPEC-BACKEND-KUBERNETES-001-HOSTING, TC-CON-BACKEND-KUBERNETES-001 and K23.
-- The owner-confirmed container isolation boundary preserves forced headless
-  Codex bypass and separates nested Codex sandbox compatibility from installation,
-  launch and the primary useful-work acceptance path. It amends
+- The owner performs physical-iPhone and offline-client observations under the
+  qualification rules. This method amendment preserves every behavior and gate in
+  FR-BACKEND-KUBERNETES-004-REMOTE and UC-KUBERNETES-HOSTING-001.
+- Headless execution retains container isolation and forced bypass. Explicit Ctrl+C
+  stops the original process without interrupted-thread continuity. Interactive
+  continuation and fresh headless tasks survive automatic updates; later headless
+  resume may fail normally. These changes cover FR-CODEX-004-HEADLESS,
+  FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES,
+  SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-011-CODEX-UPDATES,
+  ARC-MOD-BACKEND-KUBERNETES-0001, IFC-CODEX-SESSION-001 and
+  TC-INT-BACKEND-KUBERNETES-001.
+- Managed-child observation retains shared Codex activity checks. Strong requirements
+  use protected bootstrap configuration; input publication completes before client
+  access to a new default Kubernetes boot. Direct projection scope is
+  FR-PROJECTIONS-002-CONTEXT, SPEC-PROJECTIONS-001-MATERIALIZATION and
+  TC-ACC-PROJECTIONS-002. Container isolation and lifecycle scope includes
   FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-005-ISOLATION and
-  TC-ACC-BACKEND-KUBERNETES-001 with their direct design and security test intent.
-- Complete installation removal and explicit retention amend
-  FR-BACKEND-KUBERNETES-006-OPERATIONS and TC-ACC-BACKEND-KUBERNETES-002;
-  exact Hub discovery reads amend TM-BACKEND-KUBERNETES-001 alongside the
-  provider interface, hosting design and security testcase below.
-- The owner-confirmed single installation per cluster amends
-  FR-BACKEND-KUBERNETES-001-INSTALL and TC-CON-BACKEND-KUBERNETES-001;
-  setup and removal retain the single generated node profile path.
-- The owner-selected offline, in-place base-image replacement amends
-  FR-BACKEND-KUBERNETES-002-LIFECYCLE and K11, retaining the same environment
-  disk and StatefulSet while preserving workspace and Codex state.
-- The approved T003 physical-binding correction also amends the package's
-  IFC-BACKEND-KUBERNETES-PROVIDER-001, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK
-  and TC-CON-BACKEND-KUBERNETES-001.
-- The approved T003 private Hub endpoint also amends ADR-027,
-  SPEC-BACKEND-KUBERNETES-001-HOSTING and TC-SEC-BACKEND-KUBERNETES-001,
-  with the provider/runtime interfaces and contract testcase above.
-- The approved T003 resolved-plan correction aligns each physical variant's
-  backend component ID in IFC-CONFIGURATION-POLICY-PLAN-001 and its schema,
-  with both mixed pairings covered by TC-CON-CONFIGURATION-POLICY-001.
-- The approved T003 storage observation correction binds `volumeName` from the
-  exact PVC while retaining claim ownership and writer fencing, in the provider
-  interface/schema and TC-CON-BACKEND-KUBERNETES-001.
+  TC-ACC-BACKEND-KUBERNETES-001.
+- One installation per cluster, offline in-place image replacement, complete removal
+  and explicit retention are defined by FR-BACKEND-KUBERNETES-001-INSTALL,
+  FR-BACKEND-KUBERNETES-006-OPERATIONS and TC-ACC-BACKEND-KUBERNETES-002.
+  NFR-PLATFORM-OPS-005 keeps measured, separate Codex/SSH attachment series and
+  advisory latency targets.
+- Physical network bindings, the private Hub lifecycle endpoint, exact Hub discovery,
+  PVC-bound volume observation and their authority limits are owned by ADR-027,
+  SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK,
+  IFC-BACKEND-KUBERNETES-PROVIDER-001, TM-BACKEND-KUBERNETES-001,
+  TC-CON-BACKEND-KUBERNETES-001 and TC-SEC-BACKEND-KUBERNETES-001. Each physical
+  plan requires its matching backend component ID under
+  IFC-CONFIGURATION-POLICY-PLAN-001 and TC-CON-CONFIGURATION-POLICY-001.
+
+The complete shared-artifact inventory is:
+
 - Requirements: HLR-PLATFORM-011, NFR-PLATFORM-REL-004,
   FR-CODEX-005-TRANSPORT, FR-CONFIGURATION-POLICY-001-CONFIG,
   FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-HOST-CONTROL-004-DURABILITY,
   FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH,
+  FR-HOST-CONTROL-011-CODEX-UPDATES,
   FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH,
   FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-006-RADIO, NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001.
 - Architecture and design: ADR-013, ADR-024, ARC-SYS-0001, SPEC-BACKEND-DOCKER-001-PROVIDER,
   SPEC-CODEX-001-SESSION, SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-ENVIRONMENT-005-RADIO-SESSION,
   SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER,
-  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-NETWORK-CONTROL-001-ENFORCEMENT,
+  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-011-CODEX-UPDATES,
+  SPEC-NETWORK-CONTROL-001-ENFORCEMENT,
   SPEC-PROJECTIONS-001-MATERIALIZATION, SPEC-RADIO-001-CORE.
 - Interfaces: IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001,
   IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001,
@@ -214,7 +216,8 @@ admission/hostname routing and ADR-013 continuation on both backends:
 - Use cases: UC-AUTHORITY-001, UC-CONCURRENCY-001, UC-RADIO-001.
 - Testcases: TC-ACC-BACKEND-DOCKER-001, TC-ACC-CONFIGURATION-POLICY-001, TC-ACC-HOST-CONTROL-001,
   TC-ACC-NETWORK-CONTROL-001, TC-CON-BACKEND-DOCKER-001, TC-CON-CONFIGURATION-POLICY-001,
-  TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-CON-NETWORK-CONTROL-001, TC-SEC-PLATFORM-002,
+  TC-CON-CODEX-001, TC-CON-ENVIRONMENT-001, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002,
+  TC-CON-NETWORK-CONTROL-001, TC-SEC-PLATFORM-002,
   TC-SEC-PLATFORM-003, TC-SEC-PLATFORM-004, TC-INT-BACKEND-KUBERNETES-001.
 
 ## REMOVED
