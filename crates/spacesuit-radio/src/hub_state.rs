@@ -4320,7 +4320,7 @@ impl HubStateStore {
         }
         fs::rename(&paths.stage, &paths.current)
             .map_err(|_| storage("Hub state publish failed"))?;
-        sync_directory(&self.0);
+        sync_directory(&self.0)?;
         remove_file(&paths.previous)?;
         File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))
     }
@@ -4448,10 +4448,16 @@ fn remove_file(path: &Path) -> Result<(), RadioError> {
     }
 }
 
-fn sync_directory(path: &Path) {
-    if let Ok(directory) = File::open(path) {
-        let _ = directory.sync_all();
-    }
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), RadioError> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| storage("Hub state directory sync failed"))
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<(), RadioError> {
+    Ok(())
 }
 
 #[cfg(test)]
