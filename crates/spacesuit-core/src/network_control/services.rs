@@ -1138,6 +1138,10 @@ fn read_initial_greeting(
                 buffer.truncate(length);
                 return Some(buffer);
             }
+            TlsSni::NotClientHello if !tls_required => {
+                buffer.truncate(length);
+                return Some(buffer);
+            }
             TlsSni::NeedMore if length < buffer.len() => {}
             _ => return None,
         }
@@ -1161,6 +1165,7 @@ fn read_initial_greeting(
 enum TlsSni<'a> {
     NeedMore,
     Name(&'a str),
+    NotClientHello,
     Invalid,
 }
 
@@ -1172,11 +1177,16 @@ fn parse_client_hello_sni(bytes: &[u8]) -> TlsSni<'_> {
         return TlsSni::Invalid;
     }
     let record_length = usize::from(u16::from_be_bytes([bytes[3], bytes[4]]));
+    // Only an initial ClientHello commits an ordinary route to TLS parsing.
+    // Record-version bytes cannot distinguish it: TLS receivers ignore them.
+    if record_length == 0 || bytes.get(5).is_some_and(|kind| *kind != 1) {
+        return TlsSni::NotClientHello;
+    }
     if bytes.len() < 5 + record_length {
         return TlsSni::NeedMore;
     }
     let hello = &bytes[5..5 + record_length];
-    if hello.len() < 4 || hello[0] != 1 {
+    if hello.len() < 4 {
         return TlsSni::Invalid;
     }
     let hello_length =
@@ -1500,6 +1510,30 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_route_relays_non_tls_binary_data_in_both_directions() {
+        for payload in [b"\x16PL\0\0plain", b"\x16\x03\x03\0\x05plain"] {
+            let mut relay = TcpRelay::start(false);
+            let mut upstream = relay.accept();
+            relay.client.write_all(payload).unwrap();
+            let mut received = [0; 10];
+            upstream.read_exact(&mut received).unwrap();
+            assert_eq!(&received, payload);
+            upstream.write_all(b"binary-ok").unwrap();
+            let mut response = [0; 9];
+            relay.client.read_exact(&mut response).unwrap();
+            assert_eq!(&response, b"binary-ok");
+        }
+    }
+
+    #[test]
+    fn ordinary_route_rejects_a_malformed_client_hello() {
+        let mut relay = TcpRelay::start(false);
+        let mut upstream = relay.accept();
+        relay.client.write_all(b"\x16PL\0\x04\x01\0\0\0").unwrap();
+        assert_eq!(upstream.read(&mut [0; 1]).unwrap(), 0);
+    }
+
+    #[test]
     fn ordinary_route_preserves_backpressure_and_half_close() {
         let mut relay = TcpRelay::start(false);
         let mut upstream = relay.accept();
@@ -1534,10 +1568,16 @@ mod tests {
 
     #[test]
     fn ordinary_route_checks_a_fragmented_tls_greeting_before_forwarding_it() {
-        for name in ["localhost", "another.example.test"] {
+        for (name, version) in [
+            ("localhost", [3, 1]),
+            ("another.example.test", [3, 1]),
+            ("localhost", *b"PL"),
+            ("another.example.test", *b"PL"),
+        ] {
             let mut relay = TcpRelay::start(false);
             let mut upstream = relay.accept();
-            let greeting = client_hello(name);
+            let mut greeting = client_hello(name);
+            greeting[1..3].copy_from_slice(&version);
             relay.client.write_all(&greeting[..1]).unwrap();
             upstream.set_nonblocking(true).unwrap();
             let partial_deadline = Instant::now() + Duration::from_millis(80);
@@ -1571,6 +1611,7 @@ mod tests {
     fn managed_route_requires_tls_with_the_exact_name() {
         for greeting in [
             b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+            b"\x16PL\0\0plain".to_vec(),
             client_hello("another.example.test"),
         ] {
             let mut relay = TcpRelay::start(true);
