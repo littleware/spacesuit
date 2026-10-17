@@ -7,7 +7,7 @@ mod procfs;
 pub(super) use package::stage_package;
 
 use rustix::{
-    event::{PollFd, PollFlags, poll},
+    event::{PollFd, PollFlags, Timespec, poll},
     net::sockopt::socket_peercred,
     process::{
         DumpableBehavior, Pid, PidfdFlags, Signal, WaitOptions, pidfd_open, pidfd_send_signal,
@@ -25,12 +25,15 @@ use std::{
     io::{self, Read, Write},
     os::{
         linux::net::SocketAddrExt,
-        unix::net::{SocketAddr, UnixListener, UnixStream},
+        unix::{
+            net::{SocketAddr, UnixListener, UnixStream},
+            process::CommandExt,
+        },
     },
     path::Path,
     process::{Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const CONTROL_NAME: &[u8] = b"spacesuit.admission.v1";
@@ -343,15 +346,7 @@ fn input<T: serde::de::DeserializeOwned>() -> io::Result<T> {
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
-pub(super) fn exchange(command: &str) -> io::Result<()> {
-    let request = match command {
-        "inspect-primary" => Request::Inspect {},
-        "open" => Request::Open(input::<OpenRequest>()?),
-        "close" => Request::Close(input::<CloseRequest>()?),
-        "start-runtime" => Request::StartRuntime(input::<RuntimeStartRequest>()?),
-        "stop-runtime" => Request::StopRuntime(input::<RuntimeStopRequest>()?),
-        _ => return Err(invalid()),
-    };
+fn exchange_request(request: Request) -> io::Result<Response> {
     let address = SocketAddr::from_abstract_name(CONTROL_NAME)?;
     let mut connection = UnixStream::connect_addr(&address)?;
     // Kernel credentials bind the fixed local endpoint to the container's
@@ -369,8 +364,19 @@ pub(super) fn exchange(command: &str) -> io::Result<()> {
     ))?;
     connection.set_write_timeout(Some(CALL_TIMEOUT))?;
     write_json(&mut connection, &request, MAX_REQUEST_BYTES)?;
-    let response: Response = read_json(&mut connection, MAX_RESPONSE_BYTES)?;
-    match response {
+    read_json(&mut connection, MAX_RESPONSE_BYTES)
+}
+
+pub(super) fn exchange(command: &str) -> io::Result<()> {
+    let request = match command {
+        "inspect-primary" => Request::Inspect {},
+        "open" => Request::Open(input::<OpenRequest>()?),
+        "close" => Request::Close(input::<CloseRequest>()?),
+        "start-runtime" => Request::StartRuntime(input::<RuntimeStartRequest>()?),
+        "stop-runtime" => Request::StopRuntime(input::<RuntimeStopRequest>()?),
+        _ => return Err(invalid()),
+    };
+    match exchange_request(request)? {
         Response::Inspection(inspection) if command == "inspect-primary" => {
             serde_json::to_writer(io::stdout().lock(), &inspection).map_err(|_| invalid())?;
             Ok(())
@@ -380,9 +386,135 @@ pub(super) fn exchange(command: &str) -> io::Result<()> {
     }
 }
 
+fn check_exec_boot(response: Response, nonce: &str, require_open: bool) -> io::Result<()> {
+    match response {
+        Response::Inspection(inspection)
+            if inspection.admission_nonce_digest == nonce
+                && (!require_open
+                    || (inspection.state == AdmissionState::Open && inspection.complete)) =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid()),
+    }
+}
+
+pub(super) fn exec_start(nonce: &str, argv: &[String]) -> io::Result<()> {
+    check_exec_boot(exchange_request(Request::Inspect {})?, nonce, true)?;
+    let (executable, arguments) = argv.split_first().ok_or_else(invalid)?;
+    let pid = std::process::id();
+    let start = procfs::process_start(Path::new("/proc"), pid)?;
+    let mut output = io::stdout().lock();
+    output.write_all(&pid.to_be_bytes())?;
+    output.write_all(&start.to_be_bytes())?;
+    output.flush()?;
+    drop(output);
+    Err(Command::new(executable)
+        .args(arguments)
+        .current_dir("/workspace")
+        .exec())
+}
+
+pub(super) fn kill_one(nonce: &str, pid: u32, start: u64) -> io::Result<()> {
+    check_exec_boot(exchange_request(Request::Inspect {})?, nonce, false)?;
+    kill_lifetime(pid, start)
+}
+
+fn kill_lifetime(pid: u32, start: u64) -> io::Result<()> {
+    if pid <= 1 {
+        return Err(invalid());
+    }
+    let target = Pid::from_raw(i32::try_from(pid).map_err(|_| invalid())?).ok_or_else(invalid)?;
+    // Pin before reading procfs; a later PID reuse cannot redirect the signal.
+    let pinned = pidfd_open(target, PidfdFlags::empty())?;
+    if procfs::process_start(Path::new("/proc"), pid)? != start {
+        return Err(invalid());
+    }
+    pidfd_send_signal(&pinned, Signal::KILL)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = [PollFd::new(&pinned, PollFlags::IN)];
+    loop {
+        let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| invalid())?;
+        match poll(&mut events, Some(&timeout)) {
+            Err(rustix::io::Errno::INTR) if Instant::now() < deadline => continue,
+            Err(error) => return Err(error.into()),
+            Ok(_) if events[0].revents().contains(PollFlags::IN) => return Ok(()),
+            Ok(_) => return Err(io::ErrorKind::TimedOut.into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestChild(std::process::Child);
+
+    impl TestChild {
+        fn waiting() -> Self {
+            Self(
+                Command::new("/bin/sh")
+                    .args(["-c", "read -r value"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+    }
+
+    impl Drop for TestChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn process_stop_rejects_a_changed_lifetime_and_preserves_other_children() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut target = TestChild::waiting();
+        let mut sibling = TestChild::waiting();
+        let pid = target.0.id();
+        let start = procfs::process_start(Path::new("/proc"), pid).unwrap();
+        assert!(kill_lifetime(pid, start + 1).is_err());
+        assert!(target.0.try_wait().unwrap().is_none());
+        kill_lifetime(pid, start).unwrap();
+        assert_eq!(target.0.wait().unwrap().signal(), Some(9));
+        assert!(sibling.0.try_wait().unwrap().is_none());
+        assert!(kill_lifetime(1, start).is_err());
+    }
+
+    #[test]
+    fn launch_requires_an_open_complete_boot_but_stop_only_requires_its_nonce() {
+        let nonce = digest(b"this boot");
+        let mut inspection = Inspection {
+            admission_nonce_digest: nonce.clone(),
+            supervisor_identity_digest: digest(b"supervisor"),
+            state: AdmissionState::Closed,
+            complete: true,
+            app_server_processes: vec![],
+            process_generation: 0,
+            security: procfs::security(Path::new("/proc/self")).unwrap(),
+        };
+        let check = |inspection: &Inspection, expected: &str, launch| {
+            check_exec_boot(Response::Inspection(inspection.clone()), expected, launch)
+        };
+        assert!(check(&inspection, &nonce, false).is_ok());
+        assert!(check(&inspection, &nonce, true).is_err());
+        inspection.state = AdmissionState::Open;
+        assert!(check(&inspection, &nonce, true).is_ok());
+        inspection.complete = false;
+        assert!(check(&inspection, &nonce, true).is_err());
+        assert!(check(&inspection, &nonce, false).is_ok());
+        inspection.complete = true;
+        for launch in [false, true] {
+            assert!(check(&inspection, &digest(b"other boot"), launch).is_err());
+        }
+    }
 
     // TC-SEC-BACKEND-KUBERNETES-001: a crossed boot or changed artifact never
     // dispatches a child; an exact repeated open cannot start a second child.

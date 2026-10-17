@@ -1,6 +1,8 @@
 mod docker;
 #[cfg(target_os = "linux")]
 mod protected;
+#[cfg(target_os = "linux")]
+use spacesuit_admission_supervisor::invalid;
 
 fn main() {
     if let Err(error) = run() {
@@ -15,6 +17,16 @@ fn run() -> std::io::Result<()> {
     match arguments.as_slice() {
         [] => docker::run(),
         [command] if command == "observe-network" => docker::observe_network(),
+        #[cfg(target_os = "linux")]
+        [command, nonce, separator, argv @ ..] if command == "exec-start" && separator == "--" => {
+            protected::exec_start(nonce, argv)
+        }
+        #[cfg(target_os = "linux")]
+        [command, nonce, pid, start] if command == "kill-one" => protected::kill_one(
+            nonce,
+            pid.parse().map_err(|_| invalid())?,
+            start.parse().map_err(|_| invalid())?,
+        ),
         #[cfg(target_os = "linux")]
         [command] if command == "serve" => protected::serve(),
         #[cfg(target_os = "linux")]

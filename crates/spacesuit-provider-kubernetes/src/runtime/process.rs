@@ -25,19 +25,18 @@ impl KubernetesRuntimeProvider {
         &self,
         resources: &KubernetesResourceSet,
         arguments: &[String],
-    ) -> Result<crate::KubernetesStream, KubernetesError> {
+    ) -> Result<crate::transport::NativeExecution, KubernetesError> {
         spacesuit_core::backend::CapturedExecRequest::new(resources.clone(), arguments.to_vec())
             .map_err(|_| incomplete())?;
-        let (selected, _, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
-        let mut argv = vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            "cd /workspace && exec \"$@\"".to_owned(),
-            "spacesuit-exec".to_owned(),
-        ];
-        argv.extend_from_slice(arguments);
-        self.client
-            .exec_stream(&self.deployment, &selected, &argv, true, false)
+        let (selected, primary, _) =
+            self.current_primary(resources, RuntimeTransportAccess::New)?;
+        crate::transport::NativeExecution::open(
+            &self.client,
+            &self.deployment,
+            &selected,
+            &primary.admission_nonce_digest,
+            arguments,
+        )
     }
 
     pub fn spawn_headless_codex(
@@ -45,14 +44,23 @@ impl KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
         runtime: &CodexRuntimeIdentity,
         arguments: &[String],
-    ) -> Result<crate::KubernetesStream, KubernetesError> {
-        let (selected, _, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
+    ) -> Result<crate::transport::NativeExecution, KubernetesError> {
+        let (selected, primary, _) =
+            self.current_primary(resources, RuntimeTransportAccess::New)?;
         if self.active_runtime(resources, &selected)? != *runtime {
             return Err(incomplete());
         }
         let mut argv = vec![runtime.installed_path.clone()];
         argv.extend_from_slice(arguments);
-        self.spawn_tty_free_exec(resources, &argv)
+        spacesuit_core::backend::CapturedExecRequest::new(resources.clone(), argv.clone())
+            .map_err(|_| incomplete())?;
+        crate::transport::NativeExecution::open(
+            &self.client,
+            &self.deployment,
+            &selected,
+            &primary.admission_nonce_digest,
+            &argv,
+        )
     }
 
     fn process_command(

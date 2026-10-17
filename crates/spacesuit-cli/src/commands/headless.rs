@@ -13,15 +13,13 @@ use spacesuit_core::{
         HeadlessOutputMode, HeadlessTermination, MAX_HEADLESS_PROMPT_BYTES,
         PreparedHeadlessInvocation,
     },
-    host_control::{HostControlError, Id},
+    host_control::{HostControlError, Id, MachineEnvelope, OperationOutcome},
     process::{
-        CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
-        supervise_child,
+        CancellationToken, NativeProcessTermination, SupervisedProcessOutcome,
+        SupervisedTermination, SupervisionLimits, supervise_child,
     },
 };
-use spacesuit_provider_docker::{
-    CapturedExecResult, CodexRuntimeIdentity, DockerFoundationProvider,
-};
+use spacesuit_provider_docker::{CodexRuntimeIdentity, DockerFoundationProvider};
 
 use crate::commands::{
     foundation::{
@@ -411,6 +409,13 @@ impl ExecCommand {
                 &environment_instance,
             )?,
         };
+        let started_at = jiff::Timestamp::now().to_string();
+        let digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
+            "environment": active.environment_id(),
+            "startedAt": &started_at,
+            "arguments": &request.argv,
+        }))?;
+        let operation_id = Id::new(format!("exec-{}", &digest.as_str()[7..31]))?;
         let outcome = active.execute(
             &request.argv,
             false,
@@ -421,33 +426,33 @@ impl ExecCommand {
                 Duration::from_secs(request.timeout_seconds),
             )?,
         )?;
-        let exit_code = match &outcome.process {
-            NativeProcessTermination::Exit { exit_code } => i32::try_from(*exit_code).ok(),
-            NativeProcessTermination::Signal { .. } => None,
-        };
-        let result = CapturedExecResult {
-            exit_code,
-            stdout_digest: spacesuit_core::configuration::Digest::of_bytes(&outcome.stdout),
-            stderr_digest: spacesuit_core::configuration::Digest::of_bytes(&outcome.stderr),
-            stdout: outcome.stdout,
-            stderr: outcome.stderr,
-        };
-        render_exec(
-            &result,
-            request.format,
-            &mut std::io::stdout().lock(),
-            &mut std::io::stderr().lock(),
-        )?;
-
-        match outcome.termination {
-            SupervisedTermination::Natural if exit_code == Some(0) => Ok(()),
+        let completed_at = jiff::Timestamp::now().to_string();
+        let result = match outcome.termination {
+            SupervisedTermination::Natural
+                if matches!(
+                    outcome.process,
+                    NativeProcessTermination::Exit { exit_code: 0 }
+                ) =>
+            {
+                Ok(())
+            }
             SupervisedTermination::Natural => Err(HostControlError::process_exit().into()),
             SupervisedTermination::Cancelled => Err(HostControlError::process_cancelled().into()),
             SupervisedTermination::TimedOut => Err(HostControlError::process_timed_out().into()),
             SupervisedTermination::Backpressure(_) => {
                 Err(HostControlError::process_backpressure().into())
             }
-        }
+        };
+        render_exec(
+            outcome,
+            operation_id,
+            &started_at,
+            &completed_at,
+            request.format,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        )?;
+        result
     }
 }
 
@@ -515,13 +520,22 @@ fn render_update(
 }
 
 fn render_exec(
-    result: &CapturedExecResult,
+    result: SupervisedProcessOutcome,
+    operation_id: Id,
+    started_at: &str,
+    completed_at: &str,
     format: Option<HeadlessOutputMode>,
     output: &mut impl std::io::Write,
     error_output: &mut impl std::io::Write,
 ) -> Result<(), HostControlError> {
     if format.is_some() {
-        serde_json::to_writer(&mut *output, result)
+        let envelope = MachineEnvelope::operation_outcome(OperationOutcome::from_process(
+            operation_id,
+            started_at,
+            completed_at,
+            result,
+        )?);
+        serde_json::to_writer(&mut *output, &envelope)
             .map_err(|_| HostControlError::invalid("exec result could not be rendered"))?;
         output
             .write_all(b"\n")
@@ -584,6 +598,11 @@ impl ActivatedProject {
                 )?)
             }
             Self::Kubernetes(active) => {
+                let cancellation = CancellationToken::default();
+                let interrupt = cancellation.clone();
+                ctrlc::set_handler(move || interrupt.cancel()).map_err(|_| {
+                    HostControlError::invalid("native cancellation handler could not be installed")
+                })?;
                 let Activated {
                     provider,
                     resources,
@@ -599,7 +618,7 @@ impl ActivatedProject {
                     stream,
                     stdin,
                     limits,
-                    CancellationToken::default(),
+                    cancellation,
                 )?)
             }
         }
@@ -766,32 +785,72 @@ mod tests {
 
     #[test]
     fn exec_preserves_program_bytes_and_explicit_machine_result() {
-        use spacesuit_core::configuration::Digest;
-        let result = spacesuit_provider_docker::CapturedExecResult {
-            exit_code: Some(3),
+        use spacesuit_core::process::{
+            NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination,
+        };
+        let result = SupervisedProcessOutcome {
+            termination: SupervisedTermination::Natural,
+            process: NativeProcessTermination::Exit { exit_code: 130 },
             stdout: b"{\"program\":true}\n".to_vec(),
             stderr: b"detail\n".to_vec(),
-            stdout_digest: Digest::of_bytes(b"{\"program\":true}\n"),
-            stderr_digest: Digest::of_bytes(b"detail\n"),
+            buffer_high_water_bytes: 24,
+            retained_bytes: 24,
         };
+        let operation_id = super::Id::new("exec-test").unwrap();
+        let started = "2026-10-14T00:00:00Z";
+        let completed = "2026-10-14T00:00:01Z";
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        super::render_exec(&result, None, &mut out, &mut err).unwrap();
-        assert_eq!(out, result.stdout);
-        assert_eq!(err, result.stderr);
-        out.clear();
-        err.clear();
         super::render_exec(
-            &result,
-            Some(spacesuit_core::codex::HeadlessOutputMode::Json),
+            result.clone(),
+            operation_id.clone(),
+            started,
+            completed,
+            None,
             &mut out,
             &mut err,
         )
         .unwrap();
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
-            serde_json::to_value(&result).unwrap()
-        );
-        assert!(err.is_empty());
+        assert_eq!(out, result.stdout);
+        assert_eq!(err, result.stderr);
+        for (termination, exit_code, expected_status, expected_process) in [
+            (
+                SupervisedTermination::Natural,
+                130,
+                "failed",
+                serde_json::json!({"kind":"exit", "exitCode":130}),
+            ),
+            (
+                SupervisedTermination::Cancelled,
+                137,
+                "cancelled",
+                serde_json::json!({"kind":"cancelled"}),
+            ),
+        ] {
+            out.clear();
+            err.clear();
+            let mut observed = result.clone();
+            observed.termination = termination;
+            observed.process = NativeProcessTermination::Exit { exit_code };
+            super::render_exec(
+                observed,
+                operation_id.clone(),
+                started,
+                completed,
+                Some(spacesuit_core::codex::HeadlessOutputMode::Json),
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+            let envelope: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(envelope["schema"], "spacesuit.machine/v1");
+            assert_eq!(envelope["payload"]["kind"], "operation-outcome");
+            assert_eq!(envelope["payload"]["outcome"]["status"], expected_status);
+            assert_eq!(
+                envelope["payload"]["outcome"]["result"]["process"],
+                expected_process
+            );
+            assert!(err.is_empty());
+        }
         let update = super::runtime::CodexUpdateResult {
             disposition: spacesuit_runtime::codex_update::CodexUpdateDisposition::Deferred,
             previous_release: "1.0.0".into(),

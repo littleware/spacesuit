@@ -6,27 +6,32 @@ use crate::{
 };
 
 mod capture;
+
 use k8s_openapi::{api::core::v1::Pod, apimachinery::pkg::apis::meta::v1::Status};
 use kube::{
     Api,
     api::{AttachParams, AttachedProcess, Portforwarder},
 };
-use spacesuit_core::backend::{RuntimeConnection, RuntimeExit};
+use spacesuit_admission_supervisor::EXECUTABLE;
+use spacesuit_core::{
+    backend::{RuntimeConnection, RuntimeExit},
+    process::{CancellationToken, NativeProcessTermination, SupervisedIo, SupervisedTermination},
+};
 use std::{
     io::{self, Read, Write},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::oneshot,
+    sync::{oneshot, watch},
 };
 
 use crate::{
-    client::executor,
+    client::{API_DEADLINE, executor},
     installation::{NAMESPACE_ANNOTATION, RUNTIME_ANNOTATION},
 };
 
@@ -313,7 +318,165 @@ pub struct KubernetesStream {
     deadline: IoDeadline,
 }
 
-type IoDeadline = Arc<Mutex<Option<Instant>>>;
+/// The original exec channel and exact process lifetime it launched. Only an
+/// explicit caller interruption issues the fixed stop command.
+pub struct NativeExecution {
+    data: KubernetesStream,
+    client: KubernetesClient,
+    deployment: Deployment,
+    selected: PodSelection,
+    boot_nonce: String,
+    pid: u32,
+    start_ticks: u64,
+}
+
+fn unknown_completion() -> io::Error {
+    io::Error::other("remote process completion is unconfirmed")
+}
+
+fn process_status(exit: RuntimeExit) -> io::Result<NativeProcessTermination> {
+    let exit_code = exit
+        .exit_code
+        .and_then(|code| u32::try_from(code).ok())
+        .ok_or_else(unknown_completion)?;
+    Ok(NativeProcessTermination::Exit { exit_code })
+}
+
+fn read_process_identity(output: &mut dyn Read) -> io::Result<(u32, u64)> {
+    let mut identity = [0; 12];
+    output.read_exact(&mut identity)?;
+    let pid = u32::from_be_bytes(identity[..4].try_into().expect("four PID bytes"));
+    let start = u64::from_be_bytes(identity[4..].try_into().expect("eight start bytes"));
+    if pid <= 1 || start == 0 {
+        return Err(unknown_completion());
+    }
+    Ok((pid, start))
+}
+
+impl NativeExecution {
+    pub(crate) fn open(
+        client: &KubernetesClient,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        boot_nonce: &str,
+        argv: &[String],
+    ) -> Result<Self, KubernetesError> {
+        let mut arguments = vec![
+            EXECUTABLE.into(),
+            "exec-start".into(),
+            boot_nonce.into(),
+            "--".into(),
+        ];
+        arguments.extend_from_slice(argv);
+        let mut data = client.exec_stream(deployment, selected, &arguments, true, false)?;
+        let identity = (|| {
+            data.set_deadline(Instant::now() + API_DEADLINE)?;
+            read_process_identity(
+                data.output
+                    .as_mut()
+                    .ok_or_else(unknown_completion)?
+                    .as_mut(),
+            )
+        })()
+        .map_err(|_| KubernetesError {
+            reason: KubernetesReason::AdmissionFailed,
+            detail: "process completion is unknown; the command was not replayed",
+            may_have_mutated: true,
+        })?;
+        data.clear_deadline();
+        Ok(Self {
+            data,
+            client: client.clone(),
+            deployment: deployment.clone(),
+            selected: selected.clone(),
+            boot_nonce: boot_nonce.into(),
+            pid: identity.0,
+            start_ticks: identity.1,
+        })
+    }
+}
+
+impl SupervisedIo for NativeExecution {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.data.input.take()
+    }
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.data.output.take()
+    }
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.data.error.take()
+    }
+    fn poll_exit(&mut self) -> io::Result<Option<NativeProcessTermination>> {
+        self.data.try_wait()?.map(process_status).transpose()
+    }
+    fn abort(&mut self) -> io::Result<NativeProcessTermination> {
+        let status = self.poll_exit();
+        self.data.terminate();
+        status?.ok_or_else(unknown_completion)
+    }
+    fn cancel(&mut self) -> io::Result<(SupervisedTermination, NativeProcessTermination)> {
+        if let Some(status) = self.poll_exit()? {
+            return Ok((SupervisedTermination::Natural, status));
+        }
+        let result = (|| {
+            let stopped = self
+                .client
+                .exec_captured(
+                    &self.deployment,
+                    &self.selected,
+                    &[
+                        EXECUTABLE.into(),
+                        "kill-one".into(),
+                        self.boot_nonce.clone(),
+                        self.pid.to_string(),
+                        self.start_ticks.to_string(),
+                    ],
+                    zeroize::Zeroizing::default(),
+                    1024,
+                    API_DEADLINE,
+                    CancellationToken::default(),
+                )
+                .map_err(|_| unknown_completion())?;
+            if stopped.exit_code != Some(0)
+                || !stopped.stdout.is_empty()
+                || !stopped.stderr.is_empty()
+            {
+                return Err(unknown_completion());
+            }
+            // The stop receipt alone cannot supply the original command's exit.
+            if self.data.exit.is_none() {
+                self.data.exit = Some(
+                    executor()
+                        .map_err(io::Error::other)?
+                        .block_on(async {
+                            tokio::time::timeout(Duration::from_secs(5), &mut self.data.result)
+                                .await
+                        })
+                        .map_err(|_| unknown_completion())?
+                        .map_err(|_| unknown_completion())?,
+                );
+            }
+            let status = process_status(self.data.exit.clone().ok_or_else(unknown_completion)?)?;
+            Ok((SupervisedTermination::Cancelled, status))
+        })();
+        if result.is_err() {
+            self.data.terminate();
+        }
+        result
+    }
+    fn bound_io(&mut self, deadline: Instant) -> io::Result<()> {
+        self.data.set_deadline(deadline)
+    }
+}
+
+#[derive(Clone)]
+struct IoDeadline(watch::Sender<Option<Instant>>);
+
+impl Default for IoDeadline {
+    fn default() -> Self {
+        Self(watch::channel(None).0)
+    }
+}
 
 impl KubernetesStream {
     pub(crate) fn wait_exit(&mut self) -> io::Result<RuntimeExit> {
@@ -331,12 +494,12 @@ impl KubernetesStream {
     /// A finite product exchange can bound all frame I/O by one deadline.
     /// Interactive streams keep their existing caller-controlled lifetime.
     pub fn set_deadline(&mut self, deadline: Instant) -> io::Result<()> {
-        *self
-            .deadline
-            .lock()
-            .map_err(|_| io::Error::other("Kubernetes stream deadline is unavailable"))? =
-            Some(deadline);
+        self.deadline.0.send_replace(Some(deadline));
         Ok(())
+    }
+
+    fn clear_deadline(&mut self) {
+        self.deadline.0.send_replace(None);
     }
 }
 
@@ -344,29 +507,42 @@ async fn bounded_io<T>(
     deadline: &IoDeadline,
     action: impl std::future::Future<Output = io::Result<T>>,
 ) -> io::Result<T> {
-    let deadline = *deadline
-        .lock()
-        .map_err(|_| io::Error::other("Kubernetes stream deadline is unavailable"))?;
-    match deadline {
-        Some(deadline) => {
-            let expired = || {
-                io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Kubernetes stream deadline expired",
-                )
-            };
-            if Instant::now() >= deadline {
-                return Err(expired());
-            }
-            let result = tokio::time::timeout_at(deadline.into(), action)
-                .await
-                .map_err(|_| expired())?;
-            if Instant::now() >= deadline {
-                return Err(expired());
-            }
-            result
+    use futures_util::future::{Either, select};
+    let expired = || {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Kubernetes stream deadline expired",
+        )
+    };
+    let mut updates = deadline.0.subscribe();
+    let mut action = Box::pin(action);
+    loop {
+        let bound = *updates.borrow_and_update();
+        if bound.is_some_and(|bound| Instant::now() >= bound) {
+            return Err(expired());
         }
-        None => action.await,
+        let changed = Box::pin(updates.changed());
+        let next = select(action.as_mut(), changed);
+        let next = match bound {
+            Some(bound) => tokio::time::timeout_at(bound.into(), next)
+                .await
+                .map_err(|_| expired())?,
+            None => next.await,
+        };
+        match next {
+            Either::Left((result, changed)) => {
+                drop(changed);
+                if deadline
+                    .0
+                    .borrow()
+                    .is_some_and(|bound| Instant::now() >= bound)
+                {
+                    return Err(expired());
+                }
+                return result;
+            }
+            Either::Right((changed, _)) => changed.map_err(|_| expired())?,
+        }
     }
 }
 
@@ -394,6 +570,7 @@ impl RuntimeConnection for KubernetesStream {
     }
     fn terminate(&mut self) {
         self.active.store(false, Ordering::Release);
+        self.deadline.0.send_replace(Some(Instant::now()));
         match &self.owner {
             StreamOwner::Exec(process) => process.abort(),
             StreamOwner::Forward(forward) => forward.abort(),
@@ -404,39 +581,6 @@ impl RuntimeConnection for KubernetesStream {
 impl Drop for KubernetesStream {
     fn drop(&mut self) {
         self.terminate();
-    }
-}
-
-impl spacesuit_core::process::SupervisedIo for KubernetesStream {
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        RuntimeConnection::take_stdin(self)
-    }
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        RuntimeConnection::take_stdout(self)
-    }
-    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
-        RuntimeConnection::take_stderr(self)
-    }
-    fn poll_exit(
-        &mut self,
-    ) -> io::Result<Option<spacesuit_core::process::NativeProcessTermination>> {
-        RuntimeConnection::try_wait(self)?
-            .map(|exit| {
-                exit.exit_code
-                    .and_then(|code| u32::try_from(code).ok())
-                    .map(
-                        |exit_code| spacesuit_core::process::NativeProcessTermination::Exit {
-                            exit_code,
-                        },
-                    )
-                    .ok_or_else(|| io::Error::other("remote execution status is unconfirmed"))
-            })
-            .transpose()
-    }
-    fn abort(&mut self) -> io::Result<spacesuit_core::process::NativeProcessTermination> {
-        let status = spacesuit_core::process::SupervisedIo::poll_exit(self)?;
-        RuntimeConnection::terminate(self);
-        status.ok_or_else(|| io::Error::other("remote execution termination is unconfirmed"))
     }
 }
 
@@ -526,11 +670,45 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn native_identity_prefix_preserves_binary_program_output() {
+        let tail: Vec<u8> = (0..=255).collect();
+        let mut bytes = 23u32.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&456u64.to_be_bytes());
+        bytes.extend_from_slice(&tail);
+        let mut output = io::Cursor::new(&bytes);
+        assert_eq!(read_process_identity(&mut output).unwrap(), (23, 456));
+        let mut captured = Vec::new();
+        io::Read::read_to_end(&mut output, &mut captured).unwrap();
+        assert_eq!(captured, tail);
+        assert!(read_process_identity(&mut &bytes[..11]).is_err());
+    }
+
+    #[test]
+    fn updated_deadline_wakes_already_pending_io() {
+        executor().unwrap().block_on(async {
+            let deadline = IoDeadline::default();
+            let trigger = deadline.clone();
+            let (entered, waiting) = oneshot::channel();
+            let reader = tokio::spawn(async move {
+                entered.send(()).unwrap();
+                bounded_io(&deadline, std::future::pending::<io::Result<()>>()).await
+            });
+            waiting.await.unwrap();
+            trigger.0.send_replace(Some(Instant::now()));
+            assert_eq!(
+                reader.await.unwrap().unwrap_err().kind(),
+                io::ErrorKind::TimedOut
+            );
+        });
+    }
+
+    #[test]
     fn finite_exchange_deadline_rejects_pending_io_and_late_buffered_bytes() {
         let runtime = executor().unwrap();
-        let deadline = Arc::new(Mutex::new(Some(
-            Instant::now() + std::time::Duration::from_millis(50),
-        )));
+        let deadline = IoDeadline::default();
+        deadline
+            .0
+            .send_replace(Some(Instant::now() + std::time::Duration::from_millis(50)));
         let (stream, mut peer) = tokio::io::duplex(8);
         let mut reader = Reader::new(stream, Arc::new(AtomicBool::new(true)), deadline.clone());
         assert_eq!(
@@ -591,6 +769,18 @@ mod tests {
 
     #[test]
     fn missing_exec_exit_is_unknown_and_cancellation_closes_taken_pipes() {
+        assert!(process_status(RuntimeExit { exit_code: None }).is_err());
+        for code in [130, 137] {
+            assert_eq!(
+                process_status(RuntimeExit {
+                    exit_code: Some(code)
+                })
+                .unwrap(),
+                NativeProcessTermination::Exit {
+                    exit_code: code as u32
+                },
+            );
+        }
         assert_eq!(exit_status(None).exit_code, None);
         let success: Status = serde_json::from_value(json!({"status":"Success"})).unwrap();
         assert_eq!(exit_status(Some(success)).exit_code, Some(0));
