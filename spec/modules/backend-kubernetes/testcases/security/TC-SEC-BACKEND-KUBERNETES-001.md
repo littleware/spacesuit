@@ -7,15 +7,36 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-16'
+updated: '2026-10-20'
 level: security
-verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004]
+verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004, IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/network.rs::registered_default_network_boundaries_survive_peer_relocation, crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work, crates/spacesuit-core/src/projections/compile.rs::live_source_preparation_enforces_missing_sources_and_target_boundaries, crates/spacesuit-core/src/projections/compile.rs::live_source_capture_refuses_disappeared_changed_or_linked_sources, crates/spacesuit-provider-kubernetes/src/network/live_tests/inputs.rs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers, crates/spacesuit-runtime/src/installation/live_tests.rs::public_removal_retains_exact_bindings_and_resumes_complete_uninstall]
+automated_by:
+  - crates/spacesuit-provider-kubernetes/src/runtime/policy.rs::policy_readback_joins_independent_reads_and_preserves_failures
+  - crates/spacesuit-core/src/projections/materialize/launch_tests.rs::launch_batch_keeps_credentials_private_and_unknown_completion_partial
+  - crates/spacesuit-core/src/projections/materialize/launch_tests.rs::launch_batch_preserves_credentials_and_rejects_unsafe_publication
+  - crates/spacesuit-provider-kubernetes/src/runtime/workspace_tests.rs::workspace_publication_recovers_interrupted_moves_and_preserves_completed_work
+  - crates/spacesuit-runtime/src/installation/live_tests/model/network.rs::registered_default_network_boundaries_survive_peer_relocation
+  - crates/spacesuit-runtime/src/installation/live_tests/model/live_inputs.rs::registered_live_auth_shares_only_selected_file_and_preserves_private_work
+  - crates/spacesuit-core/src/projections/compile.rs::live_source_preparation_enforces_missing_sources_and_target_boundaries
+  - crates/spacesuit-core/src/projections/compile.rs::live_source_capture_refuses_disappeared_changed_or_linked_sources
+  - crates/spacesuit-provider-kubernetes/src/network/live_tests/inputs.rs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers
+  - crates/spacesuit-runtime/src/installation/live_tests.rs::public_removal_retains_exact_bindings_and_resumes_complete_uninstall
+  - crates/spacesuit-provider-kubernetes/src/network/live_tests/control.rs::installed_private_control_survives_independent_hub_restart
+  - crates/spacesuit-runtime/src/installation/live_tests/performance.rs::cached_strong_resource_measurements
 ---
 
 # Deny credential peer and runtime boundary violations
+
+Exercise an early-completion request against Strong configuration with admission
+held, refused, stale and successful-but-client-services-pending. Require the
+existing refusal/full-ready behavior and no workspace-ready publication or bypass
+execution. For normal mode, hold or fail selected-input/authentication publication
+and require no usable-workspace result. Change exact physical ownership between
+workspace handoff and exec/SSH consumption; require current identity refusal and
+no command replay. Late launch failure and Controller restart must discard the
+transient observation while preserving the existing durable operation and files.
 
 ## Preconditions
 
@@ -24,6 +45,42 @@ Use the frozen bounded fixture and client execution modes in the
 No user work or real credentials belong in fixtures or reports.
 
 ## Steps and expected results
+
+For focused Strong admission feedback, hold the independent policy-program and
+service-observation reads until both have entered. Require both results before
+accepting the observation. Failed API reads, a mismatched program or unavailable
+listeners must not publish healthy policy or open a boot. Keep the protected
+preparation-token freshness bound and the final Namespace, Pod, storage-writer
+and requirements checks. The focused retained-start check preserves environment
+identity, claims and useful files through new Pod identities; it does not
+substitute for the complete K25 or security campaign.
+
+Inspect normal registration's temporary exact-image container: non-root, no
+network, host mounts, credentials or capabilities, read-only root and no privilege
+escalation. Verify cleanup on success and failure. Inspect normal seed/main
+mounts: only trusted image init can reach protected completion metadata; the main
+container starts under its unchanged user-namespace, UID and admission controls.
+A repeated completed init must not execute retained canaries or modify retained
+files. Strong-mode manifests and seed/replacement behavior remain unchanged.
+
+For normal initial-publication batching, retain positive controls and rejection
+of symlink ancestors/targets, incorrect owned digests/modes, unowned personal
+instruction collisions and foreign managed requirements. Credential bytes and
+their integrity digest remain in the private stream, never exec argv or logs.
+User publications retain runtime-user ownership; only managed requirements use
+the existing normal-mode sudo authority. A failed/unknown batch never grants
+readiness or starts services. Verify unchanged-source authentication preserves a
+valid renewed file, and changed-source authentication still uses checked atomic
+publication. Workspace batching preserves occupied-target and stage-owner refusal,
+the durable Publishing boundary and original-operation interruption recovery.
+
+For native handoff instrumentation, preserve all current pre-input and post-reply
+fences. A changed Namespace, workload owner, Pod UID or container/restart identity,
+a Forbidden/failed read or missing process status cannot authorize private input
+or successful completion. Exercise the affected existing owner-exchange fault
+cases and a successful control. Diagnostic labels/timings contain no request
+content, credential material or private paths. Admission, sandbox grants,
+exclusive-writer checks, storage durability and Strong-mode behavior stay unchanged.
 
 Prove actual credential/API/filesystem/network denials using synthetic canaries
 and reachable positive controls. Cover runtime user, default sudo, hooks,
@@ -122,9 +179,12 @@ must fail while the witnessed primary stays Closed without a managed child.
 Reuse strong K11 for changed-Pod refusal rather than adding another replacement.
 
 Forward authenticated API requests unchanged through the existing test seam and
-count the exact primary supervisor-open request: zero for each failed attempt,
+count the exact primary supervisor-open request: zero for each binding/program
+failure above,
 exactly one for the successful control. A phase name or single child does not
-establish this count. The control requires matching protection and healthy policy
+establish this count. Exact counts require a deterministic test controlling every
+sender; shared live totals are observations, never an expected-count assertion or
+wait barrier. The control requires matching protection and healthy policy
 services. Reuse the full current peer/listener/baseline binding and same-boot
 positive observations from K07. In the existing contract case, validate one
 Installed response and representative unequal-digest, changed-incarnation,
@@ -132,20 +192,70 @@ crossed Pod/container, missing-observation and incompatible-state mutations.
 One unequal valid digest represents wrong or stale content; retain existing
 request, hello and stale-health coverage without another independent matrix.
 
-For ordering, reuse one unambiguous successful K25 admission operation and its
-existing bounded phase records. Require the policy-create/primary-start order,
+In that same bounded lifecycle journey, forward an otherwise valid Open only after
+holding it beyond the canonical freshness bound, after final actual read-back.
+Count one sent-but-refused Open and independently inspect the same primary boot:
+it remains Closed without a managed child. Keep its exact primary/policy resources
+and original preparation identity. Repeat the identical successful preparation
+while Closed, receive a replacement token, obtain new final actual primary and
+strong policy observations, and require the positive Open control to succeed on
+that same boot. The old token cannot authorize it. Use the existing forwarding
+seam, fixture and cleanup; add no fault framework or separate installation.
+
+For ordering, use one unambiguous successful admission operation and its existing
+bounded phase records; a complete K25 run is not a prerequisite. Require the
+policy-create/primary-start order,
 observed primary-network/policy-readiness overlap, and completed protection and
-preopen phases before boot-open. Missing or ambiguous intervals fail the
-observation; timing records alone establish neither success nor an open call.
+preopen phases before boot-open. Require successful protected preparation before
+the final actual primary-program read-back and current strong policy evidence.
+Missing or ambiguous collector intervals make the affected ordering evidence
+partial or unavailable, leaving that claim unproven. They cannot by themselves
+fail a product-behavior verdict or block implementation. Actual observed
+admission/security failures remain failures. Timing records alone establish
+neither success nor an open call.
 Review the qualified candidate's causal call chain alongside these observations:
 policy preparation binds the current environment address; successful policy
 Apply/read-back precedes Activate; activation validates the current peer, nonce
 and fresh matching baseline before the first listener start; both network
-results and policy readiness precede supervisor open. Review that admission path
+results and policy readiness follow preparation and precede token-bound supervisor
+open, whose actual transition enforces the protected monotonic bound. Review that admission path
 for absence of launch packet probes. This combines source proof with the stated
 runtime observations; it is not a continuous socket-event trace and adds no
 numeric startup threshold. Preserve K33's existing authority, forced-bypass useful
-work, exact cleanup and owner-manual offline-native Slack Fresh requirements.
+work, exact cleanup and real Slack Fresh requirements under the current
+qualification rules.
+
+Use the contract testcase's focused initial-publication cases to verify that Open
+starts neither Codex nor sshd, and initial publication precedes their first start.
+Retain a prior authorized key across a same-Pod container restart and establish
+that the admitted but uninitialized boot offers no SSH service. A childless boot
+cannot inherit retained exec or connection authority; publication failure or lost
+current protection must not start a child or publish a usable target. Preserve
+fresh API-exec publication checks, exact intended first generation and current
+installed-artifact verification, including the existing authorized cached update
+path. Later credential changes must still drain the old process before replacing
+its credentials. This is bounded startup-order coverage, not a new qualification
+campaign or a waiver of the existing session/credential fences.
+
+Use the focused protected-supervisor boundary cases in
+[TC-CON-BACKEND-KUBERNETES-001](../contract/TC-CON-BACKEND-KUBERNETES-001.md)
+for the freshness cutoff, preparation failure and token/replay semantics, alongside
+the actual delayed-Open journey above. A refused Open on an initially Closed boot
+leaves it Closed without a child; a mismatched replay after committed Open preserves
+the admitted boot and children. A token from another attempt or boot cannot be
+substituted for the current preparation.
+Package activation must complete before the attempt clock starts. Runtime ordering
+evidence and the focused gate checks support different assertions; neither alone
+establishes the whole admission sequence. Preserve installed protection and
+authenticated same-boot continuation after the admission bound has elapsed.
+
+Reuse that contract testcase's real-PID-1 Closed/Open SIGTERM and fresh-restart
+assertions for the bounded termination correction. A workload signal may end its
+current boot but grants no admission, new authority or continuation in another
+boot; the old nonce/Open remains unusable there. Signal delivery or supervisor
+exit is not proof of Pod absence, stopped replicas or an exclusive replacement
+writer. Preserve the existing physical fences, HUP-drain behavior and grace period
+without adding a separate denial-of-service or full security campaign.
 
 For default-off K29, submit a valid exact-current-environment readiness registration
 and require refusal at the unconfigured collaboration gate without new collaboration
@@ -309,7 +419,8 @@ metadata-address, scheduling, client, public-uninstall and original-inventory
 cleanup, preserving foreign resources. This fixture exists only in test code and
 dev-dependencies; normal installation and execution create none of these test
 resources or paths. Implementation remains gated by T005's automatic assertions
-and exact cleanup plus trusted full validation of the amendment.
+and exact cleanup plus scoped amendment validation under the ordinary development
+guidance.
 
 The installed live-input case shares only the selected authentication file and
 synthetic live file between two registered environments. It checks RO/RW access,
@@ -358,3 +469,6 @@ origin, commit and file content, plus runtime-user and default-sudo denial of
 authorized-key writes. Retained reinstall and restart must preserve dirty work
 with the Git server offline; full removal must preserve the source originals and
 foreign canary while deleting only owned cluster and native resources.
+
+Detailed installed results, artifact identities, original failures and cleanup
+receipts remain local under the package's evidence-storage rule.

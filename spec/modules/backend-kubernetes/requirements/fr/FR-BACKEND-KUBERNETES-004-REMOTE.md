@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-20'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -29,8 +29,8 @@ app-server and upstream thread. Phone pairing and login remain upstream-owned an
 persist with Codex home. VS Code Remote SSH edits and tests `/workspace` in that
 same environment. No client owns a new lifecycle or conversation store.
 
-Kubernetes remote launch and retained restart work in both modes with every native
-machine off. Docker remote launch remains supported with the user's machine on;
+Kubernetes remote launch and retained restart work in both modes through the
+installed Controller. Docker remote launch remains supported with the user's machine on;
 its strong admission runs there. Docker remote restart of a stopped strong
 environment remains separately deferred. Controller loss blocks new admissions
 and authority changes while admitted work, chat, steer, interrupt and authenticated
@@ -41,10 +41,10 @@ Hub loss affects Radio only. Active-turn arbitration remains upstream-owned.
 
 ```gherkin
 Given client A created a task that changed and tested a file
-When client A goes offline and Slack and client B continue that exact task
+When Slack and another official native client continue that exact task
 Then both observe the same file and upstream thread
 And a further useful edit and test succeeds without a second app-server
-And a Kubernetes strong environment can restart remotely with client A still off
+And a Kubernetes strong environment can restart remotely
 ```
 
 ## Data, errors and verification
@@ -54,3 +54,12 @@ work. A connection or handshake alone is insufficient. Unavailable required
 automation or missing owner-manual evidence under WP-026's qualification rules is
 a visible acceptance blocker. Credentials, pairing codes and task content are
 excluded from reports.
+
+K09 does not require a second physical Windows computer. The official native
+client may run as a separate process on the selected workstation without a local
+project checkout or Docker dependency. The owner removed the powered-off-machine
+and offline-originating-client qualification prerequisite on 2026-10-20; the
+cluster host remains running. Real-client continuation and its independent
+identity/useful-work assertions remain required. The owner's separate-device
+Slack, Codex Remote and Codex Desktop verification is recorded in the direct
+acceptance testcase.

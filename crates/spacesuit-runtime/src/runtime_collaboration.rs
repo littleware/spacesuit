@@ -7,7 +7,7 @@ use spacesuit_collaboration_protocol::{
     payload::{Bundle, Descriptor},
 };
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "serde_json::Value", into = "serde_json::Value")]
 pub(super) struct DeploymentState {
     release: Option<String>,
@@ -101,14 +101,14 @@ impl From<DeploymentState> for serde_json::Value {
         })
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingConfiguration {
     project: Id,
     digest: Digest,
     configuration: wire::Configuration,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Project {
     configuration: wire::Configuration,
@@ -116,6 +116,12 @@ struct Project {
     generation: u64,
     descriptor: Descriptor,
     environments: BTreeMap<Id, u64>,
+}
+
+pub(super) struct RecoveryCheck {
+    pub project: Id,
+    deployment: DeploymentState,
+    now: u64,
 }
 impl DeploymentState {
     pub(super) fn validate(&self) -> Result<(), HostControlError> {
@@ -573,6 +579,32 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         Ok(())
     }
 
+    pub(super) fn collaboration_environment_pending(
+        &self,
+        project_id: &Id,
+        environment_id: &Id,
+        generation: u64,
+    ) -> bool {
+        self.backend
+            .state
+            .collaboration
+            .as_ref()
+            .is_some_and(|deployment| {
+                deployment
+                    .pending_configuration
+                    .as_ref()
+                    .is_some_and(|pending| &pending.project == project_id)
+                    || deployment
+                        .pending_release
+                        .as_ref()
+                        .is_some_and(|pending| Some(pending) != deployment.release.as_ref())
+                    || deployment.projects.get(project_id).is_some_and(|project| {
+                        project.configuration.enabled
+                            && project.environments.get(environment_id) != Some(&generation)
+                    })
+            })
+    }
+
     pub(super) fn reconcile_collaboration_environment(
         &mut self,
         environment_id: &Id,
@@ -701,14 +733,17 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
     /// Perform one already-due cleanup step in the Controller's serialized loop.
     pub fn recover_collaboration_cleanup(&mut self, now: u64) -> Result<(), HostControlError> {
         if self.collaboration_cleanup_wait_bound(now) == Some(std::time::Duration::ZERO) {
-            self.reconcile_collaboration()?;
+            // Only known cleanup is eligible here. Healthy project checks run
+            // in the same worker as the environment survey.
+            self.prepare_collaboration_recovery(false)?;
         }
         Ok(())
     }
 
-    /// Called by the existing serialized service-recovery pass. One owned
-    /// destination per pass, including later starts and compute replacement.
-    pub(super) fn reconcile_collaboration(&mut self) -> Result<(), HostControlError> {
+    pub(super) fn prepare_collaboration_recovery(
+        &mut self,
+        check_projects: bool,
+    ) -> Result<Option<RecoveryCheck>, HostControlError> {
         if self
             .backend
             .state
@@ -716,7 +751,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .as_ref()
             .is_some_and(|d| d.unsupported.is_some())
         {
-            return Ok(());
+            return Ok(None);
         }
         self.collect_collaboration_bundle()?;
         let Some(deployment) = self.backend.state.collaboration.as_ref() else {
@@ -726,24 +761,23 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 self.reclaim_collaboration_cache(&root, "")?;
                 fs::remove_dir(root).map_err(|e| storage_failure(&e))?;
             }
-            return Ok(());
+            return Ok(None);
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| invalid())?
             .as_secs();
         if now < deployment.retry_at {
-            return Ok(());
+            return Ok(None);
         }
         let pending = deployment.pending_configuration.clone();
         let removing = deployment.removing;
-        let cursor = deployment.cursor.clone();
         let mut state = self.backend.state.clone();
         state.collaboration.as_mut().ok_or_else(invalid)?.retry_at = now.saturating_add(5);
         self.backend.store.save(&state)?;
         self.backend.state = state;
         if removing {
-            return self.finish_collaboration_removal();
+            return self.finish_collaboration_removal().map(|()| None);
         }
         if let Some(mut pending) = pending {
             let status = self
@@ -764,7 +798,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                     &pending.configuration,
                     None,
                 )
-                .map(|_| ());
+                .map(|_| None);
         }
         let deployment = self
             .backend
@@ -777,7 +811,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         let configured = deployment
             .projects
             .iter()
-            .filter(|(_, p)| p.configuration.enabled)
+            .filter(|(_, p)| check_projects && p.configuration.enabled)
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         if let Some(project_id) = configured
@@ -799,46 +833,82 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .project_cursor = Some(project_id.clone());
             self.backend.store.save(&state)?;
             self.backend.state = state;
-            let status = self
-                .backend
-                .provider
-                .collaboration_hub("get-collaboration", json!({ "projectId": project_id }))?;
-            if status.get("enabled").and_then(serde_json::Value::as_bool) == Some(false) {
-                let generation = value_u64(&status, "generation")?;
-                if generation == 0 {
-                    return Err(invalid());
-                }
-                let mut state = self.backend.state.clone();
-                let project = state
+            return Ok(Some(RecoveryCheck {
+                project: project_id,
+                deployment: self
+                    .backend
+                    .state
+                    .collaboration
+                    .clone()
+                    .ok_or_else(invalid)?,
+                now,
+            }));
+        }
+        self.finish_collaboration_recovery(now)?;
+        Ok(None)
+    }
+
+    pub(super) fn accept_collaboration_recovery(
+        &mut self,
+        check: RecoveryCheck,
+        status: Result<serde_json::Value, HostControlError>,
+    ) -> Result<(), HostControlError> {
+        if self.backend.state.collaboration.as_ref() != Some(&check.deployment) {
+            return Ok(());
+        }
+        let status = status?;
+        let project_id = check.project;
+        if status.get("enabled").and_then(serde_json::Value::as_bool) == Some(false) {
+            let generation = value_u64(&status, "generation")?;
+            if generation == 0 {
+                return Err(invalid());
+            }
+            let mut state = self.backend.state.clone();
+            let project = state
+                .collaboration
+                .as_mut()
+                .ok_or_else(invalid)?
+                .projects
+                .get_mut(&project_id)
+                .ok_or_else(invalid)?;
+            project.configuration.enabled = false;
+            project.generation = generation;
+            project.environments.clear();
+            if status
+                .get("radioEnabled")
+                .and_then(serde_json::Value::as_bool)
+                == Some(false)
+            {
+                for project in state
                     .collaboration
                     .as_mut()
                     .ok_or_else(invalid)?
                     .projects
-                    .get_mut(&project_id)
-                    .ok_or_else(invalid)?;
-                project.configuration.enabled = false;
-                project.generation = generation;
-                project.environments.clear();
-                if status
-                    .get("radioEnabled")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(false)
+                    .values_mut()
                 {
-                    for project in state
-                        .collaboration
-                        .as_mut()
-                        .ok_or_else(invalid)?
-                        .projects
-                        .values_mut()
-                    {
-                        project.configuration.enabled = false;
-                        project.environments.clear();
-                    }
+                    project.configuration.enabled = false;
+                    project.environments.clear();
                 }
-                self.backend.store.save(&state)?;
-                self.backend.state = state;
             }
+            self.backend.store.save(&state)?;
+            self.backend.state = state;
         }
+        self.finish_collaboration_recovery(check.now)
+    }
+
+    #[cfg(test)]
+    pub(super) fn reconcile_collaboration(&mut self) -> Result<(), HostControlError> {
+        if let Some(check) = self.prepare_collaboration_recovery(true)? {
+            let status = self
+                .backend
+                .provider
+                .collaboration_hub("get-collaboration", json!({ "projectId": check.project }));
+            self.accept_collaboration_recovery(check, status)?;
+        }
+        Ok(())
+    }
+
+    fn finish_collaboration_recovery(&mut self, now: u64) -> Result<(), HostControlError> {
         // Local payload retirement must not wait on an unreachable agent.
         // Keep the verified bundle only while remote owned cleanup needs it.
         self.retire_collaboration_hub()?;
@@ -848,6 +918,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .collaboration
             .as_ref()
             .ok_or_else(invalid)?;
+        let cursor = deployment.cursor.clone();
         let candidates = self
             .backend
             .state

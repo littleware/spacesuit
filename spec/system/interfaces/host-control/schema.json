@@ -1,9 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:host-control-operations:7.0.0",
+  "$id": "urn:spacesuit:interface:host-control-operations:8.0.0",
   "title": "Spacesuit operations, lifecycle, ownership, and machine output bundle",
   "oneOf": [
     { "$ref": "#/$defs/VersionReport" },
+    { "$ref": "#/$defs/EnvironmentStatusReport" },
     { "$ref": "#/$defs/EnvironmentCompatibilityReport" },
     { "$ref": "#/$defs/OperationRequest" },
     { "$ref": "#/$defs/OperationOutcome" },
@@ -194,6 +195,7 @@
       "properties": {
         "kind": { "const": "launch" },
         "connect": { "type": "boolean" },
+        "waitReady": { "type": "boolean", "default": false },
         "source": { "$ref": "#/$defs/WorkspaceSelection" }
       }
     },
@@ -1038,6 +1040,67 @@
               "type": "object",
               "required": ["verdict"],
               "properties": { "verdict": { "const": "compatible" } }
+            }
+          ]
+        }
+      }
+    },
+    "EnvironmentStatusReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "projectId", "environmentId", "planFingerprint", "recordedLifecycle", "environmentGeneration", "current", "lastVerification"],
+      "properties": {
+        "schema": { "const": "spacesuit.environment-status/v1" },
+        "projectId": { "$ref": "#/$defs/Id" },
+        "environmentId": { "$ref": "#/$defs/Id" },
+        "planFingerprint": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/Digest" }]
+        },
+        "recordedLifecycle": {
+          "enum": ["absent", "creating", "stopped", "starting", "ready", "quiescing", "quiesced", "removing", "failed", "unknown"]
+        },
+        "environmentGeneration": { "type": ["integer", "null"], "minimum": 1 },
+        "current": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/EnvironmentStatusObservation" }]
+        },
+        "lastVerification": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/EnvironmentStatusVerification" }]
+        }
+      }
+    },
+    "EnvironmentStatusObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observedAt", "computeRunning", "appServerRunning"],
+      "properties": {
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "computeRunning": { "type": "boolean" },
+        "appServerRunning": { "type": ["boolean", "null"] }
+      }
+    },
+    "EnvironmentStatusVerification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verifiedAt", "observedAt", "observation"],
+      "properties": {
+        "verifiedAt": { "$ref": "#/$defs/Timestamp" },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "observation": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state"],
+              "properties": { "state": { "enum": ["healthy", "stopped", "revoked"] } }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state", "cause"],
+              "properties": {
+                "state": { "const": "degraded" },
+                "cause": { "enum": ["controller-unavailable", "api-unavailable", "engine-unavailable", "policy-services-unavailable"] }
+              }
             }
           ]
         }

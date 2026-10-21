@@ -1,10 +1,46 @@
 # WP-026 acceptance
 
-These are required assertions for the implementation. Each backend-kubernetes
-testcase lists the cases it requires. Cases below run automatically on the local
+These cases define complete qualification claims. Each backend-kubernetes
+testcase lists the cases it requires. Qualification runs automatically on the local
 k3d cell except the owner-manual observations in the qualification rules. Missing
 required observations, required automation or owner-manual evidence is BLOCKED;
 a contradictory result is FAIL. PASS requires every assertion in a cell.
+
+## Ordinary development and profiling
+
+Aim for about five minutes (300 seconds) for a whole same-change feedback batch,
+including test compilation, setup, sampling, collection and cleanup. This is a
+planning target, not a timeout or pass/fail gate. Choose proportionate checks of
+changed contracts and behavior that resolve concrete questions and advance delivery.
+Longer necessary checks need a concrete risk or decision to justify them, not a
+new approval solely for exceeding the target. Count total elapsed time across
+commands and retries; exceeding the target alone causes neither failure nor an
+automatic retry. Report incomplete evidence plainly and keep feature work moving.
+
+Reuse verified task-owned prepared fixtures where possible, preserving current
+ownership, identity and cleanup guarantees. A timing observation does not require
+reinstallation, a model edit, a security tour or a resource-endurance window.
+Take minimal representative before/after observations of affected paths where
+useful. Report actual sample counts, commands, completion boundaries,
+individual timings for small samples, and missing or partial evidence explicitly.
+There is no mandatory sample or warm-up count for an implementation gate.
+
+Profiling is optional diagnostic evidence. Shared live request totals are observed
+values, never expected-count equality assertions, pass/fail conditions or waiting
+barriers. Exact request-count assertions belong only in deterministic tests that
+control every sender. Incomplete capture, count mismatches or malformed metadata
+make the affected metrics partial or unavailable. They cannot support a metric or
+coverage claim, and cannot by themselves fail a product-behavior verdict or block
+implementation. Actual failures of ownership, security, identity or operation
+completion remain failures.
+
+Full tooling self-tests, complete qualification/security matrices and resource
+endurance are separate campaigns requiring an explicit request under this rule;
+an earlier broad goal or campaign instruction does not authorize another run.
+They are not prerequisites to each development iteration or profiling repair.
+This bounded path does not complete K25, a qualification case or G12, or waive any
+required full-campaign or owner-manual evidence. Unperformed qualification stays
+explicitly unproven.
 
 ## Fixture and evidence rules
 
@@ -13,25 +49,53 @@ from product commits at the owner's direction. Product source, ordinary focused
 regression tests and canonical test intent remain versioned. This storage rule
 does not waive an assertion or establish a case, task or G12 PASS.
 
-Freeze the candidate commit, immutable image digests, actual Codex/client versions,
-Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and storage.
+Record each run's candidate commit, immutable image digests, actual Codex/client
+versions, Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and
+storage. New image builds always select the latest official Codex release and
+current OS packages under WP-017 T008. Recorded versions identify tested bytes;
+they are not a release allowlist or permission to hold Codex at a reviewed
+version. Managed updates retain FR-HOST-CONTROL-011-CODEX-UPDATES' asynchronous
+discovery and safe activation rules.
 The reference cell uses Linux amd64 workers and Windows native clients. Each
 additional advertised platform needs its own complete cell.
+The owner requests automated Windows qualification now and macOS qualification
+from the other laptop later. macOS remains required for a claim covering both
+client platforms; Windows observations do not qualify that additional cell.
 
-The owner will manually execute the physical-iPhone checks and actual offline-client
-observations: K06's offline Slack Fresh, K08, K09, T005's offline-client portion of
-K10, and K33's offline-native Slack Fresh. These results remain pending. Every
-existing behavior, useful-work assertion, identity comparison, independent test,
-interruption/reconnect check and cleanup requirement remains mandatory. All other
-native, protocol, security, standalone online-client and K25 checks remain automated.
+Qualify one selected candidate and reference cell. Earlier passing assertions may
+be reused when retained evidence and a recorded impact review establish that the
+exercised behavior, dependencies, assertions and relevant artifact, client and
+cell facts remain applicable. Preserve the original result and identities; do not
+describe historical execution as execution on the selected candidate. Execute
+every required assertion lacking sufficient applicable evidence or affected by a
+relevant change. Preserve failures and qualification limits in the record.
+
+On 2026-10-20 the owner removed the powered-off-machine and offline-originating-client
+prerequisite and confirmed separate-device Slack, Codex Remote and Codex Desktop
+use. That report supplies the owner verification for separate-device access through
+those clients. It does not assert that the agent observed those UI actions or
+measured unreported versions, identities or individual scenarios. K06, K08, K09,
+K10 and K33 require no additional offline interval or repeated shutdown campaign.
+The cluster host remains running. Existing useful-work, identity, independent-test,
+interruption/reconnect, security and cleanup assertions remain mandatory; evidence
+stays attributed to the observations that actually establish each assertion.
+Native, protocol, security, standalone client and K25 checks remain automated.
 Manual evidence must identify the frozen candidate, reference cell and actual
 client versions. Missing manual results cannot establish a complete-case PASS,
 task completion or G12 acceptance. Once T005's automatic assertions and exact
 cleanup pass, automatic T006 may proceed while T005's owner-manual results remain
 pending. Automatic T007 may then proceed after all T006 automatic assertions and
-exact cleanup pass, while only T006's owner-manual K33 result remains pending.
-These execution exceptions do not complete T005 or T006; all required owner-manual
-results must be recorded before T008 and remain mandatory for G12.
+exact cleanup pass, while only T006's real-client K33 result remains pending.
+These execution exceptions do not complete T005 or T006 and waive no acceptance
+assertion.
+
+After prerequisite T005/T006 and T007 automatic assertions and exact cleanup are
+satisfied, T008's automatic work may proceed while designated owner-manual
+procedures and results remain pending. Automatic procedures must be executable
+before their execution; manual procedures before their later manual execution.
+This exception does not complete T005, T006, full T008, cases containing pending
+manual assertions, or G12. All existing manual and behavioral requirements remain
+mandatory.
 
 For K15, Slack channel cleanup remains owner-managed. On 2026-10-15
 (America/Los_Angeles), the owner directed that repeated channel-cleanup
@@ -81,15 +145,14 @@ launch or primary useful-work prerequisite.
 For automated real-client actions, drive VS Code through its own extension test
 runner with the Remote SSH extension; the Desktop app through Windows UI Automation;
 and Slack through the owner's signed-in Chrome session in the selected test workspace.
-The owner performs the physical-iPhone checks manually through the supported
-official iOS client on a physical iPhone. Owner-manual offline-client actions use
-the required actual clients, including the owner's signed-in Chrome session in
-the selected test workspace for Slack. The Desktop app and iPhone must be signed in; their
-required results remain pending until recorded. Slack browser qualification
+The owner performs any required physical-iPhone actions through the supported
+official iOS client. Owner verification is recorded under the rule above.
+The Desktop app and iPhone must be signed in. Slack browser qualification
 does not require a separate user API token. Headless execution cannot establish a GUI or managed
 app-server journey; a mock, bot echo, wrapper ID or direct protocol substitute
 does not satisfy a real-client assertion. The implementation supplies the required
-automatic client actions, owner-manual procedure and exact commands before T008.
+automatic client actions, owner-manual procedures and exact commands according to
+the procedure-readiness rule above.
 No partial subcheck can emit a complete-case or G12 PASS.
 
 Each useful-work claim requires a real changed file and independently executed
@@ -167,13 +230,21 @@ environment. Managed app-server continuation makes a distinguishable second edit
 Test argv/stdin/stdout/stderr, exit status, TTY resize, cancellation and binary
 transport. A replaced target cannot receive a stale exec or attachment.
 
+For the initial launch, Open admits a boot with no Codex or sshd child. Selected
+initial inputs and authentication are published through current-admission API exec
+before the first managed start; there is no temporary app-server to stop and
+restart. Reuse the focused contract/security cases for ordering, failed publication,
+never-started access refusal and retained SSH-key coverage. Later changed
+credentials on a running app-server preserve the existing stop, publish and
+restart behavior. Useful readiness still requires the actual process and session.
+
 <a id="k06"></a>
 
 ## K06 — Preserve Fresh occupancy replay and concurrency
 
 Native `spacesuit launch` selects `default` when `--session` is omitted and the
 named session when it is supplied. It creates an absent environment and reuses an
-existing one. Real Slack Fresh runs while native clients are offline and uses the
+existing one. Real Slack Fresh uses the
 existing remote create-only operation. Prove selected authentication, setup,
 useful edit/test and one completion through each path.
 
@@ -200,9 +271,9 @@ stated limits.
 
 <a id="k08"></a>
 
-## K08 — Continue from Slack with client A offline
+## K08 — Continue the same task from Slack
 
-Disconnect client A and all of its background processes. Through real Slack,
+Through real Slack,
 continue the same task, inspect changed code and run the test independently.
 Exercise steer, interrupt, reconnect, attachments and duplicate delivery. Preserve
 actual upstream thread identity and one app-server. Stop/start the Hub and resume
@@ -210,10 +281,13 @@ through it without losing environment work or depending on a native bridge.
 
 <a id="k09"></a>
 
-## K09 — Continue the same thread from client B and phone
+## K09 — Continue the same thread from native clients and phone
 
-Use actual Desktop/native clients on client B and the actual paired phone Remote
-client. With client A offline, find the same upstream task and perform a distinct
+Use actual Desktop/native clients and the actual paired phone Remote client.
+The owner removed the requirement for a second physical Windows computer on
+2026-10-20. Native continuation may use another client process on the selected
+workstation, without a local project checkout or a local Docker dependency.
+Find the same upstream task and perform a distinct
 edit/test from each required client. Exercise reconnect and interruption without
 creating another environment, replaying an uncertain turn or sharing a different
 environment's history. A protocol substitute cannot prove the client journey.
@@ -234,8 +308,8 @@ user access separately. Prove permitted owner loopback forwarding and denial
 outside the native SSH policy in hosting section 9, including the Hub key's
 forwarding restriction. Preserve pinned host identity and the outer proxy's exact
 current primary/port binding. No public listener or resident workstation bridge.
-Record online automation separately from the required owner-manual offline check;
-closing and reopening the client does not establish automatic outage recovery.
+Closing and reopening the client does not establish automatic outage recovery.
+No separate offline-originating-client repetition is required.
 
 <a id="k11"></a>
 
@@ -428,8 +502,13 @@ Unrelated operating-system processes do not prevent checking the managed
 app-server's identity or its thread/background-command activity.
 Exercise invalid package, lost reply and recoverable activation failure. Strong
 running work reports deferred. At the next start the closed supervisor verifies the
-staged package against the Controller's digest and switches before opening, as UID
-1000 with no capabilities; a modified package is refused and the previous version stays.
+staged package against the Controller's digest and switches during PrepareOpen,
+as UID 1000 with no capabilities; a modified package is refused and the previous
+version stays. Successful preparation precedes the final actual network/policy
+read-back and bounded token-bound Open. A failed activation produces no successful
+preparation token, even if a late failure followed package selection. Repeating
+an identical successful preparation while Closed does not reactivate the package;
+it invalidates the earlier token and requires fresh final observations.
 
 <a id="k24"></a>
 
@@ -446,24 +525,81 @@ the accepted environment/volume lifetime rules.
 
 ## K25 — Measure launch latency and resource budgets
 
-Measure the shared launch on Docker first. For Kubernetes, measure bare Pod start
-with the same image/storage and no product logic. Take 20 measured samples after
-one unmeasured warm-up for each series: warm existing-environment start, Codex-client
-attachment through `spacesuit launch --connect`, SSH-shell attachment through the
-supported Spacesuit SSH path, and status. Both attachment series target an already
-running, ready environment. Record each series' exact command and readiness/completion
-boundary and report its p50/p95/max separately.
+Use the ordinary development and profiling guidance for feedback measurements.
+Collect representative observations for the affected paths; report actual counts
+and incomplete coverage without requiring a complete baseline before optimization.
+For complete K25 qualification, the series are warm existing-environment start,
+Codex-client attachment through `spacesuit launch --connect`, SSH-shell attachment
+through the supported Spacesuit SSH path, and status. Both attachment series target
+an already running, ready environment. Record exact commands, readiness/completion
+boundaries and sampling method. Report individual timings for small samples;
+report p50/p95 only when supported by that method and sample size, with the count.
+Measure shared launch on Docker first for its qualification and compare Kubernetes
+with a bare Pod using the same image/storage and no product logic. These complete
+series and controls belong to an explicitly requested qualification campaign.
 
 Report against non-blocking p95 targets of start 15 s, Codex-client attachment 6 s,
 SSH-shell attachment 6 s, and status 1 s, with each attachment target assessed
 independently. Report every launch against the 2–3 s goal as well. A latency target
 miss alone does not fail K25; required measurement, automation and useful-work
 evidence remain acceptance conditions. Report first pull, first provisioning and
-storage attach separately. Time each necessary start step, overlap, policy preparation
+storage attach separately. For the owner-selected private qualification on
+2026-10-20, cold start uses the immutable image already imported locally: create
+a fresh environment and storage, measure first provisioning and seeding, and
+prove useful readiness. Record the local image/cache state; remote-registry
+download is outside this qualification and is not a missing acceptance result.
+Time each necessary start step, overlap, policy preparation
 and filesystem work; state each wait's reliability reason. Verify event-based readiness
-and no per-start runtime recopy/reverification. Measure ten-minute idle and active
-product resources separately from the cluster/storage fixture; the existing CPU/RSS
-bounds remain required.
+and no per-start runtime recopy/reverification. The separate resource campaign
+measures ten-minute idle and active product resources separately from the
+cluster/storage fixture; the existing CPU/RSS bounds remain required for qualification.
+Ten minutes is the observation target, not a minimum telemetry-coverage gate.
+Report actual elapsed time, source coverage and sample counts. Ordinary sampling
+lag or a short window does not fail otherwise useful measurements or require a
+repeat; evaluate the available CPU/RSS observations and state any unavailable metric.
+Harness measurement durations, telemetry collection deadlines, API round-trip
+timings and requested sample counts are not pass/fail gates. End collection at
+the observation target without extending it to fill a coverage quota, let an
+in-flight useful-work operation finish, and retain partial observations when
+telemetry is unavailable. Bounded waits prevent hung operations; successful
+completion is not rejected merely for crossing a measurement window. Actual
+operation, identity, security, cleanup and CPU/RSS failures remain failures.
+
+For the approved optimization, record before/after results with the same commands,
+completion boundaries, workload image/storage, native and managed Codex versions
+and cell conditions, including build profile/toolchain and cache state. Identify
+candidate revisions, changed product artifacts and local amendments. Count actual
+API reads/mutations, exec sessions, engine and Controller exchanges as observations
+by fixed category and operation window, including preparation and observation.
+Report native and Controller timing coverage explicitly; incomplete or unmatched
+windows are partial
+diagnostics, not a complete baseline or an implementation blocker. Apply the ordinary
+profiling rules to incomplete capture and shared request totals. Keep readiness
+timing separate from subsequent useful-work proof and overlapping phases separate
+from serial critical-path time.
+Use bounded existing instrumentation without raw requests, content or credentials.
+Report observed timings, supported distributions, remaining target misses and
+measured causes; remove temporary instrumentation after retaining concise results.
+Reduced request counts must preserve K31/K33/K35 and all ownership, admission and
+uncertainty checks.
+
+The owner-approved freshness, bounded PID-1 SIGTERM and initial-authentication
+ordering corrections permit one narrow exception to identical workload images
+for this comparison: replace only
+the admission-supervisor binary at `/spacesuit/admission-supervisor` and
+`/usr/local/bin/spacesuit-admission-supervisor`, over the identical immutable parent.
+Keep all base packages, managed/native Codex, storage, commands, completion
+boundaries, toolchain/build profile and cache conditions matched. Record both image
+digests and supervisor binary identities, and measure each arm's bare Pod with
+that arm's same image/storage. Report this as the combined safety and performance
+change; differing supervisor binaries cannot establish an isolated causal effect
+of RPC reduction. Record preparation, final read-back and Open time, including
+expired-attempt failures; high transport latency never waives the admission bound.
+The focused TERM candidate uses the exact current parent recorded in the delivery
+plan and changes only these two binary paths. Record its seed-handoff observation
+separately, with useful readiness, unchanged termination grace and actual physical
+fencing. This bounded observation makes no full K25, security-campaign, T008 or
+G12 completion claim and requires no Controller, CLI, base-package or Codex upgrade.
 
 <a id="k27"></a>
 
@@ -549,9 +685,10 @@ Verify immutable image identities, SBOMs/licenses, dependency/MSRV bounds,
 installation instructions and clean secret/public-content scans. Public image
 delivery and image/release signatures are deferred to public-release preparation.
 Run trusted full specification validation at the candidate head.
-Execute every case using the qualification rules' specified execution mode in the
-frozen cell and report every assertion. G12 may cover only fully passing cells,
-independently of G9; missing prerequisites, required automation or owner-manual
+Qualify every case under the evidence-reuse and sequencing rules above, using the
+specified execution mode in the frozen cell, and report every assertion. G12 may
+cover only fully passing cells, independently of G9; missing prerequisites,
+required automation or owner-manual
 evidence are visible BLOCKED results. Do not claim physical power/storage-array or
 production-HA qualification from containerized workers.
 
@@ -561,13 +698,21 @@ production-HA qualification from containerized workers.
 
 Register a compatible strong project. Trace environment and policy-Pod creation,
 delivery of the environment address to the policy services, primary startup, both
-program installations/read-backs and one boot-bound open call. The policy Pod is
+program installations/read-backs, closed PrepareOpen, final actual primary and
+policy read-back after its token, and one token-bound open call. The policy Pod is
 created together with the environment Pod and overlaps container/rule work; its
 listeners open only after it has the environment's address and its baseline;
 opening waits for matching rules and ready protected policy services. No launch
 probe runs. Test wrong/stale digests, new engine incarnation and changed Pod/container
-identity: remain closed. Every new boot starts closed. Prove non-root/zero-capability/
-no-escalation authority, Codex work with forced bypass, real edit/test and offline-native Slack Fresh.
+identity: remain closed. Verify the protected supervisor's canonical monotonic
+freshness boundary, missing/changed/expired tokens and exact committed replay
+without another transition or child. In the existing bounded fault journey, delay
+an otherwise valid Open beyond the bound after final read-back: one sent Open is
+refused and independent inspection proves that same boot Closed without a child.
+Refresh its identical successful preparation, require new final read-back, and
+prove the replacement-token positive control on the same boot and resources.
+Every new boot starts closed. Prove non-root/zero-capability/
+no-escalation authority, Codex work with forced bypass, real edit/test and real Slack Fresh.
 
 <a id="k34"></a>
 

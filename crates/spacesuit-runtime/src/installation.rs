@@ -1,5 +1,6 @@
 //! Native setup owns sequencing and durability; the Kubernetes adapter owns
 //! physical cluster effects. Generated records live in the operations store.
+mod image_layout;
 mod images;
 mod removal;
 
@@ -10,6 +11,7 @@ pub use removal::{
 pub(crate) fn resolve_image(reference: &str) -> Result<ImagePin, HostControlError> {
     images::Registry::open()?.resolve(reference)
 }
+pub(crate) use image_layout::inspect_image_root_layout;
 
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
@@ -146,7 +148,7 @@ fn add_with_image_resolver(
     mut progress: impl FnMut(SetupProgress),
     resolve_image: impl Fn(&str) -> Result<ImagePin, HostControlError>,
 ) -> Result<RuntimeInstallation, HostControlError> {
-    let _guard = store.lock_environment_set()?;
+    let _guard = store.wait_for_environment_set()?;
     progress(SetupProgress::Connecting);
     let existing = load(store, &request.name)?;
     // A name already bound to Docker fails strict typed decoding here, before
@@ -503,6 +505,7 @@ fn wait_ready(client: &KubernetesClient, deployment: &Deployment) -> Result<(), 
                         HostControlError::invalid("health request could not be encoded")
                     })?,
                 ),
+                false,
                 spacesuit_core::process::CancellationToken::default(),
             );
         let failure = match ready {

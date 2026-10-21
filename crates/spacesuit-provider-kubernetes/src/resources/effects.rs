@@ -106,6 +106,17 @@ impl KubernetesClient {
     ) -> Result<Option<ObjectMeta>, KubernetesError> {
         recorded.check_deployment(deployment)?;
         self.check_installation(deployment)?;
+        let metadata = self.read_resource_metadata(deployment, recorded)?;
+        self.check_installation(deployment)?;
+        Ok(metadata)
+    }
+
+    pub(crate) fn read_resource_metadata(
+        &self,
+        deployment: &Deployment,
+        recorded: &ResourceHandle,
+    ) -> Result<Option<ObjectMeta>, KubernetesError> {
+        recorded.check_deployment(deployment)?;
         macro_rules! read {
             ($kind:ty) => {{
                 let api: Api<$kind> = Api::namespaced(
@@ -127,7 +138,6 @@ impl KubernetesClient {
             ResourceKind::Service => read!(Service),
             ResourceKind::ConfigMap => read!(ConfigMap),
         };
-        self.check_installation(deployment)?;
         Ok(metadata)
     }
 

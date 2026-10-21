@@ -214,6 +214,15 @@ fn request_attribution(
         configuration,
         environment_instance: Default::default(),
         image: ContainerImage::new(deployment.images.controller.as_str()).unwrap(),
+        image_root_layout: Some(
+            spacesuit_core::backend::ImageRootLayout::new(
+                ContainerImage::new(deployment.images.controller.as_str()).unwrap(),
+                ["etc", "home", "opt", "usr", "var", "workspace"]
+                    .map(String::from)
+                    .to_vec(),
+            )
+            .unwrap(),
+        ),
         dev_container_attach: DevContainerAttachIdentity::for_project_root(
             &std::env::current_dir().unwrap(),
         )
@@ -301,6 +310,40 @@ fn recorded(
         None,
     )
     .unwrap()
+}
+
+#[test]
+fn fresh_strong_policy_read_checks_installation_before_configmap_access() {
+    use crate::discovery::tests::{Fault, client};
+
+    let (fixture, _) = provider(None);
+    let (plan, request) = request_configuration(
+        &fixture.deployment,
+        "container",
+        "container",
+        "default-deny",
+    );
+    assert!(request.prior.is_none() && request.projections.mounts.is_empty());
+    let mut expected = [
+        &fixture.deployment.system_namespace,
+        &fixture.deployment.workload_namespace,
+        &fixture.deployment.network_engine.namespace,
+    ]
+    .map(|namespace| format!("GET /api/v1/namespaces/{}", namespace.name.as_str()));
+    let (client, requests) = client(&fixture.deployment, Fault::Namespace);
+    let provider = KubernetesRuntimeProvider::new(client, fixture.deployment).unwrap();
+    let operation = Id::new("policy-namespace-replaced").unwrap();
+    let effect = RuntimeEffect::new(&operation, "launch", &plan).unwrap();
+    let failure = provider
+        .realize_environment(&effect, &request)
+        .err()
+        .expect("replaced installation must refuse policy reads");
+    assert_eq!(failure.diagnostic.unwrap().code, "K8S_TARGET_MISMATCH");
+    assert!(!failure.may_have_mutated);
+    let mut requests = requests.lock().unwrap().clone();
+    requests.sort();
+    expected.sort();
+    assert_eq!(requests, expected);
 }
 
 #[test]
@@ -1720,6 +1763,18 @@ fn explicit_image_refresh_advances_intent_and_preserves_all_claim_receipts() {
                 "a".repeat(64)
             ))
             .unwrap();
+            request.image_root_layout = Some(
+                spacesuit_core::backend::ImageRootLayout::new(
+                    request.image.clone(),
+                    original
+                        .image_root_layout
+                        .as_ref()
+                        .unwrap()
+                        .roots()
+                        .to_vec(),
+                )
+                .unwrap(),
+            );
             let mut unadvanced = serde_json::to_value(&prior).unwrap();
             unadvanced["image"] = serde_json::to_value(&request.image).unwrap();
             assert!(!prior.lineage_matches(&serde_json::from_value(unadvanced).unwrap(), None));
@@ -1892,12 +1947,22 @@ fn reconfiguration_provider(
                         state.workload["metadata"]["resourceVersion"]
                     );
                     if patch["spec"].get("template").is_some() {
-                        assert_eq!(state.workload["spec"]["replicas"], 0);
-                        assert_eq!(state.workload["status"]["replicas"], 0);
-                        assert!(
-                            state.bootstrap.is_none(),
-                            "retire bootstrap before changing the template"
-                        );
+                        if state.workload["spec"]["replicas"] == 1 {
+                            let mut completed = state.workload["spec"]["template"].clone();
+                            completed["spec"]["initContainers"] = Value::Null;
+                            assert_eq!(
+                                patch["spec"]["template"], completed,
+                                "running template change may only remove completed init"
+                            );
+                            assert_eq!(patch["spec"]["replicas"], 1);
+                        } else {
+                            assert_eq!(state.workload["spec"]["replicas"], 0);
+                            assert_eq!(state.workload["status"]["replicas"], 0);
+                            assert!(
+                                state.bootstrap.is_none(),
+                                "retire bootstrap before changing the template"
+                            );
+                        }
                         state.workload["spec"]["template"] = patch["spec"]["template"].clone();
                         let annotations = state.workload["metadata"]["annotations"]
                             .as_object_mut()
@@ -2001,6 +2066,15 @@ fn configuration_update_rotates_bootstrap_while_stopped_and_recovers_lost_replie
                 "a".repeat(64)
             ))
             .unwrap();
+            request.image_root_layout = Some(
+                spacesuit_core::backend::ImageRootLayout::new(
+                    request.image.clone(),
+                    ["etc", "home", "opt", "usr", "var", "workspace"]
+                        .map(String::from)
+                        .to_vec(),
+                )
+                .unwrap(),
+            );
         }
         let (provider, state) = reconfiguration_provider(
             original.workload.clone(),
@@ -2151,63 +2225,207 @@ fn configuration_update_refuses_foreign_bootstrap_before_template_or_file_replac
 }
 
 #[test]
-fn seed_handoff_waits_for_quiescence_and_replays_after_a_lost_template_reply() {
-    let (fixture, _) = provider(None);
-    let (plan, request) = request(&fixture.deployment, "container", "container");
-    let operation = Id::new("seed-handoff").unwrap();
-    let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
-    let objects = build(&fixture, &effect, &request).unwrap();
-    let prior = recorded(&fixture, &request, &objects);
-    let owned = handle(&prior, ResourceKind::StatefulSet, ResourceScope::Compute).unwrap();
-    let mut workload = objects.workload.clone();
-    workload.metadata.uid = Some(owned.uid.as_str().into());
-    workload.metadata.resource_version = Some("1".into());
-    workload.metadata.generation = Some(1);
-    workload.spec.as_mut().unwrap().replicas = Some(1);
-    workload.status = Some(decode(json!({"replicas":1,"observedGeneration":1})).unwrap());
-    let mut pod = Pod {
-        metadata: workload.spec.as_ref().unwrap().template.metadata.clone().unwrap(),
-        spec: workload.spec.as_ref().unwrap().template.spec.clone(),
-        status: Some(decode(json!({"initContainerStatuses":[{"name":SEED,"image":"fixture",
-            "imageID":"fixture","ready":true,"restartCount":0,
-            "state":{"terminated":{"exitCode":0,"message":"[\"etc\",\"home\",\"opt\",\"usr\",\"workspace\"]"}}}]})).unwrap()),
-    };
-    pod.metadata.namespace = workload.metadata.namespace.clone();
-    pod.metadata.name = Some(format!("{}-0", owned.name.as_str()));
-    pod.metadata.uid = Some("00000000-0000-0000-0000-000000000098".into());
-    pod.metadata.resource_version = Some("1".into());
-    for lost_reply in [false, true] {
-        let (provider, state) = reconfiguration_provider(workload.clone(), None, lost_reply);
-        state.lock().unwrap().primary = true;
-        let result =
-            provider.complete_seed(&objects.workload, false, workload.clone(), pod.clone());
-        let (updated, primary) = if lost_reply {
-            assert!(result.unwrap_err().may_have_mutated);
-            assert_eq!(state.lock().unwrap().workload["spec"]["replicas"], 1);
-            let mut desired = build(&provider, &effect, &request).unwrap();
-            let updated = provider
-                .ensure_workload(&effect, &request, &mut desired)
-                .unwrap();
-            provider
-                .client
-                .set_compute_running(&provider.deployment, owned, true)
-                .unwrap();
-            let primary = provider.wait_environment_pod(owned).unwrap();
-            provider
-                .complete_seed(&desired.workload, false, updated, primary)
-                .unwrap()
-        } else {
-            result.unwrap()
-        };
-        assert_eq!(updated.metadata.uid, workload.metadata.uid);
-        assert_ne!(primary.metadata.uid, pod.metadata.uid);
-        assert!(primary.spec.as_ref().unwrap().init_containers.is_none());
-        assert_eq!(
-            primary.spec.as_ref().unwrap().volumes,
-            pod.spec.as_ref().unwrap().volumes
+fn seed_handoff_preserves_mode_specific_pod_lifetime_and_replays_a_lost_reply() {
+    for strong in [false, true] {
+        let (fixture, _) = provider(None);
+        let (plan, request) = request_configuration(
+            &fixture.deployment,
+            "container",
+            "container",
+            if strong {
+                "default-deny"
+            } else {
+                "default-allow"
+            },
         );
-        assert_eq!(state.lock().unwrap().patches.len(), 2);
+        let normal_layout = request.image_root_layout.as_ref().filter(|_| !strong);
+        let operation = Id::new("seed-handoff").unwrap();
+        let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
+        let objects = build(&fixture, &effect, &request).unwrap();
+        let prior = recorded(&fixture, &request, &objects);
+        let owned = handle(&prior, ResourceKind::StatefulSet, ResourceScope::Compute).unwrap();
+        let mut workload = objects.workload.clone();
+        workload.metadata.uid = Some(owned.uid.as_str().into());
+        workload.metadata.resource_version = Some("1".into());
+        workload.metadata.generation = Some(1);
+        workload.spec.as_mut().unwrap().replicas = Some(1);
+        workload.status = Some(decode(json!({"replicas":1,"observedGeneration":1})).unwrap());
+        let message = if strong {
+            r#"["home","opt","workspace"]"#
+        } else {
+            r#"["etc","home","opt","usr","var","workspace"]"#
+        };
+        let mut pod = Pod {
+            metadata: workload
+                .spec
+                .as_ref()
+                .unwrap()
+                .template
+                .metadata
+                .clone()
+                .unwrap(),
+            spec: workload.spec.as_ref().unwrap().template.spec.clone(),
+            status: Some(
+                decode(
+                    json!({"initContainerStatuses":[{"name":SEED,"image":"fixture",
+            "imageID":"fixture","ready":true,"restartCount":0,
+            "state":{"terminated":{"exitCode":0,"message":message}}}]}),
+                )
+                .unwrap(),
+            ),
+        };
+        pod.metadata.namespace = workload.metadata.namespace.clone();
+        pod.metadata.name = Some(format!("{}-0", owned.name.as_str()));
+        pod.metadata.uid = Some("00000000-0000-0000-0000-000000000098".into());
+        pod.metadata.resource_version = Some("1".into());
+        if !strong {
+            // Kubernetes omits the non-pointer readOnly flag when it is false.
+            for mount in pod.spec.as_mut().unwrap().containers[0]
+                .volume_mounts
+                .as_mut()
+                .unwrap()
+            {
+                if mount.read_only == Some(false) {
+                    mount.read_only = None;
+                }
+            }
+            let mut mismatched = pod.clone();
+            mismatched
+                .status
+                .as_mut()
+                .unwrap()
+                .init_container_statuses
+                .as_mut()
+                .unwrap()[0]
+                .state
+                .as_mut()
+                .unwrap()
+                .terminated
+                .as_mut()
+                .unwrap()
+                .message = Some(r#"["home","opt","workspace"]"#.into());
+            let (provider, state) = reconfiguration_provider(workload.clone(), None, false);
+            assert_eq!(
+                provider
+                    .complete_seed(
+                        &objects.workload,
+                        normal_layout,
+                        workload.clone(),
+                        mismatched
+                    )
+                    .unwrap_err()
+                    .reason,
+                KubernetesReason::StorageUnavailable
+            );
+            assert!(state.lock().unwrap().patches.is_empty());
+            for read_only in [false, true] {
+                let mut changed = pod.clone();
+                let mount = changed.spec.as_mut().unwrap().containers[0]
+                    .volume_mounts
+                    .as_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|mount| mount.mount_path == "/opt")
+                    .unwrap();
+                if read_only {
+                    mount.read_only = Some(true);
+                } else {
+                    mount.sub_path = Some("data/home".into());
+                }
+                let (provider, state) = reconfiguration_provider(workload.clone(), None, false);
+                assert_eq!(
+                    provider
+                        .complete_seed(&objects.workload, normal_layout, workload.clone(), changed)
+                        .unwrap_err()
+                        .reason,
+                    KubernetesReason::ResourceConflict
+                );
+                assert!(state.lock().unwrap().patches.is_empty());
+            }
+        }
+        for lost_reply in [false, true] {
+            let (provider, state) = reconfiguration_provider(workload.clone(), None, lost_reply);
+            state.lock().unwrap().primary = true;
+            let result = provider.complete_seed(
+                &objects.workload,
+                normal_layout,
+                workload.clone(),
+                pod.clone(),
+            );
+            let (updated, primary) = if lost_reply {
+                assert!(result.unwrap_err().may_have_mutated);
+                assert_eq!(state.lock().unwrap().workload["spec"]["replicas"], 1);
+                let mut desired = build(&fixture, &effect, &request).unwrap();
+                let updated = provider
+                    .ensure_workload(&effect, &request, &mut desired)
+                    .unwrap();
+                let primary = if strong {
+                    provider
+                        .client
+                        .set_compute_running(&provider.deployment, owned, true)
+                        .unwrap();
+                    provider.wait_environment_pod(owned).unwrap()
+                } else {
+                    pod.clone()
+                };
+                provider
+                    .complete_seed(&desired.workload, normal_layout, updated, primary)
+                    .unwrap()
+            } else {
+                result.unwrap()
+            };
+            assert_eq!(updated.metadata.uid, workload.metadata.uid);
+            assert_eq!(primary.metadata.uid == pod.metadata.uid, !strong);
+            assert_eq!(
+                primary.spec.as_ref().unwrap().init_containers.is_some(),
+                !strong
+            );
+            assert!(
+                updated
+                    .spec
+                    .as_ref()
+                    .unwrap()
+                    .template
+                    .spec
+                    .as_ref()
+                    .unwrap()
+                    .init_containers
+                    .is_none()
+            );
+            assert_eq!(
+                primary.spec.as_ref().unwrap().volumes,
+                pod.spec.as_ref().unwrap().volumes
+            );
+            assert_eq!(
+                state.lock().unwrap().patches.len(),
+                if strong { 2 } else { 1 }
+            );
+        }
     }
+}
+
+#[test]
+fn normal_realization_requires_layout_for_its_selected_image_before_effects() {
+    let (provider, writes) = provider(None);
+    let (plan, mut request) = request(&provider.deployment, "container", "container");
+    let operation = Id::new("layout-binding").unwrap();
+    let effect = RuntimeEffect::new(&operation, "ensure-workspace", &plan).unwrap();
+    let saved = request.image_root_layout.take().unwrap();
+    assert_eq!(
+        build(&provider, &effect, &request).err().unwrap().reason,
+        KubernetesReason::StateIncompatible
+    );
+    request.image_root_layout = Some(saved);
+    request.image = ContainerImage::new(format!(
+        "registry.example.test/different@{}",
+        Digest::of_text("different")
+    ))
+    .unwrap();
+    assert_eq!(
+        build(&provider, &effect, &request).err().unwrap().reason,
+        KubernetesReason::ResourceConflict
+    );
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
 }
 
 #[test]

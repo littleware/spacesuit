@@ -439,7 +439,7 @@ pub fn remove(
     preview: &RuntimeRemovalPreview,
     mut progress: impl FnMut(RemovalStage) -> Result<(), HostControlError>,
 ) -> Result<(), HostControlError> {
-    let _guard = store.lock_environment_set()?;
+    let _guard = store.wait_for_environment_set()?;
     let mut state = installation(store, &preview.name)?;
     let deployment = deployment(&state)?.clone();
     if preview.runtime_id != deployment.runtime_id {

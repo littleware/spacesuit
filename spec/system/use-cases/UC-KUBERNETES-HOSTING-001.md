@@ -6,7 +6,7 @@ title: Continue useful cluster-hosted work across clients and compute replacemen
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-09'
+updated: '2026-10-20'
 modules_involved: [host-control, configuration-policy, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 supports: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS]
 ---
@@ -14,7 +14,7 @@ supports: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBER
 # Journey
 
 The owner runs one automatic setup command for the cluster, registers
-two projects, does useful work on A, disconnects the original client, continues
+two projects, does useful work on A, continues
 from Slack and another official client, replaces compute safely, resumes the
 same upstream thread and removes A without affecting B.
 
@@ -27,7 +27,7 @@ sequenceDiagram
   participant K as Kubernetes provider/API
   participant E as Existing environment/app-server
   participant H as Existing Hub
-  actor B as Slack/phone/client B
+  actor B as Slack/phone/another native client
   O->>K: One automatic setup command
   K-->>O: Saved installation and machine-local connection
   O->>C: Register project; resolve configured runtime and check image
@@ -39,7 +39,6 @@ sequenceDiagram
   C->>E: Open current boot and start existing services
   C->>H: Existing route/session enrollment
   O->>E: Real task edits file and runs tests
-  O--xE: Disconnect client A
   B->>H: Continue exact task in Slack
   H->>E: Existing restricted session and driver
   E-->>H: Native result and verifiable file/test outcome
@@ -59,7 +58,8 @@ Use the finite WP-026 local k3d matrix, synthetic repository and canaries.
 Every action and check follows the execution mode and evidence requirements in
 the package's qualification rules. No separate VM environment is required.
 Missing required automation or owner-manual evidence is a visible blocker.
-Keep client B free of project A checkout and local Docker. Obtain real upstream
+Use another official native client without project A's checkout or a dependency
+on local Docker. A second physical Windows computer is not required. Obtain real upstream
 auth/MFA and the owner's Slack app through their existing private setup paths.
 No provider credential or device code belongs in the report.
 
@@ -73,10 +73,10 @@ and sanitized synthetic fixture identifiers.
 ## Acceptance scenarios
 
 ```gherkin
-Scenario: Workstation-independent same-task continuation
+Scenario: Same-task continuation across clients
   Given client A launched project A and its real task changed and tested a file
   And project B is independently performing work
-  When client A disconnects and Slack and client B continue the exact task
+  When Slack and another native client continue the exact task
   Then both observe the same repository change and upstream thread
   And a new useful edit and deterministic test succeeds
   And project B is unchanged by A lifecycle operations
@@ -94,10 +94,10 @@ Scenario: Rejected control cannot cross boundaries
   Then the request is rejected before any unauthorized effect
   And normal authorized work remains available
 
-Scenario: Strong work continues without the original native client
+Scenario: Strong work starts through saved remote selection
   Given the external namespace program observation and policy service are current
   And installed rules match the compiled plan for the exact current boot
-  When client A disconnects and Slack requests Fresh from its saved definition
+  When Slack requests Fresh from its saved definition
   Then the existing Controller admits a fresh strong environment in the cluster
   And its real task changes a file and passes the independent deterministic test
   And exactly one app-server is proven in the matching container incarnation

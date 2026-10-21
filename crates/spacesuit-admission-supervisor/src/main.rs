@@ -18,8 +18,30 @@ fn run() -> std::io::Result<()> {
         [] => docker::run(),
         [command] if command == "observe-network" => docker::observe_network(),
         #[cfg(target_os = "linux")]
-        [command, nonce, separator, argv @ ..] if command == "exec-start" && separator == "--" => {
-            protected::exec_start(nonce, argv)
+        [command] if command == "ssh-relay" => protected::ssh_relay(),
+        #[cfg(target_os = "linux")]
+        [command, nonce, supervisor, separator, argv @ ..]
+            if command == "exec-start" && separator == "--" =>
+        {
+            protected::exec_start(nonce, supervisor, argv)
+        }
+        #[cfg(target_os = "linux")]
+        [
+            command,
+            nonce,
+            supervisor,
+            generation,
+            runtime,
+            separator,
+            argv @ ..,
+        ] if command == "exec-start-configured" && separator == "--" => {
+            protected::exec_start_configured(
+                nonce,
+                supervisor,
+                generation.parse().map_err(|_| invalid())?,
+                runtime,
+                argv,
+            )
         }
         #[cfg(target_os = "linux")]
         [command, nonce, pid, start] if command == "kill-one" => protected::kill_one(
@@ -32,12 +54,23 @@ fn run() -> std::io::Result<()> {
         #[cfg(target_os = "linux")]
         [command] if command == "image-runtime" => protected::image_runtime(),
         #[cfg(target_os = "linux")]
+        [command] if command == "inspect-boot" => protected::inspect_boot(),
+        #[cfg(target_os = "linux")]
+        [command, digest] if command == "verify-requirements" => {
+            protected::verify_requirements(digest)
+        }
+        #[cfg(target_os = "linux")]
         [command, digest] if command == "stage-package" => protected::stage_package(digest),
         #[cfg(target_os = "linux")]
         [command]
             if matches!(
                 command.as_str(),
-                "inspect-primary" | "open" | "close" | "start-runtime" | "stop-runtime"
+                "inspect-primary"
+                    | "prepare-open"
+                    | "open"
+                    | "close"
+                    | "start-runtime"
+                    | "stop-runtime"
             ) =>
         {
             protected::exchange(command)

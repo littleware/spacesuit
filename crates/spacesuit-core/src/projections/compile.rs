@@ -17,19 +17,25 @@ use super::{
 
 const OWNER_MODULE: &str = "projections";
 
-struct DerivedConfiguration {
-    descriptors: Vec<ProjectionDescriptor>,
-    target_claims: Vec<TargetClaim>,
-    declarations: Vec<ProjectionDeclaration>,
-    authentication: Option<AuthenticationDeclaration>,
+pub(super) struct DerivedConfiguration {
+    pub(super) descriptors: Vec<ProjectionDescriptor>,
+    pub(super) target_claims: Vec<TargetClaim>,
+    pub(super) declarations: Vec<ProjectionDeclaration>,
+    pub(super) authentication: Option<AuthenticationDeclaration>,
 }
 
-struct AuthenticationDeclaration {
-    delivery: AuthenticationDelivery,
-    projection_id: String,
-    target_claim_id: String,
-    target_path: String,
+pub(super) struct AuthenticationDeclaration {
+    pub(super) delivery: AuthenticationDelivery,
+    pub(super) projection_id: String,
+    pub(super) target_claim_id: String,
+    pub(super) target_path: String,
     source: AuthenticationSource,
+}
+
+impl AuthenticationDeclaration {
+    pub(super) fn source_path(&self) -> Result<PathBuf, ProjectionError> {
+        authentication_source_path(&self.source)
+    }
 }
 
 enum AuthenticationSource {
@@ -395,7 +401,9 @@ pub fn compile_recorded_projection_manifest(
     })
 }
 
-fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration, ProjectionError> {
+pub(super) fn derive(
+    configuration: &ConfigurationDocument,
+) -> Result<DerivedConfiguration, ProjectionError> {
     let value = configuration.resolved_value();
     let mut derived = DerivedConfiguration {
         descriptors: Vec::new(),

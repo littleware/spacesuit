@@ -7,6 +7,21 @@ pub fn reconcile_managed_requirements(
     requirements: Option<PreparedManagedCodexRequirements>,
     execute: &mut Execute<'_>,
 ) -> Result<(), ProviderFailure> {
+    let command = prepare(requirements)?;
+    let mut result = execute(WorkloadGate::Authority, command.arguments, command.input)?;
+    use zeroize::Zeroize;
+    result.stdout.zeroize();
+    result.stderr.zeroize();
+    if result.exit_code == Some(0) {
+        Ok(())
+    } else {
+        Err(uncertain())
+    }
+}
+
+pub(super) fn prepare(
+    requirements: Option<PreparedManagedCodexRequirements>,
+) -> Result<PublicationCommand, ProviderFailure> {
     let suffix = random_suffix()?;
     let (action, expected, content) = match requirements {
         Some(requirements) => {
@@ -29,15 +44,10 @@ pub fn reconcile_managed_requirements(
         "/etc/codex/requirements.toml",
         "/var/lib/spacesuit/codex-requirements.sha256",
     ]);
-    let mut result = execute(WorkloadGate::Authority, argv, content)?;
-    use zeroize::Zeroize;
-    result.stdout.zeroize();
-    result.stderr.zeroize();
-    if result.exit_code == Some(0) {
-        Ok(())
-    } else {
-        Err(uncertain())
-    }
+    Ok(PublicationCommand {
+        arguments: argv,
+        input: content,
+    })
 }
 
 const CODEX_MANAGED_REQUIREMENTS_SCRIPT: &str = r#"set -eu

@@ -3,13 +3,13 @@ id: FR-RADIO-005-ATTACHMENTS
 aliases: []
 type: fr
 title: Stage bounded attachments without exposing host or provider authority
-status: draft
+status: active
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-08-29'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-003-AUTHORITY, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
@@ -96,6 +96,11 @@ Then Radio refuses the upload without reading arbitrary Hub filesystem or enviro
    policy may select output.
 
 ## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) from typed attachment failures and pass/fail integrity and containment verdicts; retain only evidence-scoped keyed pseudonyms.
+- Metrics: `transferred_bytes` and `file_count` are private test-oracle counters checked against the frozen limits; exported evidence retains only bounded measurements and verdicts, never content digests, filenames, provider identifiers or user bytes.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Streaming byte counters, pass/fail integrity facts retained from a private
   test oracle, evidence-scoped keyed pseudonyms, staging ownership/permission

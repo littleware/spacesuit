@@ -73,10 +73,10 @@ automated_by: [crates/spacesuit-core/src/configuration/project.rs::tests::public
   file; collisions, links, non-regular files, ownership mismatch, and drift
   fail visibly without overwriting or deleting them.
 - Docker publishes managed requirements before starting any Codex process.
-  Default Kubernetes may overlap app-server startup after admission with shared
-  input publication; supported client access to a new boot follows completed
-  publication. Existing same-boot, same-policy connections may continue during
-  a recheck.
+  Default Kubernetes admits a childless boot, then completes shared input and
+  initial authentication publication before the first Codex/sshd start and
+  supported client access. Existing same-boot, same-policy connections may
+  continue during a recheck.
 - Strong Kubernetes changes apply at the next Pod start through the owned
   bootstrap object, with verification before opening the supervisor. The running
   file stays read-only, and verification neither grants root nor starts another

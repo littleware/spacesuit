@@ -3,13 +3,13 @@ id: FR-WORKSPACE-003-DURABILITY
 aliases: []
 type: fr
 title: Persist inspect export and recover workspace state
-status: draft
+status: active
 module: workspace
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-26'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-REL-001]
@@ -64,6 +64,11 @@ Then the prior ready workspace remains available and no acknowledged state is lo
 4. reset authorization names cache but omits workspace.
 
 ## Observability evidence
+
+- Logs: `operation_id` and `environment_id` from durability/export/destructive-operation receipts.
+- Metrics: `acknowledged_workspace_loss_count` counts missing acknowledged byte and Git-object sentinels after the required fault/restart boundaries.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Byte and Git-object sentinels across every supported restart/fault point, durable-boundary timestamps, export verification, destructive preview/authorization records, prior-ready-pointer recovery, and zero acknowledged workspace loss.
 

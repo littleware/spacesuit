@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-17'
-version: 11.0.0
+updated: '2026-10-18'
+version: 12.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '10.x'
+breaking_change_from: '11.x'
 deprecation_date: null
 ---
 
@@ -119,9 +119,16 @@ FR-RADIO-001-BINDING. This display setting grants no authority.
 
 `project.registration.autoUpdate` is an optional boolean, default `true`.
 Native setup/explicit registration save prepared inputs; ordinary local launch
-refreshes the saved definition unless false. False leaves the saved remote
-definition unchanged while using current local inputs for that launch. Explicit
-registration updates regardless. This flag grants no runtime authority.
+refreshes the saved definition when current prepared inputs differ, unless false.
+Equal current configuration and eligible selected inputs reuse the existing
+prepared definition without repeating full preparation or publication. Equality
+must cover source-content-only and selected environment-value changes, not only
+the public configuration fingerprint, and must respect each source's declared
+capture and refresh rules. It introduces no retained secret-derived fingerprint.
+False leaves the saved remote definition unchanged while using current local
+inputs for that launch. Explicit registration updates regardless. The existing
+canonical-root conflict check remains mandatory. This flag grants no runtime
+authority; preparation equality never substitutes for current runtime observation.
 
 `authentication.codex` accepts `host` or an object with optional `file` and
 `mode: live|copy`. Omitted file selects the official host auth file; omitted mode
@@ -144,13 +151,19 @@ on an absent native host. Running environments keep their applied inputs.
   retains `lifecycle.workspaceStorage` and `lifecycle.codexHomeStorage` in the
   immutable plan, separate from logical durability. Current normalized documents
   carry both choices explicitly; no historical default or conversion applies.
-- INV-31: Managed reconnect consumes current configuration and eligible source
-  snapshots. Applicable explicit Codex settings reach the native client as well
-  as the environment runtime, with explicit invocation overrides taking
-  precedence. Immutable container changes preserve workspace/Codex state via
-  owned replacement. Existing checkout contents are not reset by a changed
-  acquisition selector. Storage selection and explicit owned replacement follow
-  ADR-024; WP-024 adds no storage migration or compatibility implementation.
+- INV-31: Local launch and managed activation establish whether current
+  configuration and eligible source inputs differ from the prepared definition.
+  Equal inputs reuse it without repeating capability discovery, image preparation,
+  full projection capture or publication. Current boot, process, ownership and
+  authority checks remain operation-specific; this is not a readiness cache.
+  Changed inputs use existing reconciliation, without an unconditional restart.
+  Applicable explicit Codex settings reach the native client as well as the
+  environment runtime, with invocation overrides taking precedence. Immutable
+  container changes preserve workspace/Codex state via owned replacement. Existing
+  checkout contents are not reset by a changed acquisition selector. Live bindings
+  retain their source, mode, target and access; Kubernetes host seed/refresh stays
+  explicit. Storage selection and explicit owned replacement follow ADR-024;
+  WP-024 adds no storage migration or compatibility implementation.
 
 - INV-1: `.devcontainer/spacesuit.yaml` plus validated typed invocation
   overrides are the only sources of project choices. Precedence is direct flag,

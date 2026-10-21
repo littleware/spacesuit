@@ -372,7 +372,14 @@ fn apply_config(_home: &Path) -> Result<(), CommandError> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            &format!("$ErrorActionPreference = 'Stop'; Start-Process -FilePath '{APPLY_CONFIG_URL}' -WindowStyle Hidden"),
+            &format!(
+                r#"$ErrorActionPreference='Stop'
+$startInfo=[System.Diagnostics.ProcessStartInfo]::new()
+$startInfo.FileName='{APPLY_CONFIG_URL}'
+$startInfo.UseShellExecute=$true
+$startInfo.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Hidden
+[void][System.Diagnostics.Process]::Start($startInfo)"#
+            ),
         ])
     };
     #[cfg(target_os = "macos")]

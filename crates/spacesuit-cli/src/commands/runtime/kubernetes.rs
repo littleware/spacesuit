@@ -96,12 +96,10 @@ impl SshProxyCommand {
         // The retained path authenticates the exact Pod UID, container boot and
         // open supervisor before forwarding. It needs no Controller or engine
         // observation and cannot admit a replacement or publish credentials.
-        let mut stream = match retained.as_ref().and_then(|resources| {
-            provider
+        let mut stream = match retained.as_ref() {
+            Some(resources) => provider
                 .open_ssh_transport(resources, RuntimeTransportAccess::Retained)
-                .ok()
-        }) {
-            Some(stream) => stream,
+                .map_err(HostControlError::from)?,
             None => {
                 let current = connection(&system, &project, &environment)?;
                 provider
@@ -161,6 +159,145 @@ pub(crate) fn provider(
         .map_err(Into::into)
 }
 
+pub(crate) fn open_exec(
+    prepared: Option<super::super::foundation::PreparedProject>,
+    project: &Id,
+    runtime: &NamedRuntime<KubernetesTarget>,
+    instance: &EnvironmentInstanceId,
+    use_applied_config: bool,
+    argv: &[String],
+    cancellation: &spacesuit_core::process::CancellationToken,
+) -> Result<impl spacesuit_core::process::SupervisedIo + use<>, CommandError> {
+    use spacesuit_runtime::ExecInputSelection;
+    let store = OperationsStore::for_current_user()?;
+    let environment_set = store.wait_for_environment_set()?;
+    let environment = Id::new(derive_environment_id(project.as_str(), instance)?)?;
+    let public_key = if use_applied_config {
+        None
+    } else {
+        let identity = super::super::foundation::prepare_desktop_identity(
+            project.as_str(),
+            instance,
+            &environment,
+        )?;
+        Some(
+            std::str::from_utf8(identity.public_key())
+                .map_err(|_| HostControlError::provider_contract_mismatch())?
+                .trim()
+                .to_owned(),
+        )
+    };
+    let identity = prepared
+        .as_ref()
+        .map(|project| DevContainerAttachIdentity::for_project_root(&project.canonical_root))
+        .transpose()?;
+    let selection = if use_applied_config {
+        ExecInputSelection::Applied { identity }
+    } else if let Some(prepared) = &prepared {
+        let inputs = capture_current_inputs(&prepared.canonical_root, &prepared.configuration)?;
+        ExecInputSelection::CurrentInputs {
+            identity: identity.expect("local project identity was derived"),
+            auto_update: prepared.configuration.project_registration_auto_update(),
+            nonsecret_input_fingerprint: inputs.nonsecret_input_fingerprint,
+            private_input_digest: inputs.private_input_digest,
+        }
+    } else {
+        ExecInputSelection::Saved {}
+    };
+    let system = KubernetesControllerAdministration::for_runtime(runtime)?;
+    let provider = provider(&system)?;
+    if matches!(selection, ExecInputSelection::Saved {})
+        && let Some(resources) =
+            super::pending_workspace(&system, project, instance, runtime.target.fingerprint())?
+    {
+        if cancellation.is_cancelled() {
+            return Err(HostControlError::process_cancelled().into());
+        }
+        return provider
+            .spawn_tty_free_exec(&resources, argv)
+            .map_err(HostControlError::from)
+            .map_err(Into::into);
+    }
+    open_exec_on(
+        &system,
+        ControllerAdminRequest::OpenExec {
+            runtime_id: runtime.runtime_id.clone(),
+            project_id: project.clone(),
+            environment_instance: instance.clone(),
+            desktop_public_key: public_key.clone(),
+            selection,
+        },
+        runtime.target.fingerprint(),
+        |target| {
+            if cancellation.is_cancelled() {
+                return Err(HostControlError::process_cancelled().into());
+            }
+            provider
+                .spawn_configured_exec(target, argv)
+                .map_err(HostControlError::from)
+                .map_err(Into::into)
+        },
+        |required| {
+            let configuration = &prepared
+                .as_ref()
+                .expect("current inputs select a local project")
+                .configuration;
+            if !required && configuration.collaboration().enabled {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            super::super::radio::ensure_project_for_kubernetes(&system, configuration)?;
+            if required {
+                super::super::collaboration::configure(&system, configuration)?;
+            }
+            Ok(())
+        },
+        |reference| {
+            if cancellation.is_cancelled() {
+                return Err(HostControlError::process_cancelled().into());
+            }
+            let public_key = public_key.expect("applied selection cannot launch");
+            let launched = if let (None, Some(prepared)) = (reference.as_ref(), prepared.as_ref()) {
+                let initial_registration = store.read_project_runtime(project)?.is_none();
+                prepare_and_launch(
+                    &prepared.canonical_root,
+                    prepared.configuration.clone(),
+                    runtime,
+                    instance.clone(),
+                    false,
+                    public_key,
+                    true,
+                    &store,
+                    environment_set,
+                    initial_registration,
+                )?
+                .0
+                .ready()?
+            } else {
+                if let Some(prepared) = &prepared {
+                    super::super::radio::ensure_project_for_kubernetes(
+                        &system,
+                        &prepared.configuration,
+                    )?;
+                }
+                let launched = launch_registered_with_reference(
+                    &system, project, instance, public_key, reference,
+                )?;
+                if let Some(prepared) = &prepared {
+                    super::super::collaboration::configure(&system, &prepared.configuration)?;
+                }
+                launched
+            };
+            spacesuit_core::backend::AppServerRequest::new(
+                launched.resources,
+                launched.process.app_server_instance_id,
+                launched.process.process_generation,
+                launched.runtime.runtime_digest,
+            )
+            .map_err(Into::into)
+        },
+    )
+}
+
 pub(crate) fn launch(
     root: &Path,
     configuration: ConfigurationDocument,
@@ -168,18 +305,69 @@ pub(crate) fn launch(
     instance: EnvironmentInstanceId,
     rebuild: bool,
     public_key: String,
+    wait_for_services: bool,
 ) -> Result<
     (
-        spacesuit_runtime::LaunchedEnvironment<KubernetesResourceSet>,
+        super::LaunchCompletion<KubernetesResourceSet>,
         KubernetesRuntimeProvider,
     ),
     CommandError,
 > {
     let store = OperationsStore::for_current_user()?;
-    let environment_set = store.lock_environment_set()?;
+    let environment_set = store.wait_for_environment_set()?;
     let initial_registration = store
         .read_project_runtime(&Id::new(configuration.project_id())?)?
         .is_none();
+    if !rebuild && !initial_registration {
+        let system = KubernetesControllerAdministration::for_runtime(runtime)?;
+        if let Some(environment) = launch_with_current_inputs(
+            &system,
+            root,
+            &configuration,
+            runtime,
+            &instance,
+            &public_key,
+            wait_for_services,
+            |configuration| {
+                super::super::radio::ensure_project_for_kubernetes(&system, configuration)
+            },
+        )? {
+            return Ok((environment, provider(&system)?));
+        }
+    }
+    prepare_and_launch(
+        root,
+        configuration,
+        runtime,
+        instance,
+        rebuild,
+        public_key,
+        wait_for_services,
+        &store,
+        environment_set,
+        initial_registration,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // Continue the existing launch under its native operation lock.
+fn prepare_and_launch(
+    root: &Path,
+    configuration: ConfigurationDocument,
+    runtime: &NamedRuntime<KubernetesTarget>,
+    instance: EnvironmentInstanceId,
+    rebuild: bool,
+    public_key: String,
+    wait_for_services: bool,
+    store: &OperationsStore,
+    environment_set: EnvironmentSetGuard,
+    initial_registration: bool,
+) -> Result<
+    (
+        super::LaunchCompletion<KubernetesResourceSet>,
+        KubernetesRuntimeProvider,
+    ),
+    CommandError,
+> {
     let (project, system) = spacesuit_runtime::native_kubernetes::prepare_project::<CommandError>(
         root,
         configuration,
@@ -188,16 +376,21 @@ pub(crate) fn launch(
     )?;
     if initial_registration {
         spacesuit_runtime::native_kubernetes::publish_sources(&system, &project, false)?;
+    } else {
+        // This launch mutates the runtime, but its shared name preflight is a
+        // read-only request. Ensure its owner before entering that preflight.
+        system.ensure_controller()?;
     }
     let environment = launch_prepared_project(
         &system,
-        &store,
+        store,
         environment_set,
         runtime,
         project,
         instance,
         rebuild,
         public_key,
+        wait_for_services,
         |configuration| super::super::radio::ensure_project_for_kubernetes(&system, configuration),
     )?;
     Ok((environment, provider(&system)?))

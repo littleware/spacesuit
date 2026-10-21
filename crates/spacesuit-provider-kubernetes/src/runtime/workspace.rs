@@ -92,7 +92,11 @@ impl KubernetesRuntimeProvider {
         let mut progress = if let Some(progress) = resources.workspace_progress() {
             progress.clone()
         } else {
-            self.workspace_storage(&resources, request, "inspect", None)?;
+            if resources.mode() == PrivilegeMode::Strong
+                || matches!(&request.workspace, PreparedWorkspace::Remote(_))
+            {
+                self.workspace_storage(&resources, request, "inspect", None)?;
+            }
             let plan = match &request.workspace {
                 PreparedWorkspace::Local(plan) => plan.clone(),
                 PreparedWorkspace::Remote(intent) => {
@@ -218,48 +222,78 @@ impl KubernetesRuntimeProvider {
             )
         })?;
         if progress.phase == WorkspacePhase::Acquiring {
-            self.workspace_storage(&resources, request, "begin", Some(&digest))?;
             let path = format!(
                 "{WORKSPACE_STORE}/.spacesuit-acquire-{}/tree",
                 &digest.as_str()[7..]
             );
-            if let Some(remote) = &remote {
-                if !git::initialize_remote_git(remote, &path, |command| {
-                    self.workspace_git(&resources, command, credential)
-                })? {
-                    return Err(rejected(
-                        WorkspaceErrorCode::RefNotFound,
-                        "fetched workspace differs from the recorded exact commit",
-                        true,
-                    ));
-                }
+            if resources.mode() == PrivilegeMode::Default {
+                let steps = match &remote {
+                    Some(remote) => {
+                        git::remote_acquisition_steps(remote, &path).ok_or_else(|| {
+                            rejected(
+                                WorkspaceErrorCode::SourceInvalid,
+                                "workspace acquisition plan is invalid",
+                                false,
+                            )
+                        })?
+                    }
+                    None => vec![git::GitStep {
+                        command: GitCommand {
+                            argv: vec!["init".into(), "--initial-branch=main".into(), path],
+                            networked: false,
+                            mutates: true,
+                        },
+                        expected: None,
+                    }],
+                };
+                self.workspace_batch(&resources, request, "acquire", &digest, steps, credential)?;
             } else {
-                self.workspace_git(
-                    &resources,
-                    GitCommand {
-                        argv: vec!["init".into(), "--initial-branch=main".into(), path],
-                        networked: false,
-                        mutates: true,
-                    },
-                    None,
-                )?;
+                self.workspace_storage(&resources, request, "begin", Some(&digest))?;
+                if let Some(remote) = &remote {
+                    if !git::initialize_remote_git(remote, &path, |command| {
+                        self.workspace_git(&resources, command, credential)
+                    })? {
+                        return Err(rejected(
+                            WorkspaceErrorCode::RefNotFound,
+                            "fetched workspace differs from the recorded exact commit",
+                            true,
+                        ));
+                    }
+                } else {
+                    self.workspace_git(
+                        &resources,
+                        GitCommand {
+                            argv: vec!["init".into(), "--initial-branch=main".into(), path],
+                            networked: false,
+                            mutates: true,
+                        },
+                        None,
+                    )?;
+                }
+                self.workspace_storage(&resources, request, "sync", Some(&digest))?;
             }
-            self.workspace_storage(&resources, request, "sync", Some(&digest))?;
             progress.phase = WorkspacePhase::Publishing;
             resources = resources.with_workspace_progress(Some(progress.clone()))?;
             self.record_progress(effect, &resources)?;
         }
-        self.workspace_storage(&resources, request, "publish", Some(&digest))?;
-        if let Some(remote) = &remote
-            && !git::remote_workspace_matches(remote, WORKSPACE_STORE, |command| {
-                self.workspace_git(&resources, command, None)
-            })
-        {
-            return Err(rejected(
-                WorkspaceErrorCode::RefNotFound,
-                "published workspace differs from its recorded acquisition",
-                true,
-            ));
+        if resources.mode() == PrivilegeMode::Default {
+            let steps = remote.as_ref().map_or_else(Vec::new, |remote| {
+                git::remote_verification_steps(remote, WORKSPACE_STORE)
+            });
+            self.workspace_batch(&resources, request, "publish", &digest, steps, None)?;
+        } else {
+            self.workspace_storage(&resources, request, "publish", Some(&digest))?;
+            if let Some(remote) = &remote
+                && !git::remote_workspace_matches(remote, WORKSPACE_STORE, |command| {
+                    self.workspace_git(&resources, command, None)
+                })
+            {
+                return Err(rejected(
+                    WorkspaceErrorCode::RefNotFound,
+                    "published workspace differs from its recorded acquisition",
+                    true,
+                ));
+            }
         }
         progress.phase = WorkspacePhase::Ready;
         resources = resources.with_workspace_progress(Some(progress))?;
@@ -273,58 +307,7 @@ impl KubernetesRuntimeProvider {
         command: GitCommand,
         credential: Option<&WorkspaceCredential>,
     ) -> Result<Vec<u8>, ProviderFailure> {
-        let credential = credential.filter(|_| command.networked);
-        let header = match credential {
-            Some(WorkspaceCredential::Https { token, .. }) => Some(
-                https_authorization_header(token.try_clone().map_err(|_| {
-                    rejected(
-                        WorkspaceErrorCode::SourceInvalid,
-                        "selected Git credential is unavailable",
-                        false,
-                    )
-                })?)
-                .map_err(|_| {
-                    rejected(
-                        WorkspaceErrorCode::SourceInvalid,
-                        "selected Git credential is invalid",
-                        false,
-                    )
-                })?,
-            ),
-            _ => None,
-        };
-        let (host, key, known_hosts) = match credential {
-            Some(WorkspaceCredential::Https { authority, .. }) => {
-                (Some(authority.as_str()), None, None)
-            }
-            Some(WorkspaceCredential::Ssh {
-                host,
-                key,
-                known_hosts,
-                ..
-            }) => (
-                Some(host.as_str()),
-                Some(SecretInput(key)),
-                Some(SecretInput(known_hosts)),
-            ),
-            None => (None, None, None),
-        };
-        let input = GitInput {
-            argv: &command.argv,
-            mutates: command.mutates,
-            host,
-            header: header.as_ref().map(SecretInput),
-            key,
-            known_hosts,
-        };
-        let mut bytes = Zeroizing::new(Vec::new());
-        serde_json::to_writer(&mut *bytes, &input).map_err(|_| {
-            rejected(
-                WorkspaceErrorCode::SourceInvalid,
-                "Git command cannot be prepared",
-                false,
-            )
-        })?;
+        let bytes = prepare_git_input(&command, credential, None)?;
         let (selected, _, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
         let result = self.captured(
             &selected,
@@ -341,6 +324,82 @@ impl KubernetesRuntimeProvider {
             ));
         }
         Ok(result.stdout)
+    }
+
+    fn workspace_batch(
+        &self,
+        resources: &KubernetesResourceSet,
+        request: &RuntimeWorkspaceRequest<KubernetesResourceSet>,
+        action: &str,
+        digest: &Digest,
+        steps: Vec<git::GitStep>,
+        credential: Option<&WorkspaceCredential>,
+    ) -> Result<(), ProviderFailure> {
+        // Each Git command previously had 300 seconds; acquisition also runs
+        // the existing begin/sync storage commands, publication one command.
+        let storage_seconds = if action == "acquire" { 120 } else { 60 };
+        let timeout = Duration::from_secs(300 * steps.len() as u64 + storage_seconds);
+        let targets = request
+            .projections
+            .mounts
+            .iter()
+            .filter_map(|mount| mount.target_path().strip_prefix("/workspace/"))
+            .collect::<Vec<_>>();
+        let mut input = Zeroizing::new(b"{\"targets\":".to_vec());
+        serde_json::to_writer(&mut *input, &targets).map_err(|_| {
+            rejected(
+                WorkspaceErrorCode::SourceInvalid,
+                "workspace projection targets are invalid",
+                false,
+            )
+        })?;
+        input.extend_from_slice(b",\"steps\":[");
+        for (index, step) in steps.into_iter().enumerate() {
+            if index > 0 {
+                input.push(b',');
+            }
+            input.extend_from_slice(&prepare_git_input(
+                &step.command,
+                credential,
+                step.expected.as_ref(),
+            )?);
+        }
+        input.extend_from_slice(b"]}");
+        let (selected, _, _) = self.current_primary(resources, RuntimeTransportAccess::New)?;
+        let result = self.captured(
+            &selected,
+            &script_argv(
+                WORKSPACE_BATCH_SCRIPT,
+                &[
+                    action,
+                    WORKSPACE_STORE,
+                    &digest.as_str()[7..],
+                    STORAGE_SCRIPT,
+                    GIT_SCRIPT,
+                ],
+            ),
+            input,
+            1024,
+            timeout,
+        )?;
+        match result.exit_code {
+            Some(0) => Ok(()),
+            Some(73) => Err(rejected(
+                WorkspaceErrorCode::TargetOccupied,
+                "workspace target is occupied",
+                true,
+            )),
+            Some(75) => Err(rejected(
+                WorkspaceErrorCode::RefNotFound,
+                "workspace differs from its recorded acquisition",
+                true,
+            )),
+            _ => Err(rejected(
+                WorkspaceErrorCode::StorageUnavailable,
+                "workspace batch did not complete safely",
+                true,
+            )),
+        }
     }
 
     fn workspace_storage(
@@ -398,6 +457,67 @@ impl KubernetesRuntimeProvider {
     }
 }
 
+fn prepare_git_input(
+    command: &GitCommand,
+    credential: Option<&WorkspaceCredential>,
+    expected: Option<&git::GitExpectedOutput>,
+) -> Result<Zeroizing<Vec<u8>>, ProviderFailure> {
+    let credential = credential.filter(|_| command.networked);
+    let header = match credential {
+        Some(WorkspaceCredential::Https { token, .. }) => Some(
+            https_authorization_header(token.try_clone().map_err(|_| {
+                rejected(
+                    WorkspaceErrorCode::SourceInvalid,
+                    "selected Git credential is unavailable",
+                    false,
+                )
+            })?)
+            .map_err(|_| {
+                rejected(
+                    WorkspaceErrorCode::SourceInvalid,
+                    "selected Git credential is invalid",
+                    false,
+                )
+            })?,
+        ),
+        _ => None,
+    };
+    let (host, key, known_hosts) = match credential {
+        Some(WorkspaceCredential::Https { authority, .. }) => {
+            (Some(authority.as_str()), None, None)
+        }
+        Some(WorkspaceCredential::Ssh {
+            host,
+            key,
+            known_hosts,
+            ..
+        }) => (
+            Some(host.as_str()),
+            Some(SecretInput(key)),
+            Some(SecretInput(known_hosts)),
+        ),
+        None => (None, None, None),
+    };
+    let input = GitInput {
+        argv: &command.argv,
+        mutates: command.mutates,
+        host,
+        header: header.as_ref().map(SecretInput),
+        key,
+        known_hosts,
+        expected,
+    };
+    let mut bytes = Zeroizing::new(Vec::new());
+    serde_json::to_writer(&mut *bytes, &input).map_err(|_| {
+        rejected(
+            WorkspaceErrorCode::SourceInvalid,
+            "Git command cannot be prepared",
+            false,
+        )
+    })?;
+    Ok(bytes)
+}
+
 struct SecretInput<'a>(&'a SecretBytes);
 impl Serialize for SecretInput<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -412,6 +532,7 @@ struct GitInput<'a> {
     header: Option<SecretInput<'a>>,
     key: Option<SecretInput<'a>>,
     known_hosts: Option<SecretInput<'a>>,
+    expected: Option<&'a git::GitExpectedOutput>,
 }
 
 const GIT_SCRIPT: &str = r#"
@@ -449,9 +570,45 @@ cd "$task_tmp"
 command=(timeout --signal=TERM --kill-after=5 270 git -c credential.helper= -c core.askPass= -c core.hooksPath=/dev/null -c http.followRedirects=false "${arguments[@]}")
 if printf '%s' "$input" | jq -e '.mutates' >/dev/null; then
     "${command[@]}" </dev/null >/dev/null 2>/dev/null
+elif printf '%s' "$input" | jq -e '.expected != null' >/dev/null; then
+    "${command[@]}" </dev/null 2>/dev/null | head -c 65537 > "$task_tmp/output"
+    test "$(stat -c %s -- "$task_tmp/output")" -le 65536
+    printf '%s' "$input" | jq -e --rawfile actual "$task_tmp/output" '
+        def trim: gsub("^[\u0009-\u000d ]+|[\u0009-\u000d ]+$"; "");
+        if .expected.kind == "exact" then ($actual | trim) == .expected.value
+        elif .expected.kind == "clean-submodules" then
+            all($actual | split("\n")[]; (trim | test("^[-+U]") | not))
+        else false end' >/dev/null
 else
     "${command[@]}" </dev/null 2>/dev/null
 fi
+"#;
+
+const WORKSPACE_BATCH_SCRIPT: &str = r#"set -euo pipefail
+umask 077
+action=$1
+root=$2
+key=$3
+storage_script=$4
+git_script=$5
+batch=$(mktemp -d /tmp/spacesuit-workspace-XXXXXXXX)
+trap 'rm -rf -- "$batch"' EXIT
+trap 'exit 130' HUP INT TERM
+input=$(cat)
+printf '%s' "$input" | jq -c '.targets' > "$batch/targets"
+storage() { /bin/bash --noprofile --norc -c "$storage_script" spacesuit-workspace "$1" "$root" "$key" < "$batch/targets"; }
+case "$action" in
+    acquire) storage begin ;;
+    publish) storage publish ;;
+    *) exit 73 ;;
+esac
+printf '%s' "$input" | jq -c '.steps[]' > "$batch/steps"
+while IFS= read -r step; do
+    # Do not invoke Git inside an if/! condition: it would disable errexit
+    # inside the existing command's subshell and could hide failed checks.
+    printf '%s' "$step" | /bin/bash --noprofile --norc -c "$git_script" spacesuit-workspace-git || exit 75
+done < "$batch/steps"
+if [ "$action" = acquire ]; then storage sync; fi
 "#;
 
 const STORAGE_SCRIPT: &str = r#"

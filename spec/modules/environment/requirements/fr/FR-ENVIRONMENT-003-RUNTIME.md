@@ -3,13 +3,13 @@ id: FR-ENVIRONMENT-003-RUNTIME
 aliases: []
 type: fr
 title: Run one managed project environment
-status: draft
+status: active
 module: environment
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-004, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-002, NFR-PLATFORM-REL-001]
@@ -84,6 +84,11 @@ And the temporary setup helper is removed before project work begins
 4. Optional limits are absent, complete, invalid, or not observed as requested.
 
 ## Observability evidence
+
+- Logs: `operation_id` and `environment_id` from existing provider results, with admission status.
+- Metrics: `primary_container_count` is the independent container inventory count for the selected environment.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Record only stable project/environment identities, immutable image identity,
   runtime user, requested-versus-observed limits, provider ownership, container

@@ -3,13 +3,13 @@ id: FR-BACKEND-DOCKER-002-ENGINE
 aliases: []
 type: fr
 title: Realize explicit denied mediated raw host and private engine choices
-status: draft
+status: active
 module: backend-docker
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-23'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-002, NFR-PLATFORM-SEC-001]
@@ -147,6 +147,11 @@ Then creation proceeds only if every required privileged capability seccomp name
     verification.
 
 ## Observability evidence
+
+- Logs: `operation_id` from the engine realization receipt and the existing typed failure code.
+- Metrics: `unauthorized_endpoint_reach_count` counts successful forbidden endpoint probes in the required authority matrix.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Four-combination deny/raw by private deny/allow authority matrix on the
   Windows reference cell; mediated realization is deferred. Endpoint and credential

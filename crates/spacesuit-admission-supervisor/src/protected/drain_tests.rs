@@ -24,11 +24,12 @@ fn runtime_stop_requests_the_owned_childs_hup_drain_once() {
     let mut boot = Boot {
         nonce: nonce.clone(),
         identity: digest(b"test supervisor"),
+        prepared: None,
         admitted: Some(OpenRequest {
             admission_nonce_digest: nonce.clone(),
             runtime_artifact_digest: artifact.clone(),
             process_generation: 1,
-            staged_package: None,
+            admission_attempt_token: digest(b"test attempt"),
         }),
         runtime: Some(procfs::RuntimeProcess {
             pid: child.id(),

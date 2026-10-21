@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-19'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -76,20 +76,38 @@ uses the existing immutable-setting replacement and workspace/Codex-state
 transfer below, preserving the Codex project, threads and pairing state.
 
 The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
-`storage.workspace` and `storage.codex_home` choices. Each managed connection
-loads the current project document and eligible sources. Native-client model,
-effort, service tier, and applicable explicit upstream settings use that
-document with explicit invocation overrides taking precedence. Environment
-configuration is staged and activated before readiness. A changed immutable
+`storage.workspace` and `storage.codex_home` choices. Local launch and managed
+activation compare current project configuration, invocation overrides and
+eligible selected sources with the existing prepared inputs. Establish current
+input equality through the existing private preparation boundary; project YAML
+identity alone does not cover source-content or selected environment-value
+changes. Read or capture only the eligible sources needed for that comparison,
+under their existing availability, consent and refresh rules. Do not introduce
+a retained secret-derived fingerprint. Equal inputs reuse the prepared definition
+without repeating capability discovery, image preparation, full projection
+capture or publication. This equality is not proof of runtime readiness: startup,
+status, execution and reconnect keep their own current ownership, boot, process,
+transport and authority checks. Status never triggers input preparation.
+
+Changed inputs follow existing reconciliation before being reported active;
+they do not unconditionally restart compute or the app-server. Native-client
+model, effort, service tier and applicable explicit upstream settings use the
+current document with invocation overrides taking precedence. A changed immutable
 container setting uses exact owned replacement with workspace/Codex-state
-transfer; a copied/generated projection is re-materialized at this connection
-boundary. A changed acquisition selector does not reset an existing checkout.
+transfer; eligible changed copied/generated projections are re-materialized.
+A changed acquisition selector does not reset an existing checkout.
 Storage transfer excludes source and destination projection bind targets and
 their descendants from the archive stream. Those live bindings retain their
 configured sources and access modes; copying surrounding workspace/Codex state
 must not replace a mounted file or publish a snapshot of its credentials.
 Preserve ordinary file content, ownership, modes, links and extended metadata.
-Strong-controller reuse performs refresh even when only source contents changed.
+Strong-controller reuse detects source-content-only changes. Their existing
+activation rules still apply, including stopped reconfiguration and next-Pod
+activation for strong Kubernetes managed requirements. Registration replacement
+alone does not change running work; `autoUpdate: false` and explicit registration
+retain the semantics in `IFC-HOST-CONTROL-RUNTIME-002`. Existing live bindings
+retain their declared access, and ordinary launch/reconnect never copies host
+bytes over a Kubernetes live source.
 Codex's own configuration target is mutable runtime state: with unchanged
 authored sources, its content edits do not trigger restart. Verify its exact
 regular-file path, user ownership and permissions; retain content checks for
@@ -159,10 +177,11 @@ scopes must remain intact or the destructive request is rejected.
    returning Radio ready.
    A no-subcommand `spacesuit` invocation normalizes before dispatch to the
    exact non-attaching `launch` request used by `spacesuit launch`; both forms
-   share discovery, plan compilation, create/reuse, official app-server launch,
-   errors, and output. `spacesuit launch --connect` or `-c` changes only the
-   closed attachment field and launches the installed native Codex client after
-   that same realization. No separate `connect` or `start` operation exists.
+   share project selection, conditional preparation, create/reuse, errors and
+   output. `spacesuit launch --connect` or `-c` additionally attaches the installed
+   native Codex client. Startup owns creation and boot admission; an already
+   running execution or reconnect uses its current-boot path without repeating
+   startup. This separation adds no public command or alternate lifecycle owner.
    `spacesuit init` is the distinct plan-free `InitOperation`, scoped to the
    project and normalized with template `spacesuit-default/11`. It renders the
    frozen `init-template.yaml` contract into exactly six UTF-8 files:
@@ -179,7 +198,7 @@ scopes must remain intact or the destructive request is rejected.
    digest, and ordered manifest digest. Atomic creation uses those identical
    bytes, refuses every existing or conflicting target or ancestor, and
    returns `InitializationOperationResult`, never an environment identity.
-   The environment-activating `launch`, `codex`, and `exec` commands discover
+   The project-selecting `launch`, `codex`, and `exec` commands discover
    the nearest initialized ancestor when `--project` is omitted; their
    `--project <path>` selects that exact project root and is required outside
    an initialized project tree. `init --project <path>`
@@ -264,6 +283,15 @@ scopes must remain intact or the destructive request is rejected.
    allocation of ports, networks, names, namespaces, and storage; conflicting
    destructive or allocation mutations serialize without blocking unrelated
    environments.
+   Native foreground project registration, Kubernetes launch/configured exec,
+   installation setup and installation removal use the existing bounded
+   environment-set acquisition wait (45 seconds). Share that acquisition policy
+   in the operations store; preserve the guard's scope and the existing exact
+   selection checks after acquisition. Expiry reports contention without stealing
+   the holder's lock, starting effects or replaying an operation. Other acquisition
+   failures return immediately. SSH settings preparation and opportunistic
+   registration cleanup retain nonblocking attempts: OpenSSH may hold a file that
+   the lifecycle lock holder is waiting to remove.
 8. Keep reusable worker-pool orchestration absent while `SCOPE-036` is
    deferred; ordinary independent top-level environments do not share or reuse
    one another's owned runtime state.
@@ -311,9 +339,18 @@ scopes must remain intact or the destructive request is rejected.
     only explicitly accepted Fresh creation uses the Controller before a route
     exists; native enforcement is required only for strong mode. A live provider connection is not
     environment readiness.
-13. Implement status and doctor inspection, bounded log snapshots, redacted
-    diagnostics archives, explicit recover, export, and ownership-proven
-    garbage collection as separate typed operation families. Package update
+13. Ordinary `status`, including `--format json`, returns the
+    `EnvironmentStatusReport` defined by `IFC-HOST-CONTROL-OPERATIONS-001`.
+    Distinguish recorded lifecycle/generation/plan facts from nullable current
+    exact-compute and managed-process observation. Preserve historical
+    `lastVerification` timestamps and meaning when present; it is not a current
+    compatibility, readiness or network-enforcement claim. Failed observation
+    is unknown, never absence. Status performs no lifecycle or provider mutation.
+    `status --deep`, including `--format json`, retains the full
+    `EnvironmentCompatibilityReport` and current enforcement checks used by
+    doctor. Implement bounded log snapshots, redacted diagnostics archives,
+    explicit recover, export, and ownership-proven garbage collection as
+    separate typed operation families. Package update
     and rollback remain in the native distribution channel; host control never
     downloads or activates a Spacesuit executable.
     The diagnostic source allowlist never opens or reads complete process-
@@ -380,6 +417,12 @@ idempotent. A failure retains cleanup evidence for the same remove command.
 Already externally deleted compute follows this path; stop, component-only
 removal and dry run retain registrations and keys. A later launch of the same
 environment creates a new key pair.
+Normal asynchronous native launch declares the same Desktop alias with a finite
+preparation bootstrap before returning workspace-ready. The bootstrap waits for
+the original Controller launch's verified client services before publishing the
+endpoint and host key; the transport retains strict authentication and current
+ownership checks. No host reconciler process or additional persistent state is
+required. Full-ready launch and Strong mode retain their verified publication.
 Automatic Desktop registration remains required. On 2026-09-25 the owner
 deferred automatic saved connection/project cleanup until a suitable
 programmatic operation is available. The additive importer does not remove
@@ -421,7 +464,7 @@ their deferred automatic removal is not a prerequisite for native cleanup.
 
 ## Failure modes and recovery
 
-Generated SSH aliases enter the existing native launch/controller path through
+Generated SSH aliases enter the existing retained-connection path through
 a private OpenSSH connection helper before transporting bytes to the returned
 current loopback endpoint. The existing SSH configuration retains a bounded
 versioned selector for the exact project root, project and environment identities, and session;
@@ -429,7 +472,8 @@ it never contains secret overrides or app-server protocol state. The helper
 validates the selector and current project before activation, proves through
 the existing ownership record and provider inspection that exact retained
 compute remains running, and uses current saved configuration. It cannot start
-or recreate missing/stopped compute. Default-allow uses retained launch;
+or recreate missing/stopped compute. Default-allow uses retained connection and
+service recovery;
 restricted connections require an already current native controller. It
 preserves generation and admission checks and introduces
 no additional listener or resident process. Host keys remain pinned under the

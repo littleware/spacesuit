@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-10-08'
+updated: '2026-10-18'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-008]
 depends_on: [FR-HOST-CONTROL-002-LIFECYCLE, FR-HOST-CONTROL-003-OWNERSHIP, FR-HOST-CONTROL-004-DURABILITY]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -47,6 +47,13 @@ provider's explicit protection-loss behavior remain mandatory. Existing bounded
 service recovery SHALL restore only missing registered app-server/SSH services
 in owned running default-allow compute, never start/replace stopped or absent
 compute, change configuration/authentication, or replay agent work.
+
+Recovery observation SHALL run asynchronously without blocking queued owner
+requests. A read-only worker SHALL return one coherent result for the selected
+environment; only the existing owner may accept it or perform journaled effects.
+Changed ownership, pending work or lifecycle state SHALL invalidate a stale result.
+A healthy result SHALL require no repeated provider survey on the owner. Unknown
+observations SHALL not establish absence, readiness or recovery authority.
 
 ## Scenarios / acceptance criteria
 

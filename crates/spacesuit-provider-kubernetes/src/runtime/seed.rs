@@ -8,6 +8,7 @@ replace=$5
 previous_workspace=$6
 previous_codex=$7
 requirements=$8
+expected_layout=${9-}
 case "$requirements" in
 present)
     test "$mode" = strong
@@ -29,6 +30,18 @@ esac
 stage=/seed/.replacement
 test ! -L /seed/data
 test ! -L "$stage"
+
+if test "$mode" != strong; then
+    test -n "$expected_layout"
+    if test -f /seed/.image-operation && test "$(cat /seed/.image-operation)" = "$operation"; then
+        test "$(cat /seed/.image)" = "$image"
+        test "$(cat /seed/.layout.json)" = "$expected_layout"
+        # Only immutable image tools read protected markers. In particular, a
+        # kubelet init retry cannot chown keys or execute files the agent retained.
+        printf '%s\n' "$expected_layout" > /dev/termination-log
+        exit 0
+    fi
+fi
 
 data_path() {
     if test "$1" = workspace; then printf /seed/data/workspace
@@ -105,17 +118,22 @@ else
             chown 1000:1000 /seed/data/opt/spacesuit
             chmod 0755 /seed/data/opt/spacesuit
         else
-            find / -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | \
-                jq -Rsc 'split("\n") | map(select(length > 0 and . != "dev" and . != "proc" and . != "sys" and . != "tmp" and . != "run" and . != "spacesuit" and . != "seed"))' > /seed/.layout.pending
+            read -r seed_copy_started ignored < /proc/uptime || seed_copy_started=
+            printf '%s\n' "$expected_layout" > /seed/.layout.pending
             jq -e 'length > 0 and length <= 32 and all(.[]; test("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"))' /seed/.layout.pending >/dev/null
             jq -r '.[]' /seed/.layout.pending | while IFS= read -r name; do
                 cp -a -- "/$name" /seed/data/
             done
+            read -r seed_copy_finished ignored < /proc/uptime || seed_copy_finished=
         fi
         install -d -o 1000 -g 1000 -m 0700 "/seed/data/home/$user/.ssh" "/seed/data/home/$user/.codex"
         mv /seed/.layout.pending /seed/.layout.json
         sync -f /seed
         mark copied
+        if test "$mode" != strong; then
+            read -r seed_flush_finished ignored < /proc/uptime || seed_flush_finished=
+            printf 'spacesuit-seed copy_start_seconds=%s copy_finish_seconds=%s flush_finish_seconds=%s\n' "$seed_copy_started" "$seed_copy_finished" "$seed_flush_finished" >&2 || true
+        fi
     fi
     for scope in workspace codex-home; do
         if test -f "$stage/$scope-restored"; then continue; fi

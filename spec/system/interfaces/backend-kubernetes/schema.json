@@ -7,6 +7,7 @@
     {"$ref": "#/$defs/Deployment"},
     {"$ref": "#/$defs/ClusterInputBinding"},
     {"$ref": "#/$defs/PreparedSourceBindings"},
+    {"$ref": "#/$defs/ImageRootLayout"},
     {"$ref": "#/$defs/ResourceHandle"},
     {"$ref": "#/$defs/ProviderRequestExtension"},
     {"$ref": "#/$defs/ProviderResponseExtension"},
@@ -59,6 +60,27 @@
       "minLength": 1,
       "maxLength": 512,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$"
+    },
+    "ImageRootLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "roots"],
+      "properties": {
+        "image": {"$ref": "#/$defs/ImageDigest"},
+        "roots": {
+          "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true,
+          "items": {
+            "type": "string", "minLength": 1, "maxLength": 64,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+            "not": {"enum": ["dev", "proc", "sys", "tmp", "run", "spacesuit", "seed"]}
+          },
+          "allOf": [
+            {"contains": {"const": "home"}},
+            {"contains": {"const": "opt"}},
+            {"contains": {"const": "workspace"}}
+          ]
+        }
+      }
     },
     "Resources": {
       "type": "object",
@@ -690,7 +712,7 @@
       "required": ["envelope", "extension"],
       "properties": {
         "envelope": {
-          "$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/ProviderRequestEnvelope"
+          "$ref": "urn:spacesuit:interface:host-control-operations:8.0.0#/$defs/ProviderRequestEnvelope"
         },
         "extension": {"$ref": "#/$defs/ProviderRequestExtension"}
       },
@@ -763,7 +785,7 @@
         "runtimeArtifactDigest": {"$ref": "#/$defs/Digest"},
         "session": {"$ref": "#/$defs/Session"},
         "environmentGeneration": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-        "appServerProcessGeneration": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "appServerProcessGeneration": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         "primary": {"$ref": "#/$defs/PrimaryProcessObservation"},
         "storage": {
           "type": "array",
@@ -780,6 +802,10 @@
         "security": {"$ref": "#/$defs/PrimarySecurityObservation"}
       },
       "allOf": [
+        {
+          "if": {"properties": {"appServerProcessGeneration": {"const": 0}}},
+          "then": {"properties": {"primary": {"properties": {"appServerProcesses": {"maxItems": 0}}}}}
+        },
         {
           "properties": {
             "storage": {
@@ -821,7 +847,7 @@
       "required": ["envelope", "extension"],
       "properties": {
         "envelope": {
-          "$ref": "urn:spacesuit:interface:host-control-operations:7.0.0#/$defs/ProviderResponseEnvelope"
+          "$ref": "urn:spacesuit:interface:host-control-operations:8.0.0#/$defs/ProviderResponseEnvelope"
         },
         "extension": {"$ref": "#/$defs/ProviderResponseExtension"}
       }

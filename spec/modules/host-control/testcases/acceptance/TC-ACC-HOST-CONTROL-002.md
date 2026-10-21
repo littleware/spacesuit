@@ -8,14 +8,40 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-01'
-verifies: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, UC-RUNTIME-LAUNCH-001, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
-spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+updated: '2026-10-19'
+verifies: [HLR-PLATFORM-010, FR-HOST-CONTROL-006-OPERATIONS, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, UC-RUNTIME-LAUNCH-001, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+spec_refs: [SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 use_case_refs: [UC-RUNTIME-LAUNCH-001]
 automated_by: []
 ---
 
 # Acceptance journeys
+
+For normal asynchronous native launch, hold project/SSH service readiness after
+workspace and selected-input publication and accepted runtime process start.
+Hold process start separately and require no workspace-ready result until the
+existing protected execution prerequisite is satisfied. Require workspace-ready with pending services and
+no fabricated process/SSH facts, then execute checked saved-input shell work in
+that exact workspace. Full-ready wait must remain pending until actual services
+pass. Repeat launch without duplicate compute or data loss. Disconnect the first
+waiter; the original operation must continue. Fail late service startup, require
+failed receipt/status rather than Ready, and verify the transient workspace
+observation expires. Restart the Controller during pending work and recover via
+the original journal with exact resources and retained files. Verify the native
+connection declaration attaches only after service readiness and strict host
+authentication. Do not claim Desktop UI acceptance from declaration writing.
+
+Request early completion for Strong mode while admission or service startup is
+held. Require no workspace-ready response, no bypass execution and the existing
+full-ready or concrete failed result. A caller preference cannot select the policy.
+
+With isolated native state, hold the environment-set lock while starting project
+registration and the affected foreground paths. Require no guarded effects while
+held and normal continuation after release. At the bounded deadline, require a
+contention failure with the original holder intact; other acquisition failures
+must not wait. Keep exact selection checks after acquisition and reject changed
+ownership. SSH settings preparation retains its nonblocking behavior. Do not
+retry an executed or uncertain command to obtain a passing result.
 
 Run after the ownership transfer is complete. Use an available Docker runtime,
 disposable owned projects and synthetic copied/mounted inputs. Start with a
@@ -28,19 +54,80 @@ environment. Existing tests may supply coverage; do not duplicate them here.
 | Register now, work later | Register with zero environments; verify the Hub lists it; exit native clients. Create from Slack, send one ordinary file task, verify the actual file/result, and continue the same task through existing Remote pairing. |
 | One inventory | Create through CLI and Slack, then list/select through the other client. Both observe the same Controller-owned environments without requiring a local environment record. |
 | Registration refresh | Edit selected inputs with autoUpdate on and off. Verify the local launch and later remote launch use the intended definition; explicit register updates remote inputs; already running work is undisturbed. |
+| Equivalent inputs | Repeat local launch, exec and reconnect with equal eligible current inputs. Verify authoritative comparison and current boot/process/transport checks, without provider discovery, image preparation, full input preparation, registration rewrite or unchanged projection publication. Verify useful command output and unchanged compute/process/workspace/history identities. |
 | Normal failure recovery | Exercise a failed launch, lost reply and Controller restart around an effect. Verify the bounded non-secret failed-step diagnostic in CLI and Slack, preserved after receipt replay/restart; no unintended duplicate, successful ordinary launch after correction, and ordinary cleanup of partial owned resources. |
 | Existing lifecycle | Start/stop/recreate, update Codex, refresh selected auth, and remove with default/full and explicit retention selections. Verify current storage semantics, no task-completion barrier, project registration and unrelated environments preserved. |
 | Mounts and security | Use a small synthetic file canary for host-to-container updates, RW writes back, RO denial and copy isolation. Run relevant existing authorization, foreign-resource cleanup, secret handling and strong-network checks. |
 
 Record revision, commands, concise pass/fail/unverified results and cleanup.
-For the ordinary retained launch path, record before/after wall time and bounded
-phase timings on the same already-Ready environment and runtime. Include an idle
-observation window to distinguish recovery work from launch work. Verify that
-compute identity, app-server generation, selected inputs and client readiness are
-preserved. Retain only concise timings and operation counts, then remove temporary
-instrumentation. Exercise malformed package metadata, changed ownership or modes,
-unavailable inspection, and proven absence through existing provider test seams;
-reduced command count must preserve these rejections and normal recovery.
+Measure initial/stopped startup, unchanged running exec, real SSH reconnect and
+ordinary status separately. For each running path record before/after wall time
+and bounded phase/operation counts on the same environment/runtime; preserve exact
+compute/boot/app-server identity, selected inputs and useful workspace/history
+sentinels. Include an idle observation window to separate maintenance from command
+work. Retain concise results only and remove temporary instrumentation. Exercise
+malformed package metadata and changed ownership/modes at startup, package activation,
+unproven/changed-generation recovery and new managed headless Codex execution;
+an unchanged validated generation may
+reuse immutable package verification. Current target/process/transport failures
+remain failures, never prior readiness. Preserve proven-absence and ordinary
+recovery checks through existing provider seams.
+
+Change a selected copied/context source without changing YAML; add/remove a selected
+file, change an eligible environment value and personal instruction, and make a
+required source missing or unsafe. Require the existing reconciliation or explicit
+source failure/prior-or-none outcome, never unchanged success from the YAML digest.
+Use synthetic eligible secret inputs to verify transient private digest
+equality/difference without logged, published, persisted or cached digests or
+secret copies outside existing selected input storage. Verify canonical ordering,
+typed-target and length boundaries, empty selections, changed membership and
+selection identity against an independently fixed expected digest. Reject
+malformed digest encoding/length; a valid mismatch returns changed. A large valid
+eligible source still produces a fixed-size comparison request within the ordinary
+administration bound. One-time and
+consent-gated sources retain their declared execution rules. Explicit copy-auth
+refresh still compares source/owned-target bytes and preserves a renewed target
+when its rules require it. Existing live-bound content changes, runtime Codex target
+edits and retained workspace edits do not trigger re-registration or overwrite.
+
+For equal inputs with a current running connection, disabled effective
+collaboration and absent durable collaboration state, require
+`collaborationConfigurationRequired: false` and omit the separate native
+configuration exchange. Require true and preserve the existing exchange for
+enabled collaboration, any retained collaboration state (including pending
+cleanup/removal, unsupported data or another project), and equal results without
+a connection such as stopped compute or a changed desktop key. Changed and
+unavailable comparisons also require true. Verify the comparison itself makes
+no collaboration effect or state change; omitted, malformed or inconsistent
+response fields cannot skip configuration. A failed prior configuration or
+disable cleanup remains eligible for its ordinary retry.
+
+Repeat with autoUpdate false: current invocation/applied inputs may change while
+the saved remote definition remains unchanged. Change or unregister the authoritative
+definition after a native comparison, then retry: a prior native reference/hash
+cannot prove equality or bypass current selection. Verify `equal` with no running
+connection does not report Ready or start compute through comparison; only the
+command's existing startup/recovery path may proceed. Explicit registration and
+explicit source refresh continue to perform their selected work. Registered-only
+commands work without a checkout and never inspect an absent native source.
+An explicit supported rebuild still runs its requested build after an equal
+comparison or an identical prior rebuild. Existing Controller-independent
+authenticated attachment to already-applied inputs remains available without
+claiming local-input freshness or activating changed inputs.
+
+At the deterministic private decision/CLI boundary, cover the Kubernetes OpenExec
+current/saved/applied selections defined by IFC-HOST-CONTROL-RUNTIME-002. Verify
+`--use-applied-config` retains canonical-root checks, selects only applied running
+state, preserves healthy enabled collaboration and performs no configuration or
+startup on any outcome. Default mismatch uses normal preparation and final launch
+facts directly; an absent accepted reference cannot silently select saved inputs.
+Docker rejects the option visibly before effects and retains ordinary exec behavior.
+Reject Applied together with `--repo`, `--ref`, `--branch`, `--config-overlay` or
+`--set`; retain existing project/session selection, output and supervision options.
+Registered saved selection retains its existing launch semantics. Runtime guard,
+direct-stream and Kubernetes installed evidence belong to
+TC-CON-BACKEND-KUBERNETES-001; this adds no Kubernetes installed cell to this journey.
+
 Open New task with several registered projects and no selected target. Require
 the native form to open with its required submit control; premature submission
 must show field validation and create no task or environment. Complete ordinary

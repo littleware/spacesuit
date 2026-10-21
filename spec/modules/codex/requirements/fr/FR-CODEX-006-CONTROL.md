@@ -3,13 +3,13 @@ id: FR-CODEX-006-CONTROL
 aliases: []
 type: fr
 title: Expose accepted official Codex controls to Radio
-status: draft
+status: active
 module: codex
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-01'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-CODEX-001-PAIR, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-ENVIRONMENT-005-RADIO-SESSION]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -153,6 +153,11 @@ Then Radio denies it visibly or ends the exact turn as unsupported without hangi
 6. Model text forges an approval action, a signed interaction is replayed, or an approval exceeds the outer plan.
 
 ## Observability evidence
+
+- Logs: `operation_id` and typed command outcomes, with the runtime/schema digest comparison.
+- Metrics: `app_server_count` is the independent per-environment process count; `raw_frame_leak_count` counts forbidden retained or projected frames in test scans.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Runtime and generated-schema digests, accepted capability/transport matrix,
   single-app-server process proof, Hub/session/app-server identity and

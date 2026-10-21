@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-07'
-updated: '2026-10-10'
+updated: '2026-10-17'
 implements: [FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: []
@@ -158,9 +158,25 @@ explicit address grants and kernel denials remain.
 2. Bind the exact target namespace, install the compiled rules and read the
    normalized kernel program back. Compare with the expected digest. Apply the
    same baseline process to the policy Pod before it serves traffic.
-3. Join the current matching rule observation and, in strong mode, policy readiness.
-   One short current-boot call opens the environment supervisor.
-4. The supervisor starts sshd/Codex and shared setup verifies the real session.
+3. Complete protected `prepare-open` while the primary remains Closed. Any staged
+   package activation finishes before the supervisor records its boot-local attempt
+   token and monotonic instant. Then obtain a new actual primary rule read-back
+   and current policy baseline, peer/listener and Service endpoint bindings.
+4. Join that matching evidence and send one token-bound Open for the exact prepared
+   boot, runtime and generation. At the actual transition, the supervisor enforces
+   the network interface's freshness bound from its own preparation instant.
+   Missing, changed or expired preparation stays Closed, without starting a child.
+5. Open admits a childless boot. Shared initialization and initial authentication
+   publication use authenticated API exec with current protection checks; the
+   existing StartRuntime then starts sshd/Codex. Shared setup verifies the real
+   process and session before publishing readiness. Initial publication does not
+   stop/restart a temporary Codex child.
+
+Both Kubernetes modes use this preparation and final-read-back sequence. The
+provider interface owns its closed private messages and exact replay semantics;
+the freshness bound is enforced by the protected process, never a caller clock.
+The bound is not an observation lease on admitted work. Docker's separate
+supervisor path is unchanged.
 
 No packet probe, temporary responder, pre-install reachability control or probe
 Pod belongs to launch on either backend. Setup runs one installation check;

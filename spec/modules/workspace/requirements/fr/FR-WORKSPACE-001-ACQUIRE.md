@@ -3,13 +3,13 @@ id: FR-WORKSPACE-001-ACQUIRE
 aliases: []
 type: fr
 title: Create independent managed Git workspaces
-status: draft
+status: active
 module: workspace
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-07-20'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
@@ -81,6 +81,11 @@ Then WSP_SOURCE_INVALID rejects it before credential network or storage I/O
    `../repo`, `\\server\share\repo`, `\\?\C:\repo`, and `file:///srv/repo`.
 
 ## Observability evidence
+
+- Logs: `operation_id` and typed acquisition outcomes from owned staging/publish receipts.
+- Metrics: `prevalidation_source_io_count` is the source-I/O spy count for rejected inputs; `host_checkout_sentinel_count` counts host-checkout sentinel appearances.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Canonical typed remote and fetched-object provenance, pre-I/O rejection
   evidence for path-shaped sources, Git symbolic-HEAD/remote/push inspection,

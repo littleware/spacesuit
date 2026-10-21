@@ -131,6 +131,36 @@ fn readiness_requires_complete_primary_storage_and_network_evidence() {
 }
 
 #[test]
+fn never_started_and_drained_generations_preserve_truthful_readiness() {
+    let check = validator("ProviderResponseExtension");
+    for (generation, has_child, ready, expected) in [
+        (0, false, false, true),
+        (0, false, true, false),
+        (0, true, false, false),
+        (0, true, true, false),
+        (1, false, false, true),
+        (1, false, true, false),
+        (1, true, true, true),
+    ] {
+        let mut value = fixture();
+        value["physical"]["appServerProcessGeneration"] = json!(generation);
+        value["applicationReady"] = json!(ready);
+        if !has_child {
+            value["physical"]["primary"]["appServerProcesses"] = json!([]);
+        }
+        assert_eq!(check.is_valid(&value), expected, "{value}");
+        assert_eq!(accepts(&value), expected, "{value}");
+    }
+    let mut unknown = fixture();
+    unknown["physical"]["appServerProcessGeneration"] = json!(0);
+    unknown["physical"]["primary"]["appServerProcesses"] = json!([]);
+    unknown["physical"]["primary"]["complete"] = json!(false);
+    unknown["applicationReady"] = json!(false);
+    check.validate(&unknown).unwrap();
+    assert!(accepts(&unknown));
+}
+
+#[test]
 fn mixed_boots_and_foreign_claims_cannot_supply_readiness() {
     let installation: Deployment = serde_json::from_value(deployment()).unwrap();
     for (pointer, replacement) in [
@@ -210,6 +240,17 @@ fn observation_wire_bounds_and_closed_fields_match_the_schema() {
     for generation in [0, 1, limit, limit + 1] {
         let mut value = fixture();
         value["physical"]["environmentGeneration"] = json!(generation);
+        assert_eq!(accepts(&value), check.is_valid(&value));
+    }
+    let limit = schema["$defs"]["PhysicalObservation"]["properties"]["appServerProcessGeneration"]
+        ["maximum"]
+        .as_u64()
+        .unwrap();
+    for generation in [0, 1, limit, limit + 1] {
+        let mut value = fixture();
+        value["physical"]["appServerProcessGeneration"] = json!(generation);
+        value["physical"]["primary"]["appServerProcesses"] = json!([]);
+        value["applicationReady"] = json!(false);
         assert_eq!(accepts(&value), check.is_valid(&value));
     }
     for (field, replacement) in [

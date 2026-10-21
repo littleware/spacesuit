@@ -2,6 +2,7 @@
 
 mod compile;
 mod contract;
+mod current_inputs;
 mod kubeconfig;
 pub mod materialize;
 mod prepare;
@@ -18,15 +19,21 @@ pub use compile::{
     configured_authentication_delivery, configured_authentication_intent, prepare_live_mounts,
     projection_target_claims, validate_prepared_projections,
 };
+#[doc(hidden)]
+pub use contract::private_bytes;
 pub use contract::{
     AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent,
     AuthenticationMaterialization, AuthenticationSnapshot, AuthenticationWarning, BoundGitContext,
-    CodexAuthenticationMode, ContextInjectionFile, ForwardedSecret, MaterializationReceipt,
-    OpaqueHandle, PreparedGitContext, PreparedManagedCodexRequirements, PreparedProjectionSet,
-    ProjectionDescriptor, ProjectionEntryType, ProjectionEnvironment, ProjectionError,
-    ProjectionErrorCode, ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionSourceKind,
-    ProjectionTargetMechanism, RefreshAction, RefreshDecision, RefreshWarning, SecretBytes,
-    SourceState, SourceVersion,
+    CodexAuthenticationMode, ContextInjectionFile, CurrentProjectionInputs, ForwardedSecret,
+    MaterializationReceipt, OpaqueHandle, PreparedGitContext, PreparedManagedCodexRequirements,
+    PreparedProjectionSet, ProjectionDescriptor, ProjectionEntryType, ProjectionEnvironment,
+    ProjectionError, ProjectionErrorCode, ProjectionFile, ProjectionManifest, ProjectionMount,
+    ProjectionSourceKind, ProjectionTargetMechanism, RefreshAction, RefreshDecision,
+    RefreshWarning, SecretBytes, SourceState, SourceVersion,
+};
+pub use current_inputs::{
+    capture_current_projection_inputs, current_projection_inputs_from_prepared,
+    prepared_projection_inputs_equal,
 };
 pub use prepare::{
     ConfiguredSecretManager, configured_git_context_declarations,

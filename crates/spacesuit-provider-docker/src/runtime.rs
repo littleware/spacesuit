@@ -4,7 +4,8 @@ use spacesuit_core::{
         AppServerRequest, CapturedExecRequest, CapturedExecResult, CodexUpdateRequest,
         ContainerImage, DeletionObservation, DeletionOutcome, Provider, ProviderFailure,
         ProviderKind, RuntimeEffect, RuntimeEffectResponse, RuntimePackageActivation,
-        RuntimeProvider, RuntimeResources, RuntimeSshEndpoint, RuntimeTarget,
+        RuntimeProvider, RuntimeRecoveryObservation, RuntimeResources, RuntimeSshEndpoint,
+        RuntimeTarget,
     },
     configuration::Digest,
     environment::EnvironmentInstanceId,
@@ -38,6 +39,10 @@ impl RuntimeResources for DockerResourceSet {
 
     fn inventory_observation(&self) -> Option<Self::InventoryObservation> {
         None
+    }
+
+    fn with_observation(&self, _: &Self::ResponseExtension) -> Result<Self, HostControlError> {
+        Ok(self.clone())
     }
 
     fn lineage_matches(
@@ -424,6 +429,23 @@ impl RuntimeProvider for DockerFoundationProvider {
         runtime: &Digest,
     ) -> Result<Option<spacesuit_core::codex::AppServerProcess>, ProviderFailure> {
         DockerFoundationProvider::discover_app_server(self, resources, instance, runtime)
+    }
+    fn observe_recovery(
+        &mut self,
+        request: AppServerRequest<DockerResourceSet>,
+    ) -> Result<RuntimeRecoveryObservation<DockerResourceSet>, ProviderFailure> {
+        self.observe_retained_services(request)
+    }
+    fn observe_running_app_server(
+        &mut self,
+        resources: &DockerResourceSet,
+        instance: &Id,
+        runtime: &Digest,
+        generation: u64,
+    ) -> Result<Option<spacesuit_core::codex::AppServerProcess>, ProviderFailure> {
+        DockerFoundationProvider::observe_running_app_server(
+            self, resources, instance, runtime, generation,
+        )
     }
     fn inspect_app_server_runtime(
         &mut self,

@@ -3,13 +3,13 @@ id: FR-CODEX-004-HEADLESS
 aliases: []
 type: fr
 title: Supervise headless Codex runs and events
-status: draft
+status: active
 module: codex
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-005]
 depends_on: [IFC-CODEX-SESSION-001]
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-002]
@@ -126,6 +126,11 @@ Then the failure is reported normally without replay or a substitute task
    races with real natural exit.
 
 ## Observability evidence
+
+- Logs: `operation_id` and the existing event sequence and terminal result from the JSON/JSONL stream.
+- Metrics: `retained_output_bytes` is the observed test high-water mark compared with the declared bound.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Golden JSON/JSONL streams for every input and terminal mode, contiguous-sequence checks, stdout/stderr capture, buffer high-water marks, process-signal traces, exact exit comparisons, timeout/cancellation/backpressure race tests, and declared-versus-observed retained-output bounds.
 

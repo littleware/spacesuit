@@ -3,13 +3,13 @@ id: FR-RADIO-006-DELIVERY
 aliases: []
 type: fr
 title: Deliver ordered idempotent recoverable conversations
-status: draft
+status: active
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-08-31'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-003]
@@ -123,6 +123,11 @@ And expired or unrecoverable commands and undelivered final results remain visib
    app-server-accepted response wins and the other is stale.
 
 ## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) from typed Radio failures and sanitized state-transition/delivery outcomes.
+- Metrics: `duplicate_dispatch_count` is the replay test's dispatch count beyond the single authorized dispatch; `spool_high_water_bytes` is the bounded spool measurement.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - State-machine replay, unique-key database constraints, per-route and per-thread ordering
   and pending-request trace, Radio-lease state, client-admission and continuity

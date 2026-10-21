@@ -3,13 +3,13 @@ id: FR-HOST-CONTROL-004-DURABILITY
 aliases: []
 type: fr
 title: Govern durability retention and destructive operations
-status: draft
+status: active
 module: host-control
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-001]
@@ -168,6 +168,11 @@ all named project scopes, including configured volumes.
    route and with only a retained lifecycle profile.
 
 ## Observability evidence
+
+- Logs: `operation_id` and `environment_id` from durability/destructive-operation receipts.
+- Metrics: `acknowledged_data_loss_count` counts missing acknowledged test sentinels; `unowned_resource_mutation_count` counts changes outside the authorized owned scope.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Durability manifests, durable-write-boundary acknowledgements, restart sentinel checks, destructive before/after scope inventories, authorization binding, and evidence that omitted scopes and unproven resources remained untouched.
 

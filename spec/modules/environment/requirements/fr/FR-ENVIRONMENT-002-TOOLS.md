@@ -3,13 +3,13 @@ id: FR-ENVIRONMENT-002-TOOLS
 aliases: []
 type: fr
 title: Customize complete development toolchains
-status: draft
+status: active
 module: environment
 owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-08-15'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-001]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-002]
@@ -90,6 +90,11 @@ And those project toolchains need not be installed on the Windows host
    `/workspace`, runtime user, active processes, and plan fingerprint.
 
 ## Observability evidence
+
+- Logs: `operation_id` and typed readiness outcomes, including the effective runtime user.
+- Metrics: `host_fallback_count` counts host-sentinel observations; tool readiness is measured by in-environment executable/version checks.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Evidence includes the image digest, requested tool matrix, in-environment executable paths and versions, readiness command outcomes, effective UID/elevation mode, and a host-fallback sentinel result without capturing project data.
 

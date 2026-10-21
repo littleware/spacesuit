@@ -40,6 +40,10 @@ pub struct LaunchCommand {
     #[arg(short = 'c', long)]
     connect: bool,
 
+    /// Wait until Codex, SSH and configured client services are ready.
+    #[arg(long)]
+    wait_ready: bool,
+
     /// Display a fresh Codex Remote pairing code after launch.
     #[arg(long, conflicts_with = "launch_format")]
     pair: bool,
@@ -72,6 +76,7 @@ pub struct LaunchRequest {
     pub overrides: ProjectOverrideArguments,
     pub rebuild: bool,
     pub connect: bool,
+    pub wait_ready: bool,
     pub pair: bool,
     pub output_format: LaunchOutputFormat,
     pub codex_arguments: Vec<OsString>,
@@ -266,6 +271,7 @@ impl LaunchCommand {
             overrides: self.overrides,
             rebuild: self.rebuild,
             connect: self.connect,
+            wait_ready: self.wait_ready,
             pair: self.pair,
             output_format: self.launch_format,
             codex_arguments: self.codex_arguments,
@@ -300,12 +306,33 @@ impl LaunchCommand {
             .transpose()?;
         if let Some(runtime) = runtime::kubernetes::for_configuration(&prepared.configuration)? {
             desktop_ssh::reconcile();
-            let launched = activate_kubernetes_project(
+            let root = prepared.canonical_root.clone();
+            let project = Id::new(prepared.configuration.project_id())?;
+            let (environment, provider, identity) = launch_kubernetes_environment(
                 prepared,
                 &request.environment_instance,
                 request.rebuild,
                 &runtime,
+                request.wait_for_services(),
             )?;
+            let selector = super::ssh_prepare::ConnectionSelector::new(
+                &root,
+                project,
+                environment.resources().environment_id().clone(),
+                request.environment_instance.clone(),
+            )?;
+            let environment = match environment {
+                runtime::LaunchCompletion::Workspace(workspace) => {
+                    desktop_ssh::declare_pending_kubernetes(
+                        &identity,
+                        &selector,
+                        &workspace.resources,
+                    )?;
+                    return finish_workspace_launch(&workspace, &identity, &request);
+                }
+                runtime::LaunchCompletion::Ready(environment) => environment,
+            };
+            let launched = register_kubernetes_clients(environment, provider, identity, &selector)?;
             return finish_runtime_launch(
                 launched,
                 &request,
@@ -362,8 +389,35 @@ impl LaunchCommand {
             );
         }
         desktop_ssh::reconcile();
-        let launched =
-            activate_runtime_project(prepared, &request.environment_instance, request.rebuild)?;
+        let root = prepared.canonical_root.clone();
+        let (environment, identity) = launch_runtime_environment(
+            prepared,
+            &request.environment_instance,
+            request.rebuild,
+            request.wait_for_services(),
+        )?;
+        let provider = spacesuit_provider_docker::DockerFoundationProvider::new(
+            runtime::selected_docker_target()?,
+        );
+        let selector = super::ssh_prepare::ConnectionSelector::new(
+            &root,
+            environment.resources().project_id().clone(),
+            environment.resources().environment_id().clone(),
+            request.environment_instance.clone(),
+        )?;
+        let environment = match environment {
+            runtime::LaunchCompletion::Workspace(workspace) => {
+                desktop_ssh::declare_pending_docker(
+                    &identity,
+                    &selector,
+                    provider.target(),
+                    &workspace.resources,
+                )?;
+                return finish_workspace_launch(&workspace, &identity, &request);
+            }
+            runtime::LaunchCompletion::Ready(environment) => environment,
+        };
+        let launched = register_docker_clients(environment, provider, identity, &selector)?;
         finish_runtime_launch(launched, &request, native_client.as_ref(), host_workspace)
     }
 }
@@ -371,7 +425,10 @@ impl LaunchCommand {
 pub(crate) fn launch_registered_environment(
     project: &Id,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
+    wait_for_services: bool,
 ) -> Result<(runtime::NativeEnvironment, desktop_ssh::DesktopSshIdentity), CommandError> {
+    let mut timing =
+        spacesuit_core::backend::RuntimePhaseTiming::new(project, "native.launch-identity");
     let environment = Id::new(spacesuit_core::environment::derive_environment_id(
         project.as_str(),
         instance,
@@ -385,21 +442,31 @@ pub(crate) fn launch_registered_environment(
         .map_err(|_| HostControlError::provider_contract_mismatch())?
         .trim()
         .to_owned();
+    timing.next("native.launch-runtime");
     Ok((
-        runtime::launch_registered(project, instance, public_key)?,
+        runtime::launch_registered(project, instance, public_key, wait_for_services)?,
         identity,
     ))
 }
 
 fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), CommandError> {
+    let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+        project,
+        "native.launch-local-preparation",
+    );
     let workspace = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("current directory is unavailable"))?;
     let native_client = request
         .connect
         .then(|| native_client::prepare(None, None, &request.codex_arguments))
         .transpose()?;
-    let (launched, identity) =
-        launch_registered_environment(project, &request.environment_instance)?;
+    timing.next("native.launch-request");
+    let (launched, identity) = launch_registered_environment(
+        project,
+        &request.environment_instance,
+        request.wait_for_services(),
+    )?;
+    timing.next("native.launch-client-publication");
     let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
         project.as_str(),
         &request.environment_instance,
@@ -415,29 +482,19 @@ fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), Co
                 environment,
                 provider,
             } = *launched;
-            let desktop_ssh =
-                desktop_ssh::register(&identity, environment.ssh.clone(), Some(&selector))?;
-            identity.record_container(provider.target(), &environment.resources)?;
-            let clients = register_clients(
-                &identity,
-                &desktop_ssh,
-                project.as_str(),
-                &request.environment_instance,
-            )?;
-            let radio = if environment.ssh.radio_endpoint.is_some() {
-                RadioLaunchStatus::ready()
-            } else {
-                RadioLaunchStatus::disabled()
+            let environment = match environment {
+                runtime::LaunchCompletion::Workspace(workspace) => {
+                    desktop_ssh::declare_pending_docker(
+                        &identity,
+                        &selector,
+                        provider.target(),
+                        &workspace.resources,
+                    )?;
+                    return finish_workspace_launch(&workspace, &identity, request);
+                }
+                runtime::LaunchCompletion::Ready(environment) => environment,
             };
-            let launched = RuntimeLaunchedProject {
-                physical_name: environment.resources.container_name.clone(),
-                environment,
-                provider,
-                desktop_ssh,
-                identity,
-                clients,
-                radio,
-            };
+            let launched = register_docker_clients(environment, provider, identity, &selector)?;
             finish_runtime_launch(launched, request, native_client.as_ref(), workspace)
         }
         runtime::NativeEnvironment::Kubernetes(launched) => {
@@ -445,15 +502,74 @@ fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), Co
                 environment,
                 provider,
             } = *launched;
+            let environment = match environment {
+                runtime::LaunchCompletion::Workspace(workspace) => {
+                    desktop_ssh::declare_pending_kubernetes(
+                        &identity,
+                        &selector,
+                        &workspace.resources,
+                    )?;
+                    return finish_workspace_launch(&workspace, &identity, request);
+                }
+                runtime::LaunchCompletion::Ready(environment) => environment,
+            };
             let launched = register_kubernetes_clients(environment, provider, identity, &selector)?;
             finish_runtime_launch(launched, request, native_client.as_ref(), workspace)
         }
     }
 }
 
+fn finish_workspace_launch<R: RuntimeResources>(
+    workspace: &spacesuit_runtime::WorkspaceReady<R>,
+    identity: &desktop_ssh::DesktopSshIdentity,
+    request: &LaunchRequest,
+) -> Result<(), CommandError> {
+    register_clients(
+        identity,
+        identity.host_alias(),
+        workspace.resources.project_id().as_str(),
+        &request.environment_instance,
+    )?;
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WorkspaceResult<'a> {
+        kind: &'a str,
+        state: &'a str,
+        services: &'a str,
+        environment_instance: &'a spacesuit_core::environment::EnvironmentInstanceId,
+        environment_id: &'a Id,
+        environment_generation: u64,
+        launch_id: &'a Id,
+        desktop_ssh_host: &'a str,
+    }
+    let result = WorkspaceResult {
+        kind: "launch",
+        state: "workspace-ready",
+        services: "pending",
+        environment_instance: &request.environment_instance,
+        environment_id: workspace.resources.environment_id(),
+        environment_generation: workspace.environment_generation,
+        launch_id: &workspace.receipt.idempotency_key,
+        desktop_ssh_host: identity.host_alias(),
+    };
+    match request.output_format {
+        LaunchOutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string(&result).expect("workspace result serializes")
+        ),
+        LaunchOutputFormat::Human => println!(
+            "Spacesuit workspace is ready; client services are starting.\n  Project: {}\n  Session: {}\n  Desktop/Remote SSH: {} (waits for services)\n  Use launch --wait-ready to wait for full readiness, or status to inspect progress.",
+            workspace.resources.project_id(),
+            request.environment_instance,
+            identity.host_alias(),
+        ),
+    }
+    Ok(())
+}
+
 fn register_clients(
     identity: &desktop_ssh::DesktopSshIdentity,
-    registration: &desktop_ssh::DesktopSshRegistration,
+    host_alias: &str,
     project: &str,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<desktop_ssh::ClientRegistration, CommandError> {
@@ -465,7 +581,7 @@ fn register_clients(
     };
     let previous = clients.declaration.clone();
     super::desktop_project::register_connection(
-        registration.host_alias(),
+        host_alias,
         &label,
         previous.as_ref(),
         |declaration| {
@@ -545,9 +661,10 @@ pub(crate) fn launch_runtime_environment(
     prepared: PreparedProject,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
     rebuild: bool,
+    wait_for_services: bool,
 ) -> Result<
     (
-        spacesuit_runtime::LaunchedEnvironment,
+        runtime::LaunchCompletion<spacesuit_provider_docker::DockerResourceSet>,
         desktop_ssh::DesktopSshIdentity,
     ),
     CommandError,
@@ -571,31 +688,26 @@ pub(crate) fn launch_runtime_environment(
         instance.clone(),
         rebuild,
         public_key,
+        wait_for_services,
     )?;
     Ok((environment, identity))
 }
 
-pub(crate) fn activate_runtime_project(
-    prepared: PreparedProject,
-    instance: &spacesuit_core::environment::EnvironmentInstanceId,
-    rebuild: bool,
+fn register_docker_clients(
+    environment: spacesuit_runtime::LaunchedEnvironment,
+    provider: spacesuit_provider_docker::DockerFoundationProvider,
+    identity: desktop_ssh::DesktopSshIdentity,
+    selector: &super::ssh_prepare::ConnectionSelector,
 ) -> Result<RuntimeLaunchedProject, CommandError> {
-    let project = prepared.configuration.project_id().to_owned();
-    let radio_enabled = prepared.configuration.radio_enabled();
-    let root = prepared.canonical_root.clone();
-    let (environment, identity) = launch_runtime_environment(prepared, instance, rebuild)?;
-    let provider = spacesuit_provider_docker::DockerFoundationProvider::new(
-        runtime::selected_docker_target()?,
-    );
-    let selector = super::ssh_prepare::ConnectionSelector::new(
-        &root,
-        environment.resources.owner_id.clone(),
-        environment.resources.environment_id.clone(),
-        instance.clone(),
-    )?;
-    let desktop_ssh = desktop_ssh::register(&identity, environment.ssh.clone(), Some(&selector))?;
+    let desktop_ssh = desktop_ssh::register(&identity, environment.ssh.clone(), Some(selector))?;
     identity.record_container(provider.target(), &environment.resources)?;
-    let clients = register_clients(&identity, &desktop_ssh, &project, instance)?;
+    let clients = register_clients(
+        &identity,
+        desktop_ssh.host_alias(),
+        selector.project_id.as_str(),
+        &selector.session,
+    )?;
+    let radio_enabled = environment.ssh.radio_endpoint.is_some();
     Ok(RuntimeLaunchedProject {
         physical_name: environment.resources.container_name.clone(),
         environment,
@@ -618,11 +730,10 @@ pub(crate) fn launch_kubernetes_environment(
     runtime: &spacesuit_core::operations::NamedRuntime<
         spacesuit_provider_kubernetes::KubernetesTarget,
     >,
+    wait_for_services: bool,
 ) -> Result<
     (
-        spacesuit_runtime::LaunchedEnvironment<
-            spacesuit_provider_kubernetes::KubernetesResourceSet,
-        >,
+        runtime::LaunchCompletion<spacesuit_provider_kubernetes::KubernetesResourceSet>,
         spacesuit_provider_kubernetes::KubernetesRuntimeProvider,
         desktop_ssh::DesktopSshIdentity,
     ),
@@ -648,32 +759,9 @@ pub(crate) fn launch_kubernetes_environment(
         instance.clone(),
         rebuild,
         public_key,
+        wait_for_services,
     )?;
     Ok((environment, provider, identity))
-}
-
-pub(crate) fn activate_kubernetes_project(
-    prepared: PreparedProject,
-    instance: &spacesuit_core::environment::EnvironmentInstanceId,
-    rebuild: bool,
-    runtime: &spacesuit_core::operations::NamedRuntime<
-        spacesuit_provider_kubernetes::KubernetesTarget,
-    >,
-) -> Result<
-    RuntimeLaunchedProject<spacesuit_provider_kubernetes::KubernetesRuntimeProvider>,
-    CommandError,
-> {
-    let project = prepared.configuration.project_id().to_owned();
-    let root = prepared.canonical_root.clone();
-    let (environment, provider, identity) =
-        launch_kubernetes_environment(prepared, instance, rebuild, runtime)?;
-    let selector = super::ssh_prepare::ConnectionSelector::new(
-        &root,
-        Id::new(&project)?,
-        environment.resources.environment_id().clone(),
-        instance.clone(),
-    )?;
-    register_kubernetes_clients(environment, provider, identity, &selector)
 }
 
 fn register_kubernetes_clients(
@@ -687,19 +775,26 @@ fn register_kubernetes_clients(
     RuntimeLaunchedProject<spacesuit_provider_kubernetes::KubernetesRuntimeProvider>,
     CommandError,
 > {
+    let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+        &selector.project_id,
+        "native.client-ownership-lock",
+    );
     let _environment_set = desktop_ssh::lock_kubernetes_registration(&environment.resources)?;
+    timing.next("native.client-ssh-registration");
     let desktop_ssh = desktop_ssh::register_kubernetes(
         &identity,
         environment.ssh.clone(),
         selector,
         &environment.resources,
     )?;
+    timing.next("native.client-desktop-registration");
     let clients = register_clients(
         &identity,
-        &desktop_ssh,
+        desktop_ssh.host_alias(),
         selector.project_id.as_str(),
         &selector.session,
     )?;
+    timing.next("native.client-result");
     let radio_enabled = environment.ssh.radio_endpoint.is_some();
     let physical_name = environment
         .resources
@@ -729,6 +824,10 @@ fn register_kubernetes_clients(
 }
 
 impl LaunchRequest {
+    fn wait_for_services(&self) -> bool {
+        self.wait_ready || self.connect || self.pair
+    }
+
     fn can_offer_pairing(&self) -> bool {
         let (stdin_terminal, stdout_terminal) = remote::interactive_terminal();
         remote::launch_pairing_eligible(
@@ -1324,6 +1423,29 @@ mod tests {
         CommandError, LaunchResult, LaunchResultKind, RadioLaunchStatus,
         RemoteLifecycleLaunchStatus, human_launch_result,
     };
+
+    #[test]
+    fn native_launch_defaults_to_workspace_and_explicit_client_options_wait_for_services() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Arguments {
+            #[command(flatten)]
+            launch: super::LaunchCommand,
+        }
+        for (arguments, waits) in [
+            (vec!["spacesuit"], false),
+            (vec!["spacesuit", "--wait-ready"], true),
+            (vec!["spacesuit", "--connect"], true),
+            (vec!["spacesuit", "--pair"], true),
+            (vec!["spacesuit", "--format", "json"], false),
+        ] {
+            let request = Arguments::try_parse_from(arguments)
+                .unwrap()
+                .launch
+                .normalize();
+            assert_eq!(request.wait_for_services(), waits);
+        }
+    }
 
     #[test]
     fn human_launch_output_is_concise_and_explains_degraded_services() {

@@ -315,6 +315,10 @@ pub struct ExecCommand {
         conflicts_with_all = ["project_root", "repo", "repository_ref", "branch", "overlay_path", "assignments"])]
     registered_project: Option<Id>,
 
+    /// Use the selected environment's currently applied configuration and inputs.
+    #[arg(long, conflicts_with_all = ["repo", "repository_ref", "branch", "overlay_path", "assignments"])]
+    use_applied_config: bool,
+
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 
@@ -400,32 +404,85 @@ impl ExecCommand {
             .map(|root| self.overrides.resolve(root))
             .unwrap_or_default();
         let environment_instance = self.session.selected();
+        let use_applied_config = self.use_applied_config;
         let request = self.normalize()?;
-        let mut active = match registered_project {
-            Some(project) => activate_registered_project(&project, &environment_instance)?,
-            None => activate_project(
-                project_root.as_deref().expect("checkout selected"),
-                &overrides,
-                &environment_instance,
-            )?,
+        let prepared = project_root
+            .as_deref()
+            .map(|root| prepare_project(root, &overrides))
+            .transpose()?;
+        let (project, kubernetes) = match &prepared {
+            Some(prepared) => (
+                Id::new(prepared.configuration.project_id())?,
+                runtime::kubernetes::for_configuration(&prepared.configuration)?,
+            ),
+            None => {
+                let project = registered_project.expect("registered project selected");
+                let runtime = runtime::kubernetes::for_project(&project)?;
+                (project, runtime)
+            }
         };
-        let started_at = jiff::Timestamp::now().to_string();
+        let limits = SupervisionLimits::new(
+            request.maximum_buffered_bytes,
+            request.maximum_retained_bytes,
+            Duration::from_secs(request.timeout_seconds),
+        )?;
+        let (environment_id, started_at, outcome) = if let Some(runtime) = kubernetes {
+            let environment = Id::new(spacesuit_core::environment::derive_environment_id(
+                project.as_str(),
+                &environment_instance,
+            )?)?;
+            let cancellation = native_cancellation()?;
+            let started_at = jiff::Timestamp::now().to_string();
+            let stream = runtime::kubernetes::open_exec(
+                prepared,
+                &project,
+                &runtime,
+                &environment_instance,
+                use_applied_config,
+                &request.argv,
+                &cancellation,
+            )?;
+            let outcome =
+                spacesuit_core::process::supervise_process(stream, None, limits, cancellation)?;
+            (environment, started_at, outcome)
+        } else {
+            if use_applied_config {
+                return Err(HostControlError::invalid(
+                    "--use-applied-config requires a Kubernetes runtime",
+                )
+                .into());
+            }
+            let pending = if prepared.is_none() {
+                runtime::pending_docker_workspace(&project, &environment_instance)?
+            } else {
+                None
+            };
+            if let Some((resources, mut provider)) = pending {
+                let started_at = jiff::Timestamp::now().to_string();
+                let child = provider
+                    .spawn_tty_free_exec(&resources, &request.argv)
+                    .map_err(runtime::provider_failure)?;
+                let outcome = supervise_child(child, None, limits, CancellationToken::default())?;
+                (resources.environment_id().clone(), started_at, outcome)
+            } else {
+                let mut active = match prepared {
+                    Some(prepared) => {
+                        activate_prepared_docker(prepared, &overrides, &environment_instance)?
+                    }
+                    None => activate_registered_project(&project, &environment_instance)?,
+                };
+                let started_at = jiff::Timestamp::now().to_string();
+                let environment = active.environment_id().clone();
+                let outcome = active.execute(&request.argv, false, None, limits)?;
+                (environment, started_at, outcome)
+            }
+        };
         let digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
-            "environment": active.environment_id(),
+            "environment": environment_id,
             "startedAt": &started_at,
             "arguments": &request.argv,
         }))?;
         let operation_id = Id::new(format!("exec-{}", &digest.as_str()[7..31]))?;
-        let outcome = active.execute(
-            &request.argv,
-            false,
-            None,
-            SupervisionLimits::new(
-                request.maximum_buffered_bytes,
-                request.maximum_retained_bytes,
-                Duration::from_secs(request.timeout_seconds),
-            )?,
-        )?;
         let completed_at = jiff::Timestamp::now().to_string();
         let result = match outcome.termination {
             SupervisedTermination::Natural
@@ -598,11 +655,7 @@ impl ActivatedProject {
                 )?)
             }
             Self::Kubernetes(active) => {
-                let cancellation = CancellationToken::default();
-                let interrupt = cancellation.clone();
-                ctrlc::set_handler(move || interrupt.cancel()).map_err(|_| {
-                    HostControlError::invalid("native cancellation handler could not be installed")
-                })?;
+                let cancellation = native_cancellation()?;
                 let Activated {
                     provider,
                     resources,
@@ -625,24 +678,35 @@ impl ActivatedProject {
     }
 }
 
+fn native_cancellation() -> Result<CancellationToken, HostControlError> {
+    let cancellation = CancellationToken::default();
+    let interrupt = cancellation.clone();
+    ctrlc::set_handler(move || interrupt.cancel()).map_err(|_| {
+        HostControlError::invalid("native cancellation handler could not be installed")
+    })?;
+    Ok(cancellation)
+}
+
 fn activate_registered_project(
     project: &Id,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<ActivatedProject, crate::commands::CommandError> {
-    let (launched, _) = super::foundation::launch_registered_environment(project, instance)?;
+    let (launched, _) = super::foundation::launch_registered_environment(project, instance, true)?;
     Ok(match launched {
         runtime::NativeEnvironment::Docker(launched) => {
+            let environment = launched.environment.ready()?;
             ActivatedProject::Docker(Box::new(Activated {
                 provider: launched.provider,
-                resources: launched.environment.resources,
-                runtime: launched.environment.runtime,
+                resources: environment.resources,
+                runtime: environment.runtime,
             }))
         }
         runtime::NativeEnvironment::Kubernetes(launched) => {
+            let environment = launched.environment.ready()?;
             ActivatedProject::Kubernetes(Box::new(Activated {
                 provider: launched.provider,
-                resources: launched.environment.resources,
-                runtime: launched.environment.runtime,
+                resources: environment.resources,
+                runtime: environment.runtime,
             }))
         }
     })
@@ -660,13 +724,23 @@ fn activate_project(
             environment_instance,
             false,
             &runtime,
+            true,
         )?;
+        let environment = environment.ready()?;
         return Ok(ActivatedProject::Kubernetes(Box::new(Activated {
             provider,
             resources: environment.resources,
             runtime: environment.runtime,
         })));
     }
+    activate_prepared_docker(prepared, overrides, environment_instance)
+}
+
+fn activate_prepared_docker(
+    prepared: super::foundation::PreparedProject,
+    overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
+    environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
+) -> Result<ActivatedProject, crate::commands::CommandError> {
     if prepared.configuration.network_control_enabled() {
         let controller =
             ensure_network_controller(&prepared, overrides, environment_instance, false)?;
@@ -677,7 +751,8 @@ fn activate_project(
         })));
     }
     let (environment, _) =
-        super::foundation::launch_runtime_environment(prepared, environment_instance, false)?;
+        super::foundation::launch_runtime_environment(prepared, environment_instance, false, true)?;
+    let environment = environment.ready()?;
     Ok(ActivatedProject::Docker(Box::new(Activated {
         provider: DockerFoundationProvider::new(runtime::selected_docker_target()?),
         resources: environment.resources,
@@ -927,6 +1002,60 @@ mod tests {
                 .as_deref(),
             Some("branch:feature/work")
         );
+    }
+
+    #[test]
+    fn exec_applied_configuration_preserves_project_session_and_literal_arguments() {
+        assert!(!exec(&["spacesuit", "exec", "--", "pwd"]).use_applied_config);
+        let selections: &[&[&str]] = &[
+            &[],
+            &["--project", r"D:\projects\example"],
+            &["--registered-project", "project-1"],
+        ];
+        for selection in selections {
+            let mut arguments = vec![
+                "spacesuit",
+                "exec",
+                "--use-applied-config",
+                "--session",
+                "review",
+            ];
+            arguments.extend_from_slice(selection);
+            arguments.extend(["--", "printf", "%s", "value && literal"]);
+            let command = exec(&arguments);
+            assert!(command.use_applied_config);
+            assert_eq!(command.session.selected().as_str(), "review");
+            assert_eq!(
+                command.normalize().unwrap().argv,
+                ["printf", "%s", "value && literal"]
+            );
+        }
+    }
+
+    #[test]
+    fn exec_applied_configuration_conflicts_with_current_input_overrides() {
+        for (option, value) in [
+            ("--repo", "https://example.com/project.git"),
+            ("--ref", "branch:main"),
+            ("--branch", "main"),
+            ("--config-overlay", "overlay.yaml"),
+            ("--set", "project.name=project-1"),
+        ] {
+            let error = Cli::try_parse_from([
+                "spacesuit",
+                "exec",
+                "--use-applied-config",
+                option,
+                value,
+                "--",
+                "pwd",
+            ])
+            .unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+        let error =
+            Cli::try_parse_from(["spacesuit", "codex", "--use-applied-config"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
     }
 
     #[test]

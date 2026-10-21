@@ -8,6 +8,7 @@ pub use facts::security_facts;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
+use std::time::Duration;
 
 pub const PROTECTED_ROOT: &str = "/spacesuit";
 pub const EXECUTABLE: &str = "/spacesuit/admission-supervisor";
@@ -16,6 +17,25 @@ pub const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
 pub const CODEX_EXECUTABLE: &str = "/opt/spacesuit/codex-package/bin/codex";
 pub const MAX_REQUEST_BYTES: usize = 4096;
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024;
+pub const ADMISSION_MAXIMUM_AGE: Duration = Duration::from_millis(2000);
+pub const PROTECTED_CAPABILITY_MASK: u64 =
+    (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 18) | (1 << 31);
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrepareOpenRequest {
+    pub admission_nonce_digest: String,
+    pub runtime_artifact_digest: String,
+    pub process_generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged_package: Option<StagedPackage>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreparedOpen {
+    pub admission_attempt_token: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -23,8 +43,7 @@ pub struct OpenRequest {
     pub admission_nonce_digest: String,
     pub runtime_artifact_digest: String,
     pub process_generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub staged_package: Option<StagedPackage>,
+    pub admission_attempt_token: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -58,7 +77,7 @@ impl StagedPackage {
     }
 }
 
-impl OpenRequest {
+impl PrepareOpenRequest {
     pub fn validate(&self) -> io::Result<()> {
         if self.process_generation > 0
             && valid_digest(&self.admission_nonce_digest)
@@ -66,6 +85,20 @@ impl OpenRequest {
             && self.staged_package.as_ref().is_none_or(|package| {
                 package.validate().is_ok() && package.digest == self.runtime_artifact_digest
             })
+        {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
+}
+
+impl OpenRequest {
+    pub fn validate(&self) -> io::Result<()> {
+        if self.process_generation > 0
+            && valid_digest(&self.admission_nonce_digest)
+            && valid_digest(&self.runtime_artifact_digest)
+            && valid_digest(&self.admission_attempt_token)
         {
             Ok(())
         } else {
@@ -99,6 +132,7 @@ pub struct RuntimeStopRequest {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     Inspect {},
+    PrepareOpen(PrepareOpenRequest),
     Open(OpenRequest),
     Close(CloseRequest),
     StartRuntime(RuntimeStartRequest),
@@ -132,6 +166,31 @@ pub struct Inspection {
     pub security: SecurityFacts,
 }
 
+impl Inspection {
+    /// Validate the protected primary's existing kernel and identity contract.
+    /// Admission and process state are checked by the operation using these facts.
+    pub fn validate_protected_primary(&self) -> io::Result<()> {
+        let security = &self.security;
+        if !valid_digest(&self.admission_nonce_digest)
+            || !valid_digest(&self.supervisor_identity_digest)
+            || !security.root_is_mapped
+            || security.uid != 1000
+            || security.gid != 1000
+            || security.seccomp_mode != 2
+            || [
+                security.effective_capabilities,
+                security.permitted_capabilities,
+                security.bounding_capabilities,
+            ]
+            .into_iter()
+            .any(|bits| bits & !PROTECTED_CAPABILITY_MASK != 0)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 /// Actual PID-1 kernel facts, read by the protected executable while closed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -160,6 +219,7 @@ pub struct ImageRuntimeFiles {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Response {
     Inspection(Inspection),
+    PreparedOpen(PreparedOpen),
     Accepted {},
     Refused {},
 }
@@ -228,15 +288,94 @@ pub fn invalid() -> io::Error {
 mod tests {
     use super::*;
 
+    #[test]
+    fn protected_primary_validates_kernel_facts_without_admitting_a_boot() {
+        let mut inspection = Inspection {
+            admission_nonce_digest: digest(b"boot"),
+            supervisor_identity_digest: digest(b"supervisor"),
+            state: AdmissionState::Closed,
+            complete: true,
+            app_server_processes: Vec::new(),
+            process_generation: 0,
+            security: SecurityFacts {
+                uid: 1000,
+                gid: 1000,
+                root_is_mapped: true,
+                no_new_privileges: false,
+                seccomp_mode: 2,
+                effective_capabilities: 1,
+                permitted_capabilities: 1 << 7,
+                bounding_capabilities: 1 << 31,
+            },
+        };
+        inspection.validate_protected_primary().unwrap();
+        let invalid_facts: [fn(&mut Inspection); 9] = [
+            |value| value.admission_nonce_digest = "invalid".into(),
+            |value| value.supervisor_identity_digest = "invalid".into(),
+            |value| value.security.root_is_mapped = false,
+            |value| value.security.uid = 0,
+            |value| value.security.gid = 0,
+            |value| value.security.seccomp_mode = 0,
+            |value| value.security.effective_capabilities = 1 << 12,
+            |value| value.security.permitted_capabilities = 1 << 12,
+            |value| value.security.bounding_capabilities = 1 << 12,
+        ];
+        for invalidate in invalid_facts {
+            let mut invalid = inspection.clone();
+            invalidate(&mut invalid);
+            assert!(invalid.validate_protected_primary().is_err());
+        }
+        inspection.security.no_new_privileges = true;
+        inspection.security.effective_capabilities = 0;
+        inspection.security.permitted_capabilities = 0;
+        inspection.security.bounding_capabilities = 0;
+        inspection.validate_protected_primary().unwrap();
+    }
+
     // TC-CON-BACKEND-KUBERNETES-001: a fixed control call accepts no command,
     // path, PID, or extension; its nonce belongs only to the selected boot.
     #[test]
     fn closed_control_messages_and_bounds() {
-        let open = OpenRequest {
+        let prepare = PrepareOpenRequest {
             admission_nonce_digest: digest(b"boot"),
             runtime_artifact_digest: digest(b"runtime"),
             process_generation: 1,
             staged_package: None,
+        };
+        let mut bytes = Vec::new();
+        write_json(
+            &mut bytes,
+            &Request::PrepareOpen(prepare.clone()),
+            MAX_REQUEST_BYTES,
+        )
+        .unwrap();
+        let Request::PrepareOpen(decoded) = read_json(bytes.as_slice(), MAX_REQUEST_BYTES).unwrap()
+        else {
+            panic!("wrong preparation request")
+        };
+        assert_eq!(decoded, prepare);
+        decoded.validate().unwrap();
+        let prepared = PreparedOpen {
+            admission_attempt_token: digest(b"attempt"),
+        };
+        bytes.clear();
+        write_json(
+            &mut bytes,
+            &Response::PreparedOpen(prepared.clone()),
+            MAX_RESPONSE_BYTES,
+        )
+        .unwrap();
+        let Response::PreparedOpen(decoded) =
+            read_json(bytes.as_slice(), MAX_RESPONSE_BYTES).unwrap()
+        else {
+            panic!("wrong preparation response")
+        };
+        assert_eq!(decoded, prepared);
+        let open = OpenRequest {
+            admission_nonce_digest: prepare.admission_nonce_digest.clone(),
+            runtime_artifact_digest: prepare.runtime_artifact_digest.clone(),
+            process_generation: prepare.process_generation,
+            admission_attempt_token: prepared.admission_attempt_token,
         };
         let mut bytes = Vec::new();
         write_json(&mut bytes, &Request::Open(open.clone()), MAX_REQUEST_BYTES).unwrap();
@@ -250,13 +389,45 @@ mod tests {
             assert!(app_server_socket(value).is_err());
         }
         assert!(serde_json::from_str::<Request>(r#"{"kind":"inspect","pid":1}"#).is_err());
-        assert!(
-            serde_json::from_str::<OpenRequest>(&format!(
-                r#"{{"admissionNonceDigest":"{}","runtimeArtifactDigest":"{}","path":"/tmp/run"}}"#,
-                open.admission_nonce_digest, open.runtime_artifact_digest
-            ))
-            .is_err()
-        );
+        let mut missing = serde_json::to_value(&open).unwrap();
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("admissionAttemptToken");
+        assert!(serde_json::from_value::<OpenRequest>(missing).is_err());
+        for (field, value) in [
+            ("path", serde_json::json!("/tmp/run")),
+            ("deadline", serde_json::json!(100)),
+            ("stagedPackage", serde_json::json!(null)),
+        ] {
+            let mut request = serde_json::to_value(&open).unwrap();
+            request[field] = value;
+            assert!(serde_json::from_value::<OpenRequest>(request).is_err());
+        }
+        let mut malformed = open.clone();
+        malformed.admission_attempt_token = "sha256:invalid".to_owned();
+        assert!(malformed.validate().is_err());
+        malformed = open.clone();
+        malformed.process_generation = 0;
+        assert!(malformed.validate().is_err());
+        let mut staged = prepare;
+        let mut unknown = serde_json::to_value(&staged).unwrap();
+        unknown["command"] = serde_json::json!("run");
+        assert!(serde_json::from_value::<PrepareOpenRequest>(unknown).is_err());
+        staged.process_generation = 0;
+        assert!(staged.validate().is_err());
+        staged.process_generation = 1;
+        staged.staged_package = Some(StagedPackage {
+            digest: staged.runtime_artifact_digest.clone(),
+            release: "1.2.3+candidate".to_owned(),
+            architecture: PackageArchitecture::Amd64,
+        });
+        staged.validate().unwrap();
+        staged.staged_package.as_mut().unwrap().digest = digest(b"different runtime");
+        assert!(staged.validate().is_err());
+        staged.staged_package.as_mut().unwrap().digest = staged.runtime_artifact_digest.clone();
+        staged.staged_package.as_mut().unwrap().release = "../runtime".to_owned();
+        assert!(staged.validate().is_err());
         for length in [0, MAX_REQUEST_BYTES + 1] {
             assert!(
                 read_json::<Request>(&(length as u32).to_be_bytes()[..], MAX_REQUEST_BYTES)

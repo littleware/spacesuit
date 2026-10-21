@@ -1604,6 +1604,17 @@ impl RuntimeController {
             .map(|pending| &pending.request)
     }
 
+    /// Existing attachments cannot cross an unfinished lifecycle operation.
+    pub fn environment_has_pending_operation(&self, environment: &Id) -> bool {
+        self.state
+            .pending
+            .as_ref()
+            .is_some_and(|pending| &pending.request.environment_id == environment)
+            || self
+                .pending_launch_receipt()
+                .is_some_and(|receipt| receipt.environment_id.as_ref() == Some(environment))
+    }
+
     /// Private administration carries a confirmed, exact component selection.
     /// It shares mutation admission, resource checks and the existing journal.
     pub fn remove_components<B: RuntimeBackend>(
@@ -2047,6 +2058,59 @@ impl RuntimeController {
                 );
             }
         };
+        self.accept_environment_observation(request, recorded, observation)
+    }
+
+    /// Accept the caller's provider result from this same operation. The caller
+    /// binds it to the retained profile and environment before invoking this path.
+    /// Pending lifecycle work still requires ordinary backend reconciliation.
+    pub fn accept_observation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        observation: RuntimeEnvironmentObservation,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if let Err(error) = request.validate() {
+            return validated_failure(request, error);
+        }
+        if request.operation != RuntimeControllerOperation::ObserveEnvironment {
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false),
+            );
+        }
+        if request.runtime_id != self.state.runtime_id {
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Auth, false),
+            );
+        }
+        if self.environment_has_pending_operation(&request.environment_id) {
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
+            );
+        }
+        let Some(recorded) = self
+            .state
+            .environments
+            .get(&request.environment_id)
+            .filter(|recorded| self.state.profiles.contains_key(&recorded.profile_id))
+            .cloned()
+        else {
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false),
+            );
+        };
+        self.accept_environment_observation(request, recorded, observation)
+    }
+
+    fn accept_environment_observation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        recorded: RuntimeEnvironmentRecord,
+        observation: RuntimeEnvironmentObservation,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
         if observation == RuntimeEnvironmentObservation::Absent {
             let mut receipt = RuntimeControllerReceipt::failed(
                 request,
@@ -3136,6 +3200,16 @@ mod tests {
             creation_idempotency_key: None,
             idempotency_key: id(key),
             retain_state: None,
+        }
+    }
+
+    fn observe_request(key: &str) -> RuntimeControllerRequest {
+        RuntimeControllerRequest {
+            operation: RuntimeControllerOperation::ObserveEnvironment,
+            project_id: None,
+            profile_generation: None,
+            expected_environment_generation: None,
+            ..restart(key)
         }
     }
 
@@ -4534,6 +4608,175 @@ mod tests {
             Some(RuntimeControllerErrorCode::Registration)
         );
         assert_eq!(backend.observes, 0);
+    }
+
+    #[test]
+    fn captured_observation_persists_and_ordinary_observation_stays_fresh() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        let request = observe_request("observe-captured");
+        let mut captured = present(1, false, "env-project-1");
+        if let RuntimeEnvironmentObservation::Present {
+            app_server_process_generation,
+            ..
+        } = &mut captured
+        {
+            *app_server_process_generation = 3;
+        }
+        let mut expected = controller
+            .environment(&request.environment_id)
+            .unwrap()
+            .clone();
+        expected.app_server_process_generation = 3;
+        expected.running = false;
+
+        let receipt = controller
+            .accept_observation(&request, captured.clone())
+            .unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(receipt.app_server_process_generation, Some(3));
+        assert_eq!(receipt.running, Some(false));
+        drop(controller);
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            id("runtime-1"),
+            quota(),
+        )
+        .unwrap();
+        assert_eq!(
+            controller.environment(&request.environment_id),
+            Some(&expected)
+        );
+
+        let mut backend = FakeBackend::default();
+        for (index, running) in [true, false].into_iter().enumerate() {
+            let mut current = captured.clone();
+            if let RuntimeEnvironmentObservation::Present {
+                running: observed_running,
+                ..
+            } = &mut current
+            {
+                *observed_running = running;
+            }
+            backend.observation = Some(current);
+            let receipt = controller.handle(request.clone(), &mut backend).unwrap();
+            assert_eq!(receipt.running, Some(running));
+            assert_eq!(backend.observes, index + 1);
+        }
+    }
+
+    #[test]
+    fn captured_observation_preserves_absence_and_rejects_mismatched_facts() {
+        let mut invalid_process = present(1, true, "env-project-1");
+        if let RuntimeEnvironmentObservation::Present {
+            app_server_process_generation,
+            ..
+        } = &mut invalid_process
+        {
+            *app_server_process_generation = 0;
+        }
+        for (observation, error) in [
+            (RuntimeEnvironmentObservation::Absent, None),
+            (
+                present(2, false, "env-project-1"),
+                Some(RuntimeControllerErrorCode::Ownership),
+            ),
+            (
+                present(1, false, "foreign-compute"),
+                Some(RuntimeControllerErrorCode::Ownership),
+            ),
+            (invalid_process, Some(RuntimeControllerErrorCode::Runtime)),
+        ] {
+            let directory = TestDirectory::new();
+            let mut controller = controller(&directory);
+            let before = controller.state.clone();
+            let receipt = controller
+                .accept_observation(&observe_request("observe-facts"), observation)
+                .unwrap();
+            assert_eq!(receipt.error_code, error);
+            assert_eq!(
+                receipt.outcome,
+                if error.is_some() {
+                    RuntimeControllerOutcome::Failed
+                } else {
+                    RuntimeControllerOutcome::Observed
+                }
+            );
+            if error.is_none() {
+                assert_eq!(receipt.running, Some(false));
+            }
+            assert_eq!(controller.state, before);
+        }
+    }
+
+    #[test]
+    fn captured_observation_requires_a_valid_observe_request_and_registration() {
+        for (fault, error) in [
+            ("request", RuntimeControllerErrorCode::Forbidden),
+            ("mutation", RuntimeControllerErrorCode::Forbidden),
+            ("runtime", RuntimeControllerErrorCode::Auth),
+            ("environment", RuntimeControllerErrorCode::Registration),
+            ("profile", RuntimeControllerErrorCode::Registration),
+        ] {
+            let directory = TestDirectory::new();
+            let mut controller = controller(&directory);
+            let mut request = observe_request("observe-rejected");
+            match fault {
+                "request" => request.project_id = Some(id("project-1")),
+                "mutation" => request = restart("observe-rejected"),
+                "runtime" => request.runtime_id = id("other-runtime"),
+                "environment" => request.environment_id = id("unregistered"),
+                "profile" => controller.state.profiles.clear(),
+                _ => unreachable!(),
+            }
+            let before = controller.state.clone();
+            let receipt = controller
+                .accept_observation(&request, present(1, false, "env-project-1"))
+                .unwrap();
+            assert_eq!(receipt.error_code, Some(error), "{fault}");
+            assert_eq!(controller.state, before, "{fault}");
+        }
+    }
+
+    #[test]
+    fn captured_observation_cannot_reconcile_pending_mutation_or_launch() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        controller.fault_point = Some(RuntimeControllerFaultPoint::PendingSavedBeforeIntent);
+        let mut backend = FakeBackend::default();
+        assert!(
+            controller
+                .handle(restart("pending-restart"), &mut backend)
+                .is_err()
+        );
+        let before = controller.state.clone();
+        let receipt = controller
+            .accept_observation(
+                &observe_request("observe-pending"),
+                present(1, false, "env-project-1"),
+            )
+            .unwrap();
+        assert_eq!(
+            receipt.error_code,
+            Some(RuntimeControllerErrorCode::Conflict)
+        );
+        assert_eq!(controller.state, before);
+        assert_eq!((backend.observes, backend.restarts), (0, 0));
+
+        let directory = TestDirectory::new();
+        let (mut controller, _lease) = fresh_controller(&directory);
+        let pending = run_fresh(&mut controller, fresh_create("pending-launch"));
+        let mut request = observe_request("observe-pending-launch");
+        request.environment_id = pending.environment_id.unwrap();
+        let before = controller.state.clone();
+        let receipt = controller
+            .accept_observation(&request, RuntimeEnvironmentObservation::Absent)
+            .unwrap();
+        assert_eq!(
+            receipt.error_code,
+            Some(RuntimeControllerErrorCode::Conflict)
+        );
+        assert_eq!(controller.state, before);
     }
 
     #[test]

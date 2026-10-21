@@ -101,10 +101,15 @@ impl KubernetesControllerAdministration {
         >,
     ) -> Result<Self, HostControlError> {
         use spacesuit_core::backend::RuntimeTarget;
+        let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+            &runtime.runtime_id,
+            "native.kubernetes-connect",
+        );
         let connection = runtime.target.connection().ok_or_else(|| {
             HostControlError::invalid("selected runtime has no connection on this machine")
         })?;
         let client = spacesuit_provider_kubernetes::KubernetesClient::connect(connection)?;
+        timing.next("native.deployment-read");
         let deployment = client.read_deployment(runtime.target.system_namespace())?;
         let target = spacesuit_provider_kubernetes::KubernetesTarget::new(&deployment, None)?;
         if deployment.runtime_id != runtime.runtime_id
@@ -114,7 +119,6 @@ impl KubernetesControllerAdministration {
                 "selected runtime installation identity has changed",
             ));
         }
-        client.check_installation(&deployment)?;
         Ok(Self { client, deployment })
     }
 
@@ -129,11 +133,46 @@ impl KubernetesControllerAdministration {
     /// Ordinary native mutations can start the installed service; read-only
     /// status and previews do not create a writer merely to answer a query.
     pub fn ensure_controller(&self) -> Result<(), HostControlError> {
-        self.client.start_controller(&self.deployment)?;
-        self.wait_service(spacesuit_provider_kubernetes::KubernetesClient::controller_status)?;
-        match self.controller_admin(&ControllerAdminRequest::QueryInstallationQuota)? {
+        let response = self.admin_exchange(
+            encode_controller_admin(&ControllerAdminRequest::<
+                spacesuit_provider_kubernetes::KubernetesResourceSet,
+            >::QueryInstallationQuota)?,
+            false,
+            true,
+        )?;
+        match decode_controller_admin_response::<
+            spacesuit_provider_kubernetes::KubernetesResourceSet,
+        >(response)?
+        {
             ControllerAdminResponse::InstallationQuota { .. } => Ok(()),
             _ => Err(HostControlError::backend_failure(false)),
+        }
+    }
+
+    /// Registration may start its owner before the first request; an ordinary
+    /// project-name query still leaves a stopped Controller untouched.
+    pub(crate) fn check_project_name_for_registration(
+        &self,
+        project: &crate::PreparedProject,
+    ) -> Result<(), HostControlError> {
+        let request = ControllerAdminRequest::<
+            spacesuit_provider_kubernetes::KubernetesResourceSet,
+        >::CheckProjectName {
+            project_id: spacesuit_core::host_control::Id::new(project.configuration.project_id())?,
+            identity: project.dev_container_attach.clone(),
+        };
+        let response = self.admin_exchange(encode_controller_admin(&request)?, false, true)?;
+        if matches!(
+            decode_controller_admin_response::<spacesuit_provider_kubernetes::KubernetesResourceSet>(
+                response
+            )?,
+            ControllerAdminResponse::ProjectNameAvailable
+        ) {
+            Ok(())
+        } else {
+            Err(HostControlError::backend_rejected(
+                "Controller could not verify the project name",
+            ))
         }
     }
 
@@ -194,8 +233,12 @@ impl KubernetesControllerAdministration {
             self.client
                 .exchange_controller_request_once(&self.deployment, body, cancellation)?
         } else {
-            self.client
-                .exchange_controller_request(&self.deployment, body, cancellation)?
+            self.client.exchange_controller_request(
+                &self.deployment,
+                body,
+                matches!(request, RuntimeControllerControlRequest::Runtime { .. }),
+                cancellation,
+            )?
         };
         if result.stdout.is_empty() || result.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
             return Err(HostControlError::partial_state());
@@ -208,6 +251,41 @@ impl KubernetesControllerAdministration {
         }
         Ok(response)
     }
+
+    fn admin_exchange(
+        &self,
+        body: Zeroizing<Vec<u8>>,
+        one_shot: bool,
+        allow_start: bool,
+    ) -> Result<SupervisedProcessOutcome, HostControlError> {
+        let cancellation = spacesuit_core::process::CancellationToken::default();
+        let result = if one_shot {
+            self.client
+                .exchange_controller_admin_once(&self.deployment, body, cancellation)?
+        } else {
+            self.client.exchange_controller_admin(
+                &self.deployment,
+                body,
+                allow_start,
+                cancellation,
+            )?
+        };
+        // A missing process status leaves mutation completion uncertain even
+        // when captured output happens to decode as a successful response.
+        let exit_code = result
+            .exit_code
+            .and_then(|code| u32::try_from(code).ok())
+            .ok_or_else(HostControlError::partial_state)?;
+        let bytes = (result.stdout.len() + result.stderr.len()) as u64;
+        Ok(SupervisedProcessOutcome {
+            termination: SupervisedTermination::Natural,
+            process: NativeProcessTermination::Exit { exit_code },
+            retained_bytes: bytes,
+            buffer_high_water_bytes: bytes,
+            stdout: result.stdout,
+            stderr: result.stderr,
+        })
+    }
 }
 
 impl ControllerAdministration for KubernetesControllerAdministration {
@@ -216,9 +294,6 @@ impl ControllerAdministration for KubernetesControllerAdministration {
         &self,
         request: &RuntimeControllerControlRequest,
     ) -> Result<RuntimeControllerControlResponse, HostControlError> {
-        if matches!(request, RuntimeControllerControlRequest::Runtime { .. }) {
-            self.ensure_controller()?;
-        }
         self.control_request(request, false)
     }
 
@@ -233,25 +308,29 @@ impl ControllerAdministration for KubernetesControllerAdministration {
         &self,
         request: &ControllerAdminRequest<Self::ResourceSet>,
     ) -> Result<ControllerAdminResponse<Self::ResourceSet>, HostControlError> {
-        if !matches!(
+        let allow_start = !matches!(
             request,
             ControllerAdminRequest::CodexUpdateStatus { .. }
                 | ControllerAdminRequest::Inventory
                 | ControllerAdminRequest::ExportSource { .. }
                 | ControllerAdminRequest::InspectPolicy { .. }
                 | ControllerAdminRequest::InspectEnvironment { .. }
+                | ControllerAdminRequest::EnvironmentStatus { .. }
                 | ControllerAdminRequest::PreviewRemoval { .. }
                 | ControllerAdminRequest::QueryLaunch { .. }
                 | ControllerAdminRequest::EnvironmentConnection { .. }
+                | ControllerAdminRequest::PendingWorkspace { .. }
                 | ControllerAdminRequest::CheckProjectName { .. }
+                | ControllerAdminRequest::ComparePreparedInputs { .. }
+                | ControllerAdminRequest::OpenExec { .. }
                 | ControllerAdminRequest::ListProjects
                 | ControllerAdminRequest::QueryInstallationQuota
-        ) {
-            self.ensure_controller()?;
-        }
-        decode_controller_admin_response(
-            self.exchange_administration(encode_controller_admin(request)?, false)?,
-        )
+        );
+        decode_controller_admin_response(self.admin_exchange(
+            encode_controller_admin(request)?,
+            false,
+            allow_start,
+        )?)
     }
 
     fn exchange_administration(
@@ -259,29 +338,7 @@ impl ControllerAdministration for KubernetesControllerAdministration {
         body: Zeroizing<Vec<u8>>,
         one_shot: bool,
     ) -> Result<SupervisedProcessOutcome, HostControlError> {
-        let cancellation = spacesuit_core::process::CancellationToken::default();
-        let result = if one_shot {
-            self.client
-                .exchange_controller_admin_once(&self.deployment, body, cancellation)?
-        } else {
-            self.client
-                .exchange_controller_admin(&self.deployment, body, cancellation)?
-        };
-        // Missing or invalid process status leaves the mutation uncertain even
-        // if its output happens to parse as a successful Controller response.
-        let exit_code = result
-            .exit_code
-            .and_then(|code| u32::try_from(code).ok())
-            .ok_or_else(HostControlError::partial_state)?;
-        let bytes = (result.stdout.len() + result.stderr.len()) as u64;
-        Ok(SupervisedProcessOutcome {
-            termination: SupervisedTermination::Natural,
-            process: NativeProcessTermination::Exit { exit_code },
-            retained_bytes: bytes,
-            buffer_high_water_bytes: bytes,
-            stdout: result.stdout,
-            stderr: result.stderr,
-        })
+        self.admin_exchange(body, one_shot, false)
     }
 }
 
@@ -393,6 +450,111 @@ mod tests {
             stderr: Vec::new(),
         }
     }
+    #[test]
+    fn private_input_comparison_uses_ordinary_frame_bound() {
+        use spacesuit_core::{
+            configuration::Digest, environment::EnvironmentInstanceId, host_control::Id,
+            projections::SecretBytes,
+        };
+
+        let request = ControllerAdminRequest::ComparePreparedInputs {
+            runtime_id: Id::new("runtime").unwrap(),
+            project_id: Id::new("project").unwrap(),
+            environment_instance: EnvironmentInstanceId::default(),
+            identity: crate::DevContainerAttachIdentity::from_label_values(
+                "/projects/compare".to_owned(),
+                "/projects/compare/.devcontainer/devcontainer.json".to_owned(),
+            )
+            .unwrap(),
+            auto_update: true,
+            desktop_public_key: None,
+            prepared_input_reference: None,
+            nonsecret_input_fingerprint: Digest::of_text("comparison selection"),
+            private_input_digest: SecretBytes::new(vec![0; 32]).unwrap(),
+        };
+        let body = super::encode_controller_admin(&request).unwrap();
+        assert!(body.len() <= MAX_RUNTIME_CONTROLLER_FRAME_BYTES);
+        let decoded: ControllerAdminRequest =
+            spacesuit_core::runtime_control::read_bounded_runtime_controller_json(body.as_slice())
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap(),
+            serde_json::to_value(request).unwrap()
+        );
+    }
+
+    #[test]
+    fn open_exec_selections_and_empty_results_are_closed_private_frames() {
+        use crate::ExecInputSelection;
+        use spacesuit_core::{
+            configuration::Digest, environment::EnvironmentInstanceId, host_control::Id,
+            projections::SecretBytes,
+        };
+        let identity = crate::DevContainerAttachIdentity::from_label_values(
+            "/projects/exec".to_owned(),
+            "/projects/exec/.devcontainer/devcontainer.json".to_owned(),
+        )
+        .unwrap();
+        for selection in [
+            ExecInputSelection::CurrentInputs {
+                identity: identity.clone(),
+                auto_update: true,
+                nonsecret_input_fingerprint: Digest::of_text("captured inputs"),
+                private_input_digest: SecretBytes::new(vec![1; 32]).unwrap(),
+            },
+            ExecInputSelection::Saved {},
+            ExecInputSelection::Applied {
+                identity: Some(identity),
+            },
+            ExecInputSelection::Applied { identity: None },
+        ] {
+            let request = ControllerAdminRequest::OpenExec {
+                runtime_id: Id::new("runtime").unwrap(),
+                project_id: Id::new("project").unwrap(),
+                environment_instance: EnvironmentInstanceId::default(),
+                desktop_public_key: None,
+                selection,
+            };
+            let body = super::encode_controller_admin(&request).unwrap();
+            assert!(body.len() <= MAX_RUNTIME_CONTROLLER_FRAME_BYTES);
+            let decoded: ControllerAdminRequest =
+                spacesuit_core::runtime_control::read_bounded_runtime_controller_json(
+                    body.as_slice(),
+                )
+                .unwrap();
+            let value = serde_json::to_value(&request).unwrap();
+            assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+            assert_eq!(value["kind"], "open-exec");
+            assert_eq!(value["runtimeId"], "runtime");
+            for scope in ["request", "selection"] {
+                let mut invalid = value.clone();
+                let fields = if scope == "request" {
+                    &mut invalid
+                } else {
+                    &mut invalid["selection"]
+                };
+                fields["unexpected"] = serde_json::json!(true);
+                assert!(
+                    serde_json::from_value::<ControllerAdminRequest>(invalid).is_err(),
+                    "{scope}"
+                );
+            }
+            let mut invalid = value;
+            invalid["selection"]["kind"] = serde_json::json!("unknown-selection");
+            assert!(serde_json::from_value::<ControllerAdminRequest>(invalid).is_err());
+        }
+        for value in [
+            serde_json::json!({"kind":"configuration-mismatch"}),
+            serde_json::json!({"kind":"not-ready", "preparedInputReference":null}),
+        ] {
+            let response: ControllerAdminResponse = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(response).unwrap(), value);
+            let mut invalid = value;
+            invalid["unexpected"] = serde_json::json!(true);
+            assert!(serde_json::from_value::<ControllerAdminResponse>(invalid).is_err());
+        }
+    }
+
     #[test]
     fn private_maintenance_transports_captured_files() {
         use base64::{Engine as _, engine::general_purpose::STANDARD};

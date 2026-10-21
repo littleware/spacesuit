@@ -619,6 +619,8 @@ mod tests {
         RadioTimestamp::new(value).unwrap()
     }
 
+    // TC-SEC-RADIO-002: real encrypted storage, authenticated identity, nonce
+    // uniqueness, expiry and closed missing-key recovery are exercised below.
     #[test]
     fn content_is_independently_encrypted_and_authenticated() {
         let root = TestRoot::new();

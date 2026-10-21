@@ -177,6 +177,64 @@ impl KubernetesClient {
         timeout: Duration,
         cancellation: CancellationToken,
     ) -> Result<CapturedExecResult, KubernetesError> {
+        let result = self.capture_selected(
+            selected,
+            input,
+            maximum_output,
+            timeout,
+            cancellation,
+            || self.open_exec(deployment, selected, argv, true, false),
+        )?;
+        self.check_pod(deployment, selected).map_err(|mut error| {
+            error.may_have_mutated = true;
+            error
+        })?;
+        Ok(result)
+    }
+
+    /// The owner already selected the exact workload and checks it again when
+    /// accepting the reply. Always fence namespaces and the Pod after upgrade,
+    /// before capture can write any private request bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn exec_captured_owner_exchange(
+        &self,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        argv: &[String],
+        input: Zeroizing<Vec<u8>>,
+        maximum_output: usize,
+        timeout: Duration,
+        cancellation: CancellationToken,
+    ) -> Result<CapturedExecResult, KubernetesError> {
+        let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+            &deployment.runtime_id,
+            "native.owner-exec-open",
+        );
+        self.capture_selected(
+            selected,
+            input,
+            maximum_output,
+            timeout,
+            cancellation,
+            || {
+                let process =
+                    self.open_exec_after_selection(deployment, selected, argv, true, false)?;
+                timing.next("native.owner-exec-completion");
+                Ok(process)
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn capture_selected(
+        &self,
+        selected: &PodSelection,
+        input: Zeroizing<Vec<u8>>,
+        maximum_output: usize,
+        timeout: Duration,
+        cancellation: CancellationToken,
+        open: impl FnOnce() -> Result<AttachedProcess, KubernetesError>,
+    ) -> Result<CapturedExecResult, KubernetesError> {
         if maximum_output == 0 || timeout.is_zero() || cancellation.is_cancelled() {
             return Err(KubernetesError::new(
                 KubernetesReason::UnsupportedCapability,
@@ -190,7 +248,7 @@ impl KubernetesClient {
                 "exec deadline is invalid",
             )
         })?;
-        let mut process = self.open_exec(deployment, selected, argv, true, false)?;
+        let mut process = open()?;
         let mut progress = CaptureProgress::default();
         let result = executor()?.block_on(capture(
             process.stdin().expect("captured exec has stdin"),
@@ -224,12 +282,7 @@ impl KubernetesClient {
                 Digest::of_text(&selected.container_id),
             );
         }
-        let result = result?;
-        self.check_pod(deployment, selected).map_err(|mut error| {
-            error.may_have_mutated = true;
-            error
-        })?;
-        Ok(result)
+        result
     }
 }
 

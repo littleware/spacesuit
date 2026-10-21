@@ -3,13 +3,13 @@ id: FR-RADIO-007-LIFECYCLE
 aliases: []
 type: fr
 title: Operate Radio as an explicit bounded installation service
-status: draft
+status: active
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-24'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006, HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-002, NFR-PLATFORM-REL-003]
@@ -155,6 +155,11 @@ And held targeted controls require current target and route validation before la
    downstream work while provider ingress remains available.
 
 ## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) from typed lifecycle failures and sanitized workload/quiescence outcomes.
+- Metrics: `downstream_call_count` is the disabled/no-effects test spy's call count; `retained_state_bytes` is bounded state accounting.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Container/workload and mount inventories, no-effects outcomes, bounded state
   accounting, admin latency under blocked live I/O, worker revision/quiescence

@@ -3,13 +3,13 @@ id: FR-ENVIRONMENT-001-IMAGES
 aliases: []
 type: fr
 title: Build verified multi architecture environment images
-status: draft
+status: active
 module: environment
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-002]
@@ -115,6 +115,11 @@ And a normal later launch reuses that image without hashing files or rebuilding
 7. Native launch and VS Code Reopen in Container race for the same service.
 
 ## Observability evidence
+
+- Logs: `operation_id` and the selected immutable image identity in existing build/run receipts.
+- Metrics: `image_contract_mismatch_count` counts differences between required image metadata and independent inspection.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Evidence records the selected Compose service, build decision, containment
   verdict, immutable image identity, compatibility-contract version, and

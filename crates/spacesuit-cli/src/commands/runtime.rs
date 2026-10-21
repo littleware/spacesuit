@@ -18,7 +18,10 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use spacesuit_core::{
-    backend::{Provider, ProviderFailure, ProviderStatus, RuntimeDiscovery, RuntimeResources},
+    backend::{
+        Provider, ProviderFailure, ProviderStatus, RuntimeDiscovery, RuntimeResources,
+        RuntimeTarget,
+    },
     configuration::{
         CapabilityPath, CapabilityRealization, CompilationInputs, ConfigurationDocument, Digest,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
@@ -1740,6 +1743,7 @@ fn prepare_registered_project<T>(
                 architecture,
                 rebuild,
             )
+            .map(|(image, refresh)| (image, refresh, None))
         },
         connect,
     )
@@ -1822,7 +1826,7 @@ pub(crate) fn register_prepared_project(
 ) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
     use spacesuit_runtime::registration::NativeTarget;
     let store = OperationsStore::for_current_user()?;
-    let _environment_set = store.lock_environment_set()?;
+    let _environment_set = store.wait_for_environment_set()?;
     let runtime = spacesuit_runtime::registration::resolve_runtime(
         &store,
         configuration.runtime_name(),
@@ -1877,6 +1881,18 @@ pub(crate) fn register_prepared_project(
                 &project,
                 refresh_sources,
             )?;
+            if !configuration.network_control_enabled() {
+                let instance = EnvironmentInstanceId::default();
+                let environment = Id::new(spacesuit_core::environment::derive_environment_id(
+                    configuration.project_id(),
+                    &instance,
+                )?)?;
+                super::foundation::prepare_desktop_identity(
+                    configuration.project_id(),
+                    &instance,
+                    &environment,
+                )?;
+            }
             publish_registered_project(&system, &store, &runtime, project, |configuration| {
                 super::radio::ensure_project_for_kubernetes(&system, configuration)
             })
@@ -2015,10 +2031,32 @@ pub(crate) fn launch_through_runtime(
     environment_instance: EnvironmentInstanceId,
     rebuild: bool,
     desktop_public_key: String,
-) -> Result<spacesuit_runtime::LaunchedEnvironment, CommandError> {
+    wait_for_services: bool,
+) -> Result<LaunchCompletion<DockerResourceSet>, CommandError> {
     let store = OperationsStore::for_current_user()?;
     let environment_set = store.lock_environment_set()?;
     let runtime = runtime_for_configuration(&store, &configuration)?;
+    if !rebuild {
+        let system = spacesuit_provider_docker::DockerRadioSystem::open(
+            runtime.target.clone(),
+            super::radio::radio_system_root()?,
+        )?;
+        if let Some(launched) = launch_with_current_inputs(
+            &system,
+            project_root,
+            &configuration,
+            &runtime,
+            &environment_instance,
+            &desktop_public_key,
+            wait_for_services,
+            |configuration| {
+                super::radio::ensure_project_for_launch(configuration, configuration.project_id())
+            },
+        )? {
+            publish_compose_environment(project_root, launched.resources())?;
+            return Ok(launched);
+        }
+    }
     let (project, system) =
         prepare_registered_project(project_root, configuration, &runtime, rebuild, || {
             let (system, capability) = registration_runtime(&runtime)?;
@@ -2033,12 +2071,218 @@ pub(crate) fn launch_through_runtime(
         environment_instance,
         rebuild,
         desktop_public_key,
+        wait_for_services,
         |configuration| {
             super::radio::ensure_project_for_launch(configuration, configuration.project_id())
         },
     )?;
-    publish_compose_environment(project_root, &launched.resources)?;
+    publish_compose_environment(project_root, launched.resources())?;
     Ok(launched)
+}
+
+/// Compare freshly selected local inputs without provider discovery or a new
+/// registration. An equal stopped environment reuses its accepted preparation.
+fn capture_current_inputs(
+    root: &Path,
+    configuration: &ConfigurationDocument,
+) -> Result<spacesuit_core::projections::CurrentProjectionInputs, CommandError> {
+    let mut manager = NativeConfiguredSecretManager::new(configuration);
+    Ok(
+        spacesuit_core::projections::capture_current_projection_inputs(
+            configuration,
+            root,
+            &mut manager,
+        )?,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the shared launch inputs and provider enrollment callback explicit."
+)]
+fn launch_with_current_inputs<C: ControllerAdministration>(
+    system: &C,
+    root: &Path,
+    configuration: &ConfigurationDocument,
+    runtime: &NamedRuntime<<C::ResourceSet as RuntimeResources>::Target>,
+    instance: &EnvironmentInstanceId,
+    public_key: &str,
+    wait_for_services: bool,
+    enroll_radio: impl FnOnce(&ConfigurationDocument) -> Result<(), CommandError>,
+) -> Result<Option<LaunchCompletion<C::ResourceSet>>, CommandError> {
+    use spacesuit_core::host_control::HostControlErrorCode;
+    use spacesuit_runtime::{
+        ControllerAdminRequest, ControllerAdminResponse, PreparedInputComparisonOutcome,
+    };
+    let inputs = capture_current_inputs(root, configuration)?;
+    let project = Id::new(configuration.project_id())?;
+    let response = match system.controller_admin(&ControllerAdminRequest::ComparePreparedInputs {
+        runtime_id: runtime.runtime_id.clone(),
+        project_id: project.clone(),
+        environment_instance: instance.clone(),
+        identity: DevContainerAttachIdentity::for_project_root(root)?,
+        auto_update: configuration.project_registration_auto_update(),
+        desktop_public_key: Some(public_key.to_owned()),
+        prepared_input_reference: None,
+        nonsecret_input_fingerprint: inputs.nonsecret_input_fingerprint,
+        private_input_digest: inputs.private_input_digest,
+    }) {
+        Ok(response) => response,
+        Err(error) if error.code == HostControlErrorCode::BackendFailure => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let ControllerAdminResponse::PreparedInputsCompared {
+        outcome,
+        prepared_input_reference,
+        connection,
+        collaboration_configuration_required,
+    } = response
+    else {
+        if matches!(
+            response,
+            ControllerAdminResponse::Failed {
+                failure:
+                    spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable,
+            }
+        ) {
+            return Ok(None);
+        }
+        return Err(
+            HostControlError::backend_rejected("Controller input comparison was rejected").into(),
+        );
+    };
+    if !collaboration_configuration_required
+        && (outcome != PreparedInputComparisonOutcome::Equal
+            || connection.is_none()
+            || configuration.collaboration().enabled)
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    if outcome != PreparedInputComparisonOutcome::Equal {
+        if prepared_input_reference.is_some() || connection.is_some() {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        return Ok(None);
+    }
+    let reference =
+        prepared_input_reference.ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if let Some(connection) = &connection {
+        let environment = Id::new(derive_environment_id(project.as_str(), instance)?)?;
+        if connection.resources.project_id() != &project
+            || connection.resources.environment_id() != &environment
+            || connection.resources.target_fingerprint() != runtime.target.fingerprint()
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+    }
+    enroll_radio(configuration)?;
+    let launched = if let Some(connection) = connection {
+        LaunchCompletion::Ready(*connection)
+    } else {
+        launch_registered_completion(
+            system,
+            &project,
+            instance,
+            public_key.to_owned(),
+            Some(reference),
+            wait_for_services || configuration.collaboration().enabled,
+        )?
+    };
+    if collaboration_configuration_required && matches!(launched, LaunchCompletion::Ready(_)) {
+        super::collaboration::configure(system, configuration)?;
+    }
+    Ok(Some(launched))
+}
+
+fn open_exec_on<C: ControllerAdministration, S>(
+    system: &C,
+    request: spacesuit_runtime::ControllerAdminRequest<C::ResourceSet>,
+    target_fingerprint: &Digest,
+    mut open: impl FnMut(
+        &spacesuit_core::backend::AppServerRequest<C::ResourceSet>,
+    ) -> Result<Option<S>, CommandError>,
+    configure: impl FnOnce(bool) -> Result<(), CommandError>,
+    launch: impl FnOnce(
+        Option<Id>,
+    ) -> Result<
+        spacesuit_core::backend::AppServerRequest<C::ResourceSet>,
+        CommandError,
+    >,
+) -> Result<S, CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse, ExecInputSelection};
+    let ControllerAdminRequest::OpenExec {
+        project_id,
+        environment_instance,
+        selection,
+        ..
+    } = &request
+    else {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    };
+    let current = matches!(selection, ExecInputSelection::CurrentInputs { .. });
+    let applied = matches!(selection, ExecInputSelection::Applied { .. });
+    let environment = Id::new(derive_environment_id(
+        project_id.as_str(),
+        environment_instance,
+    )?)?;
+    let validate = |target: &spacesuit_core::backend::AppServerRequest<C::ResourceSet>| {
+        if target.resources.project_id() != project_id
+            || target.resources.environment_id() != &environment
+            || target.resources.environment_instance_id() != environment_instance
+            || target.resources.target_fingerprint() != target_fingerprint
+            || target.process_generation == 0
+        {
+            Err(HostControlError::provider_contract_mismatch())
+        } else {
+            Ok(())
+        }
+    };
+    let response = match system.controller_admin(&request) {
+        Ok(ControllerAdminResponse::Failed {
+            failure: spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable,
+        }) => None,
+        Err(error)
+            if error.code == spacesuit_core::host_control::HostControlErrorCode::BackendFailure
+                && error.retryable =>
+        {
+            None
+        }
+        Ok(response) => Some(response),
+        Err(error) => return Err(error.into()),
+    };
+    let reference = match response {
+        Some(ControllerAdminResponse::ExecHandoff {
+            target,
+            prepared_input_reference,
+            collaboration_configuration_required,
+        }) => {
+            validate(&target)?;
+            if current {
+                configure(collaboration_configuration_required)?;
+            }
+            if let Some(stream) = open(&target)? {
+                return Ok(stream);
+            }
+            Some(prepared_input_reference)
+        }
+        Some(ControllerAdminResponse::ExecConfigurationMismatch {}) if current => None,
+        Some(ControllerAdminResponse::ExecNotReady {
+            prepared_input_reference,
+        }) => prepared_input_reference,
+        None => None,
+        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+    };
+    if applied {
+        return Err(HostControlError::invalid(
+            "the selected environment is not ready for execution",
+        )
+        .into());
+    }
+    let target = launch(reference)?;
+    validate(&target)?;
+    open(&target)?.ok_or_else(|| {
+        HostControlError::invalid("the launched environment did not start execution").into()
+    })
 }
 
 #[allow(clippy::too_many_arguments)] // One prepared native invocation and its selected Controller.
@@ -2051,8 +2295,9 @@ fn launch_prepared_project<C: ControllerAdministration>(
     environment_instance: EnvironmentInstanceId,
     rebuild: bool,
     desktop_public_key: String,
+    wait_for_services: bool,
     enroll_radio: impl FnOnce(&ConfigurationDocument) -> Result<(), CommandError>,
-) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
+) -> Result<LaunchCompletion<C::ResourceSet>, CommandError> {
     use spacesuit_runtime::{ControllerAdminRequest, PreparedLaunch};
     let checked = system.controller_admin(&ControllerAdminRequest::CheckProjectName {
         project_id: Id::new(project.configuration.project_id())?,
@@ -2068,26 +2313,41 @@ fn launch_prepared_project<C: ControllerAdministration>(
         .into());
     }
     enroll_radio(&project.configuration)?;
+    // A new collaboration payload still needs its existing native publication.
+    let wait_for_services = wait_for_services || project.configuration.collaboration().enabled;
     let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
     let key = Id::new(format!("launch-{}", &invocation.as_str()[7..39]))?;
     let environment_id = Id::new(derive_environment_id(
         project.configuration.project_id(),
         &environment_instance,
     )?)?;
-    let response = system.controller_admin(&ControllerAdminRequest::LaunchPrepared {
-        launch: Box::new(PreparedLaunch {
-            project: project.clone(),
-            environment_instance,
-            idempotency_key: key.clone(),
-            rebuild,
-            cleanup: None,
-            desktop_public_key: Some(desktop_public_key.trim().to_owned()),
-            source_ref: None,
-        }),
-    })?;
-    if !matches!(&response, spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. }
-        if receipt.idempotency_key == key && receipt.project_id == Id::new(project.configuration.project_id())?)
-    {
+    let response = initial_runtime_launch_response(
+        system,
+        &key,
+        &ControllerAdminRequest::LaunchPrepared {
+            wait_for_services,
+            launch: Box::new(PreparedLaunch {
+                project: project.clone(),
+                environment_instance,
+                idempotency_key: key.clone(),
+                rebuild,
+                cleanup: None,
+                desktop_public_key: Some(desktop_public_key.trim().to_owned()),
+                source_ref: None,
+            }),
+        },
+    )?;
+    let receipt = match &response {
+        spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. } => Some(receipt),
+        spacesuit_runtime::ControllerAdminResponse::WorkspaceReady { workspace } => {
+            Some(&workspace.receipt)
+        }
+        _ => None,
+    };
+    if !receipt.is_some_and(|receipt| {
+        receipt.idempotency_key == key
+            && receipt.project_id.as_str() == project.configuration.project_id()
+    }) {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
     spacesuit_runtime::registration::save_registration(
@@ -2096,20 +2356,109 @@ fn launch_prepared_project<C: ControllerAdministration>(
         Id::new(project.configuration.project_id())?,
     )?;
     drop(environment_set);
-    let launched = await_runtime_launch(system, key, environment_id, response)?;
-    super::collaboration::configure(system, &project.configuration)?;
+    let launched =
+        await_launch_completion(system, key, environment_id, response, wait_for_services)?;
+    if matches!(launched, LaunchCompletion::Ready(_)) {
+        super::collaboration::configure(system, &project.configuration)?;
+    }
     Ok(launched)
+}
+
+fn initial_runtime_launch_response<C: ControllerAdministration>(
+    system: &C,
+    key: &Id,
+    request: &spacesuit_runtime::ControllerAdminRequest<C::ResourceSet>,
+) -> Result<spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>, HostControlError> {
+    use spacesuit_core::host_control::HostControlErrorCode;
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    match system.controller_admin(request) {
+        Ok(response) => Ok(response),
+        Err(error)
+            if matches!(
+                error.code,
+                HostControlErrorCode::BackendFailure | HostControlErrorCode::PartialState
+            ) =>
+        {
+            // A lost reply does not prove rejection. Reconcile the original
+            // operation once without resending its admission request.
+            match system.controller_admin(&ControllerAdminRequest::QueryLaunch {
+                idempotency_key: key.clone(),
+            }) {
+                Ok(ControllerAdminResponse::Launch {
+                    receipt,
+                    connection,
+                }) => {
+                    if receipt.idempotency_key != *key {
+                        return Err(HostControlError::provider_contract_mismatch());
+                    }
+                    Ok(ControllerAdminResponse::Launch {
+                        receipt,
+                        connection,
+                    })
+                }
+                _ => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
     system: &C,
     key: Id,
     environment_id: Id,
-    mut response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
+    response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
 ) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
+    await_launch_completion(system, key, environment_id, response, true)?.ready()
+}
+
+pub(crate) enum LaunchCompletion<R: RuntimeResources> {
+    Ready(spacesuit_runtime::LaunchedEnvironment<R>),
+    Workspace(spacesuit_runtime::WorkspaceReady<R>),
+}
+
+impl<R: RuntimeResources> LaunchCompletion<R> {
+    pub(crate) fn resources(&self) -> &R {
+        match self {
+            Self::Ready(environment) => &environment.resources,
+            Self::Workspace(workspace) => &workspace.resources,
+        }
+    }
+
+    pub(crate) fn ready(self) -> Result<spacesuit_runtime::LaunchedEnvironment<R>, CommandError> {
+        match self {
+            Self::Ready(environment) => Ok(environment),
+            Self::Workspace(_) => Err(HostControlError::provider_contract_mismatch().into()),
+        }
+    }
+}
+
+fn await_launch_completion<C: ControllerAdministration>(
+    system: &C,
+    key: Id,
+    environment_id: Id,
+    mut response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
+    wait_for_services: bool,
+) -> Result<LaunchCompletion<C::ResourceSet>, CommandError> {
     use spacesuit_core::runtime_control::{FreshOutcome, RuntimeControllerControlFailure};
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
     loop {
+        if let ControllerAdminResponse::WorkspaceReady { workspace } = response {
+            if wait_for_services
+                || workspace.receipt.outcome != FreshOutcome::Pending
+                || workspace.receipt.idempotency_key != key
+                || workspace.receipt.project_id != *workspace.resources.project_id()
+                || workspace.receipt.environment_id.as_ref() != Some(&environment_id)
+                || workspace.resources.environment_id() != &environment_id
+                || workspace.environment_generation == 0
+                || !workspace.resources.running()
+                || workspace.resources.defers_runtime_activation()
+                || workspace.resources.requires_native_lifecycle()
+            {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            return Ok(LaunchCompletion::Workspace(*workspace));
+        }
         let ControllerAdminResponse::Launch {
             receipt,
             connection,
@@ -2142,7 +2491,7 @@ pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
                     if connection.resources.environment_id() != &environment_id {
                         return Err(HostControlError::provider_contract_mismatch().into());
                     }
-                    return Ok(*connection);
+                    return Ok(LaunchCompletion::Ready(*connection));
                 }
             }
             FreshOutcome::Pending => std::thread::sleep(Duration::from_secs(1)),
@@ -2160,37 +2509,130 @@ pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
     }
 }
 
-pub(crate) fn launch_registered_on<C: ControllerAdministration>(
+fn launch_registered_with_reference<C: ControllerAdministration>(
     system: &C,
     project: &Id,
     instance: &EnvironmentInstanceId,
     public_key: String,
+    prepared_input_reference: Option<Id>,
 ) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
+    launch_registered_completion(
+        system,
+        project,
+        instance,
+        public_key,
+        prepared_input_reference,
+        true,
+    )?
+    .ready()
+}
+
+fn launch_registered_completion<C: ControllerAdministration>(
+    system: &C,
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+    public_key: String,
+    prepared_input_reference: Option<Id>,
+    wait_for_services: bool,
+) -> Result<LaunchCompletion<C::ResourceSet>, CommandError> {
     let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
     let key = Id::new(format!("launch-{}", &invocation.as_str()[7..39]))?;
     let environment = Id::new(derive_environment_id(project.as_str(), instance)?)?;
-    let response = system.controller_admin(
+    let response = initial_runtime_launch_response(
+        system,
+        &key,
         &spacesuit_runtime::ControllerAdminRequest::LaunchRegistered {
+            wait_for_services,
             project_id: project.clone(),
             environment_instance: instance.clone(),
             idempotency_key: key.clone(),
             desktop_public_key: Some(public_key),
+            prepared_input_reference,
         },
     )?;
-    if !matches!(&response, spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. }
-        if receipt.project_id == *project && receipt.idempotency_key == key)
+    if let spacesuit_runtime::ControllerAdminResponse::EnvironmentConnection { connection } =
+        response
+    {
+        if connection.resources.project_id() != project
+            || connection.resources.environment_id() != &environment
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        return Ok(LaunchCompletion::Ready(*connection));
+    }
+    let receipt = match &response {
+        spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. } => Some(receipt),
+        spacesuit_runtime::ControllerAdminResponse::WorkspaceReady { workspace } => {
+            Some(&workspace.receipt)
+        }
+        _ => None,
+    };
+    if !receipt
+        .is_some_and(|receipt| receipt.project_id == *project && receipt.idempotency_key == key)
     {
         return Err(HostControlError::backend_rejected(
             "Controller could not launch the registered project",
         )
         .into());
     }
-    await_runtime_launch(system, key, environment, response)
+    await_launch_completion(system, key, environment, response, wait_for_services)
 }
 
 pub(crate) struct NativeLaunch<P: spacesuit_core::backend::RuntimeProvider> {
-    pub environment: spacesuit_runtime::LaunchedEnvironment<P::ResourceSet>,
+    pub environment: LaunchCompletion<P::ResourceSet>,
     pub provider: P,
+}
+
+fn pending_workspace<C: ControllerAdministration>(
+    system: &C,
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+    target: &Digest,
+) -> Result<Option<C::ResourceSet>, CommandError> {
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    let response = match system.controller_admin(&ControllerAdminRequest::PendingWorkspace {
+        project_id: project.clone(),
+        environment_instance: instance.clone(),
+    }) {
+        Ok(response) => response,
+        // No command has been sent. The ordinary launch path still performs
+        // its own admission and ownership checks; this is not proof of absence.
+        Err(error)
+            if error.code == spacesuit_core::host_control::HostControlErrorCode::BackendFailure =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    match response {
+        ControllerAdminResponse::NoPendingWorkspace => Ok(None),
+        ControllerAdminResponse::WorkspaceReady { workspace }
+            if workspace.receipt.outcome
+                == spacesuit_core::runtime_control::FreshOutcome::Pending
+                && workspace.receipt.project_id == *project
+                && workspace.resources.project_id() == project
+                && workspace.resources.environment_instance_id() == instance
+                && workspace.receipt.environment_id.as_ref()
+                    == Some(workspace.resources.environment_id())
+                && workspace.resources.target_fingerprint() == target
+                && workspace.resources.running()
+                && !workspace.resources.defers_runtime_activation()
+                && !workspace.resources.requires_native_lifecycle() =>
+        {
+            Ok(Some(workspace.resources))
+        }
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
+
+pub(crate) fn pending_docker_workspace(
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+) -> Result<Option<(DockerResourceSet, DockerFoundationProvider)>, CommandError> {
+    let runtime = runtime_for_project(project)?;
+    let system = system_for_project(project)?;
+    let resources = pending_workspace(&system, project, instance, runtime.target.fingerprint())?;
+    Ok(resources.map(|resources| (resources, DockerFoundationProvider::new(runtime.target))))
 }
 
 pub(crate) enum NativeEnvironment {
@@ -2202,18 +2644,39 @@ pub(crate) fn launch_registered(
     project: &Id,
     instance: &EnvironmentInstanceId,
     public_key: String,
+    wait_for_services: bool,
 ) -> Result<NativeEnvironment, CommandError> {
+    let mut timing =
+        spacesuit_core::backend::RuntimePhaseTiming::new(project, "native.saved-runtime-selection");
     if let Some(runtime) = kubernetes::for_project(project)? {
+        timing.next("native.runtime-connect");
         let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        timing.next("native.controller-launch");
+        let environment = launch_registered_completion(
+            &system,
+            project,
+            instance,
+            public_key,
+            None,
+            wait_for_services,
+        )?;
+        timing.next("native.provider-construction");
         Ok(NativeEnvironment::Kubernetes(Box::new(NativeLaunch {
-            environment: launch_registered_on(&system, project, instance, public_key)?,
+            environment,
             provider: kubernetes::provider(&system)?,
         })))
     } else {
         let runtime = runtime_for_project(project)?;
         let (system, _) = registration_runtime(&runtime)?;
         Ok(NativeEnvironment::Docker(Box::new(NativeLaunch {
-            environment: launch_registered_on(&system, project, instance, public_key)?,
+            environment: launch_registered_completion(
+                &system,
+                project,
+                instance,
+                public_key,
+                None,
+                wait_for_services,
+            )?,
             provider: DockerFoundationProvider::new(runtime.target),
         })))
     }
@@ -2469,12 +2932,16 @@ fn activate_network_environment(
         });
         projections.authentication = None;
         let project = spacesuit_runtime::PreparedProject {
+            prepared_input_reference: Some(
+                spacesuit_runtime::PreparedProject::new_input_reference()?,
+            ),
             runtime_id: capability.runtime_id,
             target_fingerprint: target.fingerprint().clone(),
             configuration: configuration.clone(),
             plan_fingerprint: plan.fingerprint().clone(),
             plan: plan.clone(),
             image: image.clone(),
+            image_root_layout: None,
             codex_image_refresh_allowed,
             workspace: registered_workspace,
             projections,
@@ -4334,10 +4801,11 @@ mod tests {
         validate_radio_relaunch_state,
     };
     use serde_json::json;
-    use spacesuit_core::backend::ProviderStatus;
+    use spacesuit_core::backend::{ProviderStatus, RuntimeResources};
     use spacesuit_core::configuration::{
         ConfigurationDocument, Digest, ErrorCode, ObservationSupport,
     };
+    use spacesuit_core::environment::derive_environment_id;
     use spacesuit_core::host_control::{HostControlError, Id, Journal, OwnershipProof};
     use spacesuit_core::operations::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
@@ -4351,21 +4819,478 @@ mod tests {
         RuntimeControllerOutcome, RuntimeControllerReceipt,
     };
     use spacesuit_provider_docker::{
-        AppServerProcess, ContainerImage, DockerCleanupScope, DockerDaemonMode, DockerDiscovery,
-        DockerEndpointKind, DockerEngineAuthorityRequest, DockerFoundationResponse,
-        DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct, DockerResourceSet,
-        DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget, FoundationRejection,
-        FoundationRejectionCode,
+        AppServerProcess, AppServerRequest, ContainerImage, DevContainerAttachIdentity,
+        DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
+        DockerEngineAuthorityRequest, DockerFoundationResponse, DockerHostOperatingSystem,
+        DockerNetworkAccess, DockerProduct, DockerResourceSet, DockerRuntimeIdentity,
+        DockerRuntimeSecurityIntent, DockerTarget, FoundationRejection, FoundationRejectionCode,
     };
 
     use spacesuit_provider_docker::{
-        AppServerRequest, DockerFoundationRequest, DockerProviderResponse as ProviderResponse,
+        DockerFoundationRequest, DockerProviderResponse as ProviderResponse,
     };
     mod plan_fixture {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/support/plan.rs"
         ));
+    }
+
+    use spacesuit_core::runtime_control::{
+        RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+    };
+    use spacesuit_runtime::{
+        ControllerAdminRequest as Request, ControllerAdminResponse as Response,
+    };
+    use std::{cell::RefCell, collections::VecDeque};
+
+    struct Administration {
+        replies: RefCell<VecDeque<Result<Response, HostControlError>>>,
+        requests: RefCell<Vec<Request>>,
+    }
+    impl spacesuit_runtime::ControllerAdministration for Administration {
+        type ResourceSet = DockerResourceSet;
+
+        fn controller_request(
+            &self,
+            _: &RuntimeControllerControlRequest,
+        ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+            unreachable!()
+        }
+        fn controller_request_once(
+            &self,
+            _: &RuntimeControllerControlRequest,
+        ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+            unreachable!()
+        }
+        fn exchange_administration(
+            &self,
+            _: zeroize::Zeroizing<Vec<u8>>,
+            _: bool,
+        ) -> Result<spacesuit_core::process::SupervisedProcessOutcome, HostControlError> {
+            unreachable!()
+        }
+        fn controller_admin(&self, request: &Request) -> Result<Response, HostControlError> {
+            self.requests.borrow_mut().push(request.clone());
+            self.replies
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected administration exchange")
+        }
+    }
+
+    fn exec_entry_fixture(selection: &str) -> (Request, AppServerRequest) {
+        use spacesuit_runtime::ExecInputSelection;
+        let mut resources = native_record_fixture().resources;
+        resources.environment_id = Id::new(
+            derive_environment_id(
+                resources.project_id().as_str(),
+                resources.environment_instance_id(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let identity = DevContainerAttachIdentity::for_project_root(&std::env::temp_dir()).unwrap();
+        let request = Request::OpenExec {
+            runtime_id: Id::new("runtime-1").unwrap(),
+            project_id: resources.project_id().clone(),
+            environment_instance: resources.environment_instance_id().clone(),
+            desktop_public_key: None,
+            selection: match selection {
+                "current" => ExecInputSelection::CurrentInputs {
+                    identity,
+                    auto_update: false,
+                    nonsecret_input_fingerprint: Digest::of_text("selected inputs"),
+                    private_input_digest: spacesuit_core::projections::SecretBytes::new(vec![
+                        1;
+                        32
+                    ])
+                    .unwrap(),
+                },
+                "saved" => ExecInputSelection::Saved {},
+                "applied" => ExecInputSelection::Applied {
+                    identity: Some(identity),
+                },
+                _ => unreachable!(),
+            },
+        };
+        (
+            request,
+            AppServerRequest::new(
+                resources,
+                Id::new("app-server").unwrap(),
+                7,
+                Digest::of_text("runtime"),
+            )
+            .unwrap(),
+        )
+    }
+
+    fn exec_handoff(target: AppServerRequest, required: bool) -> Response {
+        Response::ExecHandoff {
+            target: Box::new(target),
+            prepared_input_reference: Id::new("accepted-inputs").unwrap(),
+            collaboration_configuration_required: required,
+        }
+    }
+
+    #[test]
+    fn exec_handoff_opens_once_and_only_current_inputs_configure() {
+        for (selection, required) in [
+            ("current", false),
+            ("current", true),
+            ("saved", true),
+            ("applied", true),
+        ] {
+            let (request, target) = exec_entry_fixture(selection);
+            let system = Administration {
+                requests: RefCell::new(Vec::new()),
+                replies: RefCell::new(VecDeque::from([Ok(exec_handoff(target.clone(), required))])),
+            };
+            let calls = RefCell::new(Vec::new());
+            let result = super::open_exec_on(
+                &system,
+                request,
+                target.resources.target_fingerprint(),
+                |actual| {
+                    assert_eq!(actual, &target);
+                    calls.borrow_mut().push("open");
+                    Ok(Some("stream"))
+                },
+                |configure| {
+                    assert_eq!(selection, "current");
+                    assert_eq!(configure, required);
+                    if configure {
+                        calls.borrow_mut().push("configure");
+                    }
+                    Ok(())
+                },
+                |_| panic!("running handoff must not launch"),
+            )
+            .unwrap();
+            assert_eq!(result, "stream");
+            assert_eq!(
+                *calls.borrow(),
+                if selection == "current" && required {
+                    vec!["configure", "open"]
+                } else {
+                    vec!["open"]
+                }
+            );
+            let requests = system.requests.borrow();
+            assert_eq!(requests.len(), 1);
+            assert!(matches!(requests[0], Request::OpenExec { .. }));
+            if selection == "applied" {
+                assert!(matches!(
+                    &requests[0],
+                    Request::OpenExec {
+                        desktop_public_key: None,
+                        selection: spacesuit_runtime::ExecInputSelection::Applied {
+                            identity: Some(_)
+                        },
+                        ..
+                    }
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn exec_precommand_fallback_preserves_reference_and_uses_final_launch_facts() {
+        for (selection, cause) in [
+            ("current", "mismatch"),
+            ("current", "missing"),
+            ("saved", "missing"),
+            ("current", "accepted"),
+            ("saved", "accepted"),
+            ("current", "not-started"),
+            ("current", "unavailable"),
+            ("saved", "unavailable"),
+            ("current", "backend-failure"),
+        ] {
+            let (request, target) = exec_entry_fixture(selection);
+            let reference = Id::new("accepted-inputs").unwrap();
+            let response = match cause {
+                "mismatch" => Ok(Response::ExecConfigurationMismatch {}),
+                "missing" => Ok(Response::ExecNotReady { prepared_input_reference: None }),
+                "accepted" => Ok(Response::ExecNotReady { prepared_input_reference: Some(reference.clone()) }),
+                "not-started" => Ok(exec_handoff(target.clone(), false)),
+                "unavailable" => Ok(Response::Failed { failure: spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable }),
+                "backend-failure" => Err(HostControlError::backend_failure(true)),
+                _ => unreachable!(),
+            };
+            let system = Administration {
+                requests: RefCell::new(Vec::new()),
+                replies: RefCell::new(VecDeque::from([response])),
+            };
+            let calls = RefCell::new(Vec::new());
+            let mut final_target = target.clone();
+            final_target.process_generation += 1;
+            let result = super::open_exec_on(
+                &system,
+                request,
+                target.resources.target_fingerprint(),
+                |actual| {
+                    calls.borrow_mut().push("open");
+                    if cause == "not-started" && actual == &target {
+                        return Ok(None);
+                    }
+                    assert_eq!(actual, &final_target);
+                    Ok(Some("stream"))
+                },
+                |required| {
+                    assert!(!required);
+                    Ok(())
+                },
+                |accepted| {
+                    assert_eq!(
+                        accepted,
+                        matches!(cause, "accepted" | "not-started").then_some(reference)
+                    );
+                    calls.borrow_mut().push("launch");
+                    Ok(final_target.clone())
+                },
+            )
+            .unwrap();
+            assert_eq!(result, "stream");
+            assert_eq!(
+                *calls.borrow(),
+                if cause == "not-started" {
+                    vec!["open", "launch", "open"]
+                } else {
+                    vec!["launch", "open"]
+                }
+            );
+            assert_eq!(system.requests.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn exec_refusals_and_uncertainty_never_replay_or_gain_startup() {
+        for (selection, fault, expected_opens, expected_launches) in [
+            ("applied", "not-ready", 0, 0),
+            ("applied", "unavailable", 0, 0),
+            ("applied", "not-started", 1, 0),
+            ("current", "unknown", 1, 0),
+            ("current", "ownership", 0, 0),
+            ("current", "zero-generation", 0, 0),
+            ("current", "malformed", 0, 0),
+            ("current", "admin-invalid", 0, 0),
+            ("current", "admin-malformed", 0, 0),
+            ("current", "prepare-failed", 0, 1),
+            ("current", "not-started", 2, 1),
+        ] {
+            let (request, mut target) = exec_entry_fixture(selection);
+            if fault == "ownership" {
+                target.resources.environment_id = Id::new("another-environment").unwrap();
+            }
+            if fault == "zero-generation" {
+                target.process_generation = 0;
+            }
+            let response = match fault {
+                "not-ready" | "missing" => Ok(Response::ExecNotReady { prepared_input_reference: None }),
+                "unavailable" => Ok(Response::Failed { failure: spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable }),
+                "malformed" => Ok(Response::ProjectNameAvailable),
+                "admin-invalid" => Err(HostControlError::invalid("ownership conflict")),
+                "admin-malformed" => Err(HostControlError::backend_failure(false)),
+                "prepare-failed" => Ok(Response::ExecConfigurationMismatch {}),
+                _ => Ok(exec_handoff(target.clone(), true)),
+            };
+            let system = Administration {
+                requests: RefCell::new(Vec::new()),
+                replies: RefCell::new(VecDeque::from([response])),
+            };
+            let opens = std::cell::Cell::new(0);
+            let launches = std::cell::Cell::new(0);
+            let result: Result<(), _> = super::open_exec_on(
+                &system,
+                request,
+                target.resources.target_fingerprint(),
+                |_| {
+                    opens.set(opens.get() + 1);
+                    if fault == "unknown" {
+                        Err(HostControlError::backend_failure(true).into())
+                    } else {
+                        Ok(None)
+                    }
+                },
+                |_| {
+                    assert_eq!(selection, "current");
+                    Ok(())
+                },
+                |_| {
+                    launches.set(launches.get() + 1);
+                    if fault == "prepare-failed" {
+                        Err(HostControlError::invalid("required source unavailable").into())
+                    } else {
+                        Ok(target.clone())
+                    }
+                },
+            );
+            assert!(result.is_err(), "{selection}/{fault}");
+            assert_eq!(opens.get(), expected_opens, "{selection}/{fault}");
+            assert_eq!(launches.get(), expected_launches, "{selection}/{fault}");
+            assert_eq!(system.requests.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn initial_launch_reply_reconciles_only_the_uncertain_original_operation() {
+        let key = Id::new("launch-1").unwrap();
+        let receipt = |key: &str| Response::Launch {
+            receipt: serde_json::from_value(json!({
+                "contractVersion":RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                "operation":"create-fresh-environment", "idempotencyKey":key,
+                "runtimeId":"runtime-1", "projectId":"project-1", "outcome":"uncertain",
+                "creationIdempotencyKey":key, "operationId":"operation-1",
+                "environmentId":"environment-1", "retryable":true, "errorCode":"RTC_UNCERTAIN"
+            }))
+            .unwrap(),
+            connection: None,
+        };
+        let timeout = HostControlError::process_timed_out();
+        let lost = HostControlError::backend_failure(false);
+        let invalid = HostControlError::invalid("invalid launch");
+        for (initial, query, expected) in [
+            (Ok(receipt(key.as_str())), None, Ok(key.clone())),
+            (Err(timeout.clone()), Some(Ok(receipt(key.as_str()))), Ok(key.clone())),
+            (Err(lost.clone()), Some(Ok(receipt(key.as_str()))), Ok(key.clone())),
+            (Err(HostControlError::partial_state()), Some(Ok(receipt(key.as_str()))), Ok(key.clone())),
+            (Err(timeout.clone()), Some(Err(HostControlError::backend_failure(true))), Err(timeout.clone())),
+            (Err(lost.clone()), Some(Ok(Response::Failed { failure: spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable })), Err(lost)),
+            (Err(timeout), Some(Ok(receipt("another-launch"))), Err(HostControlError::provider_contract_mismatch())),
+            (Err(invalid.clone()), None, Err(invalid)),
+        ] {
+            let exchanges = 1 + usize::from(query.is_some());
+            let system = Administration {
+                replies: RefCell::new(std::iter::once(initial).chain(query).collect()),
+                requests: RefCell::new(Vec::new()),
+            };
+            let actual = super::initial_runtime_launch_response(&system, &key, &Request::LaunchRegistered {
+                wait_for_services: true,
+                project_id: Id::new("project-1").unwrap(),
+                environment_instance: spacesuit_core::environment::EnvironmentInstanceId::default(),
+                idempotency_key: key.clone(),
+                desktop_public_key: None,
+                prepared_input_reference: None,
+            }).map(|response| match response {
+                Response::Launch { receipt, .. } => receipt.idempotency_key,
+                _ => panic!("unexpected launch response"),
+            });
+            assert_eq!(actual, expected);
+            let requests = system.requests.borrow();
+            assert_eq!(requests.len(), exchanges);
+            assert!(matches!(&requests[0], Request::LaunchRegistered { idempotency_key, .. } if idempotency_key == &key));
+            if exchanges == 2 {
+                assert!(matches!(&requests[1], Request::QueryLaunch { idempotency_key } if idempotency_key == &key));
+            }
+        }
+    }
+
+    #[test]
+    fn current_input_launch_skips_only_confirmed_collaboration_noop() {
+        use spacesuit_core::environment::{EnvironmentInstanceId, derive_environment_id};
+        use spacesuit_core::operations::NamedRuntime;
+        use spacesuit_provider_docker::{
+            CodexRuntimeIdentity, RuntimeSshEndpoint, RuntimeSshReady,
+        };
+        use spacesuit_runtime::{LaunchedEnvironment, PreparedInputComparisonOutcome};
+
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-comparison-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: '1'\nproject: {name: project-1}\nworkspace: {mode: local-only}\nagents: {codex: {personal_instructions: false}}\n",
+        ).unwrap();
+        let runtime = NamedRuntime {
+            name: Id::new("docker").unwrap(),
+            runtime_id: Id::new("runtime-1").unwrap(),
+            target: DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap(),
+        };
+        let instance = EnvironmentInstanceId::default();
+        let mut resources = native_record_fixture().resources;
+        resources.environment_id =
+            Id::new(derive_environment_id("project-1", &instance).unwrap()).unwrap();
+        let connection = LaunchedEnvironment {
+            environment_generation: 1,
+            runtime: CodexRuntimeIdentity {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+                release: "0.110.0".to_owned(),
+                architecture: TargetArchitecture::Amd64,
+                runtime_digest: Digest::of_text("runtime"),
+            },
+            process: inspected_app_server(true),
+            ssh: RuntimeSshReady {
+                endpoint: RuntimeSshEndpoint {
+                    host_address: "127.0.0.1".to_owned(),
+                    host_port: 2222,
+                    runtime_user: resources.runtime_user.clone(),
+                },
+                radio_endpoint: None,
+                host_public_key: "host public key".to_owned(),
+            },
+            resources,
+            last_launch_codex_update: None,
+        };
+        for (required, connected) in [(false, true), (true, true), (false, false)] {
+            let system = Administration {
+                replies: RefCell::new(VecDeque::from([
+                    Ok(Response::PreparedInputsCompared {
+                        outcome: PreparedInputComparisonOutcome::Equal,
+                        prepared_input_reference: Some(Id::new("prepared-1").unwrap()),
+                        connection: connected.then(|| Box::new(connection.clone())),
+                        collaboration_configuration_required: required,
+                    }),
+                    Ok(Response::CollaborationConfigured {
+                        enabled: false,
+                        generation: 0,
+                        ready_environments: 0,
+                        cleanup_pending: 0,
+                    }),
+                ])),
+                requests: RefCell::new(Vec::new()),
+            };
+            let enrolled = std::cell::Cell::new(false);
+            let result = super::launch_with_current_inputs(
+                &system,
+                &root,
+                &configuration,
+                &runtime,
+                &instance,
+                "desktop public key",
+                true,
+                |_| {
+                    enrolled.set(true);
+                    Ok(())
+                },
+            );
+            if connected {
+                assert_eq!(result.unwrap().unwrap().ready().unwrap(), connection);
+                assert!(enrolled.get());
+            } else {
+                assert!(
+                    matches!(result, Err(crate::commands::CommandError::HostControl(error))
+                    if error == HostControlError::provider_contract_mismatch())
+                );
+                assert!(!enrolled.get());
+            }
+            let requests = system.requests.borrow();
+            assert_eq!(requests.len(), 1 + usize::from(required));
+            assert!(matches!(requests[0], Request::ComparePreparedInputs { .. }));
+            if required {
+                assert!(matches!(&requests[1], Request::ConfigureCollaboration {
+                    configuration, bundle: None, ..
+                } if !configuration.enabled));
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -4437,99 +5362,281 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    // TC-ACC-HOST-CONTROL-002: real private Controller lifecycle and mount canary.
-    // The fixture owns its state and never registers Desktop or uses the live Hub.
     #[test]
-    #[ignore = "requires an empty disposable SPACESUIT_TEST_CONTROLLER and local test image"]
+    fn workspace_launch_and_exec_accept_only_the_selected_normal_pending_environment() {
+        let (_, target) = exec_entry_fixture("saved");
+        let mut resources = target.resources;
+        resources.network_access = spacesuit_provider_docker::DockerNetworkAccess::Unrestricted;
+        resources.running = true;
+        let receipt = serde_json::from_value(json!({
+            "contractVersion":RUNTIME_CONTROLLER_CONTRACT_VERSION,
+            "operation":"create-fresh-environment", "idempotencyKey":"launch-1",
+            "runtimeId":"runtime-1", "projectId":resources.project_id(), "outcome":"pending",
+            "creationIdempotencyKey":"launch-1", "operationId":"operation-1",
+            "environmentId":resources.environment_id(),
+        }))
+        .unwrap();
+        let workspace = spacesuit_runtime::WorkspaceReady {
+            receipt,
+            resources: resources.clone(),
+            environment_generation: 1,
+        };
+        for case in [
+            "normal",
+            "full-wait",
+            "wrong-key",
+            "wrong-environment",
+            "strong",
+            "stopped",
+        ] {
+            let mut candidate = workspace.clone();
+            match case {
+                "wrong-key" => {
+                    candidate.receipt.idempotency_key = Id::new("another-launch").unwrap()
+                }
+                "wrong-environment" => {
+                    candidate.resources.environment_id = Id::new("another-environment").unwrap()
+                }
+                "strong" => {
+                    candidate.resources.network_access =
+                        spacesuit_provider_docker::DockerNetworkAccess::Isolated
+                }
+                "stopped" => candidate.resources.running = false,
+                _ => {}
+            }
+            let system = Administration {
+                requests: RefCell::new(Vec::new()),
+                replies: RefCell::new(VecDeque::new()),
+            };
+            let result = super::await_launch_completion(
+                &system,
+                Id::new("launch-1").unwrap(),
+                resources.environment_id.clone(),
+                Response::WorkspaceReady {
+                    workspace: Box::new(candidate.clone()),
+                },
+                case == "full-wait",
+            );
+            assert_eq!(result.is_ok(), case == "normal", "{case}");
+            assert!(system.requests.borrow().is_empty());
+            if matches!(case, "full-wait" | "wrong-key") {
+                continue;
+            }
+            system
+                .replies
+                .borrow_mut()
+                .push_back(Ok(Response::WorkspaceReady {
+                    workspace: Box::new(candidate),
+                }));
+            let result = super::pending_workspace(
+                &system,
+                resources.project_id(),
+                resources.environment_instance_id(),
+                resources.target_fingerprint(),
+            );
+            assert_eq!(result.is_ok(), case == "normal", "{case}");
+            assert_eq!(system.requests.borrow().len(), 1);
+            assert!(matches!(
+                system.requests.borrow()[0],
+                Request::PendingWorkspace { .. }
+            ));
+        }
+    }
+
+    fn controller_test_docker(
+        target: &DockerTarget,
+        arguments: &[&str],
+        input: Option<Vec<u8>>,
+    ) -> Result<spacesuit_core::process::SupervisedProcessOutcome, String> {
+        use spacesuit_core::process::{
+            CancellationToken, NativeCommand, SupervisedTermination, SupervisionLimits,
+        };
+        use std::time::Duration;
+        let mut command = NativeCommand::new("docker")
+            .map_err(|error| error.to_string())?
+            .args(["--context", target.context()])
+            .args(arguments.iter().copied());
+        for (name, value) in std::env::vars_os() {
+            command = command.env(name, value);
+        }
+        let limits =
+            SupervisionLimits::new(4 * 1024 * 1024, 4 * 1024 * 1024, Duration::from_secs(60))
+                .and_then(|limits| limits.with_drain_timeout(Duration::from_secs(2)))
+                .map_err(|error| error.to_string())?;
+        let result = command
+            .run_supervised(input, limits, CancellationToken::default())
+            .map_err(|error| error.to_string())?;
+        if result.termination != SupervisedTermination::Natural {
+            return Err(format!(
+                "Docker test command ended {:?}",
+                result.termination
+            ));
+        }
+        Ok(result)
+    }
+
+    fn controller_test_request(
+        target: &DockerTarget,
+        controller: &str,
+        adapter: &str,
+        request: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let result = controller_test_docker(
+            target,
+            &[
+                "exec",
+                "-i",
+                controller,
+                "/usr/local/bin/spacesuit-runtime-controller",
+                adapter,
+            ],
+            Some(serde_json::to_vec(&request).map_err(|error| error.to_string())?),
+        )?;
+        if result.process
+            != (spacesuit_core::process::NativeProcessTermination::Exit { exit_code: 0 })
+        {
+            return Err(format!(
+                "Controller test {} request failed: {}",
+                request["kind"].as_str().unwrap_or("unknown"),
+                String::from_utf8_lossy(&result.stderr)
+            ));
+        }
+        serde_json::from_slice(&result.stdout).map_err(|error| error.to_string())
+    }
+
+    // Cleanup uses the same captured Controller ID and current product fences.
+    // A failed inventory or an unexpected owner preserves resources for inspection.
+    fn controller_test_cleanup(
+        target: &DockerTarget,
+        controller: &str,
+        runtime_id: &Id,
+        launched: &[DockerResourceSet],
+    ) -> Result<(), String> {
+        let call = |adapter, request| controller_test_request(target, controller, adapter, request);
+        let inventory = call("admin", json!({"kind":"inventory"}))?;
+        let projects = inventory["projects"]
+            .as_array()
+            .ok_or("cleanup inventory has no projects")?;
+        let environments = inventory["environments"]
+            .as_array()
+            .ok_or("cleanup inventory has no environments")?;
+        if projects
+            .iter()
+            .any(|project| project["projectId"] != "runtime-lifecycle-canary")
+            || environments
+                .iter()
+                .any(|entry| entry["environment"]["projectId"] != "runtime-lifecycle-canary")
+            || !inventory["unfinished_environment"].is_null()
+        {
+            return Err(
+                "cleanup found unexpected ownership or unfinished work; resources retained"
+                    .to_owned(),
+            );
+        }
+        for entry in environments {
+            let environment = &entry["environment"];
+            let request = json!({
+                "contractVersion":RUNTIME_CONTROLLER_CONTRACT_VERSION, "operation":"delete-environment",
+                "runtimeId":runtime_id, "projectId":"runtime-lifecycle-canary",
+                "environmentId":environment["environmentId"],
+                "registrationGeneration":environment["profileGeneration"],
+                "expectedEnvironmentGeneration":environment["environmentGeneration"],
+                "idempotencyKey":format!("cleanup-{}", environment["environmentId"].as_str().ok_or("missing environment ID")?),
+                "retainState":false
+            });
+            let response = call("request", json!({"kind":"runtime", "request":request}))?;
+            if response["receipt"]["outcome"] != "deleted" {
+                return Err(format!("owned environment cleanup failed: {response}"));
+            }
+        }
+        if !projects.is_empty() {
+            let response = call(
+                "admin",
+                json!({"kind":"unregister-project", "project_id":"runtime-lifecycle-canary"}),
+            )?;
+            if response["kind"] != "project-unregistered" {
+                return Err(format!("owned project cleanup failed: {response}"));
+            }
+        }
+        let final_inventory = call("admin", json!({"kind":"inventory"}))?;
+        if final_inventory["environments"] != json!([]) || final_inventory["projects"] != json!([])
+        {
+            return Err("owned Controller cleanup left registered resources".to_owned());
+        }
+        for resources in launched {
+            for kind in ["container", "volume", "network"] {
+                let owner = format!("label=dev.spacesuit.owner={}", resources.owner_id);
+                let nonce = format!(
+                    "label=dev.spacesuit.creation-nonce={}",
+                    resources.creation_nonce
+                );
+                let mut arguments = vec![
+                    kind, "ls", "--quiet", "--filter", &owner, "--filter", &nonce,
+                ];
+                if kind == "container" {
+                    arguments.push("--all");
+                }
+                let observed = controller_test_docker(target, &arguments, None)?;
+                if observed.process
+                    != (spacesuit_core::process::NativeProcessTermination::Exit { exit_code: 0 })
+                    || !observed.stdout.iter().all(u8::is_ascii_whitespace)
+                {
+                    return Err(format!(
+                        "owned {kind} absence was not proven after Controller deletion"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // TC-ACC-HOST-CONTROL-002 and WP-026 K31: real Controller lifecycle,
+    // registered remote Fresh, and automatic installed-Codex continuation.
+    // The fixture owns its state and private Hub and never registers Desktop.
+    #[test]
+    #[ignore = "requires an empty disposable Controller, fixed test image, and verified Codex package identities"]
     fn runtime_controller_owns_launch_stop_start_and_full_removal() {
+        use spacesuit_core::process::NativeProcessTermination;
         use spacesuit_core::{
             environment::EnvironmentInstanceId, runtime_control::RuntimeControllerQuota,
         };
         use spacesuit_runtime::PreparedLaunch;
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-            time::{Duration, Instant},
-        };
+        use std::time::{Duration, Instant};
         let controller = std::env::var("SPACESUIT_TEST_CONTROLLER").unwrap();
-        assert!(controller.starts_with("spacesuit-test-"));
+        assert!(controller.starts_with("spacesuit-wp026-"));
+        let runtime_id = Id::new(std::env::var("SPACESUIT_TEST_RUNTIME_ID").unwrap()).unwrap();
         let root = fs::canonicalize(std::env::var("SPACESUIT_TEST_PROJECT").unwrap()).unwrap();
         let image = std::env::var("SPACESUIT_TEST_IMAGE").unwrap();
+        let initial_release = std::env::var("SPACESUIT_TEST_CODEX_INITIAL_RELEASE").unwrap();
+        let initial_digest =
+            Digest::try_from(std::env::var("SPACESUIT_TEST_CODEX_INITIAL_PACKAGE_DIGEST").unwrap())
+                .unwrap();
+        let expected_release = std::env::var("SPACESUIT_TEST_CODEX_RELEASE").unwrap();
+        let expected_digest =
+            Digest::try_from(std::env::var("SPACESUIT_TEST_CODEX_PACKAGE_DIGEST").unwrap())
+                .unwrap();
+        assert_eq!(
+            spacesuit_core::codex::is_newer(&expected_release, &initial_release),
+            Some(true)
+        );
+        let target = super::selected_docker_target().unwrap();
+        let docker = |arguments: &[&str]| controller_test_docker(&target, arguments, None).unwrap();
+        let success = |result: &spacesuit_core::process::SupervisedProcessOutcome| {
+            result.process == (NativeProcessTermination::Exit { exit_code: 0 })
+        };
+        let inspected = docker(&["inspect", "--format", "{{.Id}}", &controller]);
+        assert!(success(&inspected));
+        let controller = String::from_utf8(inspected.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
+        assert!(controller.len() == 64 && controller.bytes().all(|byte| byte.is_ascii_hexdigit()));
         let call = |adapter: &str, request: serde_json::Value| {
-            let mut child = Command::new("docker")
-                .args([
-                    "exec",
-                    "-i",
-                    &controller,
-                    "/usr/local/bin/spacesuit-runtime-controller",
-                    adapter,
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(&serde_json::to_vec(&request).unwrap())
-                .unwrap();
-            let result = child.wait_with_output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+            controller_test_request(&target, &controller, adapter, request).unwrap()
         };
         let initial = call("admin", json!({"kind":"inventory"}));
         assert_eq!(initial["environments"], json!([]));
         assert_eq!(initial["projects"], json!([]));
-        fs::create_dir_all(root.join(".devcontainer")).unwrap();
-        fs::write(
-            root.join(".devcontainer/spacesuit.compose.yaml"),
-            format!("services:\n  spacesuit:\n    image: {image}\n"),
-        )
-        .unwrap();
-        let auth_source = root.join("auth.json");
-        let read_only_source = root.join("read-only.txt");
-        fs::write(&auth_source, b"{\"OPENAI_API_KEY\":\"synthetic-canary\"}").unwrap();
-        fs::write(&read_only_source, b"read-only-canary").unwrap();
-        let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
-            "schema_version":"1", "project":{"name":"runtime-lifecycle-canary"},
-            "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}},
-            "network":{"mode":"default-allow"}, "radio":{"enabled":false},
-            "authentication":{"codex":{"file":auth_source}},
-            "mounts":{"read_only":[{"source":read_only_source,"target":"/mnt/read-only-canary"}]}
-        })).unwrap()).unwrap();
-        let (project, ()) = super::prepare_registered_project(
-            &root,
-            configuration,
-            &super::NamedRuntime {
-                name: Id::new("docker").unwrap(),
-                runtime_id: Id::new("qualification-runtime").unwrap(),
-                target: super::selected_docker_target().unwrap(),
-            },
-            false,
-            || {
-                Ok((
-                    RuntimeControllerQuota {
-                        max_environments: 2,
-                        max_running_environments: 2,
-                    },
-                    (),
-                ))
-            },
-        )
-        .unwrap();
-        let registered = call(
-            "admin",
-            json!({"kind":"register-project", "project":project}),
-        );
-        assert_eq!(registered["kind"], "project-registered", "{registered}");
-        let key = fs::read_to_string(root.join("client.pub")).unwrap();
-        let public_key = key.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
         let key = format!(
             "qualification-{}",
             SystemTime::now()
@@ -4537,189 +5644,487 @@ mod tests {
                 .unwrap()
                 .as_millis()
         );
-        let launch = PreparedLaunch {
-            project,
-            environment_instance: EnvironmentInstanceId::new("main").unwrap(),
-            idempotency_key: Id::new(key.clone()).unwrap(),
-            rebuild: false,
-            cleanup: None,
-            desktop_public_key: Some(public_key),
-            source_ref: None,
-        };
-        let first = call("admin", json!({"kind":"launch-prepared", "launch":launch}));
-        assert_eq!(first["kind"], "launch", "{first}");
-        // The submission client has exited. The container owns all remaining work.
-        let deadline = Instant::now() + Duration::from_secs(180);
-        let completed = loop {
-            let current = call(
+        let fresh_key = format!("fresh-{key}");
+        let mut launched = Vec::new();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fs::create_dir_all(root.join(".devcontainer")).unwrap();
+            fs::write(
+                root.join(".devcontainer/spacesuit.compose.yaml"),
+                format!("services:\n  spacesuit:\n    image: {image}\n"),
+            )
+            .unwrap();
+            let auth_source = root.join("auth.json");
+            let read_only_source = root.join("read-only.txt");
+            fs::write(&auth_source, b"{\"OPENAI_API_KEY\":\"synthetic-canary\"}").unwrap();
+            fs::write(&read_only_source, b"read-only-canary").unwrap();
+            let prepare = |auto_update, radio_enabled| {
+                let radio = if radio_enabled {
+                    json!({"enabled":true,"slack":{
+                        "app_token":"env://SPACESUIT_TEST_APP_TOKEN",
+                        "bot_token":"env://SPACESUIT_TEST_BOT_TOKEN"
+                    }})
+                } else {
+                    json!({"enabled":false})
+                };
+                let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+            "schema_version":"1", "project":{"name":"runtime-lifecycle-canary"},
+            "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}},
+            "network":{"mode":"default-allow"}, "radio":radio,
+            "agents":{"codex":{"auto_update":auto_update}},
+            "authentication":{"codex":{"file":auth_source}},
+            "mounts":{"read_only":[{"source":read_only_source,"target":"/mnt/read-only-canary"}]}
+        })).unwrap()).unwrap();
+                let (project, ()) = super::prepare_registered_project(
+                    &root,
+                    configuration,
+                    &super::NamedRuntime {
+                        name: Id::new("docker").unwrap(),
+                        runtime_id: runtime_id.clone(),
+                        target: target.clone(),
+                    },
+                    false,
+                    || {
+                        Ok((
+                            RuntimeControllerQuota {
+                                max_environments: 2,
+                                max_running_environments: 2,
+                            },
+                            (),
+                        ))
+                    },
+                )
+                .unwrap();
+                assert!(
+                    !project.codex_image_refresh_allowed,
+                    "fixture image must be fixed by digest"
+                );
+                project
+            };
+            let project = prepare(false, false);
+            let registered = call(
+                "admin",
+                json!({"kind":"register-project", "project":project}),
+            );
+            assert_eq!(registered["kind"], "project-registered", "{registered}");
+            let public_key_text = fs::read_to_string(root.join("client.pub")).unwrap();
+            let public_key = public_key_text
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let launch = PreparedLaunch {
+                project,
+                environment_instance: EnvironmentInstanceId::new("main").unwrap(),
+                idempotency_key: Id::new(key.clone()).unwrap(),
+                rebuild: false,
+                cleanup: None,
+                desktop_public_key: Some(public_key),
+                source_ref: None,
+            };
+            let started = Instant::now();
+            let first = call("admin", json!({"kind":"launch-prepared", "launch":launch}));
+            assert_eq!(first["kind"], "launch", "{first}");
+            // The submission client has exited. The container owns all remaining work.
+            let deadline = Instant::now() + Duration::from_secs(180);
+            let completed = loop {
+                let current = call(
+                    "admin",
+                    json!({"kind":"query-launch", "idempotency_key":key}),
+                );
+                if current["connection"].is_object() {
+                    break current;
+                }
+                assert_eq!(current["receipt"]["outcome"], "pending", "{current}");
+                assert!(Instant::now() < deadline, "launch did not complete");
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            let ready_elapsed = started.elapsed();
+            let replay = call("admin", json!({"kind":"launch-prepared", "launch":launch}));
+            assert_eq!(replay["receipt"], completed["receipt"]);
+            let observed = call(
                 "admin",
                 json!({"kind":"query-launch", "idempotency_key":key}),
             );
-            if current["connection"].is_object() {
-                break current;
-            }
-            assert_eq!(current["receipt"]["outcome"], "pending", "{current}");
-            assert!(Instant::now() < deadline, "launch did not complete");
-            std::thread::sleep(Duration::from_millis(250));
-        };
-        let replay = call("admin", json!({"kind":"launch-prepared", "launch":launch}));
-        assert_eq!(replay["receipt"], completed["receipt"]);
-        let observed = call(
-            "admin",
-            json!({"kind":"query-launch", "idempotency_key":key}),
-        );
-        assert_eq!(
-            observed["connection"]["resources"]["computeInstanceId"],
-            completed["connection"]["resources"]["computeInstanceId"]
-        );
-        let name = completed["connection"]["resources"]["containerName"]
-            .as_str()
-            .unwrap();
-        let resources: DockerResourceSet =
-            serde_json::from_value(completed["connection"]["resources"].clone()).unwrap();
-        super::publish_compose_environment(&root, &resources).unwrap();
-        assert!(
-            fs::read_to_string(root.join(".devcontainer/.env"))
-                .unwrap()
-                .contains(&format!("COMPOSE_PROJECT_NAME={name}\n"))
-        );
-        // Dev Containers discovers an existing Compose service by these labels.
-        let discovered = Command::new("docker")
-            .args(["ps", "--all", "--quiet", "--no-trunc", "--filter"])
-            .arg(format!("label=com.docker.compose.project={name}"))
-            .args(["--filter", "label=com.docker.compose.service=spacesuit"])
-            .output()
-            .unwrap();
-        assert!(
-            discovered.status.success(),
-            "{}",
-            String::from_utf8_lossy(&discovered.stderr)
-        );
-        assert_eq!(
-            String::from_utf8(discovered.stdout).unwrap().trim(),
-            resources.compute_instance_id.as_ref().unwrap().as_str()
-        );
-        fs::write(
-            &auth_source,
-            br#"{"OPENAI_API_KEY":"host-refreshed-canary"}"#,
-        )
-        .unwrap();
-        let mounted = Command::new("docker")
-            .args(["exec", name, "cat", "/home/developer/.codex/auth.json"])
-            .output()
-            .unwrap();
-        assert!(mounted.status.success());
-        assert_eq!(mounted.stdout, fs::read(&auth_source).unwrap());
-        assert!(Command::new("docker").args(["exec", name, "sh", "-c",
-            r#"printf '%s' '{"OPENAI_API_KEY":"container-refreshed-canary"}' > /home/developer/.codex/auth.json"#]).status().unwrap().success());
-        assert_eq!(
-            fs::read(&auth_source).unwrap(),
-            br#"{"OPENAI_API_KEY":"container-refreshed-canary"}"#
-        );
-        assert!(
-            !Command::new("docker")
-                .args([
-                    "exec",
-                    name,
-                    "sh",
-                    "-c",
-                    "printf forbidden > /mnt/read-only-canary"
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert_eq!(fs::read(&read_only_source).unwrap(), b"read-only-canary");
-        let written = Command::new("docker")
-            .args([
+            assert_eq!(
+                observed["connection"]["resources"]["computeInstanceId"],
+                completed["connection"]["resources"]["computeInstanceId"]
+            );
+            let name = completed["connection"]["resources"]["containerName"]
+                .as_str()
+                .unwrap();
+            let resources: DockerResourceSet =
+                serde_json::from_value(completed["connection"]["resources"].clone()).unwrap();
+            launched.push(resources.clone());
+            super::publish_compose_environment(&root, &resources).unwrap();
+            assert!(
+                fs::read_to_string(root.join(".devcontainer/.env"))
+                    .unwrap()
+                    .contains(&format!("COMPOSE_PROJECT_NAME={name}\n"))
+            );
+            // Dev Containers discovers an existing Compose service by these labels.
+            let discovered = docker(&[
+                "ps",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                &format!("label=com.docker.compose.project={name}"),
+                "--filter",
+                "label=com.docker.compose.service=spacesuit",
+            ]);
+            assert!(
+                success(&discovered),
+                "{}",
+                String::from_utf8_lossy(&discovered.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(discovered.stdout).unwrap().trim(),
+                resources.compute_instance_id.as_ref().unwrap().as_str()
+            );
+            let compute = resources.compute_instance_id.as_ref().unwrap().as_str();
+            let useful = docker(&[
                 "exec",
-                name,
+                compute,
                 "sh",
                 "-c",
-                "printf 'controller-work\\n' > /workspace/lifecycle-canary",
-            ])
-            .status()
+                "set -eu; printf 'controller-work\\n' > /workspace/lifecycle-canary; test \"$(cat /workspace/lifecycle-canary)\" = controller-work",
+            ]);
+            assert!(success(&useful));
+            eprintln!(
+                "K25 Docker prepared launch: ready_ms={} useful_work_ms={}",
+                ready_elapsed.as_millis(),
+                started.elapsed().as_millis()
+            );
+            fs::write(
+                &auth_source,
+                br#"{"OPENAI_API_KEY":"host-refreshed-canary"}"#,
+            )
             .unwrap();
-        assert!(written.success());
-        assert!(
-            Command::new("docker")
-                .args(["restart", &controller])
-                .stdout(Stdio::null())
-                .status()
-                .unwrap()
-                .success()
-        );
-        let restart_deadline = Instant::now() + Duration::from_secs(30);
-        while !Command::new("docker")
-            .args([
+            let mounted = docker(&["exec", compute, "cat", "/home/developer/.codex/auth.json"]);
+            assert!(success(&mounted));
+            assert_eq!(mounted.stdout, fs::read(&auth_source).unwrap());
+            assert!(success(&docker(&[
+                "exec",
+                compute,
+                "sh",
+                "-c",
+                r#"printf '%s' '{"OPENAI_API_KEY":"container-refreshed-canary"}' > /home/developer/.codex/auth.json"#
+            ])));
+            assert_eq!(
+                fs::read(&auth_source).unwrap(),
+                br#"{"OPENAI_API_KEY":"container-refreshed-canary"}"#
+            );
+            assert!(!success(&docker(&[
+                "exec",
+                compute,
+                "sh",
+                "-c",
+                "printf forbidden > /mnt/read-only-canary"
+            ])));
+            assert_eq!(fs::read(&read_only_source).unwrap(), b"read-only-canary");
+            assert!(success(&docker(&["restart", &controller])));
+            let restart_deadline = Instant::now() + Duration::from_secs(30);
+            while !success(&docker(&[
                 "exec",
                 &controller,
                 "/usr/local/bin/spacesuit-runtime-controller",
                 "health",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-        {
-            assert!(
-                Instant::now() < restart_deadline,
-                "Controller did not restart"
-            );
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        for (operation, outcome, retain) in [
-            ("stop-environment", "stopped-retained", Some(true)),
-            ("start-environment", "started", None),
-            ("delete-environment", "deleted", Some(false)),
-        ] {
-            let inventory = call("admin", json!({"kind":"inventory"}));
-            assert_eq!(inventory["environments"].as_array().unwrap().len(), 1);
-            let environment = &inventory["environments"][0]["environment"];
-            let mut request = json!({
-                "contractVersion":"5.0.0", "operation":operation,
-                "runtimeId":"qualification-runtime", "projectId":"runtime-lifecycle-canary",
-                "environmentId":environment["environmentId"],
-                "registrationGeneration":environment["profileGeneration"],
-                "expectedEnvironmentGeneration":environment["environmentGeneration"],
-                "idempotencyKey":format!("{operation}-{key}")
-            });
-            if let Some(retain) = retain {
-                request["retainState"] = json!(retain);
+            ])) {
+                assert!(
+                    Instant::now() < restart_deadline,
+                    "Controller did not restart"
+                );
+                std::thread::sleep(Duration::from_millis(250));
             }
-            let response = call("request", json!({"kind":"runtime", "request":request}));
-            assert_eq!(response["receipt"]["outcome"], outcome, "{response}");
-            if operation == "start-environment" {
-                let read = Command::new("docker")
-                    .args(["exec", name, "cat", "/workspace/lifecycle-canary"])
-                    .output()
-                    .unwrap();
-                assert!(read.status.success());
-                assert_eq!(read.stdout, b"controller-work\n");
+            for (operation, outcome, retain) in [
+                ("stop-environment", "stopped-retained", Some(true)),
+                ("start-environment", "started", None),
+                ("delete-environment", "deleted", Some(false)),
+            ] {
+                let inventory = call("admin", json!({"kind":"inventory"}));
+                assert_eq!(inventory["environments"].as_array().unwrap().len(), 1);
+                let environment = &inventory["environments"][0]["environment"];
+                let mut request = json!({
+                    "contractVersion":RUNTIME_CONTROLLER_CONTRACT_VERSION, "operation":operation,
+                    "runtimeId":runtime_id, "projectId":"runtime-lifecycle-canary",
+                    "environmentId":environment["environmentId"],
+                    "registrationGeneration":environment["profileGeneration"],
+                    "expectedEnvironmentGeneration":environment["environmentGeneration"],
+                    "idempotencyKey":format!("{operation}-{key}")
+                });
+                if let Some(retain) = retain {
+                    request["retainState"] = json!(retain);
+                }
+                let response = call("request", json!({"kind":"runtime", "request":request}));
+                assert_eq!(response["receipt"]["outcome"], outcome, "{response}");
+                if operation == "start-environment" {
+                    let read = docker(&["exec", compute, "cat", "/workspace/lifecycle-canary"]);
+                    assert!(success(&read));
+                    assert_eq!(read.stdout, b"controller-work\n");
+                }
             }
-        }
-        let final_inventory = call("admin", json!({"kind":"inventory"}));
-        assert_eq!(final_inventory["environments"], json!([]));
-        assert_eq!(final_inventory["projects"].as_array().unwrap().len(), 1);
-        assert!(
-            !Command::new("docker")
-                .args(["inspect", name])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert_eq!(
-            call(
+            let final_inventory = call("admin", json!({"kind":"inventory"}));
+            assert_eq!(final_inventory["environments"], json!([]));
+            assert_eq!(final_inventory["projects"].as_array().unwrap().len(), 1);
+            let absent = docker(&[
+                "ps",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                &format!("id={compute}"),
+            ]);
+            assert!(success(&absent));
+            assert!(absent.stdout.is_empty());
+
+            // Exercise the remote boundary using only the saved registration and
+            // its advertised template. No PreparedLaunch accompanies this request.
+            // Remote Fresh has no desktop key, so its saved profile needs Radio.
+            let registered = call(
                 "admin",
-                json!({"kind":"unregister-project", "project_id":"runtime-lifecycle-canary"})
-            )["kind"],
-            "project-unregistered"
-        );
+                json!({"kind":"register-project", "project":prepare(false, true)}),
+            );
+            assert_eq!(registered["kind"], "project-registered", "{registered}");
+            let fresh_request = json!({
+                "contractVersion":RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                "operation":"create-fresh-environment", "runtimeId":runtime_id,
+                "projectId":"runtime-lifecycle-canary", "templateId":registered["project"]["templateId"],
+                "templateRevision":registered["project"]["templateRevision"],
+                "idempotencyKey":fresh_key, "sessionName":"remote"
+            });
+            let started = Instant::now();
+            let admitted = call(
+                "request",
+                json!({"kind":"runtime", "request":fresh_request}),
+            );
+            assert!(
+                matches!(
+                    admitted["receipt"]["outcome"].as_str(),
+                    Some("pending" | "created")
+                ),
+                "{admitted}"
+            );
+            let deadline = Instant::now() + Duration::from_secs(180);
+            let completed = loop {
+                let current = call(
+                    "admin",
+                    json!({"kind":"query-launch", "idempotency_key":fresh_key}),
+                );
+                if current["connection"].is_object() {
+                    break current;
+                }
+                assert_eq!(current["receipt"]["outcome"], "pending", "{current}");
+                assert!(
+                    Instant::now() < deadline,
+                    "remote Fresh launch did not complete"
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            let ready_elapsed = started.elapsed();
+            let replay = call(
+                "request",
+                json!({"kind":"runtime", "request":fresh_request}),
+            );
+            assert_eq!(replay["receipt"], completed["receipt"]);
+            let before: spacesuit_runtime::LaunchedEnvironment =
+                serde_json::from_value(completed["connection"].clone()).unwrap();
+            launched.push(before.resources.clone());
+            let replay_inventory = call("admin", json!({"kind":"inventory"}));
+            assert_eq!(
+                replay_inventory["environments"].as_array().unwrap().len(),
+                1
+            );
+            assert_eq!(
+                replay_inventory["environments"][0]["environment"]["environmentId"],
+                before.resources.environment_id.as_str()
+            );
+            let replayed = call(
+                "admin",
+                json!({"kind":"query-launch", "idempotency_key":fresh_key}),
+            );
+            assert_eq!(
+                replayed["connection"]["resources"],
+                completed["connection"]["resources"]
+            );
+            assert_eq!(before.runtime.release, initial_release);
+            assert_eq!(before.runtime.runtime_digest, initial_digest);
+            let environment = before.resources.environment_id.as_str();
+            let compute = before
+                .resources
+                .compute_instance_id
+                .as_ref()
+                .unwrap()
+                .as_str();
+            let mut provider = super::DockerFoundationProvider::new(target.clone());
+            let mut rpc = |connection: &spacesuit_runtime::LaunchedEnvironment,
+                           method: &str,
+                           params: serde_json::Value| {
+                spacesuit_runtime::app_server_session(
+                    &mut provider,
+                    &connection.resources,
+                    &connection.process,
+                    |request| request(method, &params),
+                )
+                .unwrap()
+            };
+            let thread = rpc(
+                &before,
+                "thread/start",
+                json!({"cwd":"/workspace", "approvalPolicy":"never", "sandbox":"danger-full-access"}),
+            );
+            let thread = thread["thread"]["id"]
+                .as_str()
+                .expect("official thread ID")
+                .to_owned();
+            let has_success = |history: &serde_json::Value, marker: &str| {
+                history["thread"]["turns"].as_array().is_some_and(|turns| {
+                    turns.iter().any(|turn| {
+                        turn["items"].as_array().is_some_and(|items| {
+                            items.iter().any(|item| {
+                                item["type"] == "commandExecution"
+                                    && item["source"] == "userShell"
+                                    && item["exitCode"] == 0
+                                    && item["status"] == "completed"
+                                    && item["aggregatedOutput"]
+                                        .as_str()
+                                        .is_some_and(|output| output.trim() == marker)
+                            })
+                        })
+                    })
+                })
+            };
+            rpc(
+                &before,
+                "thread/shellCommand",
+                json!({"threadId":thread,
+            "command":r#"set -eu; cd /workspace; printf '%s\n' 'total() {' '  result=0' '  for number do result=$((result + number)); done' '  printf "%s\n" "$result"' '}' > controller_total.sh; . ./controller_total.sh; test "$(total 2 3)" = 5; test "$(total)" = 0; printf 'fresh-before-update-ok\n'"#, "timeoutMs":10000}),
+            );
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let original = loop {
+                let history = rpc(
+                    &before,
+                    "thread/read",
+                    json!({"threadId":thread, "includeTurns":true}),
+                );
+                if has_success(&history, "fresh-before-update-ok") {
+                    break history;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "Fresh app-server useful work did not complete"
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            eprintln!(
+                "K25 Docker remote Fresh: ready_ms={} useful_work_ms={}",
+                ready_elapsed.as_millis(),
+                started.elapsed().as_millis()
+            );
+            let original_turns: Vec<_> = original["thread"]["turns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|turn| turn["id"].clone())
+                .collect();
+            assert!(!original_turns.is_empty());
+
+            // Enable ordinary automatic policy only after old-package useful work.
+            // The Controller must discover, verify, prepare and idle-activate the
+            // pinned official successor without an explicit update/start request.
+            let enabled = call(
+                "admin",
+                json!({"kind":"register-project", "project":prepare(true, true)}),
+            );
+            assert_eq!(enabled["kind"], "project-registered", "{enabled}");
+            let update_started = Instant::now();
+            let deadline = update_started + Duration::from_secs(600);
+            let after: spacesuit_runtime::LaunchedEnvironment = loop {
+                let status = call(
+                    "admin",
+                    json!({"kind":"codex-update-status", "project_id":"runtime-lifecycle-canary", "environment_id":environment}),
+                );
+                assert_eq!(status["kind"], "codex-update-status", "{status}");
+                assert_ne!(status["status"]["phase"], "failed", "{status}");
+                if let Some(available) = status["status"]["availableRelease"].as_str() {
+                    assert_eq!(
+                        available, expected_release,
+                        "official successor changed; select and verify fresh metadata"
+                    );
+                }
+                let connection = call(
+                    "admin",
+                    json!({"kind":"environment-connection", "project_id":"runtime-lifecycle-canary", "environment_id":environment}),
+                );
+                if connection["connection"]["runtime"]["release"] == expected_release {
+                    break serde_json::from_value(connection["connection"].clone()).unwrap();
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "automatic Codex update did not complete: {status}"
+                );
+                std::thread::sleep(Duration::from_secs(2));
+            };
+            assert_eq!(after.runtime.runtime_digest, expected_digest);
+            assert_eq!(after.resources, before.resources);
+            assert_eq!(after.environment_generation, before.environment_generation);
+            assert!(after.process.running);
+            assert!(after.process.process_generation > before.process.process_generation);
+            assert_eq!(after.process.runtime_digest, expected_digest);
+            let resumed = rpc(
+                &after,
+                "thread/resume",
+                json!({"threadId":thread, "cwd":"/workspace", "approvalPolicy":"never", "sandbox":"danger-full-access"}),
+            );
+            assert_eq!(resumed["thread"]["id"], thread);
+            let retained = resumed["thread"]["turns"].as_array().unwrap();
+            assert!(
+                original_turns
+                    .iter()
+                    .all(|id| retained.iter().any(|turn| turn["id"] == *id))
+            );
+            rpc(
+                &after,
+                "thread/shellCommand",
+                json!({"threadId":thread,
+            "command":r#"set -eu; cd /workspace; printf '\nupdated=true\n' >> controller_total.sh; . ./controller_total.sh; test "$(total -4 7 1)" = 4; test "$updated" = true; printf 'fresh-after-update-ok\n'"#, "timeoutMs":10000}),
+            );
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let history = rpc(
+                    &after,
+                    "thread/read",
+                    json!({"threadId":thread, "includeTurns":true}),
+                );
+                if has_success(&history, "fresh-after-update-ok") {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "retained thread could not perform useful work after the automatic update"
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let useful = docker(&[
+                "exec",
+                compute,
+                "sh",
+                "-c",
+                r#"set -eu; . /workspace/controller_total.sh; test "$(total 2 3)" = 5; test "$updated" = true"#,
+            ]);
+            assert!(success(&useful));
+            eprintln!(
+                "K31 Docker automatic update: {initial_release} -> {expected_release}; retained compute/storage/thread and useful work passed in {} ms",
+                update_started.elapsed().as_millis()
+            );
+        }));
+        let cleanup = controller_test_cleanup(&target, &controller, &runtime_id, &launched);
+        if let Err(error) = &cleanup {
+            eprintln!("Controller fixture cleanup: {error}");
+        }
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+        cleanup.unwrap();
     }
 
     fn inspected_app_server(running: bool) -> AppServerProcess {

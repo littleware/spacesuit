@@ -3,16 +3,17 @@ id: TC-ACC-PLATFORM-002
 aliases: []
 type: testcase
 title: Keep documentation accessibility and claims aligned with evidence
-status: draft
+status: review
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-13'
+updated: '2026-10-20'
 level: acceptance
 verifies: [FR-PLATFORM-001-SCOPE, FR-PLATFORM-003-RELEASE, HLR-PLATFORM-007, IFC-PLATFORM-PUBLIC-CONTENT-001, NFR-PLATFORM-OPS-003, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
 spec_refs: [SPEC-PLATFORM-001-RELEASE, SPEC-PLATFORM-002-DOCUMENTATION]
 use_case_refs: [UC-AUTHORITY-001, UC-CONCURRENCY-001, UC-HEADLESS-001, UC-INSTALL-001, UC-KUBERNETES-001, UC-OPEN-001, UC-RADIO-001, UC-RECOVERY-001]
-automated_by: []
+automated_by:
+- tests/test_public_content.py::PublicContentTests
 ---
 
 # TC-ACC-PLATFORM-002: Keep documentation accessibility and claims aligned with evidence
@@ -80,3 +81,11 @@ automated_by: []
 ## Evidence / observability
 
 - Claim-to-evidence report, link and example logs, rendered screenshots, accessibility report, reader checklist, and asset audit.
+- `python -m unittest discover -s tests -p test_public_content.py -v` checks
+  the canonical manifest schema, declared files and asset digests, reproducible
+  content revision, active requirement references, local inline link paths and
+  prohibited punctuation. It consumes the authored manifest and schema directly.
+  Use the existing specification-tool Python environment with PyYAML and
+  jsonschema. This automated subset does not qualify external links, anchors,
+  rendered accessibility, runnable examples, clean-host discovery, claim wording
+  or accepted gate evidence. Those steps remain required for the full verdict.

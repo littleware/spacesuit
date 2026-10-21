@@ -3,13 +3,13 @@ id: FR-BACKEND-DOCKER-001-REALIZE
 aliases: []
 type: fr
 title: Discover and realize local runtime capabilities
-status: draft
+status: active
 module: backend-docker
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-15'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
@@ -104,6 +104,11 @@ Then the provider reports the exact unsupported or unverifiable fact and does no
    and provider widening to all devices.
 
 ## Observability evidence
+
+- Logs: `operation_id` and `environment_id` from provider receipts, with typed status and ownership comparisons.
+- Metrics: `plan_inspection_mismatch_count` is the test count of mismatches between the compiled plan and independent provider inspection.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Exact runtime product/version/context/API, daemon-mode, storage-driver, and
   snapshotter facts; private-engine requirements; requested/realized

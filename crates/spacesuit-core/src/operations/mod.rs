@@ -12,7 +12,8 @@ mod store;
 pub use contract::{
     BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
     DoctorCheck, DoctorInspection, DurabilityDecision, DurabilityDisposition, DurabilityScope,
-    EnvironmentCompatibilityReport, EnvironmentStateRecord, ImageCompatibility, LifecycleState,
+    EnvironmentCompatibilityReport, EnvironmentStateRecord, EnvironmentStatusObservation,
+    EnvironmentStatusReport, EnvironmentStatusVerification, ImageCompatibility, LifecycleState,
     ProductBuild, ResolvedSchemaVersions, ResourceActivity, ResourceObservation, SchemaSupport,
     SessionCompatibility, SessionState, TargetArchitecture, TargetOs, VersionReport,
     current_timestamp,

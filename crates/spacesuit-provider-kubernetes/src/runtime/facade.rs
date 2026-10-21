@@ -200,6 +200,16 @@ impl RuntimeProvider for KubernetesRuntimeProvider {
             requirements,
         )
     }
+    fn supports_launch_input_batch(&self, resources: &KubernetesResourceSet) -> bool {
+        resources.mode() == PrivilegeMode::Default
+    }
+    fn publish_launch_inputs(
+        &mut self,
+        resources: &KubernetesResourceSet,
+        inputs: spacesuit_core::projections::materialize::LaunchInputs,
+    ) -> Result<(), ProviderFailure> {
+        KubernetesRuntimeProvider::publish_launch_inputs(self, resources, inputs)
+    }
     fn authentication_matches(
         &mut self,
         resources: &KubernetesResourceSet,
@@ -247,6 +257,18 @@ impl RuntimeProvider for KubernetesRuntimeProvider {
         self.inspect_codex_process(resources, instance)
             .map_err(Into::into)
     }
+    fn observe_running_app_server(
+        &mut self,
+        resources: &KubernetesResourceSet,
+        instance: &Id,
+        runtime: &Digest,
+        generation: u64,
+    ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+        KubernetesRuntimeProvider::observe_running_app_server(
+            self, resources, instance, runtime, generation,
+        )
+        .map_err(Into::into)
+    }
     fn start_environment_ssh(
         &mut self,
         resources: &KubernetesResourceSet,
@@ -273,6 +295,17 @@ impl RuntimeProvider for KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
     ) -> Result<KubernetesResourceSet, ProviderFailure> {
         KubernetesRuntimeProvider::observe_cleanup_resources(self, resources).map_err(Into::into)
+    }
+    fn observe_recovery(
+        &mut self,
+        request: AppServerRequest<KubernetesResourceSet>,
+    ) -> Result<RuntimeRecoveryObservation<KubernetesResourceSet>, ProviderFailure> {
+        if request.resources.running() {
+            self.observe_recovery_protection(&request.resources, Some(&request))
+        } else {
+            self.observe_cleanup_resources_with_programs(&request.resources, None, Some(&request))
+        }
+        .map_err(Into::into)
     }
     fn observe_protection(
         &mut self,

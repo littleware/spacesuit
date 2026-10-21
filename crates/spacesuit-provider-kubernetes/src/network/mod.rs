@@ -1,5 +1,6 @@
 //! One-target namespace engine protocol and physical namespace effects.
 mod client;
+pub(crate) use client::{frame_failure, unavailable as engine_unavailable, validate_hello};
 mod contract;
 #[cfg(target_os = "linux")]
 pub mod engine;

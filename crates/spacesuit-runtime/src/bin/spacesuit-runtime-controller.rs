@@ -522,6 +522,11 @@ fn admin_response<R: RuntimeResources>(
                 failure: classify_error(&error),
             },
         },
+        // Lightweight status requires the serving Controller's publication;
+        // a one-shot administration process cannot substitute for that owner.
+        ControllerAdminRequest::EnvironmentStatus { .. } => ControllerAdminResponse::Failed {
+            failure: RuntimeControllerControlFailure::Unavailable,
+        },
         ControllerAdminRequest::SyncGenerated {
             request,
             configuration_digest,
@@ -570,7 +575,7 @@ fn admin_response<R: RuntimeResources>(
                 failure: classify_error(&error),
             },
         },
-        ControllerAdminRequest::LaunchPrepared { launch } => {
+        ControllerAdminRequest::LaunchPrepared { launch, .. } => {
             match service.launch_prepared(*launch) {
                 Ok(receipt) => ControllerAdminResponse::Launch {
                     receipt,
@@ -584,19 +589,64 @@ fn admin_response<R: RuntimeResources>(
             environment_instance,
             idempotency_key,
             desktop_public_key,
+            prepared_input_reference,
+            ..
         } => {
             match service.launch_registered(
                 project_id,
                 environment_instance,
                 idempotency_key,
                 desktop_public_key,
+                prepared_input_reference,
             ) {
-                Ok(receipt) => ControllerAdminResponse::Launch {
-                    receipt,
-                    connection: None,
-                },
+                Ok(response) => response,
                 Err(error) => project_admin_failure(&error),
             }
+        }
+        ControllerAdminRequest::ComparePreparedInputs {
+            runtime_id,
+            project_id,
+            environment_instance,
+            identity,
+            auto_update,
+            desktop_public_key,
+            prepared_input_reference,
+            nonsecret_input_fingerprint,
+            private_input_digest,
+        } => match service.compare_prepared_inputs(
+            runtime_id,
+            project_id,
+            environment_instance,
+            identity,
+            auto_update,
+            desktop_public_key,
+            prepared_input_reference,
+            spacesuit_core::projections::CurrentProjectionInputs {
+                nonsecret_input_fingerprint,
+                private_input_digest,
+            },
+        ) {
+            Ok(response) => response,
+            Err(error) => project_admin_failure(&error),
+        },
+        ControllerAdminRequest::OpenExec {
+            runtime_id,
+            project_id,
+            environment_instance,
+            desktop_public_key,
+            selection,
+        } => match service.open_exec(
+            runtime_id,
+            project_id,
+            environment_instance,
+            desktop_public_key,
+            selection,
+        ) {
+            Ok(response) => response,
+            Err(error) => project_admin_failure(&error),
+        },
+        ControllerAdminRequest::PendingWorkspace { .. } => {
+            ControllerAdminResponse::NoPendingWorkspace
         }
         ControllerAdminRequest::QueryLaunch { idempotency_key } => {
             match service.query_launch(&idempotency_key) {
@@ -1016,12 +1066,14 @@ fn admin_for<R: RuntimeResources>(socket: PathBuf) -> Result<(), Box<dyn Error>>
         )?;
     let mut stream = UnixStream::connect(socket)?;
     spacesuit_core::runtime_control::write_runtime_controller_admin_frame(&mut stream, &request)?;
-    // A waiting worker keeps the write half open so the service can observe
+    // A waiting caller keeps the write half open so the service can observe
     // disconnects without adding a heartbeat protocol or an extra listener.
     if !matches!(
         request,
         ControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
             | ControllerAdminRequest::WaitAndClaimHostOperation { .. }
+            | ControllerAdminRequest::LaunchPrepared { .. }
+            | ControllerAdminRequest::LaunchRegistered { .. }
     ) {
         stream.shutdown(Shutdown::Write)?;
     }

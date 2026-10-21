@@ -19,7 +19,8 @@ pub(crate) use objects::receipt as resource_receipt;
 use crate::*;
 use spacesuit_core::{
     backend::{
-        ProviderOperation, ProviderRequestEnvelope, RuntimeEffect, RuntimeResources, RuntimeTarget,
+        AppServerRequest, ProviderOperation, ProviderRequestEnvelope, RuntimeEffect,
+        RuntimeRecoveryObservation, RuntimeResources, RuntimeTarget,
     },
     configuration::Digest,
     host_control::Id,
@@ -34,9 +35,44 @@ pub struct KubernetesRuntimeProvider {
     progress: Option<spacesuit_core::backend::RuntimeProgressRecorder<KubernetesResourceSet>>,
 }
 
+fn uninspected_recovery(
+    resources: KubernetesResourceSet,
+) -> RuntimeRecoveryObservation<KubernetesResourceSet> {
+    RuntimeRecoveryObservation {
+        resources,
+        services: None,
+        hub_attachment_required: false,
+    }
+}
+
 impl KubernetesRuntimeProvider {
+    fn recovery_services(
+        request: &AppServerRequest<KubernetesResourceSet>,
+        runtime: &Digest,
+        primary: &spacesuit_admission_supervisor::Inspection,
+    ) -> Result<
+        Option<spacesuit_core::codex::AppServerProcess>,
+        spacesuit_core::backend::ProviderFailure,
+    > {
+        if runtime != &request.runtime_digest {
+            return Err(failure(
+                KubernetesReason::StateIncompatible,
+                "current Codex runtime differs from its registration",
+            )
+            .into());
+        }
+        Self::process_observation(&request.resources, &request.instance_id, runtime, primary)
+            .map_err(Into::into)
+    }
+
     pub fn new(client: KubernetesClient, deployment: Deployment) -> Result<Self, KubernetesError> {
-        client.check_installation(&deployment)?;
+        deployment.validate()?;
+        if client.runtime_id != deployment.runtime_id {
+            return Err(failure(
+                KubernetesReason::TargetMismatch,
+                "runtime identity differs from the bound installation",
+            ));
+        }
         let target = KubernetesTarget::new(&deployment, None)?;
         Ok(Self {
             client,
@@ -47,13 +83,18 @@ impl KubernetesRuntimeProvider {
     }
 
     fn check(&self, resources: &KubernetesResourceSet) -> Result<(), KubernetesError> {
+        self.check_target(resources)?;
+        self.client.check_installation(&self.deployment)
+    }
+
+    fn check_target(&self, resources: &KubernetesResourceSet) -> Result<(), KubernetesError> {
         if resources.target_fingerprint() != self.target.fingerprint() {
             return Err(failure(
                 KubernetesReason::TargetMismatch,
                 "environment belongs to another runtime",
             ));
         }
-        self.client.check_installation(&self.deployment)
+        Ok(())
     }
 
     fn record_progress(
@@ -162,6 +203,15 @@ impl KubernetesRuntimeProvider {
             false,
             pods.get(handle.name.as_str()),
         )?;
+        self.select_owned_pod(resources, pod)
+    }
+
+    fn select_owned_pod(
+        &self,
+        resources: &KubernetesResourceSet,
+        pod: k8s_openapi::api::core::v1::Pod,
+    ) -> Result<PodSelection, KubernetesError> {
+        let handle = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
         handle.observe(&self.deployment, &pod.metadata)?;
         let current = crate::transport::select(
             &self.deployment,
@@ -215,21 +265,32 @@ impl KubernetesRuntimeProvider {
         &self,
         resources: &KubernetesResourceSet,
     ) -> Result<KubernetesResourceSet, KubernetesError> {
-        self.check(resources)?;
-        let workload = handle(resources, ResourceKind::StatefulSet, ResourceScope::Compute)?;
-        let workloads: kube::Api<k8s_openapi::api::apps::v1::StatefulSet> = kube::Api::namespaced(
-            self.client.api.clone(),
-            self.deployment.workload_namespace.name.as_str(),
-        );
-        let current = self.client.call(
-            "observe retained compute intent",
-            false,
-            workloads.get(workload.name.as_str()),
-        )?;
-        let observed_workload = workload.observe(&self.deployment, &current.metadata)?;
+        self.observe_environment_with_programs(resources, None, None)
+            .map(|observation| observation.resources)
+    }
+
+    fn observe_environment_with_programs(
+        &self,
+        resources: &KubernetesResourceSet,
+        programs: Option<&boot::MatchedPrograms>,
+        request: Option<&AppServerRequest<KubernetesResourceSet>>,
+    ) -> Result<RuntimeRecoveryObservation<KubernetesResourceSet>, KubernetesError> {
+        self.check_target(resources)?;
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
         let primary = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
-        let pod = self.client.inspect_resource(&self.deployment, primary)?;
-        if pod.is_none() {
+        let Some(pod) = observation.pod(primary)? else {
+            let workload = handle(resources, ResourceKind::StatefulSet, ResourceScope::Compute)?;
+            let workloads: kube::Api<k8s_openapi::api::apps::v1::StatefulSet> =
+                kube::Api::namespaced(
+                    self.client.api.clone(),
+                    self.deployment.workload_namespace.name.as_str(),
+                );
+            let current = self.client.call(
+                "observe retained compute intent",
+                false,
+                workloads.get(workload.name.as_str()),
+            )?;
+            let observed_workload = workload.observe(&self.deployment, &current.metadata)?;
             if !objects::compute_stopped(&current) {
                 return Err(failure(
                     KubernetesReason::SchedulingBlocked,
@@ -241,11 +302,7 @@ impl KubernetesRuntimeProvider {
                 .iter()
                 .filter(|handle| handle.scope == ResourceScope::PolicyPod)
             {
-                if self
-                    .client
-                    .inspect_resource(&self.deployment, policy)?
-                    .is_some()
-                {
+                if observation.resource(policy)?.is_some() {
                     return Err(failure(
                         KubernetesReason::FencingRequired,
                         "policy compute stop is not confirmed",
@@ -257,16 +314,18 @@ impl KubernetesRuntimeProvider {
                 .iter()
                 .filter(|resource| resource.kind != ResourceKind::Pod)
             {
-                if self
-                    .client
-                    .inspect_resource(&self.deployment, resource)?
-                    .is_none()
-                {
+                if observation.resource(resource)?.is_none() {
                     return Err(failure(
                         KubernetesReason::ResourceConflict,
                         "retained environment resource is absent",
                     ));
                 }
+            }
+            if observation.pod(primary)?.is_some() {
+                return Err(failure(
+                    KubernetesReason::FencingRequired,
+                    "environment compute stop is not confirmed",
+                ));
             }
             let halt = Digest::of_json(&serde_json::json!({
                 "absentPod": primary, "zeroReplicaWorkload": observed_workload,
@@ -280,29 +339,38 @@ impl KubernetesRuntimeProvider {
             })?;
             let mut stopped = boot::record_quiescence(resources, Some(halt))?;
             stopped.record_stopped();
-            return Ok(stopped);
-        }
-        let (selected, primary, network) = self.current_primary(
+            observation.finish()?;
+            return Ok(uninspected_recovery(stopped));
+        };
+        let selected = self.select_owned_pod(resources, pod)?;
+        let (selected, primary, network) = self.inspect_selected_primary(
             resources,
             spacesuit_core::backend::RuntimeTransportAccess::New,
+            programs,
+            selected,
+            &observation,
         )?;
-        let runtime = self.active_runtime(resources, &selected)?;
+        let runtime = self.active_runtime_in(resources, &selected, &observation)?;
+        // Capture services from this exact supervisor/runtime read, before
+        // physical() consumes it. Historical protection fields are never used.
+        let services = request
+            .map(|request| Self::recovery_services(request, &runtime.runtime_digest, &primary));
         let physical = self.physical(resources, &selected, primary, &runtime, network)?;
         let handles = resources
             .handles()
             .iter()
             .map(|resource| {
-                self.client
-                    .inspect_resource(&self.deployment, resource)?
-                    .ok_or_else(|| {
-                        failure(
-                            KubernetesReason::ResourceConflict,
-                            "environment resource is absent",
-                        )
-                    })
+                observation.resource(resource)?.ok_or_else(|| {
+                    failure(
+                        KubernetesReason::ResourceConflict,
+                        "environment resource is absent",
+                    )
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        resources.observed(KubernetesProviderResponseExtension {
+        observation.check_pod(&selected)?;
+        observation.finish()?;
+        let resources = resources.observed(KubernetesProviderResponseExtension {
             kind: ProviderResponseKind::KubernetesResponse,
             runtime_id: self.deployment.runtime_id.clone(),
             namespace: self.deployment.workload_namespace.clone(),
@@ -312,6 +380,11 @@ impl KubernetesRuntimeProvider {
             reason: None,
             physical: Some(physical),
             deletions: Vec::new(),
+        })?;
+        Ok(RuntimeRecoveryObservation {
+            resources,
+            services,
+            hub_attachment_required: false,
         })
     }
 }

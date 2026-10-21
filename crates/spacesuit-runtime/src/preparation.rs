@@ -107,7 +107,16 @@ pub fn prepare_project<P, T, E>(
     runtime: &NamedRuntime<<P::ResourceSet as RuntimeResources>::Target>,
     provider: &mut P,
     provider_binding: Option<&KubernetesProviderBinding>,
-    prepare_image: impl FnOnce(TargetArchitecture) -> Result<(ContainerImage, bool), E>,
+    prepare_image: impl FnOnce(
+        TargetArchitecture,
+    ) -> Result<
+        (
+            ContainerImage,
+            bool,
+            Option<spacesuit_core::backend::ImageRootLayout>,
+        ),
+        E,
+    >,
     connect: impl FnOnce() -> Result<(RuntimeControllerQuota, T), E>,
 ) -> Result<(PreparedProject, T), E>
 where
@@ -143,15 +152,18 @@ where
         runtime.target.provider(),
         codex_egress.as_ref(),
     )?;
-    let (image, codex_image_refresh_allowed) = prepare_image(discovery.architecture())?;
+    let (image, codex_image_refresh_allowed, image_root_layout) =
+        prepare_image(discovery.architecture())?;
     let (project_quota, connection) = connect()?;
     let project = PreparedProject {
+        prepared_input_reference: Some(PreparedProject::new_input_reference()?),
         runtime_id: runtime.runtime_id.clone(),
         target_fingerprint: runtime.target.fingerprint().clone(),
         configuration,
         plan_fingerprint: plan.fingerprint().clone(),
         plan,
         image,
+        image_root_layout,
         codex_image_refresh_allowed,
         workspace,
         projections,

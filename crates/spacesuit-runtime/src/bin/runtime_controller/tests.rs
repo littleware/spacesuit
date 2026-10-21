@@ -56,6 +56,8 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
         launch: service.pending_launch_receipt(),
+        workspace: None,
+        statuses: Ok(service.environment_statuses().unwrap()),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
     let connections = Connections {
@@ -68,6 +70,7 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         published,
         lease: Weak::new(),
         waiting: None,
+        launch_waiters: Vec::new(),
     };
     (owner, connections, requests)
 }
@@ -160,6 +163,32 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
         assert!(
             matches!(read_runtime_controller_frame(&mut quota).unwrap(), ControllerAdminResponse::InstallationQuota { quota } if quota == connections.quota)
         );
+        let mut status = connection(&connections, true, &active);
+        write_runtime_controller_frame(
+            &mut status,
+            &ControllerAdminRequest::EnvironmentStatus {
+                project_id: id("project-1"),
+                environment_id: id("environment-1"),
+            },
+        )
+        .unwrap();
+        let ControllerAdminResponse::EnvironmentStatus { report, target } =
+            read_runtime_controller_frame(&mut status).unwrap()
+        else {
+            panic!("published status required")
+        };
+        assert_eq!(
+            *report,
+            spacesuit_core::operations::EnvironmentStatusReport::absent(
+                id("project-1"),
+                id("environment-1"),
+            )
+        );
+        assert!(target.is_none());
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
     }
     registration_client.set_nonblocking(true).unwrap();
     assert_eq!(
@@ -250,6 +279,21 @@ fn queue_exhaustion_and_owner_loss_are_explicit_without_effects() {
             failure: RuntimeControllerControlFailure::Unavailable
         }
     ));
+    let mut status = connection(&connections, true, &Arc::new(AtomicUsize::new(0)));
+    write_runtime_controller_frame(
+        &mut status,
+        &ControllerAdminRequest::EnvironmentStatus {
+            project_id: id("project-1"),
+            environment_id: id("environment-1"),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        read_runtime_controller_frame(&mut status).unwrap(),
+        ControllerAdminResponse::Failed {
+            failure: RuntimeControllerControlFailure::Unavailable
+        }
+    ));
 }
 
 mod plan_fixture {
@@ -259,7 +303,11 @@ mod plan_fixture {
     ));
 }
 
-fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTemplateCapability {
+fn register_project(
+    owner: &mut Owner,
+    directory: &Directory,
+    network: &str,
+) -> FreshTemplateCapability {
     let target = DockerTarget::new_for_host_endpoint(
         DockerProduct::DockerDesktop,
         "default",
@@ -267,16 +315,18 @@ fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTempl
     )
     .unwrap();
     let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
-                b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
+                format!("schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: {network}\n").as_bytes()
             ).unwrap();
     let plan = plan_fixture::compile(&configuration);
-    let template = owner.service.register_project(
+    owner.service.register_project(
         spacesuit_runtime::PreparedProject {
+            prepared_input_reference: Some(spacesuit_runtime::PreparedProject::new_input_reference().unwrap()),
             codex_image_refresh_allowed: false,
             runtime_id: id("runtime-1"),
             target_fingerprint: target.fingerprint().clone(),
             configuration, plan_fingerprint: plan.fingerprint().clone(), plan,
             image: spacesuit_provider_docker::ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            image_root_layout: None,
             workspace: serde_json::from_value(serde_json::json!({
                 "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
                 "creation":{"mode":"local-only","initialBranch":"main"},
@@ -291,7 +341,11 @@ fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTempl
             dev_container_attach: spacesuit_provider_docker::DevContainerAttachIdentity::for_project_root(&directory.0).unwrap(),
             project_quota: owner.service.installation_quota(),
         }
-    ).unwrap();
+    ).unwrap()
+}
+
+fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTemplateCapability {
+    let template = register_project(owner, directory, "default-deny");
     let ControllerAdminRequest::RegisterFreshHost { mut registration } = registration(1) else {
         unreachable!()
     };
@@ -426,4 +480,348 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
     assert_eq!(claim.host_generation, 1);
     drop(lease);
     assert!(!health(&connections).projects[0].available);
+}
+
+fn registered_launch_request() -> ControllerAdminRequest {
+    ControllerAdminRequest::LaunchRegistered {
+        wait_for_services: true,
+        prepared_input_reference: None,
+        project_id: id("project-1"),
+        environment_instance: spacesuit_core::environment::EnvironmentInstanceId::default(),
+        idempotency_key: id("launch-1"),
+        desktop_public_key: Some(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+                .to_owned(),
+        ),
+    }
+}
+
+fn launch_receipt(key: &str, outcome: FreshOutcome) -> FreshReceipt {
+    serde_json::from_value(serde_json::json!({
+        "contractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        "operation": "create-fresh-environment",
+        "idempotencyKey": key, "creationIdempotencyKey": key,
+        "runtimeId": "runtime-1", "projectId": "project-1", "outcome": outcome,
+        "errorCode": (outcome == FreshOutcome::Uncertain).then_some("RTC_UNCERTAIN"),
+        "retryable": (outcome == FreshOutcome::Uncertain).then_some(true),
+    }))
+    .unwrap()
+}
+
+fn launch_response(receipt: FreshReceipt) -> ControllerAdminResponse {
+    ControllerAdminResponse::Launch {
+        receipt,
+        connection: None,
+    }
+}
+
+#[test]
+fn workspace_completion_is_transient_and_does_not_complete_full_service_waiters() {
+    let directory = Directory::new();
+    let (mut owner, connections, _requests) = fixture(&directory);
+    register_project(&mut owner, &directory, "default-allow");
+    let response = admin_response(&mut owner.service, registered_launch_request());
+    let pending = owner.service.pending_launch_receipt().unwrap();
+    let AdminReply::LaunchWaiting {
+        completion: early,
+        live: early_live,
+        ..
+    } = owner.launch_reply(response.clone(), false)
+    else {
+        panic!("early waiter")
+    };
+    let AdminReply::LaunchWaiting {
+        completion: full,
+        live: full_live,
+        ..
+    } = owner.launch_reply(response, true)
+    else {
+        panic!("full waiter")
+    };
+    let environment = pending.environment_id.clone().unwrap();
+    let resources = serde_json::from_value(serde_json::json!({
+        "targetFingerprint": Digest::of_text("target"), "ownerId":"project-1",
+        "environmentId": environment, "environmentInstanceId":"default",
+        "workspaceId":"workspace-1", "creationNonce":"nonce-1",
+        "image":spacesuit_provider_docker::ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+        "runtimeUser":"developer", "engineAuthority":spacesuit_provider_docker::DockerEngineAuthorityRequest::strict(),
+        "containerName":"spacesuit-project-1-default", "computeInstanceId":"compute-1",
+        "containerOwnership": {"ownerId":"project-1", "resourceId":"container-1", "providerId":"docker-provider-1", "creationNonce":"nonce-1", "receiptDigest":Digest::of_text("receipt")},
+        "running":true
+    })).unwrap();
+    let workspace = spacesuit_runtime::WorkspaceReady {
+        receipt: pending.clone(),
+        environment_generation: 1,
+        resources,
+    };
+    publish_workspace(
+        &owner.published,
+        &mut owner.launch_waiters,
+        workspace.clone(),
+        false,
+    );
+    assert!(
+        matches!(early.recv().unwrap(), ControllerAdminResponse::WorkspaceReady { workspace: actual } if *actual == workspace)
+    );
+    assert!(matches!(full.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(
+        owner.service.pending_launch_receipt(),
+        Some(pending.clone())
+    );
+    let query = |project: &str| {
+        let mut client = connection(&connections, true, &Arc::new(AtomicUsize::new(0)));
+        write_runtime_controller_frame(
+            &mut client,
+            &ControllerAdminRequest::PendingWorkspace {
+                project_id: id(project),
+                environment_instance: Default::default(),
+            },
+        )
+        .unwrap();
+        read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap()
+    };
+    assert!(matches!(
+        query("project-1"),
+        ControllerAdminResponse::NoPendingWorkspace
+    ));
+    publish_workspace(
+        &owner.published,
+        &mut owner.launch_waiters,
+        workspace.clone(),
+        true,
+    );
+    assert!(matches!(
+        query("project-1"),
+        ControllerAdminResponse::WorkspaceReady { .. }
+    ));
+    assert!(matches!(
+        query("another-project"),
+        ControllerAdminResponse::NoPendingWorkspace
+    ));
+    owner.publish().unwrap();
+    assert!(matches!(
+        query("project-1"),
+        ControllerAdminResponse::NoPendingWorkspace
+    ));
+    let mut failed = pending;
+    failed.outcome = FreshOutcome::Uncertain;
+    owner.complete_launch(launch_response(failed.clone()));
+    assert!(
+        matches!(full.recv().unwrap(), ControllerAdminResponse::Launch { receipt, connection: None } if receipt == failed)
+    );
+    drop((early_live, full_live, owner));
+    let (mut restarted, restarted_connections, _) = fixture(&directory);
+    assert!(restarted.published.read().unwrap().workspace.is_none());
+    publish_workspace(
+        &restarted.published,
+        &mut restarted.launch_waiters,
+        workspace,
+        true,
+    );
+    drop(restarted);
+    let mut client = connection(&restarted_connections, true, &Arc::new(AtomicUsize::new(0)));
+    write_runtime_controller_frame(
+        &mut client,
+        &ControllerAdminRequest::PendingWorkspace {
+            project_id: id("project-1"),
+            environment_instance: Default::default(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap(),
+        ControllerAdminResponse::NoPendingWorkspace
+    ));
+}
+
+#[test]
+fn launch_socket_receives_completion_and_conflicting_duplicate_cannot_notify_it() {
+    let directory = Directory::new();
+    let (mut owner, connections, requests) = fixture(&directory);
+    register_project(&mut owner, &directory, "default-allow");
+    let mut client = connection(&connections, true, &Arc::new(AtomicUsize::new(0)));
+    write_runtime_controller_frame(&mut client, &registered_launch_request()).unwrap();
+    owner
+        .handle(requests.recv_timeout(Duration::from_secs(2)).unwrap())
+        .unwrap();
+    let pending = owner.service.pending_launch_receipt().unwrap();
+    assert_eq!(pending.outcome, FreshOutcome::Pending);
+
+    let (reply, duplicate) = mpsc::sync_channel(1);
+    owner
+        .handle(Work::Admin(Box::new(registered_launch_request()), reply))
+        .unwrap();
+    let AdminReply::LaunchWaiting {
+        completion, live, ..
+    } = duplicate.recv().unwrap()
+    else {
+        panic!("identical launch must share its admitted operation")
+    };
+    let mut changed = registered_launch_request();
+    if let ControllerAdminRequest::LaunchRegistered {
+        environment_instance,
+        ..
+    } = &mut changed
+    {
+        *environment_instance =
+            spacesuit_core::environment::EnvironmentInstanceId::new("other-instance").unwrap();
+    }
+    let (reply, conflict) = mpsc::sync_channel(1);
+    owner.handle(Work::Admin(Box::new(changed), reply)).unwrap();
+    assert!(matches!(
+        conflict.recv().unwrap(),
+        AdminReply::Complete(response) if matches!(response.as_ref(), ControllerAdminResponse::Launch {
+            receipt, ..
+        } if receipt.error_code == Some(spacesuit_core::runtime_control::RuntimeControllerErrorCode::Conflict))
+    ));
+    assert_eq!(
+        owner.service.pending_launch_receipt(),
+        Some(pending.clone())
+    );
+    assert_eq!(owner.launch_waiters.len(), 2);
+    assert!(matches!(
+        completion.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    client.set_nonblocking(true).unwrap();
+    assert_eq!(
+        client.read(&mut [0_u8; 1]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    client.set_nonblocking(false).unwrap();
+
+    let mut terminal = pending;
+    terminal.outcome = FreshOutcome::Uncertain;
+    terminal.error_code =
+        Some(spacesuit_core::runtime_control::RuntimeControllerErrorCode::Uncertain);
+    terminal.retryable = Some(true);
+    owner.complete_launch(launch_response(terminal.clone()));
+    owner.complete_launch(launch_response(terminal.clone()));
+    assert!(owner.launch_waiters.is_empty());
+    for response in [
+        read_runtime_controller_frame(&mut client).unwrap(),
+        completion.recv_timeout(Duration::from_secs(2)).unwrap(),
+    ] {
+        assert!(matches!(response, ControllerAdminResponse::Launch {
+            receipt, connection: None
+        } if receipt == terminal));
+    }
+    drop(live);
+    assert!(matches!(
+        completion.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+#[test]
+fn launch_waiters_bound_capacity_reclaim_abandoned_slots_and_match_only_the_completed_key() {
+    let directory = Directory::new();
+    let (mut owner, _connections, _requests) = fixture(&directory);
+    let pending = launch_receipt("launch-1", FreshOutcome::Pending);
+    let mut admitted: Vec<_> = (0..CONNECTION_LIMIT)
+        .map(|_| owner.launch_reply(launch_response(pending.clone()), true))
+        .collect();
+    assert!(matches!(
+        owner.launch_reply(launch_response(pending.clone()), true),
+        AdminReply::Complete(response) if matches!(response.as_ref(),
+            ControllerAdminResponse::Launch { receipt, connection: None } if receipt == &pending)
+    ));
+    drop(admitted.pop());
+    let AdminReply::LaunchWaiting {
+        completion: other,
+        live: other_live,
+        ..
+    } = owner.launch_reply(
+        launch_response(launch_receipt("launch-2", FreshOutcome::Pending)),
+        true,
+    )
+    else {
+        panic!("abandoned wait must release its slot")
+    };
+    assert_eq!(owner.launch_waiters.len(), CONNECTION_LIMIT);
+    let terminal = launch_receipt("launch-1", FreshOutcome::Uncertain);
+    owner.complete_launch(launch_response(terminal.clone()));
+    assert_eq!(owner.launch_waiters.len(), 1);
+    assert!(matches!(other.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    for admission in admitted {
+        let AdminReply::LaunchWaiting {
+            completion, live, ..
+        } = admission
+        else {
+            panic!("expected admitted wait")
+        };
+        assert!(
+            matches!(completion.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ControllerAdminResponse::Launch { receipt, .. } if receipt == terminal)
+        );
+        drop(live);
+    }
+    drop(other_live);
+    owner.prune_launch_waiters();
+    assert!(owner.launch_waiters.is_empty());
+}
+
+#[test]
+fn launch_wait_returns_pending_only_after_observed_admission_on_deadline_or_owner_loss() {
+    for admitted in [false, true] {
+        for owner_lost in [false, true] {
+            let (mut client, mut stream) = UnixStream::pair().unwrap();
+            let (reply, admission) = mpsc::sync_channel::<AdminReply>(1);
+            let (completion, receiver) = mpsc::sync_channel::<ControllerAdminResponse>(1);
+            let pending = launch_receipt("launch-1", FreshOutcome::Pending);
+            let live = Arc::new(());
+            let weak = Arc::downgrade(&live);
+            if admitted {
+                reply
+                    .send(AdminReply::LaunchWaiting {
+                        pending: pending.clone(),
+                        completion: receiver,
+                        live,
+                    })
+                    .unwrap();
+            } else {
+                drop(live);
+            }
+            let owners = (!owner_lost).then_some((reply, completion));
+            let result = wait_for_launch(
+                &mut stream,
+                admission,
+                Instant::now() + Duration::from_millis(100),
+            );
+            assert_eq!(weak.strong_count(), 0);
+            if admitted {
+                result.unwrap();
+                assert!(
+                    matches!(read_runtime_controller_frame(&mut client).unwrap(),
+                    ControllerAdminResponse::Launch { receipt, connection: None } if receipt == pending)
+                );
+            } else {
+                assert!(result.is_err());
+                client.set_nonblocking(true).unwrap();
+                assert_eq!(
+                    client.read(&mut [0_u8; 1]).unwrap_err().kind(),
+                    io::ErrorKind::WouldBlock
+                );
+            }
+            drop(owners);
+        }
+    }
+}
+
+#[test]
+fn disconnected_launch_socket_releases_its_waiter_without_owner_progress() {
+    let directory = Directory::new();
+    let (mut owner, _connections, _requests) = fixture(&directory);
+    let pending = launch_receipt("launch-1", FreshOutcome::Pending);
+    let admission = owner.launch_reply(launch_response(pending.clone()), true);
+    let live = owner.launch_waiters[0].live.clone();
+    let (reply, result) = mpsc::sync_channel(1);
+    reply.send(admission).unwrap();
+    let (client, mut stream) = UnixStream::pair().unwrap();
+    client.shutdown(Shutdown::Both).unwrap();
+    assert!(wait_for_launch(&mut stream, result, Instant::now() + WAIT_TIMEOUT).is_err());
+    assert_eq!(live.strong_count(), 0);
+    let replacement = owner.launch_reply(launch_response(pending), true);
+    assert!(matches!(&replacement, AdminReply::LaunchWaiting { .. }));
+    assert_eq!(owner.launch_waiters.len(), 1);
 }

@@ -199,9 +199,9 @@ against prior ownership or absence. Only new Codex sessions load refreshed files
    ordinary logs, errors, receipts, evidence, diagnostics, or persistent
    controller state outside final owned secret storage.
 10. Docker reconciles the optional managed-requirements intent before any Codex
-    process starts. Default Kubernetes may overlap managed app-server startup
-    after admission with shared input publication. Publication, including managed
-    requirements, must complete before supported clients can access the new boot.
+    process starts. Default Kubernetes admits a childless boot, then completes
+    shared input and initial authentication publication, including managed
+    requirements, before the first Codex/sshd start and supported client access.
     Existing same-boot, same-policy connections may continue during a recheck.
     Docker and default Kubernetes publish as root after the container starts.
     Treat an absent path as available, an unowned pre-existing path as a

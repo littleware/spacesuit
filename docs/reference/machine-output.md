@@ -25,6 +25,16 @@ prompts, or advisory prose. JSON and JSONL force color off; `NO_COLOR` and
 
 ## Host-control envelope
 
+`launch --format json` can return `state: "workspace-ready"` and
+`services: "pending"` in normal mode. This result contains `kind: "launch"`,
+`environmentInstance`, `environmentId`, `environmentGeneration`, the original
+opaque `launchId`, and the declared `desktopSshHost`. It omits app-server identity,
+Codex release and verified client-service status. The Controller continues the
+original operation after the CLI exits. Use `launch --wait-ready --format json`
+for the full-ready result, and ordinary `status` for current progress or failure.
+Strong mode always retains full-ready completion. An earlier workspace result
+does not certify later client-service success.
+
 Every host-control machine record has exactly three fields:
 
 ```json
@@ -86,6 +96,17 @@ build target, and supported configuration/state/journal/machine/host-control
 schema sets. It performs no project discovery or backend access.
 
 `spacesuit status --format json` returns one
+`spacesuit.environment-status/v1` report for the selected environment. Its fields
+are `projectId`, `environmentId`, nullable `planFingerprint`, `recordedLifecycle`,
+nullable `environmentGeneration`, nullable `current`, and nullable `lastVerification`.
+`current` contains `observedAt`, boolean `computeRunning`, and nullable boolean
+`appServerRunning`; unavailable or changed identity remains unknown. Historical
+`lastVerification` preserves its original `verifiedAt`, `observedAt`, and admission
+`observation` state/cause. It does not establish current readiness or authority.
+Ordinary status requires the serving Controller, performs no lifecycle effects,
+and does not refresh those historical facts.
+
+`spacesuit status --deep --format json` returns one
 `spacesuit.environment-compatibility/v1` report for the selected environment.
 It identifies product/build, resolved schema versions, project/environment,
 nullable plan fingerprint, nullable backend/image/Codex/session records,
@@ -99,7 +120,7 @@ evidence references, evaluation time, and one aggregate verdict:
 A null session means no session is active and does not by itself change the
 aggregate verdict.
 
-For a restricted environment, status also writes an `enforcement-state` envelope
+For a restricted environment, deep status also writes an `enforcement-state` envelope
 to stderr. Its gates and origin proofs distinguish observation loss from verified
 drift shutdown. A degraded state's last verified admission is historical; it does
 not prove current health or authorize a replacement boot. Incomplete cutoff or

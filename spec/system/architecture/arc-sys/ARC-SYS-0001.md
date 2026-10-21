@@ -84,6 +84,14 @@ module data ownership. The closed supervisor starts one project-image container;
 installation, current rule read-back and policy readiness precede one boot-bound
 open call. The hosting design governs its realization.
 
+Preparation, startup and connection are separate paths within those existing
+owners. Native clients compare current selected inputs before requesting another
+preparation; the Controller owns the accepted preparation and applied environment
+identity. Providers authenticate the current exact owned boot/process for running
+connections. Only changed inputs or a lifecycle transition enter reconciliation
+and startup. Registration remains non-disruptive. ADR-025 and the runtime IFC
+define this separation without introducing another coordinator or data store.
+
 ```mermaid
 flowchart LR
   User["Developer"] --> Host["host-control"]
