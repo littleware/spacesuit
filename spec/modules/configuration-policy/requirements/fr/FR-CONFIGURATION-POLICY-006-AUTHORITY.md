@@ -3,13 +3,13 @@ id: FR-CONFIGURATION-POLICY-006-AUTHORITY
 aliases: []
 type: fr
 title: Explain effective authority and value provenance
-status: draft
+status: active
 module: configuration-policy
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-09'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PRIV-001]
@@ -124,6 +124,11 @@ And any raw engine path changes the result to failed or expanded authority
     generic Docker-compatible proxy or authorization plugin.
 
 ## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) and the sanitized decision outcome from the existing configuration/authority result.
+- Metrics: `secret_canary_match_count` counts forbidden canary matches in generated reports and retained evidence.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Golden authority reports for narrow, broad, suppressed, failed, and stale
   cases; low-level runtime-security/GPU decision matrices; private-engine

@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-15'
+updated: '2026-10-19'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-CODEX-004-HEADLESS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
@@ -39,7 +39,7 @@ This is the single list of backend differences:
 | Runtime selection at registration | Resolve the named local runtime | Resolve the named installation through machine-local settings |
 | Installation | Existing local service provisioning | `spacesuit runtime add`: namespaces, storage, certificates, node settings and system workloads |
 | Project image at registration | Existing rule: built when `container.compose_build` is set and the derived image is absent, or on `--rebuild` | Verified image the cluster can pull; nothing is built |
-| Compute and service startup | Engine container and existing exec | One project-image container; closed supervisor opens and starts sshd/app-server |
+| Compute and service startup | Engine container and existing exec | One project-image container; supervisor admits a childless boot, then shared initialization precedes its first sshd/app-server start |
 | Persistent environment filesystem | Existing container/volume lifetime | One environment disk, seeded once from the image and mounted over each top-level directory; it survives Pod and node replacement |
 | Explicit volume scopes | Existing separately retained volumes | Separately retained claims with the same explicit retention |
 | Default agent administration | Sudo inside the container | Sudo inside a Pod user namespace; no Pod NET_ADMIN or NET_RAW |
@@ -208,16 +208,56 @@ workloads have stopped; retained removal preserves it for reinstall.
 3. The Controller asks the engine to install the compiled rules in the exact
    namespace. The engine reads the installed kernel state back and returns its
    normalized digest. The Controller compares it with the compiled digest.
-4. When those digests match and, in strong mode, the policy Pod is ready under its
-   own baseline protection, one short boot-bound call opens the supervisor. It
-   starts sshd and one official Codex app-server.
-5. Shared setup runs in the same order and implementation as Docker. The exact
-   authenticated session and app-server become ready.
+4. The protected supervisor completes `prepare-open` while Closed, activating any
+   staged package under its existing checks before returning a boot-local attempt
+   token. The Controller then obtains a new actual primary rule read-back and,
+   in strong mode, current policy baseline, listener and endpoint evidence.
+5. The Controller joins the matching fresh protection evidence and sends one short
+   Open bound to the prepared boot, runtime, generation and token. At the actual
+   Closed-to-Open transition the supervisor enforces the network interface's
+   monotonic freshness bound from successful preparation. Open admits the boot
+   without starting sshd or Codex; its observed process generation remains zero.
+   Expired or mismatched preparation stays closed.
+6. Shared setup and initial credential publication use the existing authenticated
+   API-exec path and current admission checks. The existing StartRuntime then
+   starts one official Codex app-server and sshd with the intended positive
+   generation. Current installed-package verification preserves authorized cached
+   updates before that first start. Only afterward do the existing process,
+   authenticated-session and SSH checks publish usable readiness.
+   Retain the successful start effect's actual resource observation before saving
+   readiness, preserving the same owned identity and real process generation
+   without an additional inspection.
+
+Initial authentication does not stop or restart a throwaway app-server. An
+already-running process still drains before changed credentials are published,
+then restarts under the existing generation rules. Boot admission and restoration
+use current complete protection and exclusive-storage facts; application
+readiness additionally requires the actual managed child. A childless admitted
+boot cannot supply retained execution or connection authority. Start no child
+reaper until children exist, and preserve the same process count and supervision.
+Deferring sshd also prevents a same-Pod container restart from accepting a retained
+authorized key before initial publication completes.
 
 Startup, policy preparation and rule installation overlap whenever their inputs
 are available. Rule installation depends on the exact namespace identity, not on
 agent readiness. A current in-memory nonce binds opening to one container boot;
-restarts always begin closed. No persistent flag or prior receipt opens a new boot.
+restarts always begin closed. The private preparation/open contract, including
+exact replay and failure handling, is IFC-BACKEND-KUBERNETES-PROVIDER-001's
+private protected admission. Preparation overlaps independent work when possible;
+final admission read-back always follows its returned token. No persistent flag
+or prior receipt opens a new boot.
+
+SIGTERM delivered to the protected PID 1 ends the current Closed or Open boot
+through the existing whole-boot Close exit behavior. Register the signal before
+creating children and prioritize its pending event before another control request.
+The signal wakes the existing event loop; it need not interrupt a synchronous
+handler already in progress. It does not open a Closed boot, refresh admission,
+grant new authority or transfer continuation to a successor. Every subsequent boot
+starts Closed with a fresh nonce and identity, and refuses the prior boot's Open.
+Runtime-only StopRuntime continues to HUP-drain its exact managed child without
+ending the admitted boot. Keep termination grace and the storage/lifecycle fences
+in sections 7 and 8 unchanged: neither signal delivery nor supervisor exit proves
+exact Pod absence, zero replicas or exclusive ownership for another writer.
 Unexpected supervised child failure terminates that boot and returns to closed startup.
 
 The project image already contains its runtime. Do not recopy or reverify runtime,
@@ -236,7 +276,8 @@ writable by the agent as on Docker. Newly staged packages are verified once.
 | Closed supervisor and container protection readiness | Prevent work before current admission and require the configured container protection | Local process-start duration |
 | Policy Pod startup, strong only | Provide the mandatory hostname path | Parallel duration and added critical-path time |
 | Install/read back/compare | Establish the exact rules in this boot's namespace | Engine round-trip and kernel work |
-| Boot-bound open and service startup | Admit the verified boot and make its session available | Open-call and child-start durations |
+| Closed preparation and final read-back | Activate a staged package before starting the bounded admission attempt, then obtain fresh actual protection evidence | Package activation, preparation call and final read-back separately |
+| Boot-bound open and service startup | Admit the verified boot; publish initial inputs/authentication before its first managed services; verify the session | Separate Open, publication and first child-start durations |
 | Shared setup/session check | Materialize required inputs and verify useful connection | Shared setup and handshake durations |
 
 Record all durations and end-to-end time. The warm launch goal is 2 to 3 seconds.
@@ -251,6 +292,55 @@ Use API watches and child/readiness events. A disconnected watch performs a boun
 relist to recover missed changes; it never changes a mutation identity. No fixed
 five-second readiness sleep sits on launch. Packet probes belong to setup, compiler/
 inspector tests and acceptance, never admission. Doctor inspection remains read-only.
+
+Native preparation uses quotas from the validated immutable Deployment without a
+separate Controller quota query. The Controller still rejects disagreement with
+its durable installation configuration and owns current usage and quota admission.
+Current exact Controller selection determines whether startup/readiness waiting is
+needed before sending an owner request. A running selection uses the actual
+validated request as its service check. A failed or uncertain delivered request is
+reconciled under its original identity, never resubmitted as a new launch.
+
+### Native-to-Controller handoff
+
+Use the existing phase diagnostics to measure native selection/SSH preparation,
+Kubernetes connection and deployment loading, Controller selection, authenticated
+exec opening, exchange/completion, reply identity acceptance and local SSH/client
+registration. Emit static phase labels, hashed existing identities and monotonic
+intervals only. No payload, credentials, argv, paths or new persistent diagnostic
+store is needed. Parent/child intervals are explicitly nested; a completed timer
+does not assert a successful operation.
+
+Establish an instrumented baseline before changing handoff behavior. Optimize only
+the measured expensive path within its existing authority boundaries. Retain
+exact installation/Namespace/StatefulSet/Pod/container ownership and readiness,
+the identity fence after exec upgrade and before private stdin, and the new
+identity observation after confirmed reply/exit. Do not reuse pre-exchange facts
+for post-exchange acceptance. Partial, forbidden or failed reads remain unknown;
+changed identity and missing exit status retain the current uncertainty handling.
+For the measured Windows client-publication cost, the existing bounded PowerShell
+invocation may call `System.Diagnostics.Process.Start` directly instead of loading
+the general `Start-Process` cmdlet. Preserve the registered static URI, inherited
+Codex home, shell activation, hidden window, synchronous activation error and
+supervised deadline. No new dependency or background worker is required. Do not
+claim the complete importer interval is removed by this narrower change.
+The original connected request already receives launch completion; its recovery
+query and original operation identity remain unchanged.
+
+The bounded comparison uses the actual native registration command before each
+fresh environment, then measures public launch and checked useful work separately
+from registration. Prove that registration created the default SSH identity without
+an environment/PVC and launch reused it. Retain two baseline and two candidate
+observations with the same images, fixture and cache conditions, plus a retained
+restart with filesystem and exact-claim checks. Report variability and all
+unsplit time. The local unpublished image may retain only its existing registry
+lookup arrangement at the Docker CLI boundary; registration, image inspection,
+Controller publication, SSH preparation and launch must execute real product code.
+That arrangement proves no public-registry availability or registry latency.
+Use a task-owned native Codex home for client declarations so disposable test
+connections are not imported into the owner's running Desktop. The real native
+declaration and authenticated SSH paths still run; Desktop UI acceptance is not
+part of this timing comparison.
 
 ## 5. Identity, ownership and uncertainty
 
@@ -267,6 +357,32 @@ UID/resourceVersion checks and deletion uses exact UID preconditions. Only an
 authenticated exact GET 404 proves absence. Forbidden, timeout, failed list and
 server errors retain uncertainty and reservations. Recheck all three Namespace UIDs
 before effects and credential release; never adopt a changed namespace automatically.
+
+Within one bounded read-only operation, pass verified installation, owned-resource,
+Pod/container/boot and process observations to subordinate helpers instead of
+repeating the same discovery. Ordinary status uses the existing Controller
+publication for committed lifecycle/identity and a bounded exact-boot/process
+observation for current compute facts. It returns `EnvironmentStatusReport` under
+IFC-HOST-CONTROL-OPERATIONS-001, with unavailable facts null and prior admission
+verification explicitly historical at its original timestamps. It does not run
+lifecycle reconciliation, package/version execution, network-policy read-back or
+an authenticated-session readiness audit, and it writes no observation record.
+The Controller publication remains responsive during lifecycle work and carries
+no current readiness authority; unavailable Controller access fails visibly.
+
+Explicit `status --deep` and doctor retain full compatibility/enforcement inspection.
+Admission and readiness retain their current physical, process, network and
+authenticated-session requirements. Missing current facts remain unknown; they
+cannot be filled from an earlier request's readiness. Read-scope reuse ends on
+return, and mutations, changed bindings or failed observations invalidate affected
+facts. No TTL cache or continuous-observation lease is introduced.
+
+For owner control over API exec, verify the exact Controller workload/deployment
+and selected Pod/container binding, then recheck all three Namespace UIDs and the
+selected Pod/container after exec opens and before writing private request bytes.
+Accept the reply only while its exact target binding remains valid. Reusing local
+facts does not remove these boundaries, UID/resourceVersion preconditions, fresh
+admission read-back, boot-bound opening or credential-release checks.
 
 ## 6. Registration and live inputs
 
@@ -331,12 +447,37 @@ directories onto it, and Kubernetes mounts the disk over each of them on every
 boot. The root directory itself is read-only, so a new top-level directory cannot
 be created; `/tmp` and `/run` are memory-backed and do not persist.
 
+Normal-mode registration resolves the exact linux/amd64 image and its root
+directory layout before saving the prepared project. Store this bounded immutable
+fact with the image in existing Controller storage. The qualified native Docker
+connection may pull that exact image into its ordinary cache and inspect it in
+one temporary non-root container with no network, host mounts, credentials,
+capabilities or privilege escalation and a read-only root. Bound inspection and
+remove the exact temporary container, including any anonymous volumes, before
+reporting registration success. Create no environment or PVC during registration.
+Launch, seed recovery and reconnect do not repeat image-layout discovery.
+
+For normal first seeding and offline image replacement, declare the final
+per-directory PVC mounts in the first Pod. Its trusted image init container seeds the disk before the existing
+non-root main container starts in that same Pod; no seed-completion Pod replacement
+occurs. Verify the seed result against the registered exact-image layout before
+admission. A missing or mismatched layout refuses realization and requires a new
+registration. This pre-release amendment adds no legacy registration migration or
+layout-discovery fallback. Existing explicit storage-scope transfers keep their
+current lifecycle and claim retirement; no deferred-cleanup mechanism is added.
+
 The seed step runs as root inside the Pod's user namespace with CHOWN,
-DAC_OVERRIDE, FOWNER, FSETID and SETFCAP, and leaves the Pod template after its
-first success. The StatefulSet uses the on-delete update strategy, so a template
-change never restarts a running environment. A failed or incomplete seed leaves
-the environment closed. Strong mode keeps the image root read-only and puts only
-the home directory, `/workspace` and the Codex runtime directory on the disk.
+DAC_OVERRIDE, FOWNER, FSETID and SETFCAP, and leaves the future Pod template after
+success. The StatefulSet uses the on-delete update strategy, so this template
+change never restarts the current environment. If kubelet repeats the normal-mode
+init in that Pod after completion, it verifies the protected image, operation and
+layout markers and exits without copying, deleting, changing ownership, generating
+keys or executing retained filesystem content. Completion metadata stays outside
+all main-container subPath mounts. Interrupted seeding resumes its original
+operation and preserves the existing durable data-protection sequence. A failed
+or incomplete seed leaves the environment closed. Strong mode retains its current
+seed-and-replace sequence, keeps the image root read-only and puts only the home
+directory, `/workspace` and the Codex runtime directory on the disk.
 
 The environment owns its disk with no timer. Its StatefulSet uses claim retention
 `whenDeleted: Delete`, `whenScaled: Retain`; setup selects a storage class whose
@@ -362,6 +503,11 @@ journaled original identity. Unregister never silently removes work.
 
 ## 8. Automatic recovery
 
+The shared Controller surveys one selected environment asynchronously under
+SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER. Its read-only result is not a readiness
+cache or new recovery authority. The existing owner rejects stale results and
+alone performs fenced recovery effects; healthy acceptance repeats no survey.
+
 Kubernetes establishes node death and releases the old Pod and volume attachments.
 That relies on the cluster removing a dead node's object, as managed clusters do;
 where nothing does, the environment stays blocked and visible until the node
@@ -379,6 +525,17 @@ write failures remain visible and cannot become Ready. Drain/eviction may interr
 a turn; recovery preserves its history but never automatically replays uncertain input.
 No disruption budget implies transparent live-task migration.
 
+Replacing the owned Hub may change its private ingress source while the admitted
+environment boot and process remain running. The existing recovery owner installs
+and reads back the exact new binding, rechecks current Hub identity, primary and
+exclusive storage, and retains a fresh admission snapshot for that verified
+binding. Require the previous admitted boot, unchanged plan, policy binding and
+workload authority; revoked, unknown or replaced boot evidence cannot authorize
+this transition. Its new receipt and binding timestamp describe the actual
+network update. Ordinary read-only re-observation preserves the original binding
+and cannot manufacture this proof. Native exec and reconnect must remain usable
+after Slack recovers, with the same environment, boot, process, thread and claims.
+
 ## 9. Remote access and independent Hub control
 
 Existing checkout/registered-project and session selectors identify the work.
@@ -388,8 +545,11 @@ cluster binding; the Controller uses its projected credential and never executes
 a project-supplied kubeconfig plugin.
 
 `spacesuit ssh-proxy --registered-project PROJECT_ID --session NAME` resolves the
-owned current Pod and forwards only port 2222, with no public bind or arbitrary
-destination. Stdout is SSH bytes and diagnostics use stderr. Retained host-key
+owned current Pod and reaches only port 2222, with no public bind or arbitrary
+destination. Retained reconnect combines the immutable local admission guard and
+fixed loopback SSH relay in one API exec stream, as defined by the provider interface.
+Its single connection-lifetime helper adds no service or store, and stdin half-close
+preserves the remaining server response. Stdout is SSH bytes and diagnostics use stderr. Retained host-key
 pinning, user authentication and restricted Hub forced commands remain unchanged.
 An unknown or restarted boot cannot inherit a prior attachment. During observation
 loss, authenticate the exact admitted boot using its existing generation-bound control
@@ -440,6 +600,35 @@ through its ordinary service path; no additional helper writer is introduced.
 Phone Remote keeps upstream pairing/login; Slack keeps outbound Socket Mode;
 VS Code uses SSH into the same workspace. No native machine stays resident.
 
+### Normal launch batching
+
+Normal workspace acquisition combines adjacent preparation/Git/flush work within
+its existing journal phase. Keep the durable Publishing transition before the
+recoverable final move; a single remote command is not a transaction or permission
+to remove that boundary. Resolve remote refs at the existing launch-time boundary
+and retain credential restrictions, exact-commit verification and staging ownership.
+Derive each batch's aggregate execution deadline from its constituent commands'
+existing budgets; combining commands must not impose one command's budget on the
+entire workspace or publication batch.
+
+After current boot admission and installed-runtime/process inspection, an initial
+publication with no running managed process may combine the existing fixed file,
+context, requirement and authentication publishers in one exec. The shared owner
+supplies typed inputs and whether the host authentication source changed; the
+provider binds the whole bounded operation to the exact current primary. Use the
+same publishers and checks, runtime-user privileges for user files and only the
+existing sudo path for managed requirements. Preserve valid in-container renewed
+authentication when its host source is unchanged. Stop on the first failed step;
+do not report receipts, start services, replay automatically or imply rollback
+after partial/unknown completion. Running-process refresh and Strong mode retain
+their existing sequence and admission boundaries.
+
+Registration prepares the default environment's existing native SSH keypair and
+directory/include scaffolding. Runtime endpoint, server key, current storage and
+boot/network authority remain launch facts. Keep captured contents single-copy in
+existing private project storage; encode the bounded transient publication stream
+without introducing a persistent bundle, new process/service or dependency.
+
 ## 10. Health, bounds and diagnostics
 
 Fixed local exec liveness checks detect dead/hung machinery, not API, Slack or model
@@ -467,6 +656,12 @@ Network budgets are in the network design. Existing quotas default to 32 total
 and 16 running environments; pending/uncertain work retains its reservation.
 Requested bounds must be enforceable. Report logical identity, phase, duration
 and typed reason; redact private paths, credentials, raw API errors and task content.
+
+For bounded launch feedback, distinguish the scheduling/storage-ready wait,
+actual seed work and main-container startup within first-Pod readiness. Use the
+existing phase diagnostics and current Pod/init observations, state their timing
+resolution and overlap, and retain only concise samples. Registration and launch
+to checked useful work remain separate measurements.
 
 ## 11. Updates and removal
 

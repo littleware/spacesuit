@@ -3,13 +3,13 @@ id: FR-RADIO-001-BINDING
 aliases: []
 type: fr
 title: Route authorized provider conversations to exact Codex threads
-status: draft
+status: active
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -136,6 +136,11 @@ And Spacesuit does not claim to enumerate evict exclude or prevent reconnect of 
 6. Two projects receive simultaneous events with identical provider-local timestamps.
 
 ## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) from typed Radio failures and sanitized binding/generation agreement verdicts.
+- Metrics: `cross_route_dispatch_count` counts dispatches observed by the negative route-binding probes.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Redacted route records, registration receipts, provider high-water cursors,
   generation and Radio lease fences, client-admission and continuity

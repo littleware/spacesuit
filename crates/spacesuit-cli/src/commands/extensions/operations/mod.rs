@@ -15,9 +15,10 @@ use spacesuit_core::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
         DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
         DoctorInspection, DurabilityScope, EnvironmentCompatibilityReport, EnvironmentSetGuard,
-        EnvironmentStateRecord, ExportPreview, LifecycleState, OperationScope, OperationsStore,
-        RecoveryInspection, ResolvedSchemaVersions, ResourceActivity, ResourceObservation,
-        VersionReport, current_timestamp,
+        EnvironmentStateRecord, EnvironmentStatusObservation, EnvironmentStatusReport,
+        ExportPreview, LifecycleState, OperationScope, OperationsStore, RecoveryInspection,
+        ResolvedSchemaVersions, ResourceActivity, ResourceObservation, VersionReport,
+        current_timestamp,
     },
     runtime_control::DeleteClaim,
 };
@@ -101,13 +102,32 @@ pub struct StatusCommand {
     #[arg(long = "session", value_name = "NAME", conflicts_with = "environment")]
     session: Option<EnvironmentInstanceId>,
 
-    /// Select human or closed JSON compatibility output.
+    /// Run full compatibility and enforcement inspection.
+    #[arg(long)]
+    deep: bool,
+
+    /// Select human or closed JSON status output.
     #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
     format: StatusFormat,
 }
 
 impl StatusCommand {
     pub fn run(self) -> Result<(), CommandError> {
+        if !self.deep {
+            let (report, provider) = selected_status(
+                &self.config,
+                &self.project,
+                &self.environment,
+                &self.session,
+            )?;
+            return render_current_status(
+                &report,
+                provider,
+                self.format,
+                &mut io::stdout().lock(),
+                &mut io::stderr().lock(),
+            );
+        }
         let (state, enforcement) = selected_observation(
             &self.config,
             &self.project,
@@ -128,6 +148,68 @@ impl StatusCommand {
             &mut io::stderr().lock(),
         )
     }
+}
+
+fn render_current_status(
+    report: &EnvironmentStatusReport,
+    provider: ProviderKind,
+    format: StatusFormat,
+    output: &mut impl io::Write,
+    error_output: &mut impl io::Write,
+) -> Result<(), CommandError> {
+    report.validate()?;
+    let printed = match format {
+        StatusFormat::Json => writeln!(
+            output,
+            "{}",
+            serde_json::to_string(report).expect("the validated status report always serializes")
+        ),
+        StatusFormat::Human => {
+            let observed = report.current.as_ref();
+            let running = |value: Option<bool>| match value {
+                Some(true) => "running",
+                Some(false) => "stopped",
+                None => "unknown",
+            };
+            writeln!(
+                output,
+                "environment {} project={} recorded-lifecycle={:?} generation={}",
+                report.environment_id,
+                report.project_id,
+                report.recorded_lifecycle,
+                report
+                    .environment_generation
+                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
+            )
+            .and_then(|()| {
+                writeln!(
+                    output,
+                    "current compute={} app-server={} observed-at={}",
+                    running(observed.map(|value| value.compute_running)),
+                    running(observed.and_then(|value| value.app_server_running)),
+                    observed.map_or("unknown", |value| value.observed_at.as_str()),
+                )
+            })
+            .and_then(|()| match &report.last_verification {
+                Some(value) => writeln!(
+                    output,
+                    "last-verification {:?} verified-at={} observed-at={}",
+                    value.observation, value.verified_at, value.observed_at
+                ),
+                None => writeln!(output, "last-verification unknown"),
+            })
+        }
+    };
+    printed.unwrap_or_else(|error| panic!("failed printing to stdout: {error}"));
+    if provider == ProviderKind::Kubernetes {
+        let note = "Container-engine access is unavailable on Kubernetes; default-mode engine requests are ineffective.";
+        match format {
+            StatusFormat::Human => writeln!(output, "{note}"),
+            StatusFormat::Json => writeln!(error_output, "{note}"),
+        }
+        .unwrap_or_else(|error| panic!("failed printing status note: {error}"));
+    }
+    Ok(())
 }
 
 fn render_status(
@@ -3022,7 +3104,75 @@ fn selected_identity(
     Ok((project_id, environment_id))
 }
 
-/// Select read-only facts from the lifecycle owner, without populating a host catalog.
+/// Read committed owner facts, then observe only the selected compute and process.
+fn selected_status(
+    config: &PathBuf,
+    project: &Option<String>,
+    environment: &Option<String>,
+    session: &Option<EnvironmentInstanceId>,
+) -> Result<(EnvironmentStatusReport, ProviderKind), CommandError> {
+    use spacesuit_runtime::ControllerAdminRequest;
+    let (project_id, environment_id) = selected_identity(config, project, environment, session)?;
+    if let Some(runtime) = runtime::kubernetes::for_project(&project_id)? {
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let response = system.controller_admin(&ControllerAdminRequest::EnvironmentStatus {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+        })?;
+        let report = controller_status(response, &project_id, &environment_id, |target| {
+            runtime::kubernetes::provider(&system)
+                .ok()?
+                .observe_environment_status(target)
+                .ok()
+        })?;
+        return Ok((report, ProviderKind::Kubernetes));
+    }
+    let system = radio::radio_system()?;
+    let response = system.controller_admin(&ControllerAdminRequest::EnvironmentStatus {
+        project_id: project_id.clone(),
+        environment_id: environment_id.clone(),
+    })?;
+    let report = controller_status(response, &project_id, &environment_id, |target| {
+        DockerFoundationProvider::new(system.target().clone())
+            .observe_environment_status(target)
+            .ok()
+    })?;
+    Ok((report, ProviderKind::Docker))
+}
+
+fn controller_status<R: RuntimeResources>(
+    response: spacesuit_runtime::ControllerAdminResponse<R>,
+    project_id: &Id,
+    environment_id: &Id,
+    observe: impl FnOnce(
+        &spacesuit_core::backend::AppServerRequest<R>,
+    ) -> Option<EnvironmentStatusObservation>,
+) -> Result<EnvironmentStatusReport, CommandError> {
+    let spacesuit_runtime::ControllerAdminResponse::EnvironmentStatus { mut report, target } =
+        response
+    else {
+        return Err(HostControlError::backend_rejected(
+            "Controller environment status is unavailable",
+        )
+        .into());
+    };
+    report.validate()?;
+    if &report.project_id != project_id
+        || &report.environment_id != environment_id
+        || target.as_ref().is_some_and(|target| {
+            target.resources.project_id() != project_id
+                || target.resources.environment_id() != environment_id
+                || target.process_generation == 0
+        })
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    report.current = target.as_deref().and_then(observe);
+    report.validate()?;
+    Ok(*report)
+}
+
+/// Select full read-only inspection for explicit deep status and diagnostics.
 fn selected_observation(
     config: &PathBuf,
     project: &Option<String>,
@@ -3910,8 +4060,87 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_status_preserves_unknown_current_facts_and_historical_verification() {
+        use spacesuit_core::{
+            configuration::ProviderKind,
+            host_control::AdmissionObservation,
+            operations::{EnvironmentStatusReport, EnvironmentStatusVerification},
+        };
+        use spacesuit_runtime::ControllerAdminResponse;
+        type Response = ControllerAdminResponse<spacesuit_provider_docker::DockerResourceSet>;
+        let project = Id::new("project-status").unwrap();
+        let environment = Id::new("environment-status").unwrap();
+        let mut report = EnvironmentStatusReport::absent(project.clone(), environment.clone());
+        report.recorded_lifecycle = LifecycleState::Ready;
+        report.last_verification = Some(EnvironmentStatusVerification {
+            verified_at: "2026-10-14T00:00:01Z".to_owned(),
+            observed_at: "2026-10-14T00:00:02Z".to_owned(),
+            observation: AdmissionObservation::Healthy,
+        });
+        let observed = super::controller_status(
+            Response::EnvironmentStatus {
+                report: Box::new(report.clone()),
+                target: None,
+            },
+            &project,
+            &environment,
+            |_| panic!("no recorded target may be probed"),
+        )
+        .unwrap();
+        assert_eq!(observed, report);
+        assert!(super::controller_status(Response::Failed {
+            failure: spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable,
+        }, &project, &environment, |_| None).is_err());
+        assert!(
+            super::controller_status(
+                Response::EnvironmentStatus {
+                    report: Box::new(report.clone()),
+                    target: None,
+                },
+                &Id::new("different-project").unwrap(),
+                &environment,
+                |_| None
+            )
+            .is_err()
+        );
+        for provider in [ProviderKind::Docker, ProviderKind::Kubernetes] {
+            let (mut output, mut error_output) = (Vec::new(), Vec::new());
+            super::render_current_status(
+                &report,
+                provider,
+                super::StatusFormat::Json,
+                &mut output,
+                &mut error_output,
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<EnvironmentStatusReport>(&output).unwrap(),
+                report
+            );
+            assert_eq!(error_output.is_empty(), provider == ProviderKind::Docker);
+            output.clear();
+            error_output.clear();
+            super::render_current_status(
+                &report,
+                provider,
+                super::StatusFormat::Human,
+                &mut output,
+                &mut error_output,
+            )
+            .unwrap();
+            let rendered = String::from_utf8(output).unwrap();
+            assert!(rendered.contains("recorded-lifecycle=Ready"));
+            assert!(
+                rendered.contains("current compute=unknown app-server=unknown observed-at=unknown")
+            );
+            assert!(rendered.contains("last-verification Healthy verified-at=2026-10-14T00:00:01Z observed-at=2026-10-14T00:00:02Z"));
+        }
+    }
+
+    #[test]
     fn status_and_removal_accept_named_sessions() {
         assert!(Cli::try_parse_from(["spacesuit", "status", "--session", "review-a"]).is_ok());
+        assert!(Cli::try_parse_from(["spacesuit", "status", "--deep", "--format", "json"]).is_ok());
         assert!(
             Cli::try_parse_from([
                 "spacesuit",

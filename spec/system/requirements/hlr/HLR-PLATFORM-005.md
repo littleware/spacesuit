@@ -3,12 +3,12 @@ id: HLR-PLATFORM-005
 aliases: []
 type: hlr
 title: Operate persistent interactive headless and concurrent environments safely
-status: draft
+status: active
 module: platform
 owners: ['@emyhrer']
 priority: must
 created: '2026-07-20'
-updated: '2026-08-24'
+updated: '2026-10-20'
 ---
 
 # HLR-PLATFORM-005: Operate persistent interactive headless and concurrent environments safely

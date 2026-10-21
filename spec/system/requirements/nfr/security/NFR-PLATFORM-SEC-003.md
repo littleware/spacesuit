@@ -3,12 +3,12 @@ id: NFR-PLATFORM-SEC-003
 aliases: []
 type: nfr
 title: Authenticate and bound Radio authority
-status: draft
+status: active
 category: security
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-30'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007, HLR-PLATFORM-008]
 applies_to:
   modules: [configuration-policy, host-control, projections, codex, environment, network-control, radio]

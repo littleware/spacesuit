@@ -155,11 +155,9 @@ impl KubernetesRuntimeProvider {
             let result = self.captured(
                 selected,
                 &[
-                    "/bin/sh".into(),
-                    "-c".into(),
-                    VERIFY_REQUIREMENTS.into(),
-                    "spacesuit-verify-requirements".into(),
-                    digest.as_str()[7..].into(),
+                    spacesuit_admission_supervisor::EXECUTABLE.into(),
+                    "verify-requirements".into(),
+                    digest.as_str().into(),
                 ],
                 zeroize::Zeroizing::new(Vec::new()),
                 1024,
@@ -233,6 +231,38 @@ impl KubernetesRuntimeProvider {
         )
     }
 
+    pub fn publish_launch_inputs(
+        &self,
+        resources: &KubernetesResourceSet,
+        inputs: materialize::LaunchInputs,
+    ) -> Result<(), ProviderFailure> {
+        if resources.mode() != PrivilegeMode::Default {
+            return Err(requirements_conflict().into());
+        }
+        materialize::publish_launch_inputs(
+            resources.primary_ownership(),
+            resources.runtime_user(),
+            resources.workspace_id(),
+            inputs,
+            &mut |command_budgets, argv, input| {
+                let (selected, primary, _) =
+                    self.current_primary(resources, RuntimeTransportAccess::New)?;
+                if !primary.app_server_processes.is_empty() {
+                    return Err(requirements_conflict().into());
+                }
+                self.captured(
+                    &selected,
+                    &argv,
+                    input.map_or_else(Default::default, SecretBytes::into_zeroizing),
+                    4 * 1024 * 1024,
+                    Duration::from_secs(60 * command_budgets as u64),
+                )
+                .map_err(Into::into)
+            },
+        )
+        .map(|_| ())
+    }
+
     pub fn publish_generated(
         &self,
         resources: &KubernetesResourceSet,
@@ -295,20 +325,6 @@ impl KubernetesRuntimeProvider {
         .map(|_| ())
     }
 }
-
-const VERIFY_REQUIREMENTS: &str = r#"set -eu
-for parent in /etc /etc/codex; do
-    test -d "$parent" && test ! -L "$parent"
-    test "$(stat -c %u -- "$parent")" = 0
-    test ! -w "$parent"
-done
-target=/etc/codex/requirements.toml
-test -f "$target" && test ! -L "$target"
-test "$(stat -c %u:%a -- "$target")" = 0:444
-test ! -w "$target"
-actual=$(sha256sum -- "$target")
-test "${actual%% *}" = "$1"
-"#;
 
 #[cfg(test)]
 mod tests {

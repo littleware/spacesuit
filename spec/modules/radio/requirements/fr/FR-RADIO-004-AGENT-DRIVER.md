@@ -3,13 +3,13 @@ id: FR-RADIO-004-AGENT-DRIVER
 aliases: []
 type: fr
 title: Drive Codex through an accepted official app-server surface
-status: draft
+status: active
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-07'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-003-AUTHORITY, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -211,6 +211,11 @@ And transport loss or malformed responses retain the existing environment-sessio
    accepted by the app-server has an effect, and the later response is stale.
 
 ## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) from the existing Radio result and sanitized session/fence agreement verdicts.
+- Metrics: `app_server_count` and `raw_frame_leak_count` come from the required process inventory and retention/projection scan.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Exact runtime/generated-schema digests, capability/transport corpus digest,
   single-environment/app-server process proof, session authentication and

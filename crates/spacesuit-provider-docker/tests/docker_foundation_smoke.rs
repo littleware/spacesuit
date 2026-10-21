@@ -857,7 +857,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
     let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
-    let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
+    let mut cleanup = FoundationCleanup::new(context, owner.clone(), nonce.clone());
     let journal_directory = temporary_directory(serial);
     fs::create_dir(&journal_directory).unwrap();
     let mut journal = Journal::open(journal_directory.join("operations.jsonl")).unwrap();
@@ -900,7 +900,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         ),
     );
     let resources = workspace_response(first);
-    cleanup.track(&resources);
+    cleanup.capture(&resources).unwrap();
     assert!(!resources.running);
 
     let started = workspace_response(invoke_operation(
@@ -5091,6 +5091,228 @@ fn temporary_directory(serial: u128) -> PathBuf {
 
 fn supervision_limits(bytes: u64, timeout: Duration) -> SupervisionLimits {
     SupervisionLimits::new(bytes, bytes, timeout).unwrap()
+}
+
+// Only the local foundation selector uses this guard. Its fixed inventory is
+// captured immediately after creation; labels never authorize finding or
+// deleting additional objects.
+struct FoundationCleanup {
+    context: String,
+    owner: Id,
+    nonce: Id,
+    objects: Vec<(ResourceKind, String, serde_json::Value)>,
+    finished: bool,
+}
+
+impl FoundationCleanup {
+    fn new(context: String, owner: Id, nonce: Id) -> Self {
+        Self {
+            context,
+            owner,
+            nonce,
+            objects: Vec::new(),
+            finished: false,
+        }
+    }
+
+    fn capture(&mut self, resources: &DockerResourceSet) -> Result<(), String> {
+        for (kind, name) in [
+            (
+                ResourceKind::Container,
+                resources.compute_instance_id.as_ref().map(Id::as_str),
+            ),
+            (ResourceKind::Network, resources.network_name.as_deref()),
+            (ResourceKind::Volume, resources.volume_name.as_deref()),
+        ] {
+            let name = name.ok_or("foundation resource identity is missing")?;
+            let observed = self.inspect(kind, name)?;
+            let identity = self.identity(kind, &observed)?;
+            let reference = if kind == ResourceKind::Volume {
+                name.to_owned()
+            } else {
+                identity["Id"].as_str().unwrap().to_owned()
+            };
+            self.objects.push((kind, reference, identity));
+        }
+        Ok(())
+    }
+
+    fn command(&self, arguments: &[&str]) -> Result<Vec<u8>, String> {
+        let child = Command::new("docker")
+            .args(["--context", &self.context])
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| "foundation cleanup command could not start")?;
+        let result = supervise_child(
+            child,
+            None,
+            supervision_limits(256 * 1024, Duration::from_secs(15))
+                .with_drain_timeout(Duration::from_secs(1))
+                .unwrap(),
+            CancellationToken::default(),
+        )
+        .map_err(|_| "foundation cleanup command could not be supervised")?;
+        if result.termination != SupervisedTermination::Natural
+            || result.process
+                != (spacesuit_core::process::NativeProcessTermination::Exit { exit_code: 0 })
+        {
+            return Err("foundation cleanup command did not complete successfully".to_owned());
+        }
+        Ok(result.stdout)
+    }
+
+    fn noun(kind: ResourceKind) -> &'static str {
+        match kind {
+            ResourceKind::Container => "container",
+            ResourceKind::Network => "network",
+            ResourceKind::Volume => "volume",
+        }
+    }
+
+    fn inspect(&self, kind: ResourceKind, reference: &str) -> Result<serde_json::Value, String> {
+        serde_json::from_slice(&self.command(&[
+            Self::noun(kind),
+            "inspect",
+            "--format",
+            "{{json .}}",
+            reference,
+        ])?)
+        .map_err(|_| "foundation cleanup inspection was invalid".to_owned())
+    }
+
+    fn identity(
+        &self,
+        kind: ResourceKind,
+        observed: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let labels = if kind == ResourceKind::Container {
+            &observed["Config"]["Labels"]
+        } else {
+            &observed["Labels"]
+        };
+        if labels["dev.spacesuit.owner"].as_str() != Some(self.owner.as_str())
+            || labels["dev.spacesuit.creation-nonce"].as_str() != Some(self.nonce.as_str())
+        {
+            return Err("foundation cleanup ownership changed; preserving resource".to_owned());
+        }
+        let fields: &[&str] = if kind == ResourceKind::Volume {
+            // Docker volumes have no immutable ID. Retain their creation
+            // metadata as the available incarnation proof, never just a name.
+            &["Name", "CreatedAt", "Mountpoint", "Driver", "Scope"]
+        } else {
+            &["Id", "Name", "Created"]
+        };
+        let mut identity = json!({ "Labels": labels });
+        for &field in fields {
+            if observed[field].as_str().is_none_or(str::is_empty) {
+                return Err("foundation cleanup incarnation is incomplete".to_owned());
+            }
+            identity[field] = observed[field].clone();
+        }
+        if kind == ResourceKind::Volume {
+            identity["Options"] = observed["Options"].clone();
+        }
+        Ok(identity)
+    }
+
+    fn listed(&self, kind: ResourceKind, reference: &str) -> Result<bool, String> {
+        let mut arguments = vec![Self::noun(kind), "ls"];
+        if kind == ResourceKind::Container {
+            arguments.push("--all");
+        }
+        if kind != ResourceKind::Volume {
+            arguments.push("--no-trunc");
+        }
+        arguments.extend([
+            "--format",
+            if kind == ResourceKind::Volume {
+                "{{json .Name}}"
+            } else {
+                "{{json .ID}}"
+            },
+        ]);
+        let output = self.command(&arguments)?;
+        let mut found = false;
+        for line in output
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            let value: String = serde_json::from_slice(line)
+                .map_err(|_| "foundation cleanup inventory was invalid")?;
+            found |= value == reference;
+        }
+        Ok(found)
+    }
+
+    fn cleanup(&self) -> Result<(), String> {
+        for (kind, reference, captured) in &self.objects {
+            // Only a successful, complete inventory can establish absence.
+            if !self.listed(*kind, reference)? {
+                continue;
+            }
+            let observed = self.inspect(*kind, reference)?;
+            if self.identity(*kind, &observed)? != *captured {
+                return Err("foundation resource was replaced; preserving replacement".to_owned());
+            }
+            if *kind == ResourceKind::Network
+                && observed["Containers"]
+                    .as_object()
+                    .is_none_or(|members| !members.is_empty())
+            {
+                return Err("foundation network has attached containers; preserving it".to_owned());
+            }
+            if *kind == ResourceKind::Volume {
+                let attached = self.command(&[
+                    "container",
+                    "ls",
+                    "--all",
+                    "--filter",
+                    &format!("volume={reference}"),
+                    "--format",
+                    "{{json .ID}}",
+                ])?;
+                if !attached.iter().all(u8::is_ascii_whitespace) {
+                    return Err(
+                        "foundation volume has attached containers; preserving it".to_owned()
+                    );
+                }
+                if self.identity(*kind, &self.inspect(*kind, reference)?)? != *captured {
+                    return Err("foundation volume was replaced; preserving replacement".to_owned());
+                }
+            }
+            let mut arguments = vec![Self::noun(*kind), "rm"];
+            if *kind == ResourceKind::Container {
+                arguments.push("--force");
+            }
+            arguments.push(reference);
+            self.command(&arguments)?;
+            if self.listed(*kind, reference)? {
+                return Err("foundation resource remains after cleanup".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        // A failed check is visible, and must not trigger another removal on
+        // unwind against a potentially changed inventory.
+        self.finished = true;
+        self.cleanup()
+            .expect("foundation cleanup was not confirmed");
+    }
+}
+
+impl Drop for FoundationCleanup {
+    fn drop(&mut self) {
+        if !self.finished
+            && let Err(error) = self.cleanup()
+        {
+            eprintln!("foundation cleanup incomplete: {error}");
+        }
+    }
 }
 
 struct OwnedCleanup {

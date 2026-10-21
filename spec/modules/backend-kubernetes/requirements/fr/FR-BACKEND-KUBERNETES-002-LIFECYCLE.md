@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-19'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -27,6 +27,10 @@ The common CLI validates and formats results through the shared administration A
 Registration reads the runtime from the project configuration and checks that the
 selected image is available and verified before any effect. On Docker it keeps the
 existing project-image build rule; on Kubernetes it builds nothing.
+For normal Kubernetes mode, registration SHALL also capture the bounded root
+directory layout of that exact platform image in the existing prepared project.
+Launch and reconnect reuse these immutable image facts. Registration creates no
+environment storage; disks remain allocated per environment at launch.
 Subsequent launch, exec, codex, status, stop and remove resolve the saved runtime;
 they take no runtime selector. Registration creates no environment.
 
@@ -55,6 +59,40 @@ same StatefulSet and environment disk, preserve workspace and Codex state and
 independently retained volume scopes, and keep startup closed until replacement
 completes. Interruption preserves those data scopes for recovery of the same
 operation. The old operating-system contents need not be retained for rollback.
+
+Normal-mode first seeding and offline image replacement SHALL declare the final
+persistent mounts before creating the Pod. The trusted image init container seeds or resumes the disk and
+the main container starts in that same Pod. Successful completion removes init
+from the future Pod template without replacing the current Pod. A repeated init
+for an already completed operation checks protected completion metadata and leaves
+persisted data untouched. Strong-mode seeding and replacement remain unchanged.
+Existing explicit transfers between storage scopes keep their current lifecycle;
+this amendment adds no data migration or delayed claim retirement.
+
+Normal-mode launch SHALL batch workspace acquisition commands within the existing
+durable Acquiring/Publishing journal boundaries. Publication remains recoverable
+after an interrupted command or lost reply; batching cannot overwrite foreign
+workspace contents or change remote-ref selection. Initial projection, context,
+managed-requirement and authentication publication SHALL share a bounded admitted
+exec when no managed Codex process is running. Preserve per-target ownership,
+symlink, integrity, permissions and atomic-publication checks. An unchanged host
+authentication source preserves valid credentials renewed inside the environment.
+Any failed or uncertain batch prevents service start and remains visibly partial.
+Strong mode and later credential replacement of a running process stay unchanged.
+
+Normal registration SHALL prepare the default environment's native SSH identity
+and local configuration scaffolding. Actual endpoint/server-key binding remains
+at launch. Reuse the existing captured inputs and image facts; do not retain a
+second credential/payload cache or allocate environment disks during registration.
+
+Native launch diagnostics SHALL distinguish local preparation, Controller selection,
+request exchange, reply acceptance and local client publication with bounded,
+metadata-only monotonic timings. Timing or diagnostic failure cannot change the
+operation result. Optimize measured handoff work within its existing authority
+boundaries: independent reads may overlap, but every required identity observation
+and pre-input/post-reply fence remains current. No observation may cross a mutation
+or supply authority to a later request. Preserve original-operation reconciliation,
+confirmed completion, existing admission and all storage/persistence semantics.
 
 Launch reuses healthy work. Fresh remains create-only. Stop holds replicas at zero.
 Removal uses exact owned identities, including partial creations, and preserves

@@ -3,13 +3,13 @@ id: FR-PLATFORM-002-PLATFORM
 aliases: []
 type: fr
 title: Qualify native host, local runtime, and target cells
-status: draft
+status: active
 module: platform
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-14'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-001, NFR-PLATFORM-REL-002]
@@ -105,6 +105,11 @@ And neither native executable is launched through a WSL user-invocation chain
 7. macOS signature, notarization, stapling, Gatekeeper, or uninstall ownership evidence is absent or stale.
 
 ## Observability evidence
+
+- Logs: `testcase_id` and `cell_id` in the required per-cell qualification record, together with command and outcome.
+- Metrics: `failed_cell_count` and `skipped_cell_count` are derived from that same required support matrix; elapsed test measurements retain their stated completion boundary.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Per-cell host and hardware identity, exact runtime/backend versions, artifact
   digests, commands, Windows shell/terminal identity and native process ancestry,

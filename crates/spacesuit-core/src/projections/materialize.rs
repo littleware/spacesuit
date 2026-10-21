@@ -24,7 +24,9 @@ mod authentication;
 pub use authentication::{authentication_matches, has_authentication, publish_authentication};
 mod requirements;
 pub use requirements::reconcile_managed_requirements;
+mod launch;
 pub mod live;
+pub use launch::{LaunchInputs, publish_launch_inputs};
 
 const WORKSPACE_PATH: &str = "/workspace";
 const CONTEXT_INJECTOR_PATH: &str = "/usr/local/bin/spacesuit-context-injector";
@@ -185,52 +187,81 @@ struct ContextAssignment {
     target: String,
 }
 
+struct PublicationCommand {
+    arguments: Vec<String>,
+    input: Option<SecretBytes>,
+}
+
+struct PreparedFilePublication {
+    command: PublicationCommand,
+    published: Vec<PublishedProjection>,
+}
+
+impl PreparedFilePublication {
+    fn publish(
+        self,
+        ownership: &OwnershipProof,
+        execute: &mut Execute<'_>,
+    ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+        let result = execute(
+            WorkloadGate::Projections,
+            self.command.arguments,
+            self.command.input,
+        )?;
+        if result.exit_code != Some(0) {
+            return Err(uncertain());
+        }
+        self.published
+            .into_iter()
+            .map(|publication| projection_receipt(ownership, publication))
+            .collect::<Result<_, _>>()
+            .map_err(|_| uncertain())
+    }
+}
+
 pub fn publish_files(
     ownership: &OwnershipProof,
     files: Vec<ProjectionFile>,
     execute: &mut Execute<'_>,
 ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
-    if files.is_empty() {
-        return Ok(Vec::new());
-    }
+    let mut receipts = Vec::new();
+    prepare_files(files, |publication| {
+        receipts.extend(publication.publish(ownership, execute)?);
+        Ok(())
+    })
+    .map_err(|error| after_publication(error, !receipts.is_empty()))?;
+    Ok(receipts)
+}
 
-    let mut receipts = Vec::with_capacity(files.len());
+fn prepare_files(
+    files: Vec<ProjectionFile>,
+    mut visit: impl FnMut(PreparedFilePublication) -> Result<(), ProviderFailure>,
+) -> Result<(), ProviderFailure> {
     let mut batch = Vec::new();
     let mut batch_content_bytes = 0usize;
     for file in files {
         let content_len = file.content_len();
         if content_len > MAX_PROJECTION_BATCH_CONTENT_BYTES {
             if !batch.is_empty() {
-                receipts.extend(
-                    publish_batch(ownership, std::mem::take(&mut batch), execute)
-                        .map_err(|error| after_publication(error, !receipts.is_empty()))?,
-                );
+                visit(prepare_batch(std::mem::take(&mut batch))?)?;
                 batch_content_bytes = 0;
             }
-            let receipt = publish_file(ownership, file, execute)
-                .map_err(|error| after_publication(error, !receipts.is_empty()))?;
-            receipts.push(receipt);
+            visit(prepare_file(file)?)?;
             continue;
         }
         if batch.len() == MAX_PROJECTION_BATCH_FILES
             || batch_content_bytes.saturating_add(content_len) > MAX_PROJECTION_BATCH_CONTENT_BYTES
         {
-            receipts.extend(
-                publish_batch(ownership, std::mem::take(&mut batch), execute)
-                    .map_err(|error| after_publication(error, !receipts.is_empty()))?,
-            );
+            visit(prepare_batch(std::mem::take(&mut batch))?)?;
             batch_content_bytes = 0;
         }
         batch_content_bytes += content_len;
         batch.push(file);
     }
     if !batch.is_empty() {
-        receipts.extend(
-            publish_batch(ownership, batch, execute)
-                .map_err(|error| after_publication(error, !receipts.is_empty()))?,
-        );
+        visit(prepare_batch(batch)?)?;
     }
-    Ok(receipts)
+    Ok(())
 }
 
 pub fn reconcile_files(
@@ -240,7 +271,35 @@ pub fn reconcile_files(
     files: Vec<ProjectionFile>,
     execute: &mut Execute<'_>,
 ) -> Result<Vec<ProjectionFileRecord>, ProviderFailure> {
+    let (current, removed, checks) = prepare_reconciliation(runtime_user, prior, &files)?;
+    for arguments in checks {
+        let result = execute(WorkloadGate::AttachOrExec, arguments, None)?;
+        if result.exit_code != Some(0) {
+            return Err(provider_contract());
+        }
+    }
+    let published = !files.is_empty();
+    publish_files(ownership, files, execute)?;
+    if !removed.is_empty() {
+        check_targets(&removed, true, true, None, &[], execute)
+            .map_err(|error| after_publication(error, published))?;
+    }
+    Ok(current)
+}
+
+type Reconciliation = (
+    Vec<ProjectionFileRecord>,
+    Vec<ProjectionFileRecord>,
+    Vec<Vec<String>>,
+);
+
+fn prepare_reconciliation(
+    runtime_user: &str,
+    prior: &[ProjectionFileRecord],
+    files: &[ProjectionFile],
+) -> Result<Reconciliation, ProviderFailure> {
     let current: Vec<_> = files.iter().map(ProjectionFileRecord::from).collect();
+    let mut checks = Vec::new();
     if files.iter().any(|file| {
         PERSONAL_CODEX_INSTRUCTION_FILES
             .iter()
@@ -257,7 +316,7 @@ pub fn reconcile_files(
                 absent.push(target);
             }
         }
-        check_targets(&owned, true, false, None, &absent, execute)?;
+        checks.push(check_target_arguments(&owned, true, false, None, &absent)?);
     }
     let removed: Vec<_> = prior
         .iter()
@@ -269,15 +328,9 @@ pub fn reconcile_files(
         .cloned()
         .collect();
     if !removed.is_empty() {
-        check_targets(&removed, true, false, None, &[], execute)?;
+        checks.push(check_target_arguments(&removed, true, false, None, &[])?);
     }
-    let published = !files.is_empty();
-    publish_files(ownership, files, execute)?;
-    if !removed.is_empty() {
-        check_targets(&removed, true, true, None, &[], execute)
-            .map_err(|error| after_publication(error, published))?;
-    }
-    Ok(current)
+    Ok((current, removed, checks))
 }
 
 pub fn check_targets(
@@ -291,6 +344,32 @@ pub fn check_targets(
     if files.is_empty() && require_absent.is_empty() {
         return Ok(true);
     }
+    let arguments = check_target_arguments(
+        files,
+        allow_missing,
+        remove,
+        mutable_content_target,
+        require_absent,
+    )?;
+    let result = execute(WorkloadGate::AttachOrExec, arguments, None)?;
+    match result.exit_code {
+        Some(0) => Ok(true),
+        Some(1) if !allow_missing => Ok(false),
+        _ => Err(if remove {
+            uncertain()
+        } else {
+            provider_contract()
+        }),
+    }
+}
+
+fn check_target_arguments(
+    files: &[ProjectionFileRecord],
+    allow_missing: bool,
+    remove: bool,
+    mutable_content_target: Option<&str>,
+    require_absent: &[String],
+) -> Result<Vec<String>, ProviderFailure> {
     let script = r#"set -eu
 allow_missing=$1
 remove=$2
@@ -348,16 +427,7 @@ done
             format!("{:o}", file.permissions),
         ]);
     }
-    let result = execute(WorkloadGate::AttachOrExec, arguments, None)?;
-    match result.exit_code {
-        Some(0) => Ok(true),
-        Some(1) if !allow_missing => Ok(false),
-        _ => Err(if remove {
-            uncertain()
-        } else {
-            provider_contract()
-        }),
-    }
+    Ok(arguments)
 }
 
 pub fn publish_context(
@@ -366,6 +436,19 @@ pub fn publish_context(
     files: Vec<ContextInjectionFile>,
     execute: &mut Execute<'_>,
 ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+    let (command, pending) = prepare_context(files)?;
+    let output = successful(
+        execute,
+        WorkloadGate::Projections,
+        command.arguments,
+        command.input.ok_or_else(provider_contract)?,
+    )?;
+    finish_context(ownership, workspace_id, pending, &output)
+}
+
+fn prepare_context(
+    files: Vec<ContextInjectionFile>,
+) -> Result<(PublicationCommand, Vec<PendingContextPublication>), ProviderFailure> {
     if files.len() > 64
         || files
             .iter()
@@ -415,8 +498,22 @@ pub fn publish_context(
 
     let arguments = strings([CONTEXT_INJECTOR_PATH, WORKSPACE_PATH]);
     let secret = SecretBytes::new_zeroizing(input).map_err(|_| provider_contract())?;
-    let output = successful(execute, WorkloadGate::Projections, arguments, secret)?;
-    let assigned = parse_context_assignments(&output, pending.len()).map_err(|_| uncertain())?;
+    Ok((
+        PublicationCommand {
+            arguments,
+            input: Some(secret),
+        },
+        pending,
+    ))
+}
+
+fn finish_context(
+    ownership: &OwnershipProof,
+    workspace_id: &Id,
+    pending: Vec<PendingContextPublication>,
+    output: &[u8],
+) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+    let assigned = parse_context_assignments(output, pending.len()).map_err(|_| uncertain())?;
     pending
         .into_iter()
         .zip(assigned)
@@ -441,11 +538,7 @@ pub fn publish_context(
         .map_err(|_| uncertain())
 }
 
-fn publish_batch(
-    ownership: &OwnershipProof,
-    files: Vec<ProjectionFile>,
-    execute: &mut Execute<'_>,
-) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+fn prepare_batch(files: Vec<ProjectionFile>) -> Result<PreparedFilePublication, ProviderFailure> {
     if files.is_empty()
         || files.len() > MAX_PROJECTION_BATCH_FILES
         || files.iter().map(ProjectionFile::content_len).sum::<usize>()
@@ -519,12 +612,13 @@ fn publish_batch(
         suffix.as_str(),
     ]);
     arguments.extend(publish_arguments);
-    successful(execute, WorkloadGate::Projections, arguments, secret)?;
-    published
-        .into_iter()
-        .map(|publication| projection_receipt(ownership, publication))
-        .collect::<Result<_, _>>()
-        .map_err(|_| uncertain())
+    Ok(PreparedFilePublication {
+        command: PublicationCommand {
+            arguments,
+            input: Some(secret),
+        },
+        published,
+    })
 }
 
 pub fn publish_file(
@@ -532,6 +626,13 @@ pub fn publish_file(
     file: ProjectionFile,
     execute: &mut Execute<'_>,
 ) -> Result<MaterializationReceipt, ProviderFailure> {
+    prepare_file(file)?
+        .publish(ownership, execute)?
+        .pop()
+        .ok_or_else(uncertain)
+}
+
+fn prepare_file(file: ProjectionFile) -> Result<PreparedFilePublication, ProviderFailure> {
     let (
         projection_id,
         target_claim_id_digest,
@@ -568,17 +669,18 @@ pub fn publish_file(
         expected_digest,
     ]);
     arguments.extend(ancestors);
-    successful(execute, WorkloadGate::Projections, arguments, content)?;
-    projection_receipt(
-        ownership,
-        PublishedProjection {
+    Ok(PreparedFilePublication {
+        command: PublicationCommand {
+            arguments,
+            input: Some(content),
+        },
+        published: vec![PublishedProjection {
             projection_id,
             target_claim_id_digest,
             target_path,
             source_version,
-        },
-    )
-    .map_err(|_| uncertain())
+        }],
+    })
 }
 
 fn projection_receipt(
@@ -765,7 +867,7 @@ mod tests {
     use crate::projections::SourceVersion;
     use std::io::Read;
 
-    fn ownership() -> OwnershipProof {
+    pub(super) fn ownership() -> OwnershipProof {
         OwnershipProof {
             owner_id: Id::new("project-1").unwrap(),
             resource_id: Id::new("primary-1").unwrap(),
@@ -775,7 +877,7 @@ mod tests {
         }
     }
 
-    fn file(index: usize, bytes: Vec<u8>) -> ProjectionFile {
+    pub(super) fn file(index: usize, bytes: Vec<u8>) -> ProjectionFile {
         ProjectionFile {
             projection_id: Id::new(format!("file-{index}")).unwrap(),
             target_claim_id_digest: Digest::of_text(&format!("claim-{index}")),
@@ -787,7 +889,7 @@ mod tests {
         }
     }
 
-    fn result(code: Option<i32>, stdout: &[u8]) -> CapturedExecResult {
+    pub(super) fn result(code: Option<i32>, stdout: &[u8]) -> CapturedExecResult {
         CapturedExecResult {
             exit_code: code,
             stdout: stdout.to_vec(),

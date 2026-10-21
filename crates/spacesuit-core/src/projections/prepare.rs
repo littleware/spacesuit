@@ -254,13 +254,6 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
     git_contexts: Vec<BoundGitContext>,
     manager: &mut dyn ConfiguredSecretManager,
 ) -> Result<PreparedProjectionSet, ProjectionError> {
-    let project_root = fs::canonicalize(project_root)
-        .map_err(|_| ProjectionError::source("the selected project root is unavailable"))?;
-    if !project_root.is_dir() {
-        return Err(ProjectionError::source(
-            "the selected project root is not a directory",
-        ));
-    }
     let ProjectionManifest {
         plan_fingerprint,
         runtime_user,
@@ -286,7 +279,49 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             ));
         }
     }
-    let mut git_contexts = bound_git_contexts;
+    let mut prepared = prepare_selected_sources(
+        &runtime_user,
+        &descriptors,
+        &declarations,
+        project_root,
+        &mut bound_git_contexts,
+        manager,
+    )?;
+    if !bound_git_contexts.is_empty() {
+        return Err(ProjectionError::contract(
+            "a prepared Git context has no enabled declaration",
+        ));
+    }
+    if let Some(intent) = authentication.as_ref()
+        && let Some(mount) = super::prepare_authentication_mount(intent)?
+    {
+        prepared.mounts.push(mount);
+        prepared
+            .mounts
+            .sort_by(|left, right| left.target_path.cmp(&right.target_path));
+    }
+    prepared.authentication = authentication;
+    prepared.managed_codex_requirements = managed_codex_requirements;
+    Ok(prepared)
+}
+
+/// Shared selected-source capture. Callers choose declarations before capture;
+/// this has no provider discovery, plan compilation, or publication effects.
+pub(super) fn prepare_selected_sources(
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    declarations: &[ProjectionDeclaration],
+    project_root: &Path,
+    git_contexts: &mut BTreeMap<String, BoundGitContext>,
+    manager: &mut dyn ConfiguredSecretManager,
+) -> Result<PreparedProjectionSet, ProjectionError> {
+    let project_root = fs::canonicalize(project_root)
+        .map_err(|_| ProjectionError::source("the selected project root is unavailable"))?;
+    if !project_root.is_dir() {
+        return Err(ProjectionError::source(
+            "the selected project root is not a directory",
+        ));
+    }
     let mut mounts = Vec::new();
     let mut environment = Vec::new();
     let mut files = Vec::new();
@@ -296,11 +331,11 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
 
     // Values and opaque secrets are resolved first so a generated file can
     // explicitly reference them without searching ambient state.
-    for declaration in &declarations {
+    for declaration in declarations {
         match declaration {
             ProjectionDeclaration::Environment(value) => prepare_environment_value(
                 value,
-                &descriptors,
+                descriptors,
                 &mut environment,
                 &mut substitution_values,
             )?,
@@ -309,7 +344,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             {
                 prepare_environment_context(
                     value,
-                    &descriptors,
+                    descriptors,
                     &mut environment,
                     &mut substitution_values,
                 )?;
@@ -317,8 +352,8 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             ProjectionDeclaration::Secret(value) => prepare_secret(
                 value,
                 &project_root,
-                &runtime_user,
-                &descriptors,
+                runtime_user,
+                descriptors,
                 &mut environment,
                 &mut files,
                 &mut forwarded_secrets,
@@ -331,53 +366,49 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
 
     for declaration in declarations {
         match declaration {
-            ProjectionDeclaration::Copied(value) => prepare_copied(
-                &value,
-                &project_root,
-                &runtime_user,
-                &descriptors,
-                &mut files,
-            )?,
+            ProjectionDeclaration::Copied(value) => {
+                prepare_copied(value, &project_root, runtime_user, descriptors, &mut files)?
+            }
             ProjectionDeclaration::Kubeconfig {
                 configuration,
                 copied,
             } => prepare_kubeconfig(
-                &configuration,
-                &copied,
+                configuration,
+                copied,
                 &project_root,
-                &runtime_user,
-                &descriptors,
+                runtime_user,
+                descriptors,
                 &mut files,
             )?,
             ProjectionDeclaration::Generated(value) => prepare_generated(
-                &value,
-                &runtime_user,
-                &descriptors,
+                value,
+                runtime_user,
+                descriptors,
                 &substitution_values,
                 &mut files,
             )?,
             ProjectionDeclaration::Mount { value, writable } => prepare_mount(
-                &value,
-                writable,
+                value,
+                *writable,
                 &project_root,
-                &runtime_user,
-                &descriptors,
+                runtime_user,
+                descriptors,
                 &mut mounts,
             )?,
             ProjectionDeclaration::Context(value)
                 if value.get("kind").and_then(Value::as_str) != Some("environment") =>
             {
                 prepare_file_context(
-                    &value,
+                    value,
                     &project_root,
-                    &runtime_user,
-                    &descriptors,
-                    &mut git_contexts,
+                    runtime_user,
+                    descriptors,
+                    git_contexts,
                     &mut files,
                 )?;
             }
             ProjectionDeclaration::CodexConfiguration(value) => {
-                prepare_codex_configuration(&value, &runtime_user, &descriptors, &mut files)?
+                prepare_codex_configuration(value, runtime_user, descriptors, &mut files)?
             }
             ProjectionDeclaration::PersonalCodexInstructions => {
                 let codex_home = super::compile::official_codex_home()?;
@@ -389,7 +420,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
                     };
                     push_file(
                         id,
-                        descriptor_claim(&descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
+                        descriptor_claim(descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
                         format!("/home/{runtime_user}/.codex/{filename}"),
                         0o600,
                         content,
@@ -398,7 +429,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
                 }
             }
             ProjectionDeclaration::SpacesuitContext(value) => {
-                prepare_spacesuit_context(&value, &project_root, &mut context_injection)?
+                prepare_spacesuit_context(value, &project_root, &mut context_injection)?
             }
             ProjectionDeclaration::Environment(_)
             | ProjectionDeclaration::Context(_)
@@ -406,17 +437,6 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         }
     }
 
-    if !git_contexts.is_empty() {
-        return Err(ProjectionError::contract(
-            "a prepared Git context has no enabled declaration",
-        ));
-    }
-
-    if let Some(intent) = authentication.as_ref()
-        && let Some(mount) = super::prepare_authentication_mount(intent)?
-    {
-        mounts.push(mount);
-    }
     mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
     environment.sort_by(|left, right| left.name.cmp(&right.name));
     files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
@@ -426,8 +446,8 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         files,
         context_injection,
         forwarded_secrets,
-        authentication,
-        managed_codex_requirements,
+        authentication: None,
+        managed_codex_requirements: None,
     })
 }
 

@@ -19,7 +19,11 @@ use spacesuit_core::{
     host_control::{HostControlError, Id},
 };
 
-use crate::{AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, codex_preparation};
+use crate::{
+    AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, codex_preparation,
+    codex_update::{OfficialCodexRelease, is_newer},
+    runtime_control::EnvironmentReadinessRegistration,
+};
 
 const MAX_THREADS: usize = 64;
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -55,7 +59,7 @@ impl UpdateNotice {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct EnvironmentUpdate {
     pub prepared: Option<PreparedPackage>,
@@ -358,19 +362,20 @@ pub(crate) struct Worker<R: RuntimeResources = DockerResourceSet> {
 
 pub(crate) struct Work<R: RuntimeResources = DockerResourceSet> {
     pub resources: R,
-    pub process: AppServerProcess,
+    pub readiness: EnvironmentReadinessRegistration,
     pub policy: Digest,
     pub kind: WorkKind,
 }
 
 pub(crate) enum WorkKind {
-    Stage(PreparedPackage, PathBuf),
+    Stage(OfficialCodexRelease, PathBuf),
     Observe,
     Notice(UpdateNotice),
 }
 
 pub(crate) enum WorkResult {
     Staged(PreparedPackage),
+    Ineligible,
     Observed(Activity),
     Notified(Option<Vec<String>>),
 }
@@ -378,6 +383,7 @@ pub(crate) enum WorkResult {
 pub(crate) struct Event<R: RuntimeResources = DockerResourceSet> {
     pub work: Work<R>,
     pub started: Instant,
+    pub candidate_checked: bool,
     pub result: Result<WorkResult, &'static str>,
 }
 
@@ -472,16 +478,38 @@ impl<R: RuntimeResources> Worker<R> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let started = Instant::now();
         thread::Builder::new().name("codex-environment-preparation".to_owned()).spawn(move || {
-            let result = match &work.kind {
-                WorkKind::Stage(package, root) => codex_preparation::read_archive(root, &package.release)
-                    .map_err(|_| "the verified Codex archive is unavailable")
-                    .and_then(|archive| provider.prepare_runtime_package(&work.resources, package, archive)
-                        .map_err(|_| "Codex package preparation failed; the serving runtime is unchanged"))
-                    .map(|()| WorkResult::Staged(package.clone())),
-                WorkKind::Observe => observe(provider.as_mut(), &work.resources, &work.process).map(WorkResult::Observed),
-                WorkKind::Notice(notice) => notify(provider.as_mut(), &work.resources, &work.process, notice).map(WorkResult::Notified),
-            };
-            let _ = sender.send(Event { work, started, result });
+            let mut candidate_checked = false;
+            let result = (|| {
+                // Package/process inspection can execute provider commands. It
+                // belongs to this existing worker, never the Controller tick.
+                let (current, process) = provider
+                    .inspect_app_server_runtime(&work.resources, &work.readiness.app_server_instance_id)
+                    .map_err(|_| "the serving Codex process could not be observed")?;
+                let process = process.filter(|process| {
+                    work.readiness.matches_process(&work.resources, process, work.readiness.app_server_process_generation)
+                        && current.primary_container_id == process.primary_container_id
+                        && current.runtime_digest == process.runtime_digest
+                }).ok_or("the serving Codex identity changed; preparation was deferred")?;
+                match &work.kind {
+                    WorkKind::Stage(release, root) => {
+                        candidate_checked = true;
+                        if current.architecture != release.architecture
+                            || is_newer(&release.release, &current.release) != Some(true)
+                        {
+                            return Ok(WorkResult::Ineligible);
+                        }
+                        let package = PreparedPackage { current, release: release.clone() };
+                        let archive = codex_preparation::read_archive(root, release)
+                            .map_err(|_| "the verified Codex archive is unavailable")?;
+                        provider.prepare_runtime_package(&work.resources, &package, archive)
+                            .map_err(|_| "Codex package preparation failed; the serving runtime is unchanged")?;
+                        Ok(WorkResult::Staged(package))
+                    }
+                    WorkKind::Observe => observe(provider.as_mut(), &work.resources, &process).map(WorkResult::Observed),
+                    WorkKind::Notice(notice) => notify(provider.as_mut(), &work.resources, &process, notice).map(WorkResult::Notified),
+                }
+            })();
+            let _ = sender.send(Event { work, started, candidate_checked, result });
         }).map_err(|_| HostControlError::backend_failure(true))?;
         self.receiver = Some(receiver);
         Ok(())

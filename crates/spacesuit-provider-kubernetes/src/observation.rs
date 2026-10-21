@@ -220,12 +220,10 @@ impl PhysicalObservation {
         if !bounded(&self.container_id, 256)
             || !bounded(&self.node_name, 253)
             || self.restart_count > i32::MAX as u32
-            || ![
-                self.environment_generation,
-                self.app_server_process_generation,
-            ]
-            .iter()
-            .all(|value| (1..=i32::MAX as u32).contains(value))
+            || !(1..=i32::MAX as u32).contains(&self.environment_generation)
+            || self.app_server_process_generation > i32::MAX as u32
+            || self.app_server_process_generation == 0
+                && !self.primary.app_server_processes.is_empty()
             || !(1..=3).contains(&self.storage.len())
             || self
                 .storage
@@ -260,14 +258,11 @@ impl PhysicalObservation {
         Ok(())
     }
 
-    /// Necessary physical evidence; the lifecycle additionally verifies the
-    /// actual session handshake before publishing application readiness.
-    pub(crate) fn supports_readiness(&self) -> bool {
+    /// Complete protection and storage evidence for this admitted boot, including
+    /// the interval before its first managed child starts.
+    pub(crate) fn supports_boot_admission(&self) -> bool {
         self.termination == TerminationState::Running
             && self.primary.complete
-            && self.primary.app_server_processes.len() == 1
-            && self.primary.app_server_processes[0].runtime_artifact_digest
-                == self.runtime_artifact_digest
             && self.storage.iter().all(|value| {
                 value.state == StorageState::Bound
                     && value.idmapped_mount
@@ -277,6 +272,16 @@ impl PhysicalObservation {
             && self.network.program_disposition == KubernetesProgramDisposition::Installed
             && (self.security.mode != PrivilegeMode::Strong
                 || self.network.policy_services == KubernetesPolicyServices::Healthy)
+    }
+
+    /// Necessary physical evidence; the lifecycle additionally verifies the
+    /// actual session handshake before publishing application readiness.
+    pub(crate) fn supports_readiness(&self) -> bool {
+        self.supports_boot_admission()
+            && self.app_server_process_generation > 0
+            && self.primary.app_server_processes.len() == 1
+            && self.primary.app_server_processes[0].runtime_artifact_digest
+                == self.runtime_artifact_digest
     }
 }
 

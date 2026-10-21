@@ -1,5 +1,5 @@
 //! FR-WORKSPACE-003-DURABILITY: actual filesystem publication and recovery.
-use super::STORAGE_SCRIPT;
+use super::{GIT_SCRIPT, STORAGE_SCRIPT, WORKSPACE_BATCH_SCRIPT};
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -43,7 +43,12 @@ fn workspace_publication_recovers_interrupted_moves_and_preserves_completed_work
         .stdin
         .take()
         .unwrap()
-        .write_all(STORAGE_SCRIPT.as_bytes())
+        .write_all(
+            &serde_json::to_vec(&serde_json::json!({
+                "storage": STORAGE_SCRIPT, "git": GIT_SCRIPT, "batch": WORKSPACE_BATCH_SCRIPT,
+            }))
+            .unwrap(),
+        )
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(
@@ -58,8 +63,9 @@ fn workspace_publication_recovers_interrupted_moves_and_preserves_completed_work
 }
 
 const HARNESS: &str = r#"
-import os, pathlib, subprocess, sys, tempfile
-script = sys.stdin.read()
+import json, os, pathlib, subprocess, sys, tempfile
+scripts = json.loads(sys.stdin.read())
+script = scripts['storage']
 key = 'a' * 64
 def storage(root, action, fault=None, expected=0):
     prefix = ''
@@ -71,11 +77,37 @@ def storage(root, action, fault=None, expected=0):
     assert result.returncode == expected, (action, fault, result.returncode, result.stderr)
 def git(root, *args):
     return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-C', str(root), *args], stderr=subprocess.DEVNULL)
+
+def batch(root, action, steps, expected=0):
+    result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', scripts['batch'],
+        'workspace-batch-fixture', action, str(root), key, script, scripts['git']],
+        input=json.dumps({'targets': [], 'steps': steps}).encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert result.returncode == expected, (action, result.returncode, result.stderr)
+
+def step(argv, mutates=False, expected=None):
+    return {'argv': argv, 'mutates': mutates, 'host': None, 'header': None, 'key': None,
+        'known_hosts': None, 'expected': None if expected is None else {'kind': 'exact', 'value': expected}}
+
 with tempfile.TemporaryDirectory() as temporary:
     base = pathlib.Path(temporary)
     foreign = base / 'foreign'
     foreign.mkdir()
     (foreign / 'canary').write_bytes(b'unchanged')
+    root = base / 'batched'
+    root.mkdir()
+    tree = root / ('.spacesuit-acquire-' + key) / 'tree'
+    initialize = step(['init', '--initial-branch=main', str(tree)], True)
+    verify = ['-C', str(tree), 'symbolic-ref', '--short', 'HEAD']
+    batch(root, 'acquire', [initialize, step(verify, expected='wrong-branch')], 75)
+    assert not (root / '.git').exists() and (tree / '.git').is_dir()
+    batch(root, 'acquire', [initialize, step(verify, expected='main')])
+    assert not (root / '.git').exists(), 'Publishing must remain a separate durable phase'
+    batch(root, 'publish', [step(['-C', str(root), 'symbolic-ref', '--short', 'HEAD'], expected='main')])
+    (root / 'retained').write_bytes(b'acknowledged work')
+    batch(root, 'publish', [])
+    assert (root / 'retained').read_bytes() == b'acknowledged work'
+    batch(root, 'acquire', [initialize], 73)
+    assert (root / 'retained').read_bytes() == b'acknowledged work'
     for fault in ['file', 'git']:
         root = base / fault
         root.mkdir()

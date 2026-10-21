@@ -63,7 +63,7 @@ service may receive uploads or relay data.
 | No Codex update while the environment runs; it applies at the next start | Yes: the closed supervisor verifies and applies the staged update before opening | Yes: the Controller defers it, and it applies at a launch from the user's machine |
 | Grants cannot change while the environment runs | Yes | Yes |
 | Observation loss preserves admitted work and authenticated remote control of the same boot; new boots, credentials and authority changes are blocked | Yes; observed protection drift cuts traffic and stops work | Yes; the same policy applies |
-| Remote launch, for example from Slack | Works with no user machine switched on | Works today and stays supported. The user's machine must be on, because admission runs there |
+| Remote launch, for example from Slack | Runs through the installed cluster Controller | Works today and stays supported. The user's machine must be on, because admission runs there |
 | Remote restart of a stopped strong environment | Supported | Not supported yet |
 
 Registration refuses a strong-mode request that conflicts with these restrictions

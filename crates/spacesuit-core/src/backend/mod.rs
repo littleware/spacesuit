@@ -1,13 +1,16 @@
 mod envelope;
 mod facade;
+mod image_layout;
 mod provider;
 mod runtime;
+pub use image_layout::ImageRootLayout;
 pub use runtime::{
     CapturedExecResult, ContainerImage, DevContainerAttachIdentity, RuntimeRadioSshEndpoint,
     RuntimeSshEndpoint, RuntimeSshReady,
 };
 pub use runtime::{
-    RuntimeEffect, RuntimeEffectResponse, RuntimeProgressRecorder, RuntimeProvider, effect_identity,
+    RuntimeEffect, RuntimeEffectResponse, RuntimeProgressRecorder, RuntimeProvider,
+    RuntimeRecoveryObservation, effect_identity,
 };
 pub use runtime::{
     RuntimeResources, RuntimeTarget, normalize_ed25519_public_key, restricted_radio_authorized_key,

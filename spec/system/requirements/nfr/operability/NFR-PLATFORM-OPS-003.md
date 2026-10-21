@@ -3,12 +3,12 @@ id: NFR-PLATFORM-OPS-003
 aliases: []
 type: nfr
 title: Keep documentation accessible and aligned with evidence
-status: draft
+status: active
 category: operability
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-14'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-003, HLR-PLATFORM-004, HLR-PLATFORM-005, HLR-PLATFORM-006, HLR-PLATFORM-007]
 applies_to:
   modules:
@@ -33,6 +33,8 @@ compliance: []
 The system SHALL publish concise, navigable, accessible documentation whose
 capability, platform, command, configuration, and security claims
 never exceed the current accepted specification and gate evidence.
+The release documentation suite SHALL have 0 broken local links, anchors,
+images or runnable examples and 0 unresolved accessibility findings.
 
 ## Applicability and scope
 

@@ -5,7 +5,7 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-17'
+updated: '2026-10-21'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
@@ -13,6 +13,11 @@ plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.
+Ordinary feedback follows the whole-batch
+[development and profiling guidance](acceptance.md#ordinary-development-and-profiling),
+including compilation and cleanup. Full journeys and qualification steps below
+require a separate explicit campaign request; they are not automatic prerequisites
+to each edit, diagnostic repair or performance observation.
 
 Public image publication and release signing are deferred to later public-release
 preparation. Current task completion uses private, unsigned candidates and retains
@@ -21,9 +26,14 @@ every other required installation, behavior, data-preservation and cleanup check
 Automatic T006 may proceed after T005's automatic assertions and exact cleanup
 pass, while T005's owner-manual results remain pending. Automatic T007 may then
 proceed after all T006 automatic assertions and exact cleanup pass, while only
-T006's owner-manual K33 result remains pending. These execution exceptions do not
-complete T005 or T006 and waive no acceptance assertion. All required owner-manual
-results must be recorded before T008 begins and remain mandatory for G12.
+T006's required real-client results remain pending. These execution exceptions do not
+complete T005 or T006 and waive no acceptance assertion. T008's automatic entry,
+evidence reuse and deferred manual procedure/result readiness follow the
+authoritative [qualification rules](acceptance.md#fixture-and-evidence-rules).
+All required owner-manual results remain mandatory for full completion and G12.
+The owner's 2026-10-20 removal of powered-off-machine/offline-client prerequisites
+and separate-device verification supersede the earlier shutdown procedures and
+their pending status; current scope follows the qualification rules.
 
 ### T001 - Close and ratify the implementation contract
 - Depends on: []
@@ -81,26 +91,27 @@ results must be recorded before T008 begins and remain mandatory for G12.
   - K23 preserves interactive same-thread continuation through the actual official CLI and proves a fresh native headless task after automatic update. Headless resume across that update is not guaranteed; its ordinary failure semantics remain required.
 - Status: complete for the private-candidate default-mode/native-client scope. Local installation results retain the passing T004 assertions, including embedded and separate-volume image replacement, same-thread useful work and exact cleanup. This completion does not establish the later real-client, strong-mode, recovery/operations or complete frozen-cell acceptance requirements.
 
-- Latest evidence: the complete automatic default-mode K15 network/Hub SSH case
-  and public uninstall passed in 1,271.99 s. Final baseline and frozen-hash checks
-  matched; the owner confirmed both exact Slack channel deletions, and authenticated
-  API lookups verified both absent. This case's cleanup is complete.
-  The corrected full K11 image-replacement selector passed in 1,947.64 s, including
-  already separate workspace/Codex-home volumes and another tested edit on the
-  original thread. All 14 final baseline fields and 10 frozen-file hashes matched;
-  all three nodes had no capped-disk directory, mount or loop binding.
-
 ### T005 - Connect real clients through saved registrations
+Owner clarification (2026-10-20): remove the requirement for a second physical
+Windows computer. Retain actual CLI/Desktop continuation without a local project
+checkout or Docker dependency. The owner also removed the powered-off-machine
+and offline-client prerequisite and confirmed separate-device Slack, Codex Remote
+and Codex Desktop use; record that as owner verification without another shutdown test.
+Automate Windows qualification here; the owner will initiate the required macOS
+qualification from the other laptop. Keep both platforms' evidence separate.
+Owner amendment (2026-10-21): apply the phone-interruption deferral in
+[K09](acceptance.md#k09); retain the observed limitation and the remaining client
+requirements. K08 continues to qualify interruption through actual Slack.
 - Depends on: [T004]
 - Impacts:
   - Requirements: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-004-REMOTE]
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
   - Tests: [TC-ACC-BACKEND-KUBERNETES-001]
 - Steps:
-  1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Complete actual CLI, Desktop, VS Code, Slack and phone verification through the execution modes named in acceptance, while the originating machine is off.
+  1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Complete actual CLI, Desktop, VS Code, Slack and phone verification through the execution modes named in acceptance.
 - Definition of done:
   - K08-K10/K29 and the Slack assertions in K06 prove useful same-environment and same-thread work through the required real clients. Missing required automation or owner-manual evidence is BLOCKED.
-- Status: in progress. Automatic online K10, its transport-security assertions, and default-off K29 passed the complete registered network selector with exact cleanup. Native K06 has passing T004 evidence. The accepted exception now permits automatic T006 work; required owner-manual results remain pending, so T005 is not complete.
+- Status: in progress. Available Windows automatic client assertions have passing local evidence. Owner-run K09 Desktop/phone work on the selected Kubernetes candidate and independent identity, test and Desktop-interruption checks passed under the phone-interruption deferral; the observed phone limitation is retained. Public cleanup restored the exact cluster baseline and removed node profiles and native registrations. Owner removal of the reused Desktop entry and the required macOS cell remain pending. No offline or second-physical-Windows campaign remains. Detailed records and original failures stay local.
 
 ### T006 - Complete strong-mode admission and policy services
 - Depends on: [T005]
@@ -112,52 +123,165 @@ results must be recorded before T008 begins and remain mandatory for G12.
   1. Use the shared network compiler, inspector, resolver and gateway. Create the policy Pod together with the environment Pod, give it the environment's address when known, install its baseline rules through the same engine, and overlap startup with primary rule installation. Open only after matching read-back and policy readiness. Enforce user namespace, no root/capabilities/escalation, exact strong-request refusal, protected resolver answers and the declared hostname/server guarantee. Deliver next-start update activation: the closed supervisor verifies the staged package against the Controller's digest and switches before opening.
   2. Implement the approved bounded Codex 0.163.0 compatibility correction in
      the shared package/inspection and maintained-base paths described by the
-     plan, after trusted full validation of its six direct canonical amendments.
+     plan, after scoped validation of its six direct canonical amendments.
      Preserve all three accepted inventories and current protections, then
      qualify the affected Strong update and K07/K11 retained-work journey.
      Supervisor expansion and a full base-image release/notice refresh are outside
      this correction.
   3. Qualify the approved bounded launch diagnostics under the plan and
      TC-CON-BACKEND-KUBERNETES-001 after K34 is terminal with exact cleanup.
-     Run trusted full validation before implementation, then focused checks
+     Run scoped validation before implementation, then focused checks
      and host/Controller rebuilds. Freeze the artifacts and execute one
      diagnosed full Strong model rerun with unchanged assertions and exact
      cleanup. An unresolved failure remains visible and blocks completion.
   4. Implement only the subsequent bounded capture and Default continuation
      diagnostics in the plan and direct contract/integration testcases after
-     trusted full validation. Run focused checks, rebuild/freeze, then one full
+     scoped validation. Run focused checks, rebuild/freeze, then one full
      Strong journey followed by one full Default journey with independent exact
      cleanup between and after them. Keep all assertions and manual gates;
      collect only approved bounded failure metadata through existing surfaces.
-  5. After trusted full validation, implement only the compile-time test-harness
+  5. After scoped validation, implement only the compile-time test-harness
      receipt amendment in the plan and TC-INT-BACKEND-KUBERNETES-001 within its caps.
      Prove normal-build exclusion, run focused checks, then isolate host builds
      and freeze unchanged image pins. Run one full Default journey, no Strong,
      with public uninstall and independent exact cleanup; preserve all manual gates.
 - Definition of done:
   - K33-K34 and strong-mode assertions in K07/K11/K15/K17/K23/K31 pass; launch contains no packet probes and every allowed protocol remains usable.
-- Status: in progress. The private-pin live journey passed non-root model work, protected requirements at first use/change/removal, running update deferral and closed next-start activation. A second independently tested edit continued the same upstream thread with claims and work preserved. The separate modified-package journey passed activation-specific refusal, closed boot without a child, and preserved active package and claims. Both public uninstalls and independent cleanup checks passed. Automatic strong security/protocol assertions have passing private-candidate evidence; required owner-manual K33 and complete frozen-cell acceptance remain pending.
+- Status: in progress. Automatic Strong security/protocol, update and actual Slack Fresh assertions have passing local evidence, including exact cleanup. T005 client dependencies and complete frozen-cell acceptance remain pending. Detailed candidate identities and results stay local.
 
 ### T007 - Qualify recovery, security and operations
+Owner-authorized asynchronous-launch follow-on (2026-10-19): reconcile the normal
+workspace-ready boundary in the canonical design first; validate it, implement in
+the existing owner/CLI paths, and measure Docker and Kubernetes workspace return,
+checked work and full readiness separately. Verify Strong still waits for full
+admission/readiness, pending observation expiry, failure/restart recovery and
+retained data. This bounded amendment does not complete the remaining T007 gates.
+The follow-on owner request resolves the native registration/lock failures using
+the existing bounded foreground acquisition policy, preserves nonblocking SSH
+settings preparation, and completes the outstanding bounded normal/Strong checks
+with exact cleanup. Preserve the earlier failed attempts and all unaccepted gates.
+
 - Depends on: [T006]
 - Impacts:
-  - Requirements: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-REL-004, NFR-PLATFORM-SEC-004]
-  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-OPERATIONS-001]
-  - Tests: [TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
+  - Requirements: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-004, NFR-PLATFORM-SEC-004, NFR-PLATFORM-OPS-005]
+  - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002, TC-CON-BACKEND-KUBERNETES-001]
 - Steps:
   1. Inject drift, control/policy/engine/API loss, boot replacement, uncertain replies, quotas, full storage and address/UID races. Verify drop-all cuts open connections, closed restart, automatic cluster-driven node recovery, exclusive storage and zero uncertain-turn replay. Exercise compatible upgrades and exact claim-owned deletion beside foreign canaries.
+  2. Apply proportionate scoped contract/readiness checks under the feedback guidance.
+     Collect optional representative before/after observations of affected paths;
+     a complete baseline, fixed sample count or complete collector capture is not
+     an implementation gate. Implement only
+     its observation reuse, engine exchange, coherent status, conditional Controller
+     preparation and same-operation completion changes, together with the approved
+     protected PrepareOpen/final-read-back/token-bound Open correction. Extend
+     existing boundary tests for preparation failure, token refresh and replay,
+     monotonic expiry, identity changes, unknown outcomes and continued availability;
+     retain all admission, credential, quota and cleanup guarantees. Ship the
+     mandatory private handshake on both sides together, preserving Docker's path.
+     Report shared live request totals as observations without exact-count
+     assertions or wait barriers. Collector gaps cannot by themselves fail a
+     product-behavior verdict or block implementation.
+  3. Implement the owner-approved 2026-10-18 separation of input preparation,
+     startup and running status/exec/reconnect after validating the directly
+     amended contracts. Compare selected current inputs before full preparation
+     using the interface's nonsecret fingerprint and transient fixed-size private
+     digest through existing authenticated administration;
+     reuse unchanged authoritative preparation and authenticate the exact running
+     boot/process without workload realization, network Apply, projection
+     publication or service setup. Changed inputs follow existing activation and
+     ownership rules. Preserve current new-execution authority checks, same-boot
+     continuation, secret handling and complete new-boot admission. Verify source
+     edits/deletion, explicit refresh, auto-update choices, registration conflicts,
+     changed/unknown identities and retained work with focused tests. Measure first
+     launch after registration, unchanged exec, actual saved-alias SSH reconnect
+     and status using frozen candidate release artifacts and any available matching
+     release baseline, with one reusable owned installation;
+     exercise a changed local configuration through the public command. Report
+     individual small-sample timings and cleanup, without claiming full K25 or G12.
+     Use the required read-only comparison response flag to omit only the
+     confirmed disabled/absent-state collaboration no-op; cover all required
+     configuration and retry cases without adding stored state or an operation.
+     Include the bounded protected-PID-1 SIGTERM correction in the same startup
+     scope after its direct canonical amendment passes validation and review.
+     Follow the plan's existing dependency, event-loop, source and image limits;
+     preserve Close semantics, StopRuntime HUP, admission and physical fences.
+     Extend the existing PID-1 fixture for Closed/Open termination, fresh Closed
+     restart and refusal of stale admission, and rerun the current supervisor
+     boundary tests. Report one candidate first-launch/seed-handoff observation
+     with useful readiness and exact cleanup; retain all incomplete qualification
+     claims as incomplete.
+     Apply the 2026-10-19 normal-mode single-Pod amendment after its direct
+     canonical validation: capture the exact-image mount layout at registration,
+     allocate disks at launch, predeclare mounts and finish init/admission in the
+     same Pod. Preserve completed-retry immutability, interrupted persistence,
+     ownership and isolation; keep strong mode unchanged. Cover first seed and
+     offline image changes in existing tests; preserve existing explicit storage
+     transfer behavior without adding migration or deferred cleanup. Measure registration and
+     useful normal first launch separately and verify exact cleanup.
+     Apply the owner-authorized initial-authentication correction after its
+     direct canonical review and validation: Open admits a childless boot;
+     existing initial publication precedes the first Codex/sshd StartRuntime.
+     Preserve truthful generation zero, the intended positive first generation,
+     current installed-artifact checks and existing cached updates. Keep boot
+     admission separate from application readiness and refuse never-started
+     retained access. Extend only the existing focused boundary/launch tests;
+     preserve later credential refresh, HUP/TERM and exact cleanup, then rerun
+     the approved candidate release observations without a full campaign.
+  4. Validate and independently review the directly amended asynchronous-recovery
+     and configured-exec contracts before implementation. Move the coherent
+     read-only recovery survey to one bounded worker while the owner remains
+     responsive; reject stale results and accept healthy facts without another
+     provider call. Preserve journaled effects and current action-boundary checks.
+     Add the closed private OpenExec decision and direct Runtime handoff with
+     distinct current/saved/applied selections; ordinary comparison remains
+     connection-only. Validate/execute through one Runtime request without a
+     Controller I/O proxy. Use final launch facts directly after normal preparation.
+     Applied mode changes no configuration and uses no startup/setup fallback.
+     Only proven pre-command absence in ordinary modes may take existing startup
+     once using the accepted reference; unknown or mismatched
+     outcomes never replay. Verify blocked-worker responsiveness, stale completion,
+     exact current target/child/security checks, definite absence and uncertainty
+     through the existing focused tests. Rebuild paired release artifacts and
+     repeat the bounded before/after observations with exact cleanup. Startup,
+     SSH and headless consolidation are not completed by this configured-exec step.
+  5. After direct review and trusted validation, combine retained owner SSH's
+     immutable guard and fixed loopback relay into one Runtime exec stream.
+     Preserve current identity/security checks, SSH authentication and restricted
+     forwarding. Prove bidirectional bytes, stdin half-close response draining,
+     remote EOF and actual helper exit on cancellation in existing focused tests;
+     repeat the release reconnect observation without claiming startup completion.
 - Definition of done:
   - K12/K18-K25/K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
-- Status: in progress. Focused failure, ownership and cleanup checks have bounded local evidence. Private Controller and Hub upgrade and compatible rollback passed same-thread model edits and independent tests with healthy Pod/process/runtime/claims preserved, followed by public uninstall. Complete recovery, resource-limit and frozen-candidate acceptance remain open. Signed upgrade delivery is deferred to public-release preparation. The owner-approved code and PR handoff does not complete this qualification task or authorize a G12 PASS.
+- Status: in progress. Available automatic recovery, resource-limit, credential, upgrade/rollback, Docker and cleanup assertions have passing local evidence under the reuse rules. T005/T006 dependencies and full frozen-cell acceptance still require the remaining client evidence. Earlier unexplained failures remain disclosed for final acceptance. Signed delivery is deferred to public-release preparation; no G12 PASS is claimed.
 
 ### T008 - Run complete release acceptance
+
+Owner-directed repair (2026-10-20): correct the missing retained admission after
+verified Hub replacement in the existing Kubernetes admission owner. Preserve
+strict read-only observation recovery; only the owning install/read-back path may
+record fresh evidence for a changed, currently verified Hub binding on the same
+admitted boot and unchanged plan/policy authority. Extend focused contract cases
+and the existing real Slack/native journey, rebuild affected private artifacts,
+and requalify both network modes without repeating the unrelated full campaign.
+No new service, dependency, store, credential or authority is introduced.
+
+The repair is implemented and affected-path qualification is retained locally.
+
 - Depends on: [T007]
 - Impacts:
   - Requirements: [HLR-PLATFORM-011, NFR-PLATFORM-OPS-005, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004]
   - Interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
   - Tests: [TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-001, TC-ACC-BACKEND-KUBERNETES-002]
 - Steps:
-  1. Freeze the candidate and reference-cell versions. Run all automatic acceptance cases on local k3d, incorporate the owner's required manual results for the same frozen cell, and run the complete required Docker regressions and trusted specification validation. Record exact commands, concise outcomes, measured latency against its advisory targets, identity checks and ownership-proven cleanup. Confirm the user documentation matches the delivered behavior and carries the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
-- Status: pending. No complete frozen-candidate acceptance run or G12 verdict has been recorded.
+  1. Select the latest official Codex release for new candidate builds and record the candidate and reference-cell versions under the [fixture rules](acceptance.md#fixture-and-evidence-rules). Qualify all automatic acceptance assertions on local k3d and the complete required Docker regressions under the evidence-reuse and sequencing rules, and run trusted specification validation. Incorporate the owner's required manual results for full acceptance under those rules. Record exact commands, concise outcomes, measured latency against its advisory targets, identity checks and ownership-proven cleanup. Confirm the user documentation matches the delivered behavior and carries the package's strong-mode restrictions table unchanged. Request the bounded G12 verdict only after every required assertion passes.
+  2. In an explicitly requested K25 campaign, compare the optimized candidate with
+     available baseline evidence using unchanged
+     commands, completion boundaries and reference-cell conditions, subject only to
+     K25's approved supervisor-only image exception and per-arm bare-Pod controls.
+     Report the combined safety/performance result and its identities, plus measured
+     physical requests and phase durations alongside supported timing distributions;
+     preserve partial-window qualifications and remove temporary instrumentation.
+- Status: in progress. Machine-automatable Windows work is complete under the evidence-reuse rules. K09 Desktop/phone observations, independent checks and public runtime cleanup passed under the owner-approved deferral. Owner removal of the reused Desktop entry, the required macOS cell and the owner's final bounded G12 verdict remain pending. Detailed checks, artifact identities, historical limitations and cleanup receipts stay local. No complete frozen-cell PASS or G12 acceptance is recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.

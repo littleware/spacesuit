@@ -13,6 +13,49 @@ use tokio::runtime::{Builder, Runtime};
 
 pub(crate) const API_DEADLINE: Duration = Duration::from_secs(30);
 
+fn api_failure(
+    error: &kube::Error,
+    action: &'static str,
+    mutation: bool,
+    elapsed: Duration,
+) -> KubernetesError {
+    let (category, status) = match error {
+        kube::Error::Api(response) => ("api", Some(response.code)),
+        kube::Error::UpgradeConnection(kube::client::UpgradeConnectionError::ProtocolSwitch(
+            status,
+        )) => ("upgrade", Some(status.as_u16())),
+        kube::Error::UpgradeConnection(_) => ("upgrade", None),
+        _ => ("transport-other", None),
+    };
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "spacesuit-diagnostic scope=kubernetes-api action={action:?} category={category} http_status={status:?} elapsed_ms={}",
+        elapsed.as_millis()
+    );
+    KubernetesError::api(error, action, mutation)
+}
+
+fn validate_namespace(
+    expected: &NamespaceBinding,
+    namespace: Option<Namespace>,
+) -> Result<(), KubernetesError> {
+    let namespace = namespace.ok_or_else(|| {
+        KubernetesError::new(
+            KubernetesReason::TargetMismatch,
+            "bound Namespace is absent",
+        )
+    })?;
+    if namespace.metadata.uid.as_deref() != Some(expected.uid.as_str())
+        || namespace.metadata.deletion_timestamp.is_some()
+    {
+        return Err(KubernetesError::new(
+            KubernetesReason::TargetMismatch,
+            "bound Namespace has changed or is terminating",
+        ));
+    }
+    Ok(())
+}
+
 /// Created only when a Kubernetes adapter is selected. SDK background I/O and
 /// streams keep progressing between synchronous calls on this one executor.
 pub(crate) fn executor() -> Result<&'static Runtime, KubernetesError> {
@@ -357,20 +400,7 @@ impl KubernetesClient {
                         may_have_mutated: mutation,
                     }
                 })?
-                .map_err(|error| {
-                    let (category, status) = match &error {
-                        kube::Error::Api(response) => ("api", Some(response.code)),
-                        kube::Error::UpgradeConnection(
-                            kube::client::UpgradeConnectionError::ProtocolSwitch(status),
-                        ) => ("upgrade", Some(status.as_u16())),
-                        kube::Error::UpgradeConnection(_) => ("upgrade", None),
-                        _ => ("transport-other", None),
-                    };
-                    let _ = writeln!(std::io::stderr().lock(),
-                        "spacesuit-diagnostic scope=kubernetes-api action={action:?} category={category} http_status={status:?} elapsed_ms={}",
-                        started.elapsed().as_millis());
-                    KubernetesError::api(&error, action, mutation)
-                })
+                .map_err(|error| api_failure(&error, action, mutation, started.elapsed()))
         })
     }
 
@@ -382,38 +412,37 @@ impl KubernetesClient {
                 "runtime identity differs from the bound installation",
             ));
         }
-        for namespace in [
+        let bindings = [
             &deployment.system_namespace,
             &deployment.workload_namespace,
             &deployment.network_engine.namespace,
-        ] {
-            self.check_namespace(namespace)?;
+        ];
+        let namespaces: Api<Namespace> = Api::all(self.api.clone());
+        let started = std::time::Instant::now();
+        let (system, workload, engine) = self.call("read bound Namespaces", false, async {
+            Ok(futures_util::future::join3(
+                namespaces.get_opt(bindings[0].name.as_str()),
+                namespaces.get_opt(bindings[1].name.as_str()),
+                namespaces.get_opt(bindings[2].name.as_str()),
+            )
+            .await)
+        })?;
+        for (expected, result) in bindings.into_iter().zip([system, workload, engine]) {
+            let observed = result.map_err(|error| {
+                api_failure(&error, "read bound Namespace", false, started.elapsed())
+            })?;
+            validate_namespace(expected, observed)?;
         }
         Ok(())
     }
 
     pub fn check_namespace(&self, expected: &NamespaceBinding) -> Result<(), KubernetesError> {
         let namespaces: Api<Namespace> = Api::all(self.api.clone());
-        let namespace = self
-            .call(
-                "read bound Namespace",
-                false,
-                namespaces.get_opt(expected.name.as_str()),
-            )?
-            .ok_or_else(|| {
-                KubernetesError::new(
-                    KubernetesReason::TargetMismatch,
-                    "bound Namespace is absent",
-                )
-            })?;
-        if namespace.metadata.uid.as_deref() != Some(expected.uid.as_str())
-            || namespace.metadata.deletion_timestamp.is_some()
-        {
-            return Err(KubernetesError::new(
-                KubernetesReason::TargetMismatch,
-                "bound Namespace has changed or is terminating",
-            ));
-        }
-        Ok(())
+        let namespace = self.call(
+            "read bound Namespace",
+            false,
+            namespaces.get_opt(expected.name.as_str()),
+        )?;
+        validate_namespace(expected, namespace)
     }
 }

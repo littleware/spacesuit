@@ -1,9 +1,14 @@
 //! Mutable package work is allowed only after fresh physical admission. The
 //! inspection and atomic publication commands are shared with Docker.
 use super::*;
+use crate::transport::{IMAGE_METADATA_LIMIT, PACKAGE_METADATA_LIMIT, ReadObservation};
+use spacesuit_admission_supervisor::ImageRuntimeFiles;
 use spacesuit_core::{
     backend::RuntimeTransportAccess,
-    codex::{CodexRuntimeIdentity, MAXIMUM_PACKAGE_BYTES, PreparedPackage, package},
+    codex::{
+        CodexRuntimeIdentity, MAXIMUM_PACKAGE_BYTES, PreparedPackage, image::CodexRuntimeContract,
+        package,
+    },
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -12,6 +17,48 @@ fn invalid_package() -> KubernetesError {
         KubernetesReason::StateIncompatible,
         "active or prepared Codex package does not match",
     )
+}
+
+fn invalid_image() -> KubernetesError {
+    failure(
+        KubernetesReason::AdmissionFailed,
+        "current boot protection or primary observation is incomplete",
+    )
+}
+
+fn metadata_parts(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let boundary = bytes.iter().position(|byte| *byte == 0)?;
+    Some((&bytes[..boundary], &bytes[boundary + 1..]))
+}
+
+fn parse_metadata(
+    resources: &KubernetesResourceSet,
+    exit_code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<CodexRuntimeContract, KubernetesError> {
+    // JSON has no raw NUL; only the first separator belongs to this wrapper.
+    // The facts parser still owns every subsequent NUL and metadata check.
+    let (image, facts) = metadata_parts(stdout).ok_or_else(invalid_image)?;
+    let (image_error, facts_error) = metadata_parts(stderr).ok_or_else(invalid_image)?;
+    if image.len() > IMAGE_METADATA_LIMIT || !image_error.is_empty() {
+        return Err(invalid_image());
+    }
+    let files: ImageRuntimeFiles = serde_json::from_slice(image).map_err(|_| invalid_image())?;
+    let image = boot::parse_image_runtime(resources, files)?;
+    if exit_code != Some(0) || facts.len() > PACKAGE_METADATA_LIMIT || !facts_error.is_empty() {
+        return Err(invalid_package());
+    }
+    package::parse_runtime_facts_with_owner(
+        facts,
+        image.architecture,
+        if resources.mode() == PrivilegeMode::Strong {
+            1000
+        } else {
+            0
+        },
+    )
+    .ok_or_else(invalid_package)
 }
 
 impl KubernetesRuntimeProvider {
@@ -26,7 +73,7 @@ impl KubernetesRuntimeProvider {
         if root {
             argv.splice(0..0, ["/usr/bin/sudo".into(), "-n".into(), "--".into()]);
         }
-        self.captured(selected, &argv, input, 96 * 1024, timeout)
+        self.captured(selected, &argv, input, PACKAGE_METADATA_LIMIT, timeout)
     }
 
     pub(super) fn active_runtime(
@@ -34,37 +81,25 @@ impl KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
         selected: &PodSelection,
     ) -> Result<CodexRuntimeIdentity, KubernetesError> {
-        let architecture = self.image_runtime(resources, selected)?.architecture;
-        let mut facts = self.package_command(
-            selected,
-            package::runtime_facts_command(),
-            resources.mode() != PrivilegeMode::Strong,
-            Zeroizing::default(),
-            Duration::from_secs(5),
-        )?;
-        let runtime = (facts.exit_code == Some(0) && facts.stderr.is_empty())
-            .then(|| {
-                package::parse_runtime_facts_with_owner(
-                    &facts.stdout,
-                    architecture,
-                    if resources.mode() == PrivilegeMode::Strong {
-                        1000
-                    } else {
-                        0
-                    },
-                )
-            })
-            .flatten();
-        facts.stdout.zeroize();
-        facts.stderr.zeroize();
-        let runtime = runtime.ok_or_else(invalid_package)?;
-        let mut user = self.package_command(
-            selected,
-            package::runtime_user_check_command(),
-            false,
-            Zeroizing::default(),
-            Duration::from_secs(5),
-        )?;
+        self.check_target(resources)?;
+        let observation = ReadObservation::new(&self.client, &self.deployment)?;
+        let runtime = self.active_runtime_in(resources, selected, &observation)?;
+        observation.finish()?;
+        Ok(runtime)
+    }
+
+    pub(super) fn active_runtime_in(
+        &self,
+        resources: &KubernetesResourceSet,
+        selected: &PodSelection,
+        observation: &ReadObservation<'_>,
+    ) -> Result<CodexRuntimeIdentity, KubernetesError> {
+        let metadata = observation.runtime_metadata(selected, resources.mode())?;
+        let stdout = Zeroizing::new(metadata.stdout);
+        let stderr = Zeroizing::new(metadata.stderr);
+        let runtime = parse_metadata(resources, metadata.exit_code, &stdout, &stderr)?;
+        drop((stdout, stderr));
+        let mut user = observation.runtime_user_check_after_selection(selected)?;
         let valid = user.exit_code == Some(0)
             && user.stderr.is_empty()
             && package::valid_runtime_user_check(&user.stdout, &runtime.release);
@@ -233,5 +268,145 @@ impl KubernetesRuntimeProvider {
             return Err(after_mutation(invalid_package()));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn metadata_fixture(target_padding: usize) -> (Vec<u8>, Vec<u8>) {
+        let image = json!({
+            "kind":"spacesuit-image-contract", "contractVersion":1,
+            "release":"0.153.2", "environmentPlatform":"linux", "architecture":"amd64",
+            "features":["app-server", "network-control", "radio-session", "ssh"]
+        })
+        .to_string();
+        let runtime = |release| {
+            json!({
+            "kind":"spacesuit-codex-runtime", "contractVersion":1,
+            "release":release, "architecture":"amd64", "packageDigest":format!("sha256:{}", "a".repeat(64))
+        }).to_string()
+        };
+        let manifest = |release| {
+            json!({
+            "layoutVersion":1, "version":release, "target":"x86_64-unknown-linux-musl",
+            "variant":"codex", "entrypoint":"bin/codex", "resourcesDir":"codex-resources", "pathDir":"codex-path"
+        }).to_string()
+        };
+        let snapshot = serde_json::to_vec(&ImageRuntimeFiles {
+            image: image.clone(),
+            runtime: runtime("0.153.2"),
+            manifest: manifest("0.153.2"),
+        })
+        .unwrap();
+        let fields = [
+            image,
+            runtime("0.154.0"),
+            format!(
+                "codex-package-runtime-{}{}\n",
+                "a".repeat(24),
+                " ".repeat(target_padding)
+            ),
+            manifest("0.154.0"),
+            format!("{}{}0:555\n", "0:555\n".repeat(9), "0:444\n".repeat(3)),
+        ];
+        (snapshot, fields.join("\0").into_bytes())
+    }
+
+    fn framed(image: &[u8], facts: &[u8]) -> Vec<u8> {
+        [image, b"\0", facts].concat()
+    }
+
+    // TC-ACC-BACKEND-KUBERNETES-002 / K25: each existing metadata allowance is retained.
+    #[test]
+    fn metadata_retains_independent_image_and_package_bounds() {
+        let resources = boot::admission_tests::admitted_resources();
+        let (image, facts) = metadata_fixture(0);
+        let base_facts_length = facts.len();
+        for limit in [
+            IMAGE_METADATA_LIMIT - 1,
+            IMAGE_METADATA_LIMIT,
+            IMAGE_METADATA_LIMIT + 1,
+        ] {
+            let mut padded = image.clone();
+            padded.resize(limit, b' ');
+            let parsed = parse_metadata(&resources, Some(0), &framed(&padded, &facts), b"\0");
+            if limit <= IMAGE_METADATA_LIMIT {
+                assert_eq!(parsed.unwrap().release, "0.154.0");
+            } else {
+                assert_eq!(
+                    parsed.unwrap_err().reason,
+                    KubernetesReason::AdmissionFailed
+                );
+            }
+        }
+        for limit in [
+            PACKAGE_METADATA_LIMIT - 1,
+            PACKAGE_METADATA_LIMIT,
+            PACKAGE_METADATA_LIMIT + 1,
+        ] {
+            let (mut image, facts) = metadata_fixture(limit - base_facts_length);
+            image.resize(IMAGE_METADATA_LIMIT, b' ');
+            assert_eq!(facts.len(), limit);
+            let parsed = parse_metadata(&resources, Some(0), &framed(&image, &facts), b"\0");
+            if limit <= PACKAGE_METADATA_LIMIT {
+                assert_eq!(parsed.unwrap().release, "0.154.0");
+            } else {
+                assert_eq!(
+                    parsed.unwrap_err().reason,
+                    KubernetesReason::StateIncompatible
+                );
+            }
+        }
+    }
+
+    // TC-SEC-BACKEND-KUBERNETES-001: malformed metadata fails before runtime acceptance.
+    #[test]
+    fn metadata_rejects_failed_commands_and_broken_frames() {
+        let resources = boot::admission_tests::admitted_resources();
+        let (image, facts) = metadata_fixture(0);
+        let output = framed(&image, &facts);
+        let rejected = |exit, stdout: &[u8], stderr: &[u8]| {
+            parse_metadata(&resources, exit, stdout, stderr)
+                .unwrap_err()
+                .reason
+        };
+        for (stdout, stderr) in [
+            (image.clone(), b"\0".to_vec()),
+            (framed(b"{}", &facts), b"\0".to_vec()),
+            (output.clone(), Vec::new()),
+            (output.clone(), b"image error\0".to_vec()),
+        ] {
+            assert_eq!(
+                rejected(Some(0), &stdout, &stderr),
+                KubernetesReason::AdmissionFailed
+            );
+        }
+        for (stdout, stderr, exit) in [
+            (output.clone(), b"\0facts error".to_vec(), Some(0)),
+            (output.clone(), b"\0".to_vec(), Some(1)),
+            (output.clone(), b"\0".to_vec(), None),
+            (
+                framed(&image, &[facts.as_slice(), b"\0"].concat()),
+                b"\0".to_vec(),
+                Some(0),
+            ),
+        ] {
+            assert_eq!(
+                rejected(exit, &stdout, &stderr),
+                KubernetesReason::StateIncompatible
+            );
+        }
+        let mut snapshot: ImageRuntimeFiles = serde_json::from_slice(&image).unwrap();
+        snapshot.runtime = snapshot.runtime.replace("0.153.2", "9.9.9");
+        let image = serde_json::to_vec(&snapshot).unwrap();
+        assert_eq!(
+            parse_metadata(&resources, Some(0), &framed(&image, &facts), b"\0")
+                .unwrap_err()
+                .reason,
+            KubernetesReason::AdmissionFailed,
+        );
     }
 }

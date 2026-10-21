@@ -3,13 +3,13 @@ id: FR-KUBERNETES-TARGETS-002-BOUNDARY
 aliases: []
 type: fr
 title: Materialize kubeconfig through bounded projections
-status: draft
+status: active
 module: kubernetes-targets
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-25'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-004]
 depends_on: [FR-KUBERNETES-TARGETS-001-PREFLIGHT]
 applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
@@ -49,3 +49,10 @@ Then the normal projection error blocks publication
 
 Kubeconfig bytes are treated as opaque secret-safe content and never serialized
 into plans, receipts, diagnostics, or retained evidence.
+
+## Observability evidence
+
+- Logs: `operation_id` and typed projection outcomes; never kubeconfig bytes or private source paths.
+- Metrics: `published_file_count` and `unsafe_link_count` are independent test inspections of the exact target and source boundary; every published file's mode is checked against `0600`.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.

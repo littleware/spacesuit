@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-18'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -32,6 +32,9 @@ automated_by: []
 - Golden global-version and environment-compatibility fixtures cover every
   supported host target, lifecycle state, component verdict, null component,
   schema mismatch, and Codex pair mismatch.
+- Ordinary-status fixtures distinguish committed Controller records, current
+  exact-target observations, partial or unavailable observations, changed boot/process
+  identities, and historical full verification with its original timestamps.
 - Durability fixtures distinguish `compute`, `workspace`, `codex-session`,
   `credentials`, `caches`, `copied-input`, `runtime-overlay`, `service-state`,
   `controller-journal`, `engine`, and `registry`.
@@ -146,8 +149,23 @@ automated_by: []
    Clean up selected service state in one environment and prove the other
    environment is unchanged and controller-journal reset is rejected.
 7. Run global `spacesuit --version` in human and JSON form outside a project
-   with project/configuration/backend/credential I/O spies. For every selected
-   environment state, run `spacesuit status --format json`; validate exact
+   with project/configuration/backend/credential I/O spies. Run ordinary
+   `spacesuit status --format json` against the focused status fixtures and validate
+   the closed `spacesuit.environment-status/v1` report: selected IDs, nullable plan,
+   existing `recordedLifecycle`, nullable positive `environmentGeneration`, nullable
+   `current` with `observedAt`, boolean `computeRunning` and nullable boolean
+   `appServerRunning`, and nullable `lastVerification` with original `verifiedAt`,
+   `observedAt` and the existing `AdmissionObservation` state/cause in `observation`.
+   Prove committed records do not fill missing current facts; unavailable or
+   changed-identity observation never becomes absence; a current compute observation
+   can coexist with an unknown app-server observation; and historical verification
+   never becomes current readiness, compatibility or authority. Repeated reads keep
+   its original timestamps. Exercise no-record,
+   partial, failed and changed boot/process observations with mutation spies; status
+   causes no lifecycle, projection, credential, managed-process or durable-state mutation.
+   For every selected environment state, run `spacesuit status --deep --format json`;
+   preserve the existing closed compatibility report and full-inspection/enforcement
+   assertions. Validate exact
    `productVersion`, `buildId`, `sourceRevision`, `targetOs`, and
    `targetArchitecture` fields; `configuration`, `state`, `journal`,
    `machineOutput`, and `hostControlContract` supported/resolved schema fields;
@@ -166,6 +184,8 @@ automated_by: []
    Inject actual drift separately: drop-all cuts open streams, every origin is proven
    paused/stopped or critical-uncontained, and recovery stays closed until unchanged
    plan, stabilized health and exact installed-state comparison pass.
+   Obtain current public enforcement proofs through `status --deep`; ordinary
+   status preserves historical verification without replacing these assertions.
 
 9. Create a restricted environment under a fresh admission nonce and race
    project entrypoints, hooks, attach/exec, credentials, Codex, and Radio work
@@ -332,9 +352,12 @@ are not moved and the same app-server process remains authoritative.
   Missing trusted source inputs fail before preview or write, and any failed
   or refused result has `applied: false` when it carries a manifest.
 - Global version performs zero project/configuration/backend/credential I/O
-  and reports only product/build/target and supported schema sets. Environment
-  JSON status returns the closed compatibility report, never guesses missing
-  facts, never overstates compatibility, and contains no authority or secret.
+  and reports only product/build/target and supported schema sets. Ordinary JSON
+  status returns the closed environment-status report, separates committed records
+  from current observation and historical verification, and never converts unknown
+  into absence or current readiness. Deep JSON status retains the closed compatibility
+  report, never guesses missing facts or overstates compatibility. Neither mode
+  contains authority or secrets or causes mutation.
 - Enforcement state never overclaims proof, critical-uncontained never resumes,
   and only a passed same-plan recovery aggregate permits healthy open gates.
 - Every new or recreated restricted network namespace remains closed to
@@ -353,4 +376,4 @@ are not moved and the same app-server process remains authoritative.
 
 ## Evidence / observability
 
-- Before/after provider inventories, journal replay records, exported workspace comparisons, command schemas, init request/result and byte/digest snapshots, initialization zero-I/O and zero-partial-write proof, ANSI byte scans, global-version zero-I/O proof, version/compatibility schema snapshots and verdict matrices, admission nonce and namespace bindings, helper exit/removal proof, gate-race traces, resource accounting, and zero unowned mutation.
+- Before/after provider inventories, journal replay records, exported workspace comparisons, command schemas, init request/result and byte/digest snapshots, initialization zero-I/O and zero-partial-write proof, ANSI byte scans, global-version zero-I/O proof, ordinary-status schema snapshots and no-mutation proof, original historical verification timestamps, deep compatibility snapshots and verdict matrices, admission nonce and namespace bindings, helper exit/removal proof, gate-race traces, resource accounting, and zero unowned mutation.

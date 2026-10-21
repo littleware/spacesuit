@@ -23,6 +23,49 @@ pub struct GitCommand {
     pub mutates: bool,
 }
 
+/// A fixed acquisition step and, when needed, the independently selected result.
+pub struct GitStep {
+    pub command: GitCommand,
+    pub expected: Option<GitExpectedOutput>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
+pub enum GitExpectedOutput {
+    Exact(String),
+    CleanSubmodules,
+}
+
+impl GitStep {
+    fn run(command: GitCommand) -> Self {
+        Self {
+            command,
+            expected: None,
+        }
+    }
+
+    fn exact(command: GitCommand, expected: &str) -> Self {
+        Self {
+            command,
+            expected: Some(GitExpectedOutput::Exact(expected.into())),
+        }
+    }
+
+    fn accepts(expected: Option<&GitExpectedOutput>, output: &[u8]) -> bool {
+        match expected {
+            None => true,
+            Some(GitExpectedOutput::Exact(value)) => output.trim_ascii() == value.as_bytes(),
+            Some(GitExpectedOutput::CleanSubmodules) => {
+                !output.split(|byte| *byte == b'\n').any(|line| {
+                    line.trim_ascii()
+                        .first()
+                        .is_some_and(|byte| matches!(byte, b'-' | b'+' | b'U'))
+                })
+            }
+        }
+    }
+}
+
 fn command(argv: Vec<String>, networked: bool, mutates: bool) -> GitCommand {
     GitCommand {
         argv,
@@ -128,6 +171,20 @@ pub fn initialize_remote_git<E>(
     path: &str,
     mut run: impl FnMut(GitCommand) -> Result<Vec<u8>, E>,
 ) -> Result<bool, E> {
+    let Some(steps) = remote_acquisition_steps(remote, path) else {
+        return Ok(false);
+    };
+    for step in steps {
+        let output = run(step.command)?;
+        if !GitStep::accepts(step.expected.as_ref(), &output) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub fn remote_acquisition_steps(remote: &RemoteAcquisition, path: &str) -> Option<Vec<GitStep>> {
+    let mut steps = Vec::new();
     let selected = remote.resolution.selected();
     let mut clone = strings([
         "clone",
@@ -147,7 +204,7 @@ pub fn initialize_remote_git<E>(
         remote.repository.canonical_remote().url().to_owned(),
         path.to_owned(),
     ]);
-    run(command(clone, true, true))?;
+    steps.push(GitStep::run(command(clone, true, true)));
     let (source, destination) = match selected.kind() {
         WorkspaceRefKind::Commit => (selected.value().to_owned(), None),
         WorkspaceRefKind::Branch => (
@@ -159,9 +216,7 @@ pub fn initialize_remote_git<E>(
             Some(format!("refs/tags/{}", selected.value())),
         ),
         WorkspaceRefKind::RemoteRef | WorkspaceRefKind::PullRequest => {
-            let Some(source) = remote_ref_name(selected) else {
-                return Ok(false);
-            };
+            let source = remote_ref_name(selected)?;
             (source, Some("refs/spacesuit/acquired".to_owned()))
         }
     };
@@ -174,24 +229,24 @@ pub fn initialize_remote_git<E>(
         fetch.push(format!("--depth={}", remote.depth));
     }
     fetch.extend(["origin".to_owned(), fetch_spec]);
-    run(command(fetch, true, true))?;
+    steps.push(GitStep::run(command(fetch, true, true)));
     let fetched = destination.as_deref().unwrap_or("FETCH_HEAD");
-    let commit = run(command(
-        strings([
-            "-C",
-            path,
-            "rev-parse",
-            "--verify",
-            &format!("{fetched}^{{commit}}"),
-        ]),
-        false,
-        false,
-    ))?;
-    if commit.trim_ascii() != remote.resolution.commit().as_bytes() {
-        return Ok(false);
-    }
+    steps.push(GitStep::exact(
+        command(
+            strings([
+                "-C",
+                path,
+                "rev-parse",
+                "--verify",
+                &format!("{fetched}^{{commit}}"),
+            ]),
+            false,
+            false,
+        ),
+        remote.resolution.commit(),
+    ));
     if selected.kind() == WorkspaceRefKind::Branch {
-        run(command(
+        steps.push(GitStep::run(command(
             strings([
                 "-C",
                 path,
@@ -203,8 +258,8 @@ pub fn initialize_remote_git<E>(
             ]),
             false,
             true,
-        ))?;
-        run(command(
+        )));
+        steps.push(GitStep::run(command(
             strings([
                 "-C",
                 path,
@@ -214,9 +269,9 @@ pub fn initialize_remote_git<E>(
             ]),
             false,
             true,
-        ))?;
+        )));
     } else {
-        run(command(
+        steps.push(GitStep::run(command(
             strings([
                 "-C",
                 path,
@@ -227,20 +282,20 @@ pub fn initialize_remote_git<E>(
             ]),
             false,
             true,
-        ))?;
+        )));
     }
     if matches!(
         selected.kind(),
         WorkspaceRefKind::RemoteRef | WorkspaceRefKind::PullRequest
     ) {
-        run(command(
+        steps.push(GitStep::run(command(
             strings(["-C", path, "update-ref", "-d", "refs/spacesuit/acquired"]),
             false,
             true,
-        ))?;
+        )));
     }
     if remote.submodules {
-        run(command(
+        steps.push(GitStep::run(command(
             strings([
                 "-c",
                 "protocol.file.allow=never",
@@ -252,8 +307,8 @@ pub fn initialize_remote_git<E>(
             ]),
             false,
             true,
-        ))?;
-        run(command(
+        )));
+        steps.push(GitStep::run(command(
             strings([
                 "-c",
                 "protocol.file.allow=never",
@@ -267,10 +322,10 @@ pub fn initialize_remote_git<E>(
             ]),
             true,
             true,
-        ))?;
+        )));
     }
     if remote.lfs {
-        run(command(
+        steps.push(GitStep::run(command(
             strings([
                 "-C",
                 path,
@@ -281,14 +336,15 @@ pub fn initialize_remote_git<E>(
             ]),
             true,
             true,
-        ))?;
-        run(command(
+        )));
+        steps.push(GitStep::run(command(
             lfs_git_arguments(["-C", path, "lfs", "checkout"]),
             false,
             true,
-        ))?;
+        )));
     }
-    Ok(remote_workspace_matches(remote, path, run))
+    steps.extend(remote_verification_steps(remote, path));
+    Some(steps)
 }
 
 pub fn remote_workspace_matches<E>(
@@ -296,53 +352,58 @@ pub fn remote_workspace_matches<E>(
     path: &str,
     mut run: impl FnMut(GitCommand) -> Result<Vec<u8>, E>,
 ) -> bool {
-    let mut read = |argv| run(command(argv, false, false));
-    let head = read(strings([
-        "-C",
-        path,
-        "rev-parse",
-        "--verify",
-        "HEAD^{commit}",
-    ]));
-    if !head.is_ok_and(|out| out.trim_ascii() == remote.resolution.commit().as_bytes()) {
-        return false;
-    }
-    let origin = read(strings(["-C", path, "remote", "get-url", "origin"]));
-    if !origin
-        .is_ok_and(|out| out.trim_ascii() == remote.repository.canonical_remote().url().as_bytes())
-    {
-        return false;
-    }
+    remote_verification_steps(remote, path)
+        .into_iter()
+        .all(|step| {
+            run(step.command).is_ok_and(|output| GitStep::accepts(step.expected.as_ref(), &output))
+        })
+}
+
+pub fn remote_verification_steps(remote: &RemoteAcquisition, path: &str) -> Vec<GitStep> {
+    let exact = |argv, value| GitStep::exact(command(argv, false, false), value);
+    let mut steps = vec![
+        exact(
+            strings(["-C", path, "rev-parse", "--verify", "HEAD^{commit}"]),
+            remote.resolution.commit(),
+        ),
+        exact(
+            strings(["-C", path, "remote", "get-url", "origin"]),
+            remote.repository.canonical_remote().url(),
+        ),
+    ];
     if remote.resolution.selected().kind() == WorkspaceRefKind::Branch {
-        let branch = read(strings(["-C", path, "symbolic-ref", "--short", "HEAD"]));
-        if !branch
-            .is_ok_and(|out| out.trim_ascii() == remote.resolution.selected().value().as_bytes())
-        {
-            return false;
-        }
+        steps.push(exact(
+            strings(["-C", path, "symbolic-ref", "--short", "HEAD"]),
+            remote.resolution.selected().value(),
+        ));
     }
     if remote.submodules {
-        let status = read(strings(["-C", path, "submodule", "status", "--recursive"]));
-        if !status.is_ok_and(|out| {
-            !out.split(|byte| *byte == b'\n').any(|line| {
-                line.trim_ascii()
-                    .first()
-                    .is_some_and(|byte| matches!(byte, b'-' | b'+' | b'U'))
-            })
-        }) {
-            return false;
-        }
+        steps.push(GitStep {
+            command: command(
+                strings(["-C", path, "submodule", "status", "--recursive"]),
+                false,
+                false,
+            ),
+            expected: Some(GitExpectedOutput::CleanSubmodules),
+        });
     }
-    if remote.lfs && read(strings(["-C", path, "lfs", "fsck"])).is_err() {
-        return false;
+    if remote.lfs {
+        steps.push(GitStep::run(command(
+            strings(["-C", path, "lfs", "fsck"]),
+            false,
+            false,
+        )));
     }
     let args = ["-C", path, "status", "--porcelain", "--untracked-files=all"];
-    read(if remote.lfs {
-        lfs_git_arguments(args)
-    } else {
-        strings(args)
-    })
-    .is_ok_and(|out| out.trim_ascii().is_empty())
+    steps.push(exact(
+        if remote.lfs {
+            lfs_git_arguments(args)
+        } else {
+            strings(args)
+        },
+        "",
+    ));
+    steps
 }
 
 pub fn lfs_git_arguments<const N: usize>(arguments: [&str; N]) -> Vec<String> {

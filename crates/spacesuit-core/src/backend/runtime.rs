@@ -99,6 +99,12 @@ pub trait RuntimeResources:
 
     fn inventory_observation(&self) -> Option<Self::InventoryObservation>;
 
+    /// Retain an effect's returned observation without another provider query.
+    fn with_observation(
+        &self,
+        response: &Self::ResponseExtension,
+    ) -> Result<Self, HostControlError>;
+
     fn admission_snapshot(&self) -> Option<&crate::host_control::AdmissionSnapshot> {
         None
     }
@@ -284,6 +290,20 @@ pub trait RuntimeProvider: Send {
         previous: &[crate::projections::ProjectionFileRecord],
         files: Vec<crate::projections::ProjectionFile>,
     ) -> Result<Vec<crate::projections::ProjectionFileRecord>, super::ProviderFailure>;
+    fn supports_launch_input_batch(&self, _resources: &Self::ResourceSet) -> bool {
+        false
+    }
+    fn publish_launch_inputs(
+        &mut self,
+        _resources: &Self::ResourceSet,
+        _inputs: crate::projections::materialize::LaunchInputs,
+    ) -> Result<(), super::ProviderFailure> {
+        Err(super::ProviderFailure {
+            diagnostic: None,
+            retryable: false,
+            may_have_mutated: false,
+        })
+    }
     fn publish_context_injection(
         &mut self,
         resources: &Self::ResourceSet,
@@ -319,6 +339,34 @@ pub trait RuntimeProvider: Send {
         instance: &Id,
         runtime: &Digest,
     ) -> Result<Option<crate::codex::AppServerProcess>, super::ProviderFailure>;
+    /// Observe the accepted managed process on the exact retained compute.
+    /// This does not grant authority or refresh package/network verification.
+    fn observe_running_app_server(
+        &mut self,
+        resources: &Self::ResourceSet,
+        instance: &Id,
+        runtime: &Digest,
+        generation: u64,
+    ) -> Result<Option<crate::codex::AppServerProcess>, super::ProviderFailure> {
+        let invalid = super::ProviderFailure {
+            retryable: false,
+            may_have_mutated: false,
+            diagnostic: None,
+        };
+        if generation == 0 {
+            return Err(invalid);
+        }
+        let process = self.discover_app_server(resources, instance, runtime)?;
+        if process.as_ref().is_some_and(|process| {
+            process.process_generation != generation
+                || process.app_server_instance_id != *instance
+                || process.runtime_digest != *runtime
+                || process.primary_container_id != resources.primary_ownership().resource_id
+        }) {
+            return Err(invalid);
+        }
+        Ok(process)
+    }
     fn inspect_app_server_runtime(
         &mut self,
         resources: &Self::ResourceSet,
@@ -349,6 +397,12 @@ pub trait RuntimeProvider: Send {
         &mut self,
         resources: &Self::ResourceSet,
     ) -> Result<Self::ResourceSet, super::ProviderFailure>;
+    /// Observe current protection and services together without mutation.
+    /// An outer failure means no coherent resource observation is available.
+    fn observe_recovery(
+        &mut self,
+        request: AppServerRequest<Self::ResourceSet>,
+    ) -> Result<RuntimeRecoveryObservation<Self::ResourceSet>, super::ProviderFailure>;
     /// Retain full admission observations in the existing owned resource set.
     /// Observation loss preserves historical proof; positive drift revokes it.
     fn observe_protection(
@@ -818,12 +872,27 @@ pub struct CapturedExecRequest<R> {
     pub argv: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppServerRequest<R> {
     pub resources: R,
     pub instance_id: Id,
     pub process_generation: u64,
     pub runtime_digest: Digest,
+}
+
+/// Transient facts from one read-only recovery survey, never execution authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeRecoveryObservation<R> {
+    pub resources: R,
+    /// A current read proved the owned Hub attachment needs repair. Observation
+    /// failure must not set this flag; only the lifecycle owner may repair it.
+    pub hub_attachment_required: bool,
+    /// None means protection or stopped compute prevented service inspection.
+    /// Some(Ok(None)) is current, positively observed process absence; an inner
+    /// failure preserves the resource/protection observation without implying absence.
+    /// A stopped compute may still carry a failure from its Hub attachment check.
+    pub services: Option<Result<Option<crate::codex::AppServerProcess>, super::ProviderFailure>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1000,6 +1069,7 @@ pub struct RuntimeWorkspaceRequest<R: RuntimeResources> {
     pub codex_egress: Option<crate::network_control::CodexEgressRequirement>,
     pub environment_instance: crate::environment::EnvironmentInstanceId,
     pub image: ContainerImage,
+    pub image_root_layout: Option<super::ImageRootLayout>,
     pub workspace: crate::workspace::PreparedWorkspace,
     pub dev_container_attach: DevContainerAttachIdentity,
     pub projections: crate::projections::PreparedProjectionSet,

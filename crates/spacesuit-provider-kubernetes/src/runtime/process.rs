@@ -1,6 +1,8 @@
 //! Physical Codex control under the shared launch/update owner. Deliberate
 //! runtime drains preserve the admitted Pod; process generations fence replay.
 use super::*;
+use k8s_openapi::api::{apps::v1::StatefulSet, core::v1::Pod};
+use kube::Api;
 use spacesuit_admission_supervisor::{
     AdmissionState, EXECUTABLE, Inspection, RuntimeStartRequest, RuntimeStopRequest,
     app_server_socket,
@@ -10,8 +12,14 @@ use spacesuit_core::{
     codex::{
         AppServerProcess, CodexRuntimeIdentity, DrainIdentity, ProcessLifetime, process as shared,
     },
+    host_control::WorkloadGate,
+    operations::EnvironmentStatusObservation,
 };
 use zeroize::Zeroizing;
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;
 
 fn incomplete() -> KubernetesError {
     failure(
@@ -20,21 +28,117 @@ fn incomplete() -> KubernetesError {
     )
 }
 
+fn require_retained_admission(resources: &KubernetesResourceSet) -> Result<(), KubernetesError> {
+    if resources.protection_requires_stop()
+        || !resources
+            .admission_snapshot()
+            .is_some_and(|admission| admission.observation.allows(WorkloadGate::AttachOrExec))
+    {
+        return Err(incomplete());
+    }
+    Ok(())
+}
+
+fn validate_retained_exec(
+    resources: &KubernetesResourceSet,
+    arguments: &[String],
+) -> Result<(), KubernetesError> {
+    spacesuit_core::backend::CapturedExecRequest::new(resources.clone(), arguments.to_vec())
+        .map_err(|_| incomplete())?;
+    require_retained_admission(resources)
+}
+
+fn require_expected_process(
+    resources: &KubernetesResourceSet,
+    instance: &Id,
+    generation: u64,
+) -> Result<(), KubernetesError> {
+    if generation == 0 || instance.as_str() != format!("app-server-{}", resources.environment_id())
+    {
+        return Err(incomplete());
+    }
+    Ok(())
+}
+
+fn matches_boot(resources: &KubernetesResourceSet, primary: &Inspection) -> bool {
+    resources.physical().is_some_and(|saved| {
+        primary.admission_nonce_digest == saved.primary.admission_nonce_digest.as_str()
+            && primary.supervisor_identity_digest
+                == saved.primary.supervisor_identity_digest.as_str()
+    })
+}
+
+fn require_primary_access(
+    resources: &KubernetesResourceSet,
+    primary: &Inspection,
+    access: RuntimeTransportAccess,
+) -> Result<(), KubernetesError> {
+    if primary.state != AdmissionState::Open
+        || !primary.complete
+        || !matches_boot(resources, primary)
+        || access == RuntimeTransportAccess::Retained && primary.process_generation == 0
+    {
+        return Err(incomplete());
+    }
+    Ok(())
+}
+
+fn retained_process(
+    resources: &KubernetesResourceSet,
+    instance: &Id,
+    runtime: &Digest,
+    generation: u64,
+    primary: &Inspection,
+) -> Result<Option<AppServerProcess>, KubernetesError> {
+    require_expected_process(resources, instance, generation)?;
+    if primary.process_generation != generation {
+        return Err(incomplete());
+    }
+    KubernetesRuntimeProvider::process_observation(resources, instance, runtime, primary)
+}
+
 impl KubernetesRuntimeProvider {
     pub fn spawn_tty_free_exec(
         &self,
         resources: &KubernetesResourceSet,
         arguments: &[String],
     ) -> Result<crate::transport::NativeExecution, KubernetesError> {
-        spacesuit_core::backend::CapturedExecRequest::new(resources.clone(), arguments.to_vec())
-            .map_err(|_| incomplete())?;
-        let (selected, primary, _) =
-            self.current_primary(resources, RuntimeTransportAccess::New)?;
-        crate::transport::NativeExecution::open(
+        validate_retained_exec(resources, arguments)?;
+        let physical = resources.physical().ok_or_else(incomplete)?;
+        let selected = self.selected(resources)?;
+        crate::transport::NativeExecution::open_after_selection(
             &self.client,
             &self.deployment,
             &selected,
-            &primary.admission_nonce_digest,
+            physical.primary.admission_nonce_digest.as_str(),
+            physical.primary.supervisor_identity_digest.as_str(),
+            arguments,
+        )
+    }
+
+    pub fn spawn_configured_exec(
+        &self,
+        request: &AppServerRequest<KubernetesResourceSet>,
+        arguments: &[String],
+    ) -> Result<Option<crate::transport::NativeExecution>, KubernetesError> {
+        let resources = &request.resources;
+        validate_retained_exec(resources, arguments)?;
+        require_expected_process(resources, &request.instance_id, request.process_generation)?;
+        let physical = resources.physical().ok_or_else(incomplete)?;
+        self.check_target(resources)?;
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
+        let Some(selected) = self.select_primary_or_stopped(resources, &observation)? else {
+            observation.finish()?;
+            return Ok(None);
+        };
+        crate::transport::NativeExecution::open_configured_after_selection(
+            &self.client,
+            &self.deployment,
+            &selected,
+            physical.primary.admission_nonce_digest.as_str(),
+            physical.primary.supervisor_identity_digest.as_str(),
+            request.process_generation,
+            request.runtime_digest.as_str(),
             arguments,
         )
     }
@@ -45,8 +149,9 @@ impl KubernetesRuntimeProvider {
         runtime: &CodexRuntimeIdentity,
         arguments: &[String],
     ) -> Result<crate::transport::NativeExecution, KubernetesError> {
+        require_retained_admission(resources)?;
         let (selected, primary, _) =
-            self.current_primary(resources, RuntimeTransportAccess::New)?;
+            self.current_primary(resources, RuntimeTransportAccess::Retained)?;
         if self.active_runtime(resources, &selected)? != *runtime {
             return Err(incomplete());
         }
@@ -59,8 +164,148 @@ impl KubernetesRuntimeProvider {
             &self.deployment,
             &selected,
             &primary.admission_nonce_digest,
+            &primary.supervisor_identity_digest,
             &argv,
         )
+    }
+
+    pub fn observe_running_app_server(
+        &self,
+        resources: &KubernetesResourceSet,
+        instance: &Id,
+        runtime: &Digest,
+        generation: u64,
+    ) -> Result<Option<AppServerProcess>, KubernetesError> {
+        require_retained_admission(resources)?;
+        require_expected_process(resources, instance, generation)?;
+        self.check_target(resources)?;
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
+        let Some(selected) = self.select_primary_or_stopped(resources, &observation)? else {
+            observation.finish()?;
+            return Ok(None);
+        };
+        let (_, primary, _) = self.inspect_selected_primary(
+            resources,
+            RuntimeTransportAccess::Retained,
+            None,
+            selected,
+            &observation,
+        )?;
+        let process = retained_process(resources, instance, runtime, generation, &primary)?;
+        observation.finish()?;
+        Ok(process)
+    }
+
+    fn select_primary_or_stopped(
+        &self,
+        resources: &KubernetesResourceSet,
+        observation: &crate::transport::ReadObservation<'_>,
+    ) -> Result<Option<PodSelection>, KubernetesError> {
+        let recorded = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
+        match observation.pod(recorded)? {
+            Some(pod) => self.select_owned_pod(resources, pod).map(Some),
+            None => {
+                let pods: Api<Pod> = Api::namespaced(
+                    self.client.api.clone(),
+                    self.deployment.workload_namespace.name.as_str(),
+                );
+                self.confirm_stopped_compute(resources, &pods)?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn confirm_stopped_compute(
+        &self,
+        resources: &KubernetesResourceSet,
+        pods: &Api<Pod>,
+    ) -> Result<(), KubernetesError> {
+        let workload = handle(resources, ResourceKind::StatefulSet, ResourceScope::Compute)?;
+        let workloads: Api<StatefulSet> = Api::namespaced(
+            self.client.api.clone(),
+            self.deployment.workload_namespace.name.as_str(),
+        );
+        let current = self.client.call(
+            "observe stopped environment workload",
+            false,
+            workloads.get(workload.name.as_str()),
+        )?;
+        workload.observe(&self.deployment, &current.metadata)?;
+        let recorded = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
+        if current.spec.as_ref().and_then(|spec| spec.replicas) != Some(0)
+            || self
+                .client
+                .call(
+                    "confirm stopped environment Pod absence",
+                    false,
+                    pods.get_opt(recorded.name.as_str()),
+                )?
+                .is_some()
+        {
+            return Err(incomplete());
+        }
+        Ok(())
+    }
+
+    pub fn observe_environment_status(
+        &self,
+        request: &AppServerRequest<KubernetesResourceSet>,
+    ) -> Result<EnvironmentStatusObservation, KubernetesError> {
+        if request.process_generation == 0 {
+            return Err(incomplete());
+        }
+        let resources = &request.resources;
+        self.check_target(resources)?;
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
+        let recorded = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
+        let pods: Api<Pod> = Api::namespaced(
+            self.client.api.clone(),
+            self.deployment.workload_namespace.name.as_str(),
+        );
+        let pod = observation.pod(recorded)?;
+        let Some(pod) = pod else {
+            self.confirm_stopped_compute(resources, &pods)?;
+            observation.finish()?;
+            return Ok(EnvironmentStatusObservation {
+                observed_at: jiff::Timestamp::now().to_string(),
+                compute_running: false,
+                app_server_running: Some(false),
+            });
+        };
+        resources.physical().ok_or_else(incomplete)?;
+        let selected = self.select_owned_pod(resources, pod)?;
+        let app_server_running = match self.supervisor_in(&selected, &observation) {
+            Ok(primary) => {
+                if !matches_boot(resources, &primary)
+                    || primary.process_generation != request.process_generation
+                {
+                    return Err(incomplete());
+                }
+                primary
+                    .complete
+                    .then(|| {
+                        retained_process(
+                            resources,
+                            &request.instance_id,
+                            &request.runtime_digest,
+                            request.process_generation,
+                            &primary,
+                        )
+                        .map(|process| process.is_some())
+                    })
+                    .transpose()?
+            }
+            Err(_) => {
+                observation.check_pod(&selected)?;
+                None
+            }
+        };
+        observation.finish()?;
+        Ok(EnvironmentStatusObservation {
+            observed_at: jiff::Timestamp::now().to_string(),
+            compute_running: true,
+            app_server_running,
+        })
     }
 
     fn process_command(
@@ -249,22 +494,54 @@ impl KubernetesRuntimeProvider {
         ),
         KubernetesError,
     > {
-        let saved = resources.physical().ok_or_else(incomplete)?;
-        let selected = self.selected(resources)?;
-        let primary = self.supervisor(&selected)?;
-        if primary.state != AdmissionState::Open
-            || !primary.complete
-            || primary.admission_nonce_digest != saved.primary.admission_nonce_digest.as_str()
-            || primary.supervisor_identity_digest
-                != saved.primary.supervisor_identity_digest.as_str()
-        {
-            return Err(incomplete());
+        resources.physical().ok_or_else(incomplete)?;
+        self.check_target(resources)?;
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
+        let recorded = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
+        let pod = observation.pod(recorded)?.ok_or_else(incomplete)?;
+        let selected = self.select_owned_pod(resources, pod)?;
+        let current =
+            self.inspect_selected_primary(resources, access, None, selected, &observation)?;
+        if access == RuntimeTransportAccess::New {
+            observation.check_pod(&current.0)?;
         }
+        observation.finish()?;
+        Ok(current)
+    }
+
+    pub(super) fn inspect_selected_primary(
+        &self,
+        resources: &KubernetesResourceSet,
+        access: RuntimeTransportAccess,
+        programs: Option<&super::boot::MatchedPrograms>,
+        selected: PodSelection,
+        observation: &crate::transport::ReadObservation<'_>,
+    ) -> Result<
+        (
+            PodSelection,
+            Inspection,
+            spacesuit_core::network_control::KubernetesNetworkObservation,
+        ),
+        KubernetesError,
+    > {
+        let saved = resources.physical().ok_or_else(incomplete)?;
+        let primary = self.supervisor_in(&selected, observation)?;
+        require_primary_access(resources, &primary, access)?;
         let mut network = saved.network.clone();
         if access == RuntimeTransportAccess::New {
-            network = self.inspect_network(&saved.network)?;
+            network = match programs {
+                Some(programs) => {
+                    super::boot::require_matched_network(&saved.network, programs.primary.clone())?
+                }
+                None => self.inspect_network_in(&saved.network, observation)?,
+            };
             if resources.mode() == PrivilegeMode::Strong {
-                self.observe_policy(resources, &mut network)?;
+                self.observe_policy_in(
+                    resources,
+                    &mut network,
+                    observation,
+                    programs.and_then(|programs| programs.policy.as_ref()),
+                )?;
                 if network.policy_services
                     != spacesuit_core::network_control::KubernetesPolicyServices::Healthy
                 {
@@ -272,12 +549,10 @@ impl KubernetesRuntimeProvider {
                 }
             }
         }
-        self.client.check_pod(&self.deployment, &selected)?;
         Ok((selected, primary, network))
     }
 
-    fn process_observation(
-        &self,
+    pub(super) fn process_observation(
         resources: &KubernetesResourceSet,
         instance: &Id,
         runtime: &Digest,
@@ -305,11 +580,24 @@ impl KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
         instance: &Id,
     ) -> Result<(CodexRuntimeIdentity, Option<AppServerProcess>), KubernetesError> {
-        let (selected, primary, _) =
-            self.current_primary(resources, RuntimeTransportAccess::New)?;
-        let runtime = self.active_runtime(resources, &selected)?;
+        resources.physical().ok_or_else(incomplete)?;
+        self.check_target(resources)?;
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
+        let recorded = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
+        let pod = observation.pod(recorded)?.ok_or_else(incomplete)?;
+        let selected = self.select_owned_pod(resources, pod)?;
+        let (selected, primary, _) = self.inspect_selected_primary(
+            resources,
+            RuntimeTransportAccess::New,
+            None,
+            selected,
+            &observation,
+        )?;
+        let runtime = self.active_runtime_in(resources, &selected, &observation)?;
         let process =
-            self.process_observation(resources, instance, &runtime.runtime_digest, &primary)?;
+            Self::process_observation(resources, instance, &runtime.runtime_digest, &primary)?;
+        observation.check_pod(&selected)?;
+        observation.finish()?;
         Ok((runtime, process))
     }
 
@@ -328,14 +616,13 @@ impl KubernetesRuntimeProvider {
         process: &AppServerProcess,
         primary: &Inspection,
     ) -> Result<ProcessLifetime, KubernetesError> {
-        if self
-            .process_observation(
-                resources,
-                &process.app_server_instance_id,
-                &process.runtime_digest,
-                primary,
-            )?
-            .as_ref()
+        if Self::process_observation(
+            resources,
+            &process.app_server_instance_id,
+            &process.runtime_digest,
+            primary,
+        )?
+        .as_ref()
             != Some(process)
         {
             return Err(incomplete());
@@ -354,14 +641,13 @@ impl KubernetesRuntimeProvider {
         access: RuntimeTransportAccess,
     ) -> Result<KubernetesStream, KubernetesError> {
         let (selected, primary, _) = self.current_primary(resources, access)?;
-        if self
-            .process_observation(
-                resources,
-                &process.app_server_instance_id,
-                &process.runtime_digest,
-                &primary,
-            )?
-            .as_ref()
+        if Self::process_observation(
+            resources,
+            &process.app_server_instance_id,
+            &process.runtime_digest,
+            &primary,
+        )?
+        .as_ref()
             != Some(process)
         {
             return Err(incomplete());
@@ -449,7 +735,7 @@ impl KubernetesRuntimeProvider {
                     return Err(incomplete());
                 }
                 if current.complete {
-                    let process = self.process_observation(
+                    let process = Self::process_observation(
                         &request.resources,
                         &request.instance_id,
                         &request.runtime_digest,

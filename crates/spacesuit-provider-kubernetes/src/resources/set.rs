@@ -597,6 +597,12 @@ impl RuntimeResources for KubernetesResourceSet {
     fn inventory_observation(&self) -> Option<PhysicalObservation> {
         self.physical().cloned()
     }
+    fn with_observation(
+        &self,
+        response: &Self::ResponseExtension,
+    ) -> Result<Self, HostControlError> {
+        self.observed(response.clone()).map_err(Into::into)
+    }
     fn admission_snapshot(&self) -> Option<&AdmissionSnapshot> {
         self.record.admission.as_ref()
     }

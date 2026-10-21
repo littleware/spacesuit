@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     configuration::Digest,
-    host_control::{HostControlError, Id, OwnershipProof},
+    host_control::{AdmissionObservation, AdmissionSnapshot, HostControlError, Id, OwnershipProof},
 };
 
 pub const VERSION_REPORT_SCHEMA: &str = "spacesuit.version/v1";
 pub const COMPATIBILITY_REPORT_SCHEMA: &str = "spacesuit.environment-compatibility/v1";
 pub const ENVIRONMENT_STATE_SCHEMA: &str = "spacesuit.environment-state/v1";
+pub const ENVIRONMENT_STATUS_SCHEMA: &str = "spacesuit.environment-status/v1";
 
 #[must_use]
 pub fn current_timestamp() -> String {
@@ -438,6 +439,112 @@ pub enum LifecycleState {
     Unknown,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentStatusReport {
+    pub schema: String,
+    pub project_id: Id,
+    pub environment_id: Id,
+    #[serde(deserialize_with = "required_nullable")]
+    pub plan_fingerprint: Option<Digest>,
+    pub recorded_lifecycle: LifecycleState,
+    #[serde(deserialize_with = "required_nullable")]
+    pub environment_generation: Option<u64>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub current: Option<EnvironmentStatusObservation>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub last_verification: Option<EnvironmentStatusVerification>,
+}
+
+impl EnvironmentStatusReport {
+    #[must_use]
+    pub fn absent(project_id: Id, environment_id: Id) -> Self {
+        Self {
+            schema: ENVIRONMENT_STATUS_SCHEMA.to_owned(),
+            project_id,
+            environment_id,
+            plan_fingerprint: None,
+            recorded_lifecycle: LifecycleState::Absent,
+            environment_generation: None,
+            current: None,
+            last_verification: None,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        if self.schema != ENVIRONMENT_STATUS_SCHEMA || self.environment_generation == Some(0) {
+            return Err(HostControlError::invalid(
+                "environment status is invalid or uses an unsupported contract",
+            ));
+        }
+        if let Some(current) = &self.current {
+            current.validate()?;
+        }
+        if let Some(last_verification) = &self.last_verification {
+            last_verification.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentStatusObservation {
+    pub observed_at: String,
+    pub compute_running: bool,
+    #[serde(deserialize_with = "required_nullable")]
+    pub app_server_running: Option<bool>,
+}
+
+impl EnvironmentStatusObservation {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        Timestamp::from_str(&self.observed_at)
+            .map(|_| ())
+            .map_err(|_| {
+                HostControlError::invalid("environment status observation time is invalid")
+            })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentStatusVerification {
+    pub verified_at: String,
+    pub observed_at: String,
+    pub observation: AdmissionObservation,
+}
+
+impl From<&AdmissionSnapshot> for EnvironmentStatusVerification {
+    fn from(snapshot: &AdmissionSnapshot) -> Self {
+        Self {
+            verified_at: snapshot.verified_at.clone(),
+            observed_at: snapshot.observed_at.clone(),
+            observation: snapshot.observation,
+        }
+    }
+}
+
+impl EnvironmentStatusVerification {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        let verified_at = Timestamp::from_str(&self.verified_at)
+            .map_err(|_| HostControlError::invalid("historical verification time is invalid"))?;
+        let observed_at = Timestamp::from_str(&self.observed_at)
+            .map_err(|_| HostControlError::invalid("historical observation time is invalid"))?;
+        if verified_at > observed_at {
+            return Err(HostControlError::invalid(
+                "historical observation precedes verification",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn required_nullable<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(deserializer)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResourceActivity {
@@ -859,10 +966,14 @@ mod tests {
     use super::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DurabilityDecision,
         DurabilityDisposition, DurabilityScope, EnvironmentCompatibilityReport,
-        EnvironmentStateRecord, LifecycleState, ProductBuild, ResolvedSchemaVersions,
+        EnvironmentStateRecord, EnvironmentStatusObservation, EnvironmentStatusReport,
+        EnvironmentStatusVerification, LifecycleState, ProductBuild, ResolvedSchemaVersions,
         SchemaSupport, TargetArchitecture, TargetOs, VersionReport,
     };
-    use crate::{configuration::Digest, host_control::Id};
+    use crate::{
+        configuration::Digest,
+        host_control::{AdmissionObservation, AdmissionSnapshot, Id, ObservationLoss},
+    };
 
     fn version() -> VersionReport {
         VersionReport::new(
@@ -894,6 +1005,219 @@ mod tests {
             "2026-08-22T12:00:00Z",
         )
         .unwrap()
+    }
+
+    fn status() -> EnvironmentStatusReport {
+        let mut report = EnvironmentStatusReport::absent(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+        );
+        report.plan_fingerprint = Some(Digest::of_text("plan"));
+        report.recorded_lifecycle = LifecycleState::Ready;
+        report.environment_generation = Some(1);
+        report.current = Some(EnvironmentStatusObservation {
+            observed_at: "2026-10-18T12:00:01Z".to_owned(),
+            compute_running: true,
+            app_server_running: Some(true),
+        });
+        report.last_verification = Some(EnvironmentStatusVerification {
+            verified_at: "2026-10-18T11:00:00Z".to_owned(),
+            observed_at: "2026-10-18T11:00:01Z".to_owned(),
+            observation: AdmissionObservation::Degraded(ObservationLoss::ApiUnavailable),
+        });
+        report
+    }
+
+    // TC-ACC-HOST-CONTROL-002 / IFC-HOST-CONTROL-OPERATIONS-001:
+    // ordinary status distinguishes recorded, current and historical facts.
+    #[test]
+    fn environment_status_round_trips_absent_full_and_partial_observations() {
+        let mut schema: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../spec/system/interfaces/host-control/schema.json"
+        )))
+        .unwrap();
+        schema.as_object_mut().unwrap().remove("oneOf");
+        schema["$ref"] = json!("#/$defs/EnvironmentStatusReport");
+        let interfaces =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/system/interfaces");
+        let dependencies: Vec<serde_json::Value> = [
+            "host-control/runtime-controller.schema.json",
+            "backend-kubernetes/schema.json",
+            "network-control/schema.json",
+        ]
+        .into_iter()
+        .map(|path| {
+            serde_json::from_str(&std::fs::read_to_string(interfaces.join(path)).unwrap()).unwrap()
+        })
+        .collect();
+        let mut registry = jsonschema::Registry::new()
+            .add(schema["$id"].as_str().unwrap(), &schema)
+            .unwrap();
+        for dependency in &dependencies {
+            registry = registry
+                .add(dependency["$id"].as_str().unwrap(), dependency)
+                .unwrap();
+        }
+        let registry = registry.prepare().unwrap();
+        let validator = jsonschema::options()
+            .should_validate_formats(true)
+            .with_registry(&registry)
+            .build(&schema)
+            .unwrap();
+        let absent = EnvironmentStatusReport::absent(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+        );
+        assert_eq!(
+            serde_json::to_value(&absent).unwrap(),
+            json!({
+                "schema":"spacesuit.environment-status/v1",
+                "projectId":"project-1", "environmentId":"environment-1",
+                "planFingerprint":null, "recordedLifecycle":"absent",
+                "environmentGeneration":null, "current":null, "lastVerification":null
+            })
+        );
+        let mut partial = status();
+        partial.current.as_mut().unwrap().app_server_running = None;
+        let mut unavailable = status();
+        unavailable.current = None;
+        let mut stopped = status();
+        stopped.current.as_mut().unwrap().compute_running = false;
+        stopped.current.as_mut().unwrap().app_server_running = Some(false);
+        for report in [absent, status(), partial, unavailable, stopped] {
+            report.validate().unwrap();
+            let value = serde_json::to_value(&report).unwrap();
+            validator.validate(&value).unwrap();
+            assert_eq!(
+                serde_json::from_value::<EnvironmentStatusReport>(value).unwrap(),
+                report
+            );
+        }
+    }
+
+    #[test]
+    fn environment_status_requires_nullable_fields_and_closed_records() {
+        let value = serde_json::to_value(status()).unwrap();
+        for (path, field) in [
+            ("", "planFingerprint"),
+            ("", "environmentGeneration"),
+            ("", "current"),
+            ("", "lastVerification"),
+            ("/current", "appServerRunning"),
+        ] {
+            let mut missing = value.clone();
+            missing
+                .pointer_mut(path)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(
+                serde_json::from_value::<EnvironmentStatusReport>(missing).is_err(),
+                "missing {path}/{field}"
+            );
+        }
+        for path in [
+            "",
+            "/current",
+            "/lastVerification",
+            "/lastVerification/observation",
+        ] {
+            let mut unknown = value.clone();
+            unknown.pointer_mut(path).unwrap()["unexpected"] = json!(true);
+            assert!(
+                serde_json::from_value::<EnvironmentStatusReport>(unknown).is_err(),
+                "unknown field in {path}"
+            );
+        }
+        let mut unknown = value;
+        unknown["recordedLifecycle"] = json!("unexpected");
+        assert!(serde_json::from_value::<EnvironmentStatusReport>(unknown).is_err());
+    }
+
+    #[test]
+    fn environment_status_validation_rejects_invalid_generation_and_timestamps() {
+        for invalid in [
+            "schema",
+            "generation",
+            "current-time",
+            "verified-time",
+            "historical-time",
+            "historical-order",
+        ] {
+            let mut report = status();
+            match invalid {
+                "schema" => report.schema = "unsupported".to_owned(),
+                "generation" => report.environment_generation = Some(0),
+                "current-time" => {
+                    report.current.as_mut().unwrap().observed_at = "invalid".to_owned()
+                }
+                "verified-time" => {
+                    report.last_verification.as_mut().unwrap().verified_at = "invalid".to_owned()
+                }
+                "historical-time" => {
+                    report.last_verification.as_mut().unwrap().observed_at = "invalid".to_owned()
+                }
+                "historical-order" => {
+                    report.last_verification.as_mut().unwrap().observed_at =
+                        "2026-10-18T10:59:59Z".to_owned()
+                }
+                _ => unreachable!(),
+            }
+            assert!(report.validate().is_err(), "{invalid}");
+        }
+        let mut simultaneous = status();
+        let verification = simultaneous.last_verification.as_mut().unwrap();
+        verification
+            .observed_at
+            .clone_from(&verification.verified_at);
+        simultaneous.validate().unwrap();
+    }
+
+    #[test]
+    fn environment_status_verification_preserves_historical_admission_fields() {
+        let digest = Digest::of_text("admitted");
+        let mut snapshot: AdmissionSnapshot = serde_json::from_value(json!({
+            "context": {
+                "planFingerprint":digest, "primaryContainerIdentityDigest":digest,
+                "networkReceiptId":"network-1", "installerReceiptId":"installer-1",
+                "verificationId":"verification-1", "networkNamespaceIdentityDigest":digest,
+                "admissionNonceDigest":digest, "supervisorIdentityDigest":digest,
+                "topologyDigest":digest, "kernelProgramDigest":digest,
+                "gatewayIdentityDigest":digest, "resolverIdentityDigest":digest
+            },
+            "binding": {
+                "bindingId":"binding-1", "networkNamespaceIdentityDigest":digest,
+                "admissionNonceDigest":digest, "supervisorIdentityDigest":digest,
+                "topologyDigest":digest, "kernelProgramDigest":digest,
+                "gatewayIdentityDigest":digest, "resolverIdentityDigest":digest,
+                "installerReceiptId":"installer-1", "installerDisposition":"helper-exited-and-removed",
+                "workloadAuthority": {
+                    "netAdmin":false, "netRaw":false, "bpf":false, "sysAdmin":false,
+                    "hostNamespace":false, "unmediatedDevices":false, "rawHostEngineEndpoint":false
+                },
+                "gateState":"open", "boundAt":"2026-10-10T12:00:00Z"
+            },
+            "observation":{"state":"healthy"},
+            "verifiedAt":"2026-10-10T05:00:01.230-07:00",
+            "observedAt":"2026-10-10T12:00:10.123456789Z"
+        }))
+        .unwrap();
+        for observation in [
+            AdmissionObservation::Healthy,
+            AdmissionObservation::Stopped,
+            AdmissionObservation::Revoked,
+            AdmissionObservation::Degraded(ObservationLoss::ApiUnavailable),
+        ] {
+            snapshot.observation = observation;
+            snapshot.validate().unwrap();
+            let verification = EnvironmentStatusVerification::from(&snapshot);
+            verification.validate().unwrap();
+            assert_eq!(verification.verified_at, "2026-10-10T05:00:01.230-07:00");
+            assert_eq!(verification.observed_at, "2026-10-10T12:00:10.123456789Z");
+            assert_eq!(verification.observation, observation);
+        }
     }
 
     #[test]

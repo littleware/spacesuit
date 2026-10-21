@@ -6,6 +6,8 @@ use crate::{
 };
 
 mod capture;
+mod observation;
+pub(crate) use observation::{IMAGE_METADATA_LIMIT, PACKAGE_METADATA_LIMIT, ReadObservation};
 
 use k8s_openapi::{api::core::v1::Pod, apimachinery::pkg::apis::meta::v1::Status};
 use kube::{
@@ -124,6 +126,16 @@ impl KubernetesClient {
         container: &ObjectName,
     ) -> Result<PodSelection, KubernetesError> {
         self.check_installation(deployment)?;
+        self.select_current_pod(deployment, namespace, name, container)
+    }
+
+    fn select_current_pod(
+        &self,
+        deployment: &Deployment,
+        namespace: &NamespaceBinding,
+        name: &ObjectName,
+        container: &ObjectName,
+    ) -> Result<PodSelection, KubernetesError> {
         let pods: Api<Pod> = Api::namespaced(self.api.clone(), namespace.name.as_str());
         let pod = self
             .call("read selected Pod", false, pods.get_opt(name.as_str()))?
@@ -136,7 +148,16 @@ impl KubernetesClient {
         deployment: &Deployment,
         selected: &PodSelection,
     ) -> Result<(), KubernetesError> {
-        if self.select_pod(
+        self.check_installation(deployment)?;
+        self.check_current_pod(deployment, selected)
+    }
+
+    fn check_current_pod(
+        &self,
+        deployment: &Deployment,
+        selected: &PodSelection,
+    ) -> Result<(), KubernetesError> {
+        if self.select_current_pod(
             deployment,
             &selected.namespace,
             &selected.name,
@@ -158,7 +179,12 @@ impl KubernetesClient {
         stdin: bool,
         tty: bool,
     ) -> Result<KubernetesStream, KubernetesError> {
-        let mut process = self.open_exec(deployment, selected, argv, stdin, tty)?;
+        Self::stream_from_process(self.open_exec(deployment, selected, argv, stdin, tty)?)
+    }
+
+    fn stream_from_process(
+        mut process: AttachedProcess,
+    ) -> Result<KubernetesStream, KubernetesError> {
         let active = Arc::new(AtomicBool::new(true));
         let deadline = IoDeadline::default();
         let input = process.stdin().map(|stream| {
@@ -198,6 +224,38 @@ impl KubernetesClient {
         tty: bool,
     ) -> Result<AttachedProcess, KubernetesError> {
         self.check_pod(deployment, selected)?;
+        self.open_exec_after_selection(deployment, selected, argv, stdin, tty)
+    }
+
+    fn open_exec_after_selection(
+        &self,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        argv: &[String],
+        stdin: bool,
+        tty: bool,
+    ) -> Result<AttachedProcess, KubernetesError> {
+        let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+            &deployment.runtime_id,
+            "kubernetes.exec-upgrade",
+        );
+        let process = self.open_selected_exec(selected, argv, stdin, tty)?;
+        timing.next("kubernetes.exec-input-fence");
+        if let Err(mut error) = self.check_pod(deployment, selected) {
+            process.abort();
+            error.may_have_mutated = true;
+            return Err(error);
+        }
+        Ok(process)
+    }
+
+    fn open_selected_exec(
+        &self,
+        selected: &PodSelection,
+        argv: &[String],
+        stdin: bool,
+        tty: bool,
+    ) -> Result<AttachedProcess, KubernetesError> {
         if argv.is_empty() || argv.iter().any(|arg| arg.contains('\0')) {
             return Err(KubernetesError::new(
                 KubernetesReason::UnsupportedCapability,
@@ -213,17 +271,11 @@ impl KubernetesClient {
             tty,
             ..Default::default()
         };
-        let process = self.call(
+        self.call(
             "open selected exec stream",
             true,
             pods.exec(selected.name.as_str(), argv.to_vec(), &params),
-        )?;
-        if let Err(mut error) = self.check_pod(deployment, selected) {
-            process.abort();
-            error.may_have_mutated = true;
-            return Err(error);
-        }
-        Ok(process)
+        )
     }
 
     /// The only forwarded environment endpoint is its declared SSH port. The
@@ -342,33 +394,117 @@ fn process_status(exit: RuntimeExit) -> io::Result<NativeProcessTermination> {
     Ok(NativeProcessTermination::Exit { exit_code })
 }
 
-fn read_process_identity(output: &mut dyn Read) -> io::Result<(u32, u64)> {
+fn read_process_identity(
+    output: &mut dyn Read,
+    configured: bool,
+) -> io::Result<Option<(u32, u64)>> {
     let mut identity = [0; 12];
     output.read_exact(&mut identity)?;
     let pid = u32::from_be_bytes(identity[..4].try_into().expect("four PID bytes"));
     let start = u64::from_be_bytes(identity[4..].try_into().expect("eight start bytes"));
+    if configured && (pid, start) == (0, 0) {
+        return Ok(None);
+    }
     if pid <= 1 || start == 0 {
         return Err(unknown_completion());
     }
-    Ok((pid, start))
+    Ok(Some((pid, start)))
 }
 
 impl NativeExecution {
+    pub(crate) fn into_stream(self) -> KubernetesStream {
+        self.data
+    }
+
     pub(crate) fn open(
         client: &KubernetesClient,
         deployment: &Deployment,
         selected: &PodSelection,
         boot_nonce: &str,
+        supervisor_digest: &str,
         argv: &[String],
     ) -> Result<Self, KubernetesError> {
+        client.check_pod(deployment, selected)?;
+        Self::open_after_selection(
+            client,
+            deployment,
+            selected,
+            boot_nonce,
+            supervisor_digest,
+            argv,
+        )
+    }
+
+    /// The owning caller has just selected and validated this exact Pod.
+    pub(crate) fn open_after_selection(
+        client: &KubernetesClient,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        boot_nonce: &str,
+        supervisor_digest: &str,
+        argv: &[String],
+    ) -> Result<Self, KubernetesError> {
+        Self::open_expected_after_selection(
+            client,
+            deployment,
+            selected,
+            boot_nonce,
+            supervisor_digest,
+            argv,
+            None,
+        )
+        .map(|execution| execution.expect("direct exec requires a process identity"))
+    }
+
+    #[allow(clippy::too_many_arguments)] // One selected boot and its expected managed process.
+    pub(crate) fn open_configured_after_selection(
+        client: &KubernetesClient,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        boot_nonce: &str,
+        supervisor_digest: &str,
+        generation: u64,
+        runtime_digest: &str,
+        argv: &[String],
+    ) -> Result<Option<Self>, KubernetesError> {
+        Self::open_expected_after_selection(
+            client,
+            deployment,
+            selected,
+            boot_nonce,
+            supervisor_digest,
+            argv,
+            Some((generation, runtime_digest)),
+        )
+    }
+
+    fn open_expected_after_selection(
+        client: &KubernetesClient,
+        deployment: &Deployment,
+        selected: &PodSelection,
+        boot_nonce: &str,
+        supervisor_digest: &str,
+        argv: &[String],
+        expected: Option<(u64, &str)>,
+    ) -> Result<Option<Self>, KubernetesError> {
         let mut arguments = vec![
             EXECUTABLE.into(),
-            "exec-start".into(),
+            if expected.is_some() {
+                "exec-start-configured".into()
+            } else {
+                "exec-start".into()
+            },
             boot_nonce.into(),
-            "--".into(),
+            supervisor_digest.into(),
         ];
+        if let Some((generation, runtime_digest)) = expected {
+            arguments.extend([generation.to_string(), runtime_digest.to_owned()]);
+        }
+        arguments.push("--".into());
         arguments.extend_from_slice(argv);
-        let mut data = client.exec_stream(deployment, selected, &arguments, true, false)?;
+        let mut data = KubernetesClient::stream_from_process(
+            client.open_exec_after_selection(deployment, selected, &arguments, true, false)?,
+        )?;
         let identity = (|| {
             data.set_deadline(Instant::now() + API_DEADLINE)?;
             read_process_identity(
@@ -376,6 +512,7 @@ impl NativeExecution {
                     .as_mut()
                     .ok_or_else(unknown_completion)?
                     .as_mut(),
+                expected.is_some(),
             )
         })()
         .map_err(|_| KubernetesError {
@@ -383,16 +520,19 @@ impl NativeExecution {
             detail: "process completion is unknown; the command was not replayed",
             may_have_mutated: true,
         })?;
+        let Some((pid, start_ticks)) = identity else {
+            return Ok(None);
+        };
         data.clear_deadline();
-        Ok(Self {
+        Ok(Some(Self {
             data,
             client: client.clone(),
             deployment: deployment.clone(),
             selected: selected.clone(),
             boot_nonce: boot_nonce.into(),
-            pid: identity.0,
-            start_ticks: identity.1,
-        })
+            pid,
+            start_ticks,
+        }))
     }
 }
 
@@ -675,12 +815,32 @@ mod tests {
         let mut bytes = 23u32.to_be_bytes().to_vec();
         bytes.extend_from_slice(&456u64.to_be_bytes());
         bytes.extend_from_slice(&tail);
-        let mut output = io::Cursor::new(&bytes);
-        assert_eq!(read_process_identity(&mut output).unwrap(), (23, 456));
-        let mut captured = Vec::new();
-        io::Read::read_to_end(&mut output, &mut captured).unwrap();
-        assert_eq!(captured, tail);
-        assert!(read_process_identity(&mut &bytes[..11]).is_err());
+        for configured in [false, true] {
+            let mut output = io::Cursor::new(&bytes);
+            assert_eq!(
+                read_process_identity(&mut output, configured).unwrap(),
+                Some((23, 456))
+            );
+            let mut captured = Vec::new();
+            io::Read::read_to_end(&mut output, &mut captured).unwrap();
+            assert_eq!(captured, tail);
+            assert!(read_process_identity(&mut &bytes[..11], configured).is_err());
+        }
+    }
+
+    #[test]
+    fn only_configured_exec_accepts_the_exact_not_started_prefix() {
+        assert_eq!(
+            read_process_identity(&mut &[0; 12][..], true).unwrap(),
+            None
+        );
+        assert!(read_process_identity(&mut &[0; 12][..], false).is_err());
+        for (pid, start) in [(0u32, 1u64), (1, 1), (2, 0)] {
+            let bytes = [pid.to_be_bytes().as_slice(), start.to_be_bytes().as_slice()].concat();
+            for configured in [false, true] {
+                assert!(read_process_identity(&mut &bytes[..], configured).is_err());
+            }
+        }
     }
 
     #[test]

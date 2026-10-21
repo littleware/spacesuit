@@ -28,8 +28,9 @@ pub use project::{MAX_PREPARED_PROJECT_BYTES, PreparedLaunch, PreparedProject};
 pub use runtime_control::{
     ControllerAdminRequest, ControllerAdminResponse, ControllerEnvironmentFence,
     ControllerUnregistrationFences, DOCKER_RUNTIME_BACKEND_KIND, EnvironmentReadinessRegistration,
-    FreshEnvironmentImport, FreshHostResult, LaunchedEnvironment, PolicyObservation,
-    RUNTIME_REALIZATION_VERSION, RuntimeControllerService, RuntimeRealization,
+    ExecInputSelection, FreshEnvironmentImport, FreshHostResult, LaunchedEnvironment,
+    PolicyObservation, PreparedInputComparisonOutcome, RUNTIME_REALIZATION_VERSION,
+    RuntimeControllerService, RuntimeRealization, WorkspaceReady,
 };
 
 mod administration;

@@ -3,13 +3,13 @@ id: FR-HOST-CONTROL-005-CONCURRENCY
 aliases: []
 type: fr
 title: Coordinate top-level concurrency and allocations
-status: draft
+status: active
 module: host-control
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-07-20'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-004, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-002, NFR-PLATFORM-REL-001]
@@ -56,6 +56,11 @@ Then exactly one acquires the lock and the other receives OPS_CONFLICT without p
 4. case-equivalent project or environment identities on a case-insensitive host.
 
 ## Observability evidence
+
+- Logs: `operation_id` and `environment_id` from concurrent-operation and allocation receipts.
+- Metrics: `cross_environment_access_count` counts successful cross-environment sentinel probes.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Concurrent operation timelines, lock owner and expiry records, allocation reservation receipts, provider inventories for two revisions, collision retry traces, and zero cross-environment sentinel access.
 

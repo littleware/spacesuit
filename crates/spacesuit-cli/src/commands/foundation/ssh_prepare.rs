@@ -36,8 +36,7 @@ impl SshPrepareCommand {
     pub(crate) fn run(self) -> Result<(), CommandError> {
         let selector = ConnectionSelector::decode(&self.selector)?;
         desktop_ssh::reconcile();
-        let endpoint = recover_endpoint(&selector)?;
-        socket_address(&endpoint)?;
+        recover_endpoint(&selector)?;
         Ok(())
     }
 }
@@ -128,6 +127,44 @@ impl ConnectionSelector {
 }
 
 fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint, CommandError> {
+    if let Some(runtime) = runtime::kubernetes::for_project(&selector.project_id)? {
+        use spacesuit_core::backend::RuntimeResources;
+        let saved =
+            desktop_ssh::saved_kubernetes_resources(&selector.project_id, &selector.session)?
+                .ok_or_else(|| invalid("the SSH connection has no exact Kubernetes boot"))?;
+        if let Some(endpoint) = desktop_ssh::saved_endpoint(selector)? {
+            // The actual proxy revalidates the boot and supervisor, and SSH
+            // authenticates the saved host key. Healthy attachment needs no owner.
+            return Ok(endpoint);
+        }
+        let system = spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?;
+        let current = runtime::kubernetes::connection(
+            &system,
+            &selector.project_id,
+            &selector.environment_id,
+        )?;
+        spacesuit_core::host_control::require_exact_ownership(
+            saved.primary_ownership(),
+            current.resources.primary_ownership(),
+        )?;
+        if saved.compute_instance_id() != current.resources.compute_instance_id()
+            || saved.target_fingerprint() != current.resources.target_fingerprint()
+        {
+            return Err(invalid(
+                "the pending SSH environment changed; run spacesuit launch",
+            ));
+        }
+        let identity = desktop_ssh::prepare_identity(
+            selector.project_id.as_str(),
+            &selector.session,
+            &selector.environment_id,
+        )?;
+        return Ok(
+            desktop_ssh::complete_preparation(&identity, selector, current.ssh, true)?
+                .endpoint()
+                .clone(),
+        );
+    }
     let prepared = selector
         .project_root
         .as_ref()
@@ -176,7 +213,8 @@ fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint,
                 &selector.environment_id,
             )?
         };
-        let registration = desktop_ssh::register(&identity, current.ssh, Some(selector))?;
+        let registration =
+            desktop_ssh::complete_preparation(&identity, selector, current.ssh, false)?;
         identity.record_container(
             &runtime::runtime_for_project(&selector.project_id)?.target,
             &current.resources,
@@ -214,11 +252,13 @@ fn recover_endpoint(selector: &ConnectionSelector) -> Result<RuntimeSshEndpoint,
             "the retained SSH container is stopped or replaced; run spacesuit launch explicitly",
         ));
     }
-    controller::existing(
+    let controller = controller::existing(
         prepared.as_ref().expect("native strong checkout selected"),
         &selector.session,
-    )
-    .map(|controller| controller.desktop_ssh().endpoint().clone())
+    )?;
+    let endpoint = controller.desktop_ssh().endpoint().clone();
+    socket_address(&endpoint)?;
+    Ok(endpoint)
 }
 
 fn inspect(
@@ -311,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn prepared_endpoints_require_a_nonzero_loopback_port() {
+    fn direct_endpoints_require_a_nonzero_loopback_port() {
         for (host, port, accepted) in [
             ("127.0.0.1", 2222, true),
             ("::1", 2222, true),

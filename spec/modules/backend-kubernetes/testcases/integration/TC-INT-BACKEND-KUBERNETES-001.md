@@ -7,12 +7,31 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-16'
+updated: '2026-10-20'
 level: integration
 verifies: [FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-004-DURABILITY, FR-CODEX-004-HEADLESS, FR-HOST-CONTROL-011-CODEX-UPDATES, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: [crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/worker.rs::registered_model_recovers_after_fenced_worker_death, crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/oom.rs::registered_group_oom_recovers_automatically_with_retained_work]
+automated_by:
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_controller_loss
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_api_observation_loss
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_engine_observation_loss
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/drift.rs::registered_drift_halts_and_recovers_with_retained_public_proof
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/policy.rs::registered_policy_outage_preserves_admitted_work_and_control
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/worker.rs::registered_model_recovers_after_fenced_worker_death
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss/oom.rs::registered_group_oom_recovers_automatically_with_retained_work
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_controller_absence_refuses_new_authority
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_hub_loss
+  - crates/spacesuit-runtime/src/installation/live_tests/model/outages.rs::model_outage_preserves_process_and_resumes_same_task_without_replay
+  - crates/spacesuit-runtime/src/installation/live_tests/model/outages.rs::package_outage_preserves_verified_runtime_and_recovers_real_preparation
+  - crates/spacesuit-runtime/src/installation/live_tests/model/outages_slack.rs::slack_outage_preserves_task_and_recovers_without_replay
+  - crates/spacesuit-runtime/src/installation/live_tests/model/outages_token.rs::controller_uses_refreshed_projection_after_original_token_expires
+  - crates/spacesuit-runtime/src/installation/live_tests/creation_failures.rs::installed_creation_failures_keep_original_ownership_and_release_after_absence
+  - crates/spacesuit-runtime/src/installation/live_tests/quota.rs::partial_creation_keeps_quota_until_observed_exact_removal
+  - crates/spacesuit-provider-kubernetes/src/network/live_tests/resource_bounds.rs::installed_cpu_and_tmpfs_bounds_preserve_useful_work
+  - crates/spacesuit-runtime/src/installation/live_tests/storage.rs::running_environment_full_store_preserves_durable_work
+  - crates/spacesuit-runtime/src/installation/live_tests/storage.rs::controller_full_store_refuses_commit_and_recovers
+  - crates/spacesuit-runtime/src/installation/live_tests/storage.rs::hub_full_store_refuses_commit_and_recovers
 ---
 
 # Retain exact workspace and task state through faults
@@ -35,6 +54,31 @@ Exercise real exec/attach/forward behavior: binary stdin, EOF, concurrent output
 exit status, TTY resize, idle sessions, cancellation and replacement during connect.
 Interrupt API, model, Slack and package paths; prove bounded recovery and one writer.
 Measure executor/stream resource use and cleanup under the hosting budgets.
+
+For the K19 model endpoint case, establish denied traffic from the selected
+environment after submitting a real turn. While the fault remains, require that
+exact turn to remain active, its prior history unchanged and its requested file
+change absent. Restore the endpoint and require the same turn to complete once,
+followed by a distinct tested edit in the same thread. Preserve the Controller,
+environment, process and claims throughout. Exhausting the upstream client's
+retry policy before restoration is not required. Completion supervision must
+accommodate that client's retry and idle-timeout policy; it is not a product
+recovery-time threshold.
+
+For K19 Slack, use the existing dedicated test app and the owner's signed-in
+Chrome session. Create one private fixture channel and a real Slack task on the
+registered environment. Verify its initial edit independently. Submit a second
+turn that reaches a synthetic file barrier, then interrupt external HTTPS only
+in the exact owned Hub network namespace. Observe denied traffic, release the
+barrier through owner exec, and prove that the same admitted turn completes its
+file change once while Slack is unreachable. Restore the connection and observe
+the completed turn in the original Slack thread, then submit a distinguishable
+continuation there. Independently compare upstream thread/turn identities,
+files, immutable tests, process/Pod identities and claims. Neither service
+restarts nor uncertain-input replay may supply recovery. Use only small
+task-private phase markers to coordinate browser actions with the existing
+installed fixture; retain no credentials or raw conversation in evidence.
+Restore the fault before public runtime removal and verify exact cleanup.
 
 For native supervision, a failed exit observation followed by an unconfirmed
 abort reports completion as unknown through the existing non-retryable
@@ -259,3 +303,6 @@ command can activate it. Retained data, stale-route refusal, exact upstream hist
 and an independently tested edit establish the bounded continuation claim. The
 test restores owned observer files and uses public uninstall; it does not qualify
 full storage or independently sample the transient closed pre-admission gate.
+
+Detailed installed results, artifact identities, original failures and cleanup
+receipts remain local under the package's evidence-storage rule.

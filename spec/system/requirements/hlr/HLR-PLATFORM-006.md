@@ -3,12 +3,12 @@ id: HLR-PLATFORM-006
 aliases: []
 type: hlr
 title: Remain a local-first independently governed open product
-status: draft
+status: active
 module: platform
 owners: ['@emyhrer']
 priority: must
 created: '2026-07-20'
-updated: '2026-08-22'
+updated: '2026-10-20'
 ---
 
 # HLR-PLATFORM-006: Remain a local-first independently governed open product

@@ -164,6 +164,16 @@ pub enum ProjectionEntryType {
     Directory,
 }
 
+/// Current selected inputs, separate from a prepared definition or readiness.
+/// Only nonsecret metadata/content contributes to the stable fingerprint.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CurrentProjectionInputs {
+    pub nonsecret_input_fingerprint: Digest,
+    #[serde(with = "private_bytes")]
+    pub private_input_digest: SecretBytes,
+}
+
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectionMount {
@@ -1284,7 +1294,8 @@ impl std::error::Error for ProjectionError {}
 // Private input encoding does not make SecretBytes generally serializable.
 // The outer admin frame bounds aggregate input; each captured file retains its
 // existing 16 MiB bound. Zeroizing buffers also cover encoded credential text.
-mod private_bytes {
+#[doc(hidden)]
+pub mod private_bytes {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     pub fn serialize<S: serde::Serializer>(

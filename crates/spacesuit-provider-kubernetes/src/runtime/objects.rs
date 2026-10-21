@@ -600,12 +600,48 @@ fn build(
         "command":[spacesuit_admission_supervisor::EXECUTABLE,"serve"], "workingDir":"/", "env":env,
         "securityContext":{"runAsUser":1000,"runAsGroup":1000,"runAsNonRoot":true,"privileged":false,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":!strong,"capabilities":capabilities,"seccompProfile":seccomp},
         "resources":crate::installation::resources(deployment.resources.environment), "volumeMounts":mounts});
+    let normal_layout = if strong {
+        None
+    } else {
+        let layout = request.image_root_layout.as_ref().ok_or_else(|| {
+            failure(
+                KubernetesReason::StateIncompatible,
+                "normal image layout is missing; register the project again",
+            )
+        })?;
+        layout
+            .validate_for(&request.image)
+            .map_err(|_| conflict())?;
+        Some(layout)
+    };
+    let mut seed_command = vec![
+        "/bin/sh".to_owned(),
+        "-c".into(),
+        SEED_SCRIPT.into(),
+        "spacesuit-image-seed".into(),
+        request.image.as_str().into(),
+        user.to_string(),
+        if strong { "strong" } else { "default" }.into(),
+        intent.to_string(),
+        if refresh_filesystem { "yes" } else { "no" }.into(),
+        previous_storage[0].into(),
+        previous_storage[1].into(),
+        if requirements.is_some() {
+            "present"
+        } else {
+            "absent"
+        }
+        .into(),
+    ];
+    if let Some(layout) = normal_layout {
+        seed_command.push(serde_json::to_string(layout.roots()).map_err(|_| conflict())?);
+    }
     let seed = json!({"name":SEED,"image":request.image.as_str(),"imagePullPolicy":"IfNotPresent",
-        "command":["/bin/sh","-c",SEED_SCRIPT,"spacesuit-image-seed",request.image.as_str(),user.as_str(),if strong {"strong"} else {"default"},intent.as_str(),if refresh_filesystem {"yes"} else {"no"},previous_storage[0],previous_storage[1],if requirements.is_some() {"present"} else {"absent"}],
+        "command":seed_command,
         "securityContext":{"runAsUser":0,"runAsGroup":0,"runAsNonRoot":false,"privileged":false,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"],"add":["CHOWN","DAC_OVERRIDE","FOWNER","FSETID","SETFCAP"]},"seccompProfile":seccomp},
         "volumeMounts":seed_mounts,
         "resources":crate::installation::resources(deployment.resources.environment), "terminationMessagePolicy":"File","terminationMessagePath":"/dev/termination-log"});
-    let workload = decode(
+    let mut workload = decode(
         json!({"apiVersion":"apps/v1","kind":"StatefulSet","metadata":workload_meta,
         "spec":{"replicas":0,"serviceName":service_name,"selector":{"matchLabels":labels},"updateStrategy":{"type":"OnDelete"},
             "persistentVolumeClaimRetentionPolicy":{"whenDeleted":"Delete","whenScaled":"Retain"},
@@ -615,6 +651,9 @@ fn build(
                 "terminationGracePeriodSeconds":30,"enableServiceLinks":false,"restartPolicy":"Always",
                 "containers":[primary],"initContainers":[seed],"volumes":volumes}}}}),
     )?;
+    if let Some(layout) = normal_layout {
+        mount_roots(&mut workload, layout.roots(), false)?;
+    }
     let service = decode(
         json!({"apiVersion":"v1","kind":"Service","metadata":retained_meta(ResourceScope::SessionService),
         "spec":{"type":"ClusterIP","ipFamilies":["IPv4"],"ipFamilyPolicy":"SingleStack","selector":labels,"ports":[{"name":"ssh","port":2222,"targetPort":2222,"protocol":"TCP"}]}}),
@@ -681,22 +720,13 @@ fn layout(text: &str) -> Result<Vec<String>, KubernetesError> {
     Ok(roots)
 }
 
-fn seeded_template(
+fn mount_roots(
     workload: &mut StatefulSet,
     roots: &[String],
     strong: bool,
 ) -> Result<(), KubernetesError> {
     let template = &mut workload.spec.as_mut().ok_or_else(conflict)?.template;
     let spec = template.spec.as_mut().ok_or_else(conflict)?;
-    spec.init_containers = None;
-    if let Some(volumes) = &mut spec.volumes {
-        volumes.retain(|volume| {
-            !matches!(
-                volume.name.as_str(),
-                "previous-workspace" | "previous-codex-home"
-            )
-        });
-    }
     let mounts = spec.containers[0]
         .volume_mounts
         .as_mut()
@@ -720,6 +750,32 @@ fn seeded_template(
         mounts.push(decode(json!({"name":"environment","mountPath":format!("/{root}"),"subPath":format!("data/{root}"),"readOnly":false}))?);
     }
     mounts.sort_by(|left, right| left.mount_path.cmp(&right.mount_path));
+    Ok(())
+}
+
+fn seeded_template(
+    workload: &mut StatefulSet,
+    roots: &[String],
+    strong: bool,
+) -> Result<(), KubernetesError> {
+    mount_roots(workload, roots, strong)?;
+    let spec = workload
+        .spec
+        .as_mut()
+        .ok_or_else(conflict)?
+        .template
+        .spec
+        .as_mut()
+        .ok_or_else(conflict)?;
+    spec.init_containers = None;
+    if let Some(volumes) = &mut spec.volumes {
+        volumes.retain(|volume| {
+            !matches!(
+                volume.name.as_str(),
+                "previous-workspace" | "previous-codex-home"
+            )
+        });
+    }
     workload
         .metadata
         .annotations
@@ -898,7 +954,7 @@ impl KubernetesRuntimeProvider {
     fn complete_seed(
         &self,
         desired: &StatefulSet,
-        strong: bool,
+        normal_layout: Option<&spacesuit_core::backend::ImageRootLayout>,
         mut workload: StatefulSet,
         mut pod: Pod,
     ) -> Result<(StatefulSet, Pod), KubernetesError> {
@@ -926,18 +982,75 @@ impl KubernetesRuntimeProvider {
                 )
             })?;
         let roots = layout(message)?;
+        if let Some(expected) = normal_layout
+            && roots != expected.roots()
+        {
+            return Err(failure(
+                KubernetesReason::StorageUnavailable,
+                "seed layout differs from the registered image",
+            ));
+        }
         let owned = receipt(
             &self.deployment,
             ResourceKind::StatefulSet,
             &workload.metadata,
         )?;
-        let first = receipt(&self.deployment, ResourceKind::Pod, &pod.metadata)?;
-        // This Pod has never been admitted. Hold replicas at zero until its
-        // exact absence is observed; automatic replacement cannot hide that 404.
-        self.client
-            .set_compute_running(&self.deployment, &owned, false)?;
-        self.wait_resource_absent(&first)?;
-        let _ = self.wait_compute_stopped(&owned)?;
+        // Explicit transfers from separate claims retain their existing release
+        // sequence. Ordinary normal seeds need no second Pod now that their
+        // final mounts were captured at registration.
+        let replace_pod = normal_layout.is_none()
+            || pod
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.volumes.as_ref())
+                .is_some_and(|volumes| {
+                    volumes.iter().any(|volume| {
+                        matches!(
+                            volume.name.as_str(),
+                            "previous-workspace" | "previous-codex-home"
+                        )
+                    })
+                });
+        if !replace_pod {
+            let mounts = |spec: &k8s_openapi::api::core::v1::PodSpec| {
+                spec.containers
+                    .iter()
+                    .find(|container| container.name == "environment")
+                    .and_then(|container| container.volume_mounts.as_ref())
+                    .map(|mounts| json!(mounts))
+            };
+            let observed = pod.spec.as_ref().and_then(mounts).ok_or_else(conflict)?;
+            let expected = desired
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.template.spec.as_ref())
+                .and_then(mounts)
+                .ok_or_else(conflict)?;
+            if !contains(&observed, &expected) {
+                return Err(conflict());
+            }
+            if workload
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.template.spec.as_ref())
+                .is_some_and(|spec| spec.init_containers.is_none())
+                && workload
+                    .metadata
+                    .annotations
+                    .as_ref()
+                    .and_then(|annotations| annotations.get(LAYOUT))
+                    .is_some_and(|value| layout(value).as_ref().ok() == Some(&roots))
+            {
+                return Ok((workload, pod));
+            }
+        } else {
+            let first = receipt(&self.deployment, ResourceKind::Pod, &pod.metadata)?;
+            // Hold replicas at zero until the exact unadmitted seed Pod is gone.
+            self.client
+                .set_compute_running(&self.deployment, &owned, false)?;
+            self.wait_resource_absent(&first)?;
+            let _ = self.wait_compute_stopped(&owned)?;
+        }
         let workloads: Api<StatefulSet> = Api::namespaced(
             self.client.api.clone(),
             self.deployment.workload_namespace.name.as_str(),
@@ -949,7 +1062,7 @@ impl KubernetesRuntimeProvider {
         )?;
         owned.observe(&self.deployment, &workload.metadata)?;
         let mut next = desired.clone();
-        seeded_template(&mut next, &roots, strong)?;
+        seeded_template(&mut next, &roots, normal_layout.is_none())?;
         let mut patch = json!({"metadata":{"uid":workload.metadata.uid,
             "resourceVersion":workload.metadata.resource_version,"annotations":next.metadata.annotations},
             "spec":{"replicas":1,"template":next.spec.as_ref().ok_or_else(conflict)?.template}});
@@ -964,7 +1077,9 @@ impl KubernetesRuntimeProvider {
             ),
         )?;
         owned.observe(&self.deployment, &workload.metadata)?;
-        pod = self.wait_environment_pod(&owned)?;
+        if replace_pod {
+            pod = self.wait_environment_pod(&owned)?;
+        }
         Ok((workload, pod))
     }
 
@@ -1258,8 +1373,15 @@ impl KubernetesRuntimeProvider {
             timing.next("kubernetes.primary-pod-ready");
             let pod = self.wait_environment_pod(&workload_receipt)?;
             timing.next("kubernetes.seed-template-completion");
-            let (workload, pod) =
-                self.complete_seed(&desired.workload, desired.policy.is_some(), workload, pod)?;
+            let (workload, pod) = self.complete_seed(
+                &desired.workload,
+                request
+                    .image_root_layout
+                    .as_ref()
+                    .filter(|_| desired.policy.is_none()),
+                workload,
+                pod,
+            )?;
             timing.next("kubernetes.resource-readback");
             let mut handles = vec![
                 receipt(

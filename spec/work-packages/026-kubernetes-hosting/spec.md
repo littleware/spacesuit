@@ -5,7 +5,7 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-16'
+updated: '2026-10-21'
 modules_touched: [platform, host-control, configuration-policy, backend-docker, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
@@ -19,8 +19,8 @@ security_sensitive: true
 ## Outcome and scope
 
 Run the existing Spacesuit components in an existing cluster and continue the
-same work through supported native, official and messaging clients with every
-user machine off. One command, `spacesuit runtime add NAME`, prepares the cluster. The owner
+same work through supported native, official and messaging clients.
+One command, `spacesuit runtime add NAME`, prepares the cluster. The owner
 needs no administrator or Kubernetes knowledge. The Hub remains optional and
 independently startable/stoppable.
 
@@ -48,6 +48,13 @@ command retains forced `--yolo`; nested Codex sandbox use is qualified separatel
 and is not required for installation or execution.
 
 ## Required behavior
+
+The owner-authorized native handoff amendment measures the real CLI path before
+optimizing its observed bottlenecks. It preserves current security, ownership,
+uncertainty and persistent storage. Its bounded evidence is two before/two after
+fresh normal launches using actual CLI registration, separate registration/launch/
+useful-work timings and retained-data checks. The hosting design and direct
+contract/security testcases define the exact observations and fixture limits.
 
 | Area | Contract |
 |---|---|
@@ -94,7 +101,7 @@ destinations. A hostname answer never becomes a direct workload address grant.
 | No Codex update while the environment runs; it applies at the next start | Yes: the closed supervisor verifies and applies the staged update before opening | Yes: the Controller defers it, and it applies at a launch from the user's machine |
 | Grants cannot change while the environment runs | Yes | Yes |
 | Observation loss preserves admitted work and authenticated remote control of the same boot; new boots, credentials and authority changes are blocked | Yes; observed protection drift cuts traffic and stops work | Yes; the same policy applies |
-| Remote launch, for example from Slack | Works with no user machine switched on | Works today and stays supported. The user's machine must be on, because admission runs there |
+| Remote launch, for example from Slack | Runs through the installed cluster Controller | Works today and stays supported. The user's machine must be on, because admission runs there |
 | Remote restart of a stopped strong environment | Supported | Not supported yet |
 
 The [user documentation](../../../docs/concepts/kubernetes.md) carries this table unchanged.
@@ -104,7 +111,52 @@ fresh start. On drift, drop-all cuts existing connections before normal stop.
 Admission installs, reads back and compares rules on both backends; launch runs
 no packet probes. Setup and automated acceptance prove the packet behavior.
 
+The owner-approved 2026-10-18 amendment separates prepared startup from running
+status, exec and reconnect. Current selected-input equality reuses preparation;
+only actual changes enter existing preparation/activation. Running connections
+authenticate the exact owned boot and granted authority without repeating startup.
+Ordinary status reports current bounded compute/process facts separately from
+recorded lifecycle and historical full verification; diagnostics retain deep
+inspection. ADR-025 and the runtime/operations interfaces own these distinctions.
+The focused release-build comparison in the plan targets roughly 600 ms for
+unchanged operations and measures first launch after registration separately.
+It preserves all new-boot, ownership and security requirements and makes no full
+K25 or G12 completion claim.
+
+The subsequent owner direction makes recovery observation asynchronous and
+combines the unchanged configured shell-exec decision into one Controller OpenExec
+request and one direct client-to-Runtime validate-and-exec request. Current, saved
+and explicit applied-input selections remain distinct; applied mode changes no
+configuration and starts no missing service. The handoff is a finite input decision
+and target expectation, never Ready or a lease; stale worker results and uncertain execution cannot authorize recovery or
+replay. Existing lifecycle ownership, current effect checks and fresh admission
+remain. This bounded step does not complete startup, SSH or headless consolidation.
+
+The same startup scope includes handling SIGTERM in the existing protected PID 1
+so an idle Closed seed boot can terminate without exhausting Kubernetes' grace
+period. Closed and Open boots use the existing whole-boot Close exit semantics;
+termination grants no admission or continuation. The hosting design and focused
+contract tests preserve fresh Closed restart, runtime-only HUP draining and the
+existing physical stop and exclusive-writer fences. This bounded correction does
+not change interfaces, privilege or termination grace.
+
 ## Delivery and acceptance
+
+The 2026-10-19 owner amendment moves normal-mode image-layout discovery into
+registration and makes normal first seeding and image replacement complete in their initial Pod. Registration
+saves immutable image metadata only; environment disks are allocated at launch.
+Preserve persistence, original-operation recovery and isolation, leave strong mode
+unchanged, and measure registration and useful first launch separately. This is
+bounded startup work, not completion of T008 or G12. There is no installed-state
+migration to implement; explicit storage-transfer behavior remains outside this
+optimization and keeps its existing lifecycle.
+
+The follow-on normal-mode amendment batches workspace work inside existing
+durable journal phases and initial input/auth publication before first service
+start. Move default native SSH identity preparation into registration; retain
+current authority checks, exact ownership, persistence and refreshed in-container
+credentials. Keep Strong mode unchanged. Remeasure checked useful launch with
+separate storage-ready and seed-work observations; this remains bounded feedback.
 
 Current implementation and qualification use private, unsigned candidate images.
 Public image distribution and release signing belong to later public-release
@@ -162,9 +214,12 @@ Shared runtime selection, physical effects, input materialization, admission,
 hostname routing and ADR-013 continuation retain one implementation on both backends.
 The current behavior and directly affected artifacts are:
 
-- The owner performs physical-iPhone and offline-client observations under the
-  qualification rules. This method amendment preserves every behavior and gate in
-  FR-BACKEND-KUBERNETES-004-REMOTE and UC-KUBERNETES-HOSTING-001.
+- The owner removed the powered-off-machine and offline-originating-client
+  prerequisite on 2026-10-20 and confirmed separate-device Slack, Codex Remote
+  and Codex Desktop use. The qualification rules record that owner verification
+  separately from automated candidate evidence; real-client and independent
+  identity/useful-work assertions remain required. The direct modified artifacts
+  include FR-BACKEND-KUBERNETES-004-REMOTE and UC-KUBERNETES-HOSTING-001.
 - Headless execution retains container isolation and forced bypass. Explicit Ctrl+C
   stops the original process without interrupted-thread continuity. Interactive
   continuation and fresh headless tasks survive automatic updates; later headless
@@ -195,14 +250,43 @@ The current behavior and directly affected artifacts are:
 
 The complete shared-artifact inventory is:
 
+The owner-directed 2026-10-20 K32 amendment activates exactly the 38 distinct
+requirements referenced by the public-content manifest's sixteen claims.
+The initial activation changed only `status` and `updated`.
+The subsequent owner-requested repair names existing result fields and test
+measurements, expresses the existing collaboration scenarios in Gherkin,
+makes the documentation suite's existing zero-defect threshold explicit, and
+links documentation and Radio privacy test intent to executable checks.
+This records the owner's lifecycle decision. Existing claim bases, acceptance
+results, deferred cells and gate verdicts retain their recorded scope.
+
 - Requirements: HLR-PLATFORM-011, NFR-PLATFORM-REL-004,
   FR-CODEX-005-TRANSPORT, FR-CONFIGURATION-POLICY-001-CONFIG,
-  FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-HOST-CONTROL-004-DURABILITY,
+  FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-HOST-CONTROL-001-COMMAND,
+  FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-006-OPERATIONS,
   FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH,
   FR-HOST-CONTROL-011-CODEX-UPDATES,
   FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH,
-  FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-006-RADIO, NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001.
-- Architecture and design: ADR-013, ADR-024, ARC-SYS-0001, SPEC-BACKEND-DOCKER-001-PROVIDER,
+  FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-005-REFRESH,
+  FR-PROJECTIONS-006-RADIO, NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001,
+  FR-BACKEND-DOCKER-001-REALIZE, FR-BACKEND-DOCKER-002-ENGINE,
+  FR-CODEX-001-PAIR, FR-CODEX-003-INTERACTIVE,
+  FR-CODEX-004-HEADLESS, FR-CODEX-006-CONTROL,
+  FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-002-TOOLS,
+  FR-ENVIRONMENT-003-RUNTIME, FR-HOST-CONTROL-005-CONCURRENCY,
+  FR-KUBERNETES-TARGETS-001-PREFLIGHT, FR-KUBERNETES-TARGETS-002-BOUNDARY,
+  FR-KUBERNETES-TARGETS-003-POLICY, FR-PLATFORM-002-PLATFORM,
+  FR-PLATFORM-003-RELEASE, FR-RADIO-001-BINDING,
+  FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS,
+  FR-RADIO-006-DELIVERY, FR-RADIO-007-LIFECYCLE,
+  FR-RADIO-012-COLLABORATION, FR-WORKSPACE-001-ACQUIRE,
+  FR-WORKSPACE-003-DURABILITY, HLR-PLATFORM-001,
+  HLR-PLATFORM-002, HLR-PLATFORM-003,
+  HLR-PLATFORM-004, HLR-PLATFORM-005,
+  HLR-PLATFORM-006, HLR-PLATFORM-007,
+  HLR-PLATFORM-009, NFR-PLATFORM-OPS-003,
+  NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003.
+- Architecture and design: ADR-013, ADR-024, ADR-025, ARC-SYS-0001, SPEC-BACKEND-DOCKER-001-PROVIDER,
   SPEC-CODEX-001-SESSION, SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-ENVIRONMENT-005-RADIO-SESSION,
   SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER,
   SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-011-CODEX-UPDATES,
@@ -215,16 +299,28 @@ The complete shared-artifact inventory is:
 - Security: CTRL-SEC-002, CTRL-SEC-003, CTRL-SEC-004, TM-PLATFORM-001, TM-RADIO-001.
 - Use cases: UC-AUTHORITY-001, UC-CONCURRENCY-001, UC-RADIO-001.
 - Testcases: TC-ACC-BACKEND-DOCKER-001, TC-ACC-CONFIGURATION-POLICY-001, TC-ACC-HOST-CONTROL-001,
+  TC-ACC-HOST-CONTROL-002,
   TC-ACC-NETWORK-CONTROL-001, TC-CON-BACKEND-DOCKER-001, TC-CON-CONFIGURATION-POLICY-001,
   TC-CON-CODEX-001, TC-CON-ENVIRONMENT-001, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002,
   TC-CON-NETWORK-CONTROL-001, TC-SEC-PLATFORM-002,
-  TC-SEC-PLATFORM-003, TC-SEC-PLATFORM-004, TC-INT-BACKEND-KUBERNETES-001.
+  TC-SEC-PLATFORM-003, TC-SEC-PLATFORM-004, TC-INT-BACKEND-KUBERNETES-001,
+  TC-ACC-PLATFORM-002, TC-SEC-RADIO-002.
 
 ## REMOVED
 
 None.
 
 ## Artifact scope
+
+The owner-authorized 2026-10-19 asynchronous-launch amendment changes ordinary
+native normal launch to distinguish usable workspace completion from pending
+client services, while preserving one Controller operation and existing durable
+recovery. Strong launch still waits for complete admission and readiness.
+Direct impacts are FR-HOST-CONTROL-001-COMMAND,
+FR-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-001-OPERATIONS,
+SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, ADR-025, the host-control runtime/operations
+interfaces, TC-ACC-HOST-CONTROL-002 and the existing Kubernetes contract/security
+testcases and threat model. No module ownership or data-of-record boundary changes.
 
 WP-026 owns the backend-kubernetes requirements, designs, interface, threat model
 and acceptance intent; HLR-PLATFORM-011, UC-KUBERNETES-HOSTING-001, ADR-027 and

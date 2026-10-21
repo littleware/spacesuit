@@ -303,7 +303,7 @@ impl KubernetesRuntimeProvider {
         let mut desired = self.baseline_desired(effect, resources, target)?;
         desired.bindings.policy = Some(binding);
         desired.bindings.policy_peer = Some(peer);
-        let application = self.prepare_network(effect, desired)?;
+        let application = self.prepare_network(effect, desired, None)?;
         if observed
             .binding
             .as_ref()
@@ -396,48 +396,82 @@ impl KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
         network: &mut KubernetesNetworkObservation,
     ) -> Result<(), KubernetesError> {
+        let observation = crate::transport::ReadObservation::new(&self.client, &self.deployment)?;
+        self.observe_policy_in(resources, network, &observation, None)?;
+        observation.finish()
+    }
+
+    pub(super) fn observe_policy_in(
+        &self,
+        resources: &KubernetesResourceSet,
+        network: &mut KubernetesNetworkObservation,
+        observation: &crate::transport::ReadObservation<'_>,
+        baseline: Option<&KubernetesNetworkObservation>,
+    ) -> Result<(), KubernetesError> {
         let binding = network
             .binding
             .bindings
             .policy
             .as_ref()
             .ok_or_else(invalid)?;
-        let baseline = self.inspect_network(resources.policy_network().ok_or_else(invalid)?)?;
+        let previous = resources.policy_network().ok_or_else(invalid)?;
+        let read_services = || {
+            let objects = self.policy_objects(resources)?;
+            let (selected, pod) = self.policy_pod(resources, &objects)?;
+            if selected.uid.as_str() != binding.policy_pod_uid
+                || selected.container_id != binding.policy_container_id
+            {
+                return Err(invalid());
+            }
+            let (address, endpoints, ready) =
+                self.policy_endpoints(resources, &objects, &selected, &pod_addresses(&pod)?)?;
+            if address != binding.service_address || endpoints != binding.endpoint_inventory_digest
+            {
+                return Err(invalid());
+            }
+            let Some(observed) = decode_policy_reply(&observation.policy(&selected)?, true)? else {
+                return Ok(None);
+            };
+            validate_process(&objects.configuration, &observed)?;
+            if observed.binding.as_ref() != Some(binding)
+                || observed.peer.as_ref() != Some(&network.binding.target)
+                || observed.nonce != binding.policy_boot_nonce_digest
+            {
+                return Err(invalid());
+            }
+            // Loss of a policy route does not erase direct grants or kernel denial.
+            let services = if observed.healthy && ready {
+                KubernetesPolicyServices::Healthy
+            } else {
+                KubernetesPolicyServices::Unavailable
+            };
+            Ok(Some(services))
+        };
+        let (baseline, services) = match baseline {
+            Some(baseline) => (
+                super::boot::require_matched_network(previous, baseline.clone())?,
+                read_services()?,
+            ),
+            None => std::thread::scope(|scope| {
+                // Program and service inspection are independent reads of the
+                // same bound policy boot. Join both before publishing any result.
+                let baseline = scope.spawn(|| self.inspect_network_in(previous, observation));
+                let services = read_services();
+                let baseline = baseline.join().map_err(|_| invalid())??;
+                Ok((baseline, services?))
+            })?,
+        };
         if baseline.binding.bindings.policy.as_ref() != Some(binding)
             || baseline.binding.bindings.policy_peer.as_ref() != Some(&network.binding.target)
             || baseline.program_digest.as_ref() != Some(&binding.baseline_program_digest)
         {
             return Err(invalid());
         }
-        let objects = self.policy_objects(resources)?;
-        let (selected, pod) = self.policy_pod(resources, &objects)?;
-        if selected.uid.as_str() != binding.policy_pod_uid
-            || selected.container_id != binding.policy_container_id
-        {
-            return Err(invalid());
-        }
-        let (address, endpoints, ready) =
-            self.policy_endpoints(resources, &objects, &selected, &pod_addresses(&pod)?)?;
-        if address != binding.service_address || endpoints != binding.endpoint_inventory_digest {
-            return Err(invalid());
-        }
-        let Some(observed) = self.policy_exchange(&selected, &PolicyRequest::Inspect)? else {
+        let Some(services) = services else {
             network.policy_services = KubernetesPolicyServices::Unverifiable;
             return Ok(());
         };
-        validate_process(&objects.configuration, &observed)?;
-        if observed.binding.as_ref() != Some(binding)
-            || observed.peer.as_ref() != Some(&network.binding.target)
-            || observed.nonce != binding.policy_boot_nonce_digest
-        {
-            return Err(invalid());
-        }
-        // Loss of a policy route does not erase direct grants or kernel denial.
-        network.policy_services = if observed.healthy && ready {
-            KubernetesPolicyServices::Healthy
-        } else {
-            KubernetesPolicyServices::Unavailable
-        };
+        network.policy_services = services;
         network.listener_binding_digest = Some(binding.canonical_digest().map_err(|_| invalid())?);
         Ok(())
     }
@@ -660,6 +694,7 @@ impl KubernetesRuntimeProvider {
             self.client.api.clone(),
             self.deployment.workload_namespace.name.as_str(),
         );
+        self.client.check_installation(&self.deployment)?;
         if let Some(current) = self.client.call(
             "read retained policy intent",
             false,
@@ -894,6 +929,186 @@ fn configuration_from(config: &ConfigMap) -> Result<PolicyConfiguration, Kuberne
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // TC-CON-BACKEND-KUBERNETES-001 / TC-SEC-BACKEND-KUBERNETES-001:
+    // independent final reads overlap, but neither an API failure nor a
+    // mismatched baseline may publish a successful policy observation.
+    #[test]
+    fn policy_readback_joins_independent_reads_and_preserves_failures() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let mut record =
+            serde_json::to_value(super::super::boot::admission_tests::admitted_resources())
+                .unwrap();
+        let mut physical = crate::test_support::strong_physical_response()["physical"].clone();
+        physical["network"]["binding"]["target"]["environmentId"] =
+            record["physical"]["network"]["binding"]["target"]["environmentId"].clone();
+        record["physical"] = physical;
+        record["mode"] = json!("strong");
+        record.as_object_mut().unwrap().remove("admission");
+        for (kind, scope, name, uid) in [
+            ("Pod", "policy-pod", "policy", 9),
+            ("Service", "policy-service", "policy-service", 8),
+            ("ConfigMap", "policy-config", "policy-config", 10),
+        ] {
+            let mut handle = record["resources"][0].clone();
+            handle["kind"] = json!(kind);
+            handle["scope"] = json!(scope);
+            handle["name"] = json!(name);
+            handle["uid"] = json!(format!("00000000-0000-0000-0000-{uid:012}"));
+            record["resources"].as_array_mut().unwrap().push(handle);
+        }
+        let mut network: KubernetesNetworkObservation =
+            serde_json::from_value(record["physical"]["network"].clone()).unwrap();
+        network.listener_binding_digest = Some(
+            network
+                .binding
+                .bindings
+                .policy
+                .as_ref()
+                .unwrap()
+                .canonical_digest()
+                .unwrap(),
+        );
+        record["physical"]["network"] = json!(network);
+        let mut baseline = network.clone();
+        baseline.binding.target.role = KubernetesNetworkRole::Policy;
+        baseline.binding.target.pod_uid = "00000000-0000-0000-0000-000000000009".into();
+        baseline.binding.target.container_id = Some("containerd://policy".into());
+        baseline.binding.target.admission_nonce_digest = Some(
+            network
+                .binding
+                .bindings
+                .policy
+                .as_ref()
+                .unwrap()
+                .policy_boot_nonce_digest
+                .clone(),
+        );
+        baseline.binding.bindings.policy_peer = Some(network.binding.target.clone());
+        baseline.policy_services = KubernetesPolicyServices::NotRequired;
+        baseline.listener_binding_digest = None;
+        record["policyNetwork"] = json!(baseline);
+        let resources: KubernetesResourceSet = serde_json::from_value(record).unwrap();
+        for supplied in ["live", "matched", "mismatched"] {
+            let deployment: Deployment =
+                serde_json::from_value(crate::test_support::deployment()).unwrap();
+            let namespaces = [
+                deployment.system_namespace.clone(),
+                deployment.workload_namespace.clone(),
+                deployment.network_engine.namespace.clone(),
+            ];
+            let engine_path = format!(
+                "/api/v1/namespaces/{}/pods",
+                deployment.network_engine.namespace.name.as_str()
+            );
+            let config_path = format!(
+                "/api/v1/namespaces/{}/configmaps/policy-config",
+                deployment.workload_namespace.name.as_str()
+            );
+            let engine_entered = Arc::new(AtomicBool::new(false));
+            let services_entered = Arc::new(AtomicBool::new(false));
+            let rendezvous = Arc::new(tokio::sync::Notify::new());
+            let (engine_read, services_read, ready) = (
+                engine_entered.clone(),
+                services_entered.clone(),
+                rendezvous.clone(),
+            );
+            let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+                assert_eq!(request.method(), http::Method::GET);
+                let path = request.uri().path();
+                let (status, body, peer) = if let Some(namespace) =
+                    namespaces.iter().find(|namespace| {
+                        path == format!("/api/v1/namespaces/{}", namespace.name.as_str())
+                    }) {
+                    (
+                        200,
+                        json!({"apiVersion":"v1","kind":"Namespace",
+                        "metadata":{"name":namespace.name,"uid":namespace.uid}}),
+                        None,
+                    )
+                } else {
+                    let (status, reason, peer) = if path == engine_path {
+                        engine_read.store(true, Ordering::Release);
+                        (503, "ServiceUnavailable", services_read.clone())
+                    } else {
+                        assert_eq!(path, config_path);
+                        services_read.store(true, Ordering::Release);
+                        (403, "Forbidden", engine_read.clone())
+                    };
+                    ready.notify_one();
+                    (
+                        status,
+                        json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":reason,"code":status}),
+                        (supplied == "live").then_some(peer),
+                    )
+                };
+                let ready = ready.clone();
+                async move {
+                    if let Some(peer) = peer {
+                        tokio::time::timeout(Duration::from_secs(3), async {
+                            while !peer.load(Ordering::Acquire) {
+                                ready.notified().await;
+                            }
+                        })
+                        .await
+                        .expect("independent policy reads did not overlap");
+                    }
+                    Ok::<_, std::convert::Infallible>(
+                        http::Response::builder()
+                            .status(status)
+                            .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
+                            .unwrap(),
+                    )
+                }
+            });
+            let client = {
+                let _entered = crate::client::executor().unwrap().enter();
+                KubernetesClient::with_test_api(
+                    deployment.runtime_id.clone(),
+                    kube::Client::new(service, "unused"),
+                )
+            };
+            let provider = KubernetesRuntimeProvider::new(client, deployment).unwrap();
+            let observation =
+                crate::transport::ReadObservation::new(&provider.client, &provider.deployment)
+                    .unwrap();
+            let mut current = network.clone();
+            let mut supplied_baseline = baseline.clone();
+            if supplied == "mismatched" {
+                supplied_baseline.program_state = KubernetesProgramState::Mismatched;
+            }
+            let error = provider
+                .observe_policy_in(
+                    &resources,
+                    &mut current,
+                    &observation,
+                    (supplied != "live").then_some(&supplied_baseline),
+                )
+                .unwrap_err();
+            assert_eq!(
+                current, network,
+                "failed readback changed the accepted observation"
+            );
+            assert_eq!(engine_entered.load(Ordering::Acquire), supplied == "live");
+            assert_eq!(
+                services_entered.load(Ordering::Acquire),
+                supplied != "mismatched"
+            );
+            assert_eq!(
+                error.reason,
+                match supplied {
+                    "live" => KubernetesReason::ApiUnavailable,
+                    "matched" => KubernetesReason::PermissionDenied,
+                    _ => KubernetesReason::AdmissionFailed,
+                }
+            );
+            observation.finish().unwrap();
+        }
+    }
 
     fn reply(exit: i32, stdout: &[u8], stderr: &[u8]) -> CapturedExecResult {
         CapturedExecResult {

@@ -3,13 +3,13 @@ id: FR-CODEX-003-INTERACTIVE
 aliases: []
 type: fr
 title: Supervise interactive Codex sessions
-status: draft
+status: active
 module: codex
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-29'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-001]
@@ -162,6 +162,11 @@ And unsupported malformed ambiguous or bounded-out discovery fails visibly witho
     Spacesuit driver.
 
 ## Observability evidence
+
+- Logs: `operation_id` from the attach result and the retained same-session comparison verdict.
+- Metrics: `attach_latency_ms` and `reconnect_latency_ms` are elapsed test measurements over the required interaction completion boundaries.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Exact production testcase IDs and per-cell verdicts; bounded terminal
   observations for the assigned interaction tests; raw argv before/after comparison;

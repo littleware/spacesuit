@@ -3,12 +3,12 @@ id: HLR-PLATFORM-009
 aliases: []
 type: hlr
 title: Let existing agents communicate through provider-owned conversations
-status: draft
+status: active
 module: platform
 owners: ['@emyhrer']
 priority: must
 created: '2026-08-24'
-updated: '2026-10-04'
+updated: '2026-10-20'
 ---
 
 # HLR-PLATFORM-009: Provider-owned agent communication

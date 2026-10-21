@@ -17,6 +17,7 @@ variables, and output options cannot add authority.
 ```text
 spacesuit
 spacesuit launch
+spacesuit launch --wait-ready
 spacesuit launch --connect
 spacesuit launch --pair
 spacesuit launch --project C:\path\to\project
@@ -33,6 +34,16 @@ server, and return without attaching a client. From elsewhere, use `--project
 Codex CLI. Launch prints a concise human summary by default. Use `--format
 json` only when a script needs the complete typed result.
 
+In normal mode, ordinary launch returns when the workspace and selected inputs
+are usable and the protected runtime process has started, while the Controller
+finishes project, SSH and configured client services.
+The result says `workspace-ready` with services pending. Saved-project `exec` can
+use that workspace immediately. Desktop/SSH waits for verified services on first
+connection. Use `--wait-ready` when a script needs full readiness; `--connect` and
+`--pair` imply it. Strong mode always waits for full admission and readiness.
+Already-ready environments return the usual ready result. Local launch also waits
+when it needs to publish an enabled collaboration configuration.
+
 Use `--registered-project PROJECT_ID` with `launch`, `codex`, `exec`, or `remote`
 to select a saved project without a checkout. The saved runtime supplies the
 connection; a new client discovers the project among its trusted named runtimes.
@@ -40,7 +51,7 @@ This selection uses the Controller's saved inputs and does not capture local
 credentials or refresh live sources. Local project overrides and `--rebuild`
 require a checkout. `status`, `stop`, and `remove` keep `--project PROJECT_ID`.
 
-The first interactive human-output launch offers phone Remote pairing after
+The first interactive human-output full-ready launch offers phone Remote pairing after
 the environment is ready. Declining does not enable Remote and does not repeat
 the offer for that retained environment. Noninteractive and JSON launches never
 prompt. Use `--pair` to request guided Remote setup explicitly, optionally together
@@ -63,13 +74,13 @@ Docker, create an environment, read credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit runtime add NAME [--context CONTEXT]` | Set up the Kubernetes cluster selected by the kubeconfig context as the named runtime, or reconcile and upgrade it, and record its connection on this machine. A project selects it with `runtime: NAME`. |
+| `spacesuit runtime add NAME [--context CONTEXT] [--radio] [--format human\|json]` | Set up the Kubernetes cluster selected by the kubeconfig context as the named runtime, or reconcile and upgrade it, and record its connection on this machine. A project selects it with `runtime: NAME`. Add `--radio` to provision the optional Radio Hub. Repeating setup without this flag preserves an already provisioned Hub. |
 | `spacesuit project register [--project PATH] [--rebuild] [--refresh-sources] [--format human\|json]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. `--refresh-sources` explicitly updates Kubernetes live sources in place from this host. Human output is the default. |
 | `spacesuit project list [--format human\|json]` | List saved Controller project definitions. Human output is the default. |
 | `spacesuit project unregister PROJECT_ID [--format human\|json]` | Forget a saved launch definition while retaining existing environments. Human output is the default. |
 | `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect] [--format human\|json]` | Create or reuse the selected environment and start its image-owned Codex app-server. Human output is the default; select JSON explicitly for automation. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
 | `spacesuit codex [--project PATH] [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
-| `spacesuit exec [--project PATH] [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
+| `spacesuit exec [--project PATH] [--session NAME] [--use-applied-config] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
 | `spacesuit stop [--session NAME]` | Stop selected compute while retaining state according to its declared disposition. |
 
 Launch refreshes the saved project definition by default. Set
@@ -104,6 +115,18 @@ the official native Codex installation or maintain a second native-client
 cache. Interactive use is `spacesuit launch --connect`; headless use selects
 one Spacesuit prompt source and passes unrelated official `codex exec` options
 after `--`.
+
+For configured Kubernetes `exec`, `--use-applied-config` uses the selected
+session's currently applied running configuration even when local or saved inputs
+differ. It preserves root/ownership and runtime security checks, makes no
+configuration changes, and fails if startup or setup is needed. It also works
+with `--registered-project ID` without a local checkout. The normal command keeps
+its existing preparation/launch behavior. The Controller makes the input decision;
+command I/O then goes directly to the Runtime. This option is Kubernetes-only;
+Docker reports it as unsupported before effects, while normal Docker exec is unchanged.
+Do not combine it with `--repo`, `--ref`, `--branch`, `--config-overlay` or `--set`,
+which request changed invocation inputs. Existing project/session selection,
+output format and supervision limits remain available.
 
 `exec` receives only the workspace, project image, projections, credentials,
 and capabilities in the accepted plan. Model-generated commands never enter a
@@ -170,7 +193,8 @@ controller and never restart it or broaden its authority.
 | --- | --- |
 | `spacesuit --version` | Report product/build identity and supported configuration, state, journal, machine-output, and host-control schema versions without project or backend access. |
 | `spacesuit list` | List Controller-owned environments and registered projects at global or project scope. |
-| `spacesuit status [--session NAME]` | Return the selected environment's typed compatibility and lifecycle view. |
+| `spacesuit status [--session NAME]` | Report committed lifecycle, a bounded current compute/process observation, and historical verification separately. |
+| `spacesuit status --deep [--session NAME]` | Inspect full runtime compatibility and current enforcement. |
 | `spacesuit policy` | Render the redacted requested, effective, realized, verified, and residual authority view for a project or environment. |
 | `spacesuit logs` | Read a bounded number of controller and lifecycle records. |
 | `spacesuit auth status` | Report configured authentication-source and projection availability without values. |

@@ -222,6 +222,16 @@ impl KubernetesRuntimeProvider {
         &self,
         resources: &KubernetesResourceSet,
     ) -> Result<KubernetesResourceSet, KubernetesError> {
+        self.observe_cleanup_resources_with_programs(resources, None, None)
+            .map(|observation| observation.resources)
+    }
+
+    pub(super) fn observe_cleanup_resources_with_programs(
+        &self,
+        resources: &KubernetesResourceSet,
+        programs: Option<&super::boot::MatchedPrograms>,
+        request: Option<&AppServerRequest<KubernetesResourceSet>>,
+    ) -> Result<RuntimeRecoveryObservation<KubernetesResourceSet>, KubernetesError> {
         self.check(resources)?;
         let pod = handle(resources, ResourceKind::Pod, ResourceScope::Compute)?;
         if self
@@ -229,21 +239,29 @@ impl KubernetesRuntimeProvider {
             .inspect_resource(&self.deployment, pod)?
             .is_some()
         {
-            let observed = self.observe_environment(resources)?;
+            let mut observed =
+                self.observe_environment_with_programs(resources, programs, request)?;
             // Only a positively identified replacement requests a journaled
             // rebind. A stopped or unreachable optional Hub does not request a
             // compute restart; restore_hub_attachment still blocks publication
             // of fresh Radio authority until the current peer is verified.
-            if resources.private_control_ingress().is_some()
-                && let Ok(ingress) = self.client.hub_ingress(&self.deployment)
-                && observed.physical().is_some_and(|physical| {
-                    physical.network.binding.bindings.private_control_ingress != ingress
-                })
-            {
-                return Err(failure(
-                    KubernetesReason::StateIncompatible,
-                    "owned Hub source changed; current boot requires network rebinding",
-                ));
+            if resources.private_control_ingress().is_some() {
+                match self.client.hub_ingress(&self.deployment) {
+                    Ok(ingress)
+                        if observed.resources.physical().is_some_and(|physical| {
+                            physical.network.binding.bindings.private_control_ingress != ingress
+                        }) =>
+                    {
+                        return Err(failure(
+                            KubernetesReason::StateIncompatible,
+                            "owned Hub source changed; current boot requires network rebinding",
+                        ));
+                    }
+                    Err(error) if request.is_some() => {
+                        observed.services = Some(Err(error.into()));
+                    }
+                    _ => {}
+                }
             }
             return Ok(observed);
         }
@@ -300,7 +318,7 @@ impl KubernetesRuntimeProvider {
             resources.clone()
         };
         stopped.record_stopped();
-        Ok(stopped)
+        Ok(uninspected_recovery(stopped))
     }
 
     pub fn remaining_resources(

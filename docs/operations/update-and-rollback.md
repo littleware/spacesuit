@@ -69,7 +69,7 @@ the selected session's current release, available release, cadence, deferral or
 failure reason, and optional image work. A retained package is not proof that
 activation or continuation has completed.
 
-Strong-network environments retain their native admission requirement. The
+Docker strong-network environments retain their native admission requirement. The
 Controller defers automatic activation and status identifies that boundary;
 an idle timer cannot authorize it to bypass native network admission.
 

@@ -293,7 +293,7 @@ impl EnvironmentReadinessRegistration {
         )
     }
 
-    fn matches_process(
+    pub(crate) fn matches_process(
         &self,
         resources: &impl RuntimeResources,
         process: &AppServerProcess,
@@ -333,13 +333,15 @@ impl EnvironmentReadinessRegistration {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[serde(bound = "")]
 struct RuntimeEnvironmentState<R: RuntimeResources = DockerResourceSet> {
     realization_digest: Digest,
     environment_generation: u64,
     readiness: EnvironmentReadinessRegistration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verified_runtime: Option<crate::CodexRuntimeIdentity>,
     resources: R,
     authentication_source_version: Option<SourceVersion>,
     last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
@@ -562,6 +564,18 @@ fn validate_environment_state<R: RuntimeResources>(
     let resources = &environment.resources;
     let realization = state.realizations.get(&environment.realization_digest);
     environment.readiness.validate_for_resources(resources)?;
+    if environment
+        .verified_runtime
+        .as_ref()
+        .is_some_and(|runtime| {
+            runtime.primary_container_id != resources.primary_ownership().resource_id
+                || runtime.runtime_digest != environment.readiness.app_server_runtime_digest
+        })
+    {
+        return Err(HostControlError::invalid(
+            "verified runtime identity does not match its environment",
+        ));
+    }
     if environment.environment_generation == 0
         || environment_id != resources.environment_id()
         || resources.target_fingerprint().clone() != *state.target.fingerprint()
@@ -679,6 +693,19 @@ pub struct LaunchedEnvironment<R: RuntimeResources = DockerResourceSet> {
     pub last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
 }
 
+/// A transient observation of usable normal-mode storage, not client readiness.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, bound = "")]
+pub struct WorkspaceReady<R: RuntimeResources = DockerResourceSet> {
+    pub receipt: FreshReceipt,
+    pub environment_generation: u64,
+    pub resources: R,
+}
+
+fn wait_for_services() -> bool {
+    true
+}
+
 #[allow(clippy::too_many_arguments)] // One existing launch sequence with its captured inputs and retained state.
 fn launch_environment<P: RuntimeProvider + ?Sized>(
     owner: &P,
@@ -693,6 +720,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         crate::codex_update::OfficialCodexRelease,
         impl FnOnce(&crate::codex_update::OfficialCodexRelease) -> Option<Vec<u8>>,
     )>,
+    workspace_ready: &mut dyn FnMut(u64, &P::ResourceSet),
 ) -> Result<(LaunchedEnvironment<P::ResourceSet>, Option<String>), HostControlError> {
     use crate::project::prepare_runtime_workspace;
     use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
@@ -720,7 +748,8 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             ));
         }
     }
-    let resources = prepare_runtime_workspace(provider.as_mut(), operation, input, applied_inputs)?;
+    let (mut resources, pending_inputs) =
+        prepare_runtime_workspace(provider.as_mut(), operation, input, applied_inputs)?;
     let mut timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.retained-identity");
     let environment_generation = match prior {
         None => 1,
@@ -826,6 +855,33 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
                         .then(|| "the cached update is deferred: inspect active work, target architecture and release compatibility".to_owned())));
         }
     }
+    let authentication_batched = pending_inputs.is_some() && existing_process.is_none();
+    if let Some(mut inputs) = pending_inputs {
+        timing.next("runtime.input-auth-publication");
+        if authentication_batched {
+            inputs.authentication_source_changed =
+                project.authentication.as_ref().is_some_and(|snapshot| {
+                    prior.and_then(|entry| entry.authentication_source_version.as_ref())
+                        != Some(snapshot.source_version())
+                });
+            inputs.authentication = project.authentication.clone();
+            provider
+                .publish_launch_inputs(&resources, inputs)
+                .map_err(|failure| {
+                    at_step("materialize-project-inputs", effect_failure(failure))
+                })?;
+        } else {
+            spacesuit_core::backend::materialize_projections(
+                provider.as_mut(),
+                &resources,
+                &inputs.previous,
+                inputs.files,
+                inputs.context,
+                inputs.requirements,
+            )
+            .map_err(|failure| at_step("materialize-project-inputs", effect_failure(failure)))?;
+        }
+    }
     timing.next("runtime.authentication-check");
     let next_process_generation = existing_process
         .as_ref()
@@ -836,7 +892,8 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(HostControlError::provider_contract_mismatch)?;
-    if let Some(snapshot) = project.authentication.clone()
+    if !authentication_batched
+        && let Some(snapshot) = project.authentication.clone()
         && (prior.and_then(|entry| entry.authentication_source_version.as_ref())
             != Some(snapshot.source_version())
             || !provider.has_authentication(&resources).map_err(|failure| {
@@ -906,16 +963,28 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             let response = provider
                 .start_app_server(&effect, request)
                 .map_err(effect_failure)?;
-            accept_effect_result(
+            let observed = resources.with_observation(&response.extension);
+            let process = accept_effect_result(
                 &effect,
                 &target,
                 &resources,
                 ProviderOperation::Reconcile,
                 response,
             )
-            .map_err(crate::codex_update::backend_failure)?
+            .map_err(crate::codex_update::backend_failure)?;
+            resources = observed
+                .map_err(|_| uncertain_failure())
+                .and_then(|observed| retain_start_observation(&resources, observed))
+                .map_err(crate::codex_update::backend_failure)?;
+            process
         }
     };
+    // Protected shell execution requires a started boot. Keep that prerequisite
+    // before publication; project/SSH services can finish under the same owner.
+    // The admitted project selects policy, and Strong always waits for readiness.
+    if !project.configuration.network_control_enabled() {
+        workspace_ready(environment_generation, &resources);
+    }
     timing.next("runtime.remote-project-session");
     let label = if resources.environment_instance_id().is_default() {
         resources.project_id().to_string()
@@ -1173,6 +1242,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             },
             None,
         )
+        .map(|(environment, _)| environment)
     }
 
     fn import_with_cleanup(
@@ -1180,7 +1250,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         profile: &RegisteredEnvironmentProfile,
         import: RuntimeEnvironmentImport<R>,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
-    ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
+    ) -> Result<(RuntimeEnvironmentRecord, Option<AppServerProcess>), HostControlError> {
         let RuntimeEnvironmentImport {
             realization,
             environment_generation,
@@ -1201,7 +1271,6 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
                 "Docker import cannot race pending mutation",
             ));
         }
-        let digest = realization.digest()?;
         let request = observation_request(profile, resources.environment_id())
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let observed = self
@@ -1216,21 +1285,109 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             ));
         }
         readiness.validate_for_resources(&observed)?;
-        if observed.running() {
-            self.inspect_registered_app_server(
-                &request,
-                &realization.plan,
-                &observed,
-                &readiness,
-                readiness.app_server_process_generation,
-            )
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-            .ok_or_else(|| {
-                HostControlError::invalid(
-                    "running runtime registration lacks its exact app-server readiness",
+        let process = if observed.running() {
+            Some(
+                self.inspect_registered_app_server(
+                    &request,
+                    &realization.plan,
+                    &observed,
+                    &readiness,
+                    readiness.app_server_process_generation,
                 )
-            })?;
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "running runtime registration lacks its exact app-server readiness",
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
+        self.commit_environment_import(
+            profile,
+            RuntimeEnvironmentImport {
+                realization,
+                environment_generation,
+                readiness,
+                resources: observed,
+                authentication_source_version,
+                last_launch_codex_update,
+            },
+            process,
+            None,
+            cleanup,
+        )
+    }
+
+    // Only the completed launch in this Controller operation supplies this
+    // proof. External imports and recovery continue through fresh inspection.
+    fn import_completed_launch(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        import: RuntimeEnvironmentImport<R>,
+        launched: &LaunchedEnvironment<R>,
+        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+    ) -> Result<(RuntimeEnvironmentRecord, Option<AppServerProcess>), HostControlError> {
+        if import.resources != launched.resources
+            || import.environment_generation != launched.environment_generation
+            || !import.resources.running()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
         }
+        self.commit_environment_import(
+            profile,
+            import,
+            Some(launched.process.clone()),
+            Some(launched.runtime.clone()),
+            cleanup,
+        )
+    }
+
+    fn commit_environment_import(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        import: RuntimeEnvironmentImport<R>,
+        process: Option<AppServerProcess>,
+        verified_runtime: Option<crate::CodexRuntimeIdentity>,
+        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+    ) -> Result<(RuntimeEnvironmentRecord, Option<AppServerProcess>), HostControlError> {
+        let RuntimeEnvironmentImport {
+            realization,
+            environment_generation,
+            readiness,
+            resources: observed,
+            authentication_source_version,
+            last_launch_codex_update,
+        } = import;
+        self.validate_import(
+            profile,
+            &realization,
+            environment_generation,
+            &readiness,
+            &observed,
+        )?;
+        if self.state.pending.is_some() {
+            return Err(HostControlError::invalid(
+                "environment import cannot race pending mutation",
+            ));
+        }
+        if observed.running() != process.is_some()
+            || process.as_ref().is_some_and(|process| {
+                !readiness.matches_process(
+                    &observed,
+                    process,
+                    readiness.app_server_process_generation,
+                )
+            })
+            || verified_runtime.as_ref().is_some_and(|runtime| {
+                runtime.primary_container_id != observed.primary_ownership().resource_id
+                    || runtime.runtime_digest != readiness.app_server_runtime_digest
+            })
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let digest = realization.digest()?;
         let app_server_process_generation = readiness.app_server_process_generation;
         if !self.state.realizations.contains_key(&digest)
             && self.state.realizations.len() >= MAX_REALIZATIONS
@@ -1341,6 +1498,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             realization_digest: digest.clone(),
             environment_generation,
             readiness,
+            verified_runtime,
             resources: observed,
             authentication_source_version,
             last_launch_codex_update,
@@ -1369,21 +1527,46 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         self.store.save(&next)?;
         self.state = next;
         self.complete_storage_transfer(environment.resources.environment_id())?;
-        let restart_supported = !environment.resources.requires_native_lifecycle();
-        Ok(RuntimeEnvironmentRecord {
-            runtime_id: profile.runtime_id.clone(),
-            project_id: profile.project_id.clone(),
-            environment_id: environment.resources.environment_id().clone(),
-            profile_id: profile.profile_id.clone(),
-            profile_generation: profile.generation,
-            environment_generation,
-            app_server_process_generation,
-            running: environment.resources.running(),
-            restart_supported,
-            retained_workspace: true,
-            retained_codex_home: true,
-            ownership: environment.resources.primary_ownership().clone(),
-        })
+        let stored = self
+            .state
+            .environments
+            .get(environment.resources.environment_id())
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        require_exact_ownership(
+            environment.resources.primary_ownership(),
+            stored.resources.primary_ownership(),
+        )?;
+        stored.readiness.validate_for_resources(&stored.resources)?;
+        // Transfer cleanup can update retained resource facts. Reuse readiness
+        // only while the final stored compute still binds the verified process.
+        let process = process.filter(|process| {
+            stored.resources.running()
+                && stored.resources.compute_instance_id()
+                    == environment.resources.compute_instance_id()
+                && stored.readiness.matches_process(
+                    &stored.resources,
+                    process,
+                    app_server_process_generation,
+                )
+        });
+        let restart_supported = !stored.resources.requires_native_lifecycle();
+        Ok((
+            RuntimeEnvironmentRecord {
+                runtime_id: profile.runtime_id.clone(),
+                project_id: profile.project_id.clone(),
+                environment_id: stored.resources.environment_id().clone(),
+                profile_id: profile.profile_id.clone(),
+                profile_generation: profile.generation,
+                environment_generation,
+                app_server_process_generation,
+                running: stored.resources.running(),
+                restart_supported,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: stored.resources.primary_ownership().clone(),
+            },
+            process,
+        ))
     }
 
     /// The successor was persisted by import before its retired source may be removed.
@@ -1548,6 +1731,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         pending: PendingRuntimeMutation<R>,
     ) -> Result<(), RuntimeBackendFailure> {
         let mut next = self.state.clone();
+        if let Some(environment) = next.environments.get_mut(&pending.request.environment_id) {
+            environment.verified_runtime = None;
+        }
         next.pending = Some(pending);
         self.store.save(&next).map_err(|_| unavailable_failure())?;
         self.state = next;
@@ -1588,6 +1774,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             realization_digest: pending.realization_digest,
             environment_generation,
             readiness,
+            verified_runtime: None,
             resources,
             authentication_source_version: self
                 .state
@@ -1784,6 +1971,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             );
             environment.codex_live.reason =
                 Some("waiting for Codex to finish its graceful shutdown".to_owned());
+            environment.verified_runtime = None;
             self.save_live_environment(&environment)?;
         }
         if environment.codex_live.restoring.is_none() {
@@ -1859,6 +2047,7 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             .map_err(|_| uncertain_failure())?;
         }
         let updated = runtime == activation.package.requested();
+        environment.verified_runtime = Some(runtime.clone());
         environment.last_launch_codex_update = Some(CodexUpdateResult {
             disposition: if updated {
                 CodexUpdateDisposition::Updated
@@ -2117,8 +2306,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
             {
                 return Err(uncertain_failure());
             }
-            readiness.app_server_runtime_digest = runtime.runtime_digest;
+            readiness.app_server_runtime_digest = runtime.runtime_digest.clone();
             if let Some(environment) = self.state.environments.get_mut(&request.environment_id) {
+                environment.verified_runtime = Some(runtime.clone());
                 environment.last_launch_codex_update = Some(CodexUpdateResult {
                     disposition: crate::codex_update::CodexUpdateDisposition::Updated,
                     previous_release: current.release.clone(),
@@ -2242,8 +2432,9 @@ impl<R: RuntimeResources> SharedRuntimeBackend<R> {
         let (runtime, result) = self
             .apply_codex_update(resources, request, prepared, archive)
             .map_err(|_| uncertain_failure())?;
-        readiness.app_server_runtime_digest = runtime.runtime_digest;
+        readiness.app_server_runtime_digest = runtime.runtime_digest.clone();
         if let Some(environment) = self.state.environments.get_mut(&request.environment_id) {
+            environment.verified_runtime = Some(runtime.clone());
             if runtime.release != previous_release {
                 environment.codex_live.notice = Some(crate::codex_live_update::UpdateNotice {
                     previous_release,
@@ -3073,7 +3264,7 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
                         == spacesuit_core::host_control::HostControlErrorCode::PartialState,
                 })?;
             if runtime.runtime_digest != environment.readiness.app_server_runtime_digest {
-                environment.readiness.app_server_runtime_digest = runtime.runtime_digest;
+                environment.readiness.app_server_runtime_digest = runtime.runtime_digest.clone();
                 let generation = recorded
                     .app_server_process_generation
                     .checked_add(1)
@@ -3097,6 +3288,7 @@ impl<R: RuntimeResources> RuntimeBackend for SharedRuntimeBackend<R> {
                     .map_err(|_| uncertain_failure())?;
                 }
             }
+            environment.verified_runtime = Some(runtime);
             environment.last_launch_codex_update = Some(result);
             let observation = observation(
                 &environment,
@@ -3594,6 +3786,29 @@ pub struct RuntimeControllerService<R: RuntimeResources = DockerResourceSet> {
     projects: BTreeMap<Id, RuntimeProjectCapability>,
     package_worker: crate::codex_preparation::PackageWorker,
     live_worker: crate::codex_live_update::Worker<R>,
+    recovery_worker: Option<std::sync::mpsc::Receiver<RecoverySurvey<R>>>,
+}
+
+struct RecoveryEnvironment<R: RuntimeResources> {
+    target: R::Target,
+    profile: RegisteredEnvironmentProfile,
+    recorded: RuntimeEnvironmentRecord,
+    environment: RuntimeEnvironmentState<R>,
+    request: RuntimeControllerRequest,
+}
+
+type EnvironmentRecoveryResult<R> = (
+    RecoveryEnvironment<R>,
+    Result<spacesuit_core::backend::RuntimeRecoveryObservation<R>, ProviderFailure>,
+);
+type CompletedRuntimeLaunch<R> = (FreshReceipt, Option<LaunchedEnvironment<R>>);
+
+struct RecoverySurvey<R: RuntimeResources> {
+    environment: Option<EnvironmentRecoveryResult<R>>,
+    collaboration: Option<(
+        collaboration::RecoveryCheck,
+        Result<serde_json::Value, HostControlError>,
+    )>,
 }
 
 impl<R: RuntimeResources> RuntimeControllerService<R> {
@@ -3708,7 +3923,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         event: crate::codex_live_update::Event<R>,
         now: std::time::Instant,
     ) -> Result<(), HostControlError> {
-        use crate::codex_live_update::{Activation, WorkResult};
+        use crate::codex_live_update::{Activation, WorkKind, WorkResult};
         let id = event.work.resources.environment_id();
         let Some(environment) = self.backend.state.environments.get(id).cloned() else {
             return Ok(());
@@ -3716,18 +3931,40 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         let project = self.prepared_project(environment.resources.project_id())?;
         if environment.resources.primary_ownership().clone()
             != event.work.resources.primary_ownership().clone()
+            || environment.resources.compute_instance_id()
+                != event.work.resources.compute_instance_id()
             || live_policy(&project, environment.codex_live.manual)? != event.work.policy
-            || environment.readiness.app_server_process_generation
-                != event.work.process.process_generation
-            || environment.readiness.app_server_runtime_digest != event.work.process.runtime_digest
+            || environment.readiness != event.work.readiness
+            || matches!(&event.work.kind, WorkKind::Stage(release, _)
+                if self.backend.state.codex_preparation.candidate.as_ref() != Some(release))
         {
             self.live_worker.reset(id);
             return Ok(());
+        }
+        if event.candidate_checked
+            && let WorkKind::Stage(release, _) = &event.work.kind
+        {
+            // A failed observation remains retryable. Once the exact serving
+            // runtime has been checked, bound preparation to one attempt per
+            // candidate until the next scheduled or manual check.
+            self.backend
+                .state
+                .environments
+                .get_mut(id)
+                .expect("observed environment")
+                .codex_live
+                .attempted = Some(release.package_digest.clone());
+            self.backend.store.save(&self.backend.state)?;
         }
         match event.result {
             Err(reason) => {
                 self.live_worker.reset(id);
                 self.live_reason(id, Some(reason))?;
+            }
+            Ok(WorkResult::Ineligible) => {
+                self.live_worker.reset(id);
+                self.live_reason(id, None)?;
+                self.finish_manual_codex_check(id)?;
             }
             Ok(WorkResult::Staged(package)) => {
                 self.live_worker.reset(id);
@@ -3835,7 +4072,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         root: &Path,
         now: std::time::Instant,
     ) -> Result<(), HostControlError> {
-        use crate::codex_live_update::{POLL_INTERVAL, PreparedPackage, Work, WorkKind};
+        use crate::codex_live_update::{POLL_INTERVAL, Work, WorkKind};
         self.live_worker
             .retain_environments(|id| self.backend.state.environments.contains_key(id));
         if let Some(event) = self.live_worker.poll()? {
@@ -3901,17 +4138,6 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             self.live_worker.reset(&id);
             return Ok(());
         }
-        let process = match self
-            .backend
-            .discover_registered_app_server(&environment.resources, &environment.readiness)
-        {
-            Ok(Some(process)) => process,
-            _ => {
-                self.live_worker.reset(&id);
-                self.live_reason(&id, Some("the serving Codex process could not be observed"))?;
-                return Ok(());
-            }
-        };
         let kind = if let Some(notice) = environment.codex_live.notice {
             self.live_worker.reset(&id);
             WorkKind::Notice(notice)
@@ -3931,7 +4157,8 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 .as_ref()
                 .is_some_and(|prepared| {
                     prepared.release == release
-                        && prepared.current.runtime_digest == process.runtime_digest
+                        && prepared.current.runtime_digest
+                            == environment.readiness.app_server_runtime_digest
                 })
             {
                 if environment.resources.defers_runtime_activation() {
@@ -3944,36 +4171,14 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 if environment.codex_live.attempted.as_ref() == Some(&release.package_digest) {
                     return Ok(());
                 }
-                let crate::codex_update::PreparedCodexUpdate::Retained { current, .. } =
-                    self.backend.prepare_codex_update(&environment.resources)?
-                else {
-                    return Err(HostControlError::provider_contract_mismatch());
-                };
-                if current.architecture != release.architecture
-                    || crate::codex_update::is_newer(&release.release, &current.release)
-                        != Some(true)
-                {
-                    self.finish_manual_codex_check(&id)?;
-                    return Ok(());
-                }
-                let entry = self
-                    .backend
-                    .state
-                    .environments
-                    .get_mut(&id)
-                    .expect("selected environment");
-                entry.codex_live.attempted = Some(release.package_digest.clone());
-                entry.codex_live.reason =
-                    Some("preparing the inactive package while Codex continues running".to_owned());
-                self.backend.store.save(&self.backend.state)?;
-                WorkKind::Stage(PreparedPackage { current, release }, root.to_owned())
+                WorkKind::Stage(release, root.to_owned())
             }
         };
         self.live_worker.start(
             self.backend.provider.fork(),
             Work {
                 resources: environment.resources,
-                process,
+                readiness: environment.readiness,
                 policy,
                 kind,
             },
@@ -4380,6 +4585,343 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         )
     }
 
+    fn saved_prepared_project(
+        &self,
+        project_id: &Id,
+    ) -> Result<Option<PreparedProject>, HostControlError> {
+        let path = self
+            .backend
+            .store
+            .root
+            .join("projects")
+            .join(format!("{project_id}.json"));
+        path.try_exists()
+            .map_err(|error| storage_failure(&error))?
+            .then(|| self.prepared_project(project_id))
+            .transpose()
+    }
+
+    fn applied_project(
+        &self,
+        project_id: &Id,
+        instance: &EnvironmentInstanceId,
+    ) -> Result<Option<PreparedProject>, HostControlError> {
+        let environment_id =
+            spacesuit_core::environment::derive_environment_id(project_id.as_str(), instance)
+                .map_err(|error| HostControlError::invalid(error.to_string()))?;
+        let path = self
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{environment_id}.json"));
+        if !path.try_exists().map_err(|error| storage_failure(&error))? {
+            return Ok(None);
+        }
+        let applied: crate::PreparedLaunch = crate::project::read(&path)?;
+        applied.validate(
+            &self.controller.capability_snapshot()?.runtime_id,
+            &self.backend.state.target,
+        )?;
+        if applied.environment_instance != *instance
+            || applied.project.configuration.project_id() != project_id.as_str()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        Ok(Some(applied.project))
+    }
+
+    /// Resolve only existing accepted inputs; the reference grants no effects.
+    pub fn registered_launch_project(
+        &self,
+        project_id: &Id,
+        instance: &EnvironmentInstanceId,
+        reference: Option<&Id>,
+    ) -> Result<PreparedProject, HostControlError> {
+        let Some(reference) = reference else {
+            return self.prepared_project(project_id);
+        };
+        let saved = self.saved_prepared_project(project_id)?;
+        if let Some(saved) = &saved
+            && saved.prepared_input_reference.as_ref() == Some(reference)
+        {
+            return Ok(saved.clone());
+        }
+        let applied = self
+            .applied_project(project_id, instance)?
+            .filter(|applied| {
+                applied.prepared_input_reference.as_ref() == Some(reference)
+                    && !applied.configuration.project_registration_auto_update()
+            })
+            .ok_or_else(|| HostControlError::invalid("accepted prepared inputs are unavailable"))?;
+        if saved
+            .as_ref()
+            .is_some_and(|saved| applied.dev_container_attach != saved.dev_container_attach)
+        {
+            return Err(project_name_conflict());
+        }
+        Ok(applied)
+    }
+
+    #[allow(clippy::too_many_arguments)] // One closed private comparison request.
+    pub fn compare_prepared_inputs(
+        &mut self,
+        runtime_id: Id,
+        project_id: Id,
+        instance: EnvironmentInstanceId,
+        identity: crate::DevContainerAttachIdentity,
+        auto_update: bool,
+        desktop_public_key: Option<String>,
+        _prepared_input_reference: Option<Id>,
+        current: spacesuit_core::projections::CurrentProjectionInputs,
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
+        self.validate_input_selection_context(&runtime_id, desktop_public_key.as_deref())?;
+        let compared =
+            self.compare_current_inputs(&project_id, &instance, &identity, auto_update, &current)?;
+        let CurrentInputComparison::Equal {
+            selected,
+            applied_matches,
+        } = compared
+        else {
+            return Ok(ControllerAdminResponse::PreparedInputsCompared {
+                outcome: match compared {
+                    CurrentInputComparison::Changed => PreparedInputComparisonOutcome::Changed,
+                    _ => PreparedInputComparisonOutcome::Unavailable,
+                },
+                prepared_input_reference: None,
+                connection: None,
+                collaboration_configuration_required: true,
+            });
+        };
+        let environment_id = Id::new(
+            spacesuit_core::environment::derive_environment_id(project_id.as_str(), &instance)
+                .map_err(|error| HostControlError::invalid(error.to_string()))?,
+        )?;
+        let connection = if applied_matches {
+            self.running_connection_if_available(
+                &project_id,
+                &environment_id,
+                desktop_public_key.as_deref(),
+            )?
+        } else {
+            None
+        };
+        let collaboration_configuration_required = connection.is_none()
+            || selected.configuration.collaboration().enabled
+            || self.backend.state.collaboration.is_some();
+        Ok(ControllerAdminResponse::PreparedInputsCompared {
+            outcome: PreparedInputComparisonOutcome::Equal,
+            prepared_input_reference: selected.prepared_input_reference,
+            connection: connection.map(Box::new),
+            collaboration_configuration_required,
+        })
+    }
+
+    fn validate_input_selection_context(
+        &self,
+        runtime_id: &Id,
+        desktop_public_key: Option<&str>,
+    ) -> Result<(), HostControlError> {
+        if runtime_id != &self.controller.capability_snapshot()?.runtime_id {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if desktop_public_key
+            .is_some_and(|key| normalize_ed25519_public_key(key.as_bytes()).as_deref() != Some(key))
+        {
+            return Err(HostControlError::invalid(
+                "desktop SSH public key is invalid",
+            ));
+        }
+        Ok(())
+    }
+
+    fn accepted_project_inputs(
+        &self,
+        project_id: &Id,
+        instance: &EnvironmentInstanceId,
+        identity: Option<&crate::DevContainerAttachIdentity>,
+    ) -> Result<(Option<PreparedProject>, Option<PreparedProject>), HostControlError> {
+        if let Some(identity) = identity {
+            self.check_project_name(project_id, identity)?;
+        }
+        let saved = self.saved_prepared_project(project_id)?;
+        let applied = self.applied_project(project_id, instance)?;
+        if let Some(identity) = identity
+            && saved
+                .iter()
+                .chain(applied.iter())
+                .any(|project| &project.dev_container_attach != identity)
+        {
+            return Err(project_name_conflict());
+        }
+        Ok((saved, applied))
+    }
+
+    fn compare_current_inputs(
+        &self,
+        project_id: &Id,
+        instance: &EnvironmentInstanceId,
+        identity: &crate::DevContainerAttachIdentity,
+        auto_update: bool,
+        current: &spacesuit_core::projections::CurrentProjectionInputs,
+    ) -> Result<CurrentInputComparison, HostControlError> {
+        current
+            .validate()
+            .map_err(|_| HostControlError::invalid("private input comparison digest is invalid"))?;
+        let (saved, mut applied) =
+            self.accepted_project_inputs(project_id, instance, Some(identity))?;
+        let selected = if auto_update { saved } else { applied.take() };
+        let Some(selected) = selected else {
+            return Ok(CurrentInputComparison::Unavailable);
+        };
+        if selected.configuration.project_registration_auto_update() != auto_update {
+            return Ok(CurrentInputComparison::Changed);
+        }
+        if selected.prepared_input_reference.is_none() {
+            return Ok(CurrentInputComparison::Unavailable);
+        }
+        let selected_inputs = selected.current_inputs()?;
+        let applied_inputs = if auto_update {
+            applied
+                .as_ref()
+                .map(PreparedProject::current_inputs)
+                .transpose()?
+        } else {
+            None
+        };
+        if selected_inputs.nonsecret_input_fingerprint != current.nonsecret_input_fingerprint
+            || applied_inputs.as_ref().is_some_and(|inputs| {
+                inputs.nonsecret_input_fingerprint != current.nonsecret_input_fingerprint
+            })
+        {
+            return Ok(CurrentInputComparison::Changed);
+        }
+        if !selected_inputs
+            .matches(current)
+            .map_err(|_| HostControlError::invalid("prepared input comparison is invalid"))?
+        {
+            return Ok(CurrentInputComparison::Changed);
+        }
+        if let Some(applied_inputs) = &applied_inputs
+            && !applied_inputs
+                .matches(current)
+                .map_err(|_| HostControlError::invalid("prepared input comparison is invalid"))?
+        {
+            return Ok(CurrentInputComparison::Changed);
+        }
+        let applied_matches = !auto_update
+            || applied
+                .as_ref()
+                .map(|applied| selected.inputs_match(applied))
+                .transpose()?
+                .unwrap_or(false);
+        Ok(CurrentInputComparison::Equal {
+            selected: Box::new(selected),
+            applied_matches,
+        })
+    }
+
+    /// Return a direct execution expectation using owner records only.
+    pub fn open_exec(
+        &self,
+        runtime_id: Id,
+        project_id: Id,
+        instance: EnvironmentInstanceId,
+        desktop_public_key: Option<String>,
+        selection: ExecInputSelection,
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
+        self.validate_input_selection_context(&runtime_id, desktop_public_key.as_deref())?;
+        let not_ready = |prepared_input_reference| ControllerAdminResponse::ExecNotReady {
+            prepared_input_reference,
+        };
+        let (selected, applied_matches) = match selection {
+            ExecInputSelection::CurrentInputs {
+                identity,
+                auto_update,
+                nonsecret_input_fingerprint,
+                private_input_digest,
+            } => {
+                match self.compare_current_inputs(
+                    &project_id,
+                    &instance,
+                    &identity,
+                    auto_update,
+                    &spacesuit_core::projections::CurrentProjectionInputs {
+                        nonsecret_input_fingerprint,
+                        private_input_digest,
+                    },
+                )? {
+                    CurrentInputComparison::Equal {
+                        selected,
+                        applied_matches,
+                    } => (*selected, applied_matches),
+                    CurrentInputComparison::Changed => {
+                        return Ok(ControllerAdminResponse::ExecConfigurationMismatch {});
+                    }
+                    CurrentInputComparison::Unavailable => return Ok(not_ready(None)),
+                }
+            }
+            ExecInputSelection::Saved {} => {
+                let (saved, applied) =
+                    self.accepted_project_inputs(&project_id, &instance, None)?;
+                let Some(saved) = saved else {
+                    return Ok(not_ready(None));
+                };
+                let matches = applied
+                    .as_ref()
+                    .map(|applied| saved.inputs_match(applied))
+                    .transpose()?
+                    .unwrap_or(false);
+                (saved, matches)
+            }
+            ExecInputSelection::Applied { identity } => {
+                let (_, applied) =
+                    self.accepted_project_inputs(&project_id, &instance, identity.as_ref())?;
+                let Some(applied) = applied else {
+                    return Ok(not_ready(None));
+                };
+                (applied, true)
+            }
+        };
+        let Some(reference) = selected.prepared_input_reference else {
+            return Ok(not_ready(None));
+        };
+        if !applied_matches {
+            return Ok(not_ready(Some(reference)));
+        }
+        let environment_id = Id::new(
+            spacesuit_core::environment::derive_environment_id(project_id.as_str(), &instance)
+                .map_err(|error| HostControlError::invalid(error.to_string()))?,
+        )?;
+        let Some(environment) = self.selected_running_environment(
+            &project_id,
+            &environment_id,
+            desktop_public_key.as_deref(),
+        )?
+        else {
+            return Ok(not_ready(Some(reference)));
+        };
+        if environment.verified_runtime.is_none()
+            || self.collaboration_environment_pending(
+                &project_id,
+                &environment_id,
+                environment.environment_generation,
+            )
+        {
+            return Ok(not_ready(Some(reference)));
+        }
+        let target = environment.readiness.app_server_request(
+            environment.resources,
+            environment.readiness.app_server_process_generation,
+        )?;
+        Ok(ControllerAdminResponse::ExecHandoff {
+            target: Box::new(target),
+            prepared_input_reference: reference,
+            collaboration_configuration_required: selected.configuration.collaboration().enabled
+                || self.backend.state.collaboration.is_some(),
+        })
+    }
+
     pub fn launch_prepared(
         &mut self,
         launch: crate::PreparedLaunch,
@@ -4396,9 +4938,34 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         environment_instance: EnvironmentInstanceId,
         idempotency_key: Id,
         desktop_public_key: Option<String>,
-    ) -> Result<FreshReceipt, HostControlError> {
-        let project = self.prepared_project(&project_id)?;
-        self.admit_prepared_launch(
+        prepared_input_reference: Option<Id>,
+    ) -> Result<ControllerAdminResponse<R>, HostControlError> {
+        let project = self.registered_launch_project(
+            &project_id,
+            &environment_instance,
+            prepared_input_reference.as_ref(),
+        )?;
+        if let Some(applied) = self.applied_project(&project_id, &environment_instance)?
+            && project.inputs_match(&applied)?
+        {
+            let environment_id = Id::new(
+                spacesuit_core::environment::derive_environment_id(
+                    project_id.as_str(),
+                    &environment_instance,
+                )
+                .map_err(|error| HostControlError::invalid(error.to_string()))?,
+            )?;
+            if let Some(connection) = self.running_connection_if_available(
+                &project_id,
+                &environment_id,
+                desktop_public_key.as_deref(),
+            )? {
+                return Ok(ControllerAdminResponse::EnvironmentConnection {
+                    connection: Box::new(connection),
+                });
+            }
+        }
+        let receipt = self.admit_prepared_launch(
             crate::PreparedLaunch {
                 project,
                 environment_instance,
@@ -4410,7 +4977,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             },
             false,
             None,
-        )
+        )?;
+        Ok(ControllerAdminResponse::Launch {
+            receipt,
+            connection: None,
+        })
     }
 
     fn admit_prepared_launch(
@@ -4609,38 +5180,150 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         project_id: &Id,
         environment_id: &Id,
     ) -> Result<LaunchedEnvironment<R>, HostControlError> {
-        let environment = self
+        self.running_connection_if_available(project_id, environment_id, None)?
+            .ok_or_else(|| {
+                HostControlError::invalid("selected environment is not ready; run spacesuit launch")
+            })
+    }
+
+    pub fn running_connection_if_available(
+        &mut self,
+        project_id: &Id,
+        environment_id: &Id,
+        desktop_public_key: Option<&str>,
+    ) -> Result<Option<LaunchedEnvironment<R>>, HostControlError> {
+        let Some(environment) =
+            self.selected_running_environment(project_id, environment_id, desktop_public_key)?
+        else {
+            return Ok(None);
+        };
+        self.connection_for_environment(environment_id, environment)
+    }
+
+    /// Shared owner-state selection. A selected record is an expectation only;
+    /// its consumer still validates the current physical process before use.
+    fn selected_running_environment(
+        &self,
+        project_id: &Id,
+        environment_id: &Id,
+        desktop_public_key: Option<&str>,
+    ) -> Result<Option<RuntimeEnvironmentState<R>>, HostControlError> {
+        let Some(environment) = self
             .backend
             .state
             .environments
             .get(environment_id)
             .filter(|environment| environment.resources.project_id() == project_id)
-            .ok_or_else(|| HostControlError::invalid("selected environment is not registered"))?
-            .clone();
-        let resources = self
-            .backend
-            .provider
-            .observe_cleanup_resources(&environment.resources)
-            .map_err(spacesuit_core::backend::effect_failure)?;
-        if !resources.running() {
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        validate_environment_state(&self.backend.state, environment_id, &environment)?;
+        if self
+            .controller
+            .environment_has_pending_operation(environment_id)
+            || self
+                .backend
+                .state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.request.environment_id == *environment_id)
+            || self
+                .backend
+                .state
+                .physical_effect
+                .as_ref()
+                .is_some_and(|effect| effect.resources.environment_id() == environment_id)
+            || environment.codex_live.drain.is_some()
+            || environment.resources.has_pending_storage_transfer()
+        {
             return Err(HostControlError::invalid(
-                "selected environment is stopped; run spacesuit launch",
+                "selected environment has an unfinished mutation",
             ));
         }
+        let resources = &environment.resources;
+        if !resources.running() {
+            return Ok(None);
+        }
+        if resources.admission_snapshot().is_some_and(|snapshot| {
+            !snapshot
+                .observation
+                .allows(spacesuit_core::host_control::WorkloadGate::AttachOrExec)
+                || snapshot.quiescence.is_some()
+        }) {
+            return Err(HostControlError::invalid(
+                "selected environment does not permit attachment",
+            ));
+        }
+        let readiness = &environment.readiness;
+        if let Some(key) = desktop_public_key {
+            let key = normalize_ed25519_public_key(key.as_bytes())
+                .ok_or_else(|| HostControlError::invalid("desktop public key is invalid"))?;
+            if readiness.desktop_authorized_public_key.as_ref() != Some(&key) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(environment))
+    }
+
+    fn connection_for_environment(
+        &mut self,
+        environment_id: &Id,
+        environment: RuntimeEnvironmentState<R>,
+    ) -> Result<Option<LaunchedEnvironment<R>>, HostControlError> {
+        let resources = environment.resources;
         let readiness = environment.readiness;
-        let (runtime, process) = self
-            .backend
-            .provider
-            .inspect_app_server_runtime(&resources, &readiness.app_server_instance_id)
-            .map_err(spacesuit_core::backend::effect_failure)?;
-        let process = process
-            .ok_or_else(|| HostControlError::invalid("launched app-server is unavailable"))?;
+        let (runtime, process, newly_verified) = if let Some(runtime) = environment.verified_runtime
+        {
+            let process = self
+                .backend
+                .provider
+                .observe_running_app_server(
+                    &resources,
+                    &readiness.app_server_instance_id,
+                    &readiness.app_server_runtime_digest,
+                    readiness.app_server_process_generation,
+                )
+                .map_err(spacesuit_core::backend::effect_failure)?;
+            (runtime, process, false)
+        } else {
+            // Records written before runtime identity was retained receive one
+            // full verification. Subsequent requests still inspect the boot and
+            // process, without rerunning package validation.
+            let (runtime, process) = self
+                .backend
+                .provider
+                .inspect_app_server_runtime(&resources, &readiness.app_server_instance_id)
+                .map_err(spacesuit_core::backend::effect_failure)?;
+            (runtime, process, true)
+        };
+        let Some(process) = process else {
+            return Ok(None);
+        };
+        if !readiness.matches_process(
+            &resources,
+            &process,
+            readiness.app_server_process_generation,
+        ) || runtime.primary_container_id != resources.primary_ownership().resource_id
+            || runtime.runtime_digest != readiness.app_server_runtime_digest
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if newly_verified {
+            let mut next = self.backend.state.clone();
+            next.environments
+                .get_mut(environment_id)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?
+                .verified_runtime = Some(runtime.clone());
+            self.backend.store.save(&next)?;
+            self.backend.state = next;
+        }
         let radio_endpoint = readiness
             .radio_authorized_public_key
             .as_ref()
             .map(|_| resources.radio_ssh_endpoint())
             .transpose()?;
-        Ok(LaunchedEnvironment {
+        Ok(Some(LaunchedEnvironment {
             environment_generation: environment.environment_generation,
             last_launch_codex_update: environment.last_launch_codex_update.clone(),
             resources,
@@ -4651,7 +5334,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 radio_endpoint,
                 host_public_key: readiness.ssh_host_public_key,
             },
-        })
+        }))
     }
 
     pub fn registered_projects(&self) -> Result<Vec<RuntimeProjectCapability>, HostControlError> {
@@ -4732,6 +5415,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
         };
         service.load_project_capabilities()?;
         service.package_worker.builder = if service.backend.state.target.provider()
@@ -5454,7 +6138,84 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         Ok(())
     }
 
-    /// Observe Controller-owned resources for native status/diagnostics.
+    /// Publish committed status facts without provider access or durable writes.
+    pub fn environment_statuses(
+        &self,
+    ) -> Result<Vec<ControllerAdminResponse<R>>, HostControlError> {
+        use spacesuit_core::operations::{
+            EnvironmentStatusReport, EnvironmentStatusVerification, LifecycleState,
+        };
+
+        let mut statuses = Vec::new();
+        for capability in self.controller.capability_snapshot()?.environments {
+            let environment = self
+                .backend
+                .state
+                .environments
+                .get(&capability.environment_id)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            if environment.resources.project_id() != &capability.project_id
+                || environment.environment_generation != capability.environment_generation
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            let mut report =
+                EnvironmentStatusReport::absent(capability.project_id, capability.environment_id);
+            report.plan_fingerprint = Some(self.environment_plan(&capability.profile_id)?);
+            report.recorded_lifecycle = if capability.running {
+                LifecycleState::Ready
+            } else {
+                LifecycleState::Stopped
+            };
+            report.environment_generation = Some(environment.environment_generation);
+            report.last_verification = environment
+                .resources
+                .admission_snapshot()
+                .map(EnvironmentStatusVerification::from);
+            report.validate()?;
+            let target = spacesuit_core::backend::AppServerRequest::new(
+                environment.resources.clone(),
+                environment.readiness.app_server_instance_id.clone(),
+                environment.readiness.app_server_process_generation,
+                environment.readiness.app_server_runtime_digest.clone(),
+            )?;
+            statuses.push(ControllerAdminResponse::EnvironmentStatus {
+                report: Box::new(report),
+                target: Some(Box::new(target)),
+            });
+        }
+        let pending_launch = self
+            .controller
+            .pending_launch_receipt()
+            .cloned()
+            .or_else(|| {
+                self.unfinished_environment()
+                    .map(|unfinished| unfinished.launch)
+            });
+        if let Some(launch) = pending_launch
+            && let Some(environment_id) = launch.environment_id
+        {
+            statuses.retain(|status| {
+                !matches!(status, ControllerAdminResponse::EnvironmentStatus { report, .. }
+                    if report.environment_id == environment_id)
+            });
+            let mut report = EnvironmentStatusReport::absent(launch.project_id, environment_id);
+            report.recorded_lifecycle = if self.controller.pending_creation_removal().is_some() {
+                LifecycleState::Removing
+            } else if launch.outcome == spacesuit_core::runtime_control::FreshOutcome::Pending {
+                LifecycleState::Creating
+            } else {
+                LifecycleState::Unknown
+            };
+            statuses.push(ControllerAdminResponse::EnvironmentStatus {
+                report: Box::new(report),
+                target: None,
+            });
+        }
+        Ok(statuses)
+    }
+
+    /// Observe Controller-owned resources for explicit deep status/diagnostics.
     /// Retain admission observations with the lifecycle owner.
     pub fn inspect_environment(
         &mut self,
@@ -6079,7 +6840,14 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
     /// by this executor. Prepared inputs are retained with their environment.
     pub fn execute_pending_runtime_launch(
         &mut self,
-    ) -> Result<Option<FreshReceipt>, HostControlError> {
+    ) -> Result<Option<CompletedRuntimeLaunch<R>>, HostControlError> {
+        self.execute_pending_runtime_launch_with_workspace(&mut |_, _| {})
+    }
+
+    pub fn execute_pending_runtime_launch_with_workspace(
+        &mut self,
+        workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
+    ) -> Result<Option<CompletedRuntimeLaunch<R>>, HostControlError> {
         use spacesuit_core::backend::RuntimePhaseTiming;
         let Some((request, instance, input_digest)) = self.controller.pending_runtime_launch()?
         else {
@@ -6099,11 +6867,12 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             &instance,
             &environment_id,
             input_digest.as_ref(),
+            workspace_ready,
         );
         let mut timing =
             RuntimePhaseTiming::new(&request.idempotency_key, "runtime.launch-outcome");
-        let receipt = match result {
-            Ok(receipt) => Ok(receipt),
+        let (receipt, connection) = match result {
+            Ok((receipt, connection)) => Ok((receipt, Some(connection))),
             Err(error) => {
                 // Failure to inspect is uncertainty, not permission to release
                 // quota or allocate different resources.
@@ -6116,24 +6885,26 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                     "Environment launch {environment_id} failed ({}).",
                     error.code
                 );
-                self.controller.finish_runtime_launch_failure(
-                    &request.idempotency_key,
-                    RuntimeControllerErrorCode::Runtime,
-                    !absent,
-                    Some(
-                        format!("{error}")
-                            .chars()
-                            .map(|character| {
-                                if character.is_ascii_graphic() || character == ' ' {
-                                    character
-                                } else {
-                                    ' '
-                                }
-                            })
-                            .take(512)
-                            .collect(),
-                    ),
-                )
+                self.controller
+                    .finish_runtime_launch_failure(
+                        &request.idempotency_key,
+                        RuntimeControllerErrorCode::Runtime,
+                        !absent,
+                        Some(
+                            format!("{error}")
+                                .chars()
+                                .map(|character| {
+                                    if character.is_ascii_graphic() || character == ' ' {
+                                        character
+                                    } else {
+                                        ' '
+                                    }
+                                })
+                                .take(512)
+                                .collect(),
+                        ),
+                    )
+                    .map(|receipt| (receipt, None))
             }
         }?;
         timing.next("runtime.launch-input-retirement");
@@ -6163,7 +6934,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             }
             self.backend.store.save(&self.backend.state)?;
         }
-        Ok(Some(receipt))
+        Ok(Some((receipt, connection)))
     }
 
     fn launch_registered_project(
@@ -6172,7 +6943,8 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         instance: &spacesuit_core::environment::EnvironmentInstanceId,
         environment_id: &Id,
         input_digest: Option<&Digest>,
-    ) -> Result<FreshReceipt, HostControlError> {
+        workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
+    ) -> Result<(FreshReceipt, LaunchedEnvironment<R>), HostControlError> {
         use spacesuit_core::backend::RuntimePhaseTiming;
         let mut timing =
             RuntimePhaseTiming::new(&request.idempotency_key, "runtime.launch-input-selection");
@@ -6236,7 +7008,20 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         crate::project::write(&input_path, &launch)?;
         let project = &launch.project;
         timing.next("runtime.launch-update-selection");
-        let latest_policy = self.prepared_project(&request.project_id)?;
+        let saved = self.saved_prepared_project(&request.project_id)?;
+        let saved_inputs = saved.as_ref().is_some_and(|saved| {
+            project.prepared_input_reference.is_some()
+                && project.prepared_input_reference == saved.prepared_input_reference
+        });
+        let latest_policy = match saved {
+            Some(saved) => saved,
+            None if !project.configuration.project_registration_auto_update() => project.clone(),
+            None => {
+                return Err(HostControlError::invalid(
+                    "saved project definition is unavailable",
+                ));
+            }
+        };
         let automatic = latest_policy.configuration.codex_auto_update_enabled();
         let existing = self
             .backend
@@ -6304,6 +7089,9 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .package
             .as_ref()
             .map(|release| release.package_digest.clone());
+        if let Some(environment) = self.backend.state.environments.get_mut(environment_id) {
+            environment.verified_runtime = None;
+        }
         self.backend.store.save(&self.backend.state)?;
         let cache_root = crate::codex_preparation::cache_root(&self.backend.store.root);
         let mut cache_unavailable = false;
@@ -6396,6 +7184,9 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .map(|snapshot| snapshot.source_version().clone())
             .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
         timing.next("runtime.launch-effects");
+        let pending = self
+            .pending_launch_receipt()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
         let launched = self.backend.with_physical_progress(None, |provider| {
             launch_environment(
                 provider,
@@ -6407,6 +7198,16 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 applied.as_ref().map(|applied| &applied.project),
                 launch.cleanup.as_ref(),
                 cached,
+                &mut |environment_generation, resources| {
+                    workspace_ready(
+                        WorkspaceReady {
+                            receipt: pending.clone(),
+                            environment_generation,
+                            resources: resources.clone(),
+                        },
+                        saved_inputs,
+                    );
+                },
             )
         });
         if cache_unavailable {
@@ -6416,7 +7217,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             );
             self.backend.store.save(&self.backend.state)?;
         }
-        let (launched, key) = launched??;
+        let (mut launched, key) = launched??;
         timing.next("runtime.environment-publication");
         let readiness = EnvironmentReadinessRegistration::for_clients(
             &launched.process,
@@ -6454,7 +7255,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             ssh_host,
             ssh_port,
             ssh_user,
-            ssh_host_public_key: launched.ssh.host_public_key,
+            ssh_host_public_key: launched.ssh.host_public_key.clone(),
             session_public_key: key,
             plan_fingerprint: project.plan_fingerprint.clone(),
             architecture: match launched.runtime.architecture {
@@ -6465,23 +7266,36 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                     spacesuit_core::operations::TargetArchitecture::Arm64
                 }
             },
-            codex_release: launched.runtime.release,
-            codex_digest: launched.runtime.runtime_digest,
+            codex_release: launched.runtime.release.clone(),
+            codex_digest: launched.runtime.runtime_digest.clone(),
         };
-        let environment = self.backend.import_with_cleanup(
+        let (environment, process) = self.backend.import_completed_launch(
             &profile,
             RuntimeEnvironmentImport {
                 realization,
                 environment_generation,
                 readiness,
-                resources: launched.resources,
+                resources: launched.resources.clone(),
                 authentication_source_version,
-                last_launch_codex_update: launched.last_launch_codex_update,
+                last_launch_codex_update: launched.last_launch_codex_update.clone(),
             },
+            &launched,
             launch.cleanup.as_ref(),
         )?;
+        let process = process
+            .ok_or_else(|| HostControlError::invalid("launched app-server is no longer ready"))?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;
         sync_directory(&inputs)?;
+        if !project.configuration.network_control_enabled()
+            && !project.configuration.collaboration().enabled
+        {
+            self.configure_collaboration(
+                &request.project_id,
+                project.configuration.configuration_digest(),
+                &project.configuration.collaboration(),
+                None,
+            )?;
+        }
         if project.configuration.radio_enabled() {
             timing.next("runtime.hub-registration");
             let receipt = self.controller.runtime_launch_receipt(
@@ -6495,45 +7309,135 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             )?;
             self.reconcile_collaboration_environment(&environment.environment_id)?;
         }
+        let stored = self
+            .backend
+            .state
+            .environments
+            .get(&environment.environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        require_exact_ownership(&environment.ownership, stored.resources.primary_ownership())?;
+        if !stored.resources.running()
+            || stored.resources.target_fingerprint() != self.backend.state.target.fingerprint()
+            || stored.resources.compute_instance_id() != launched.resources.compute_instance_id()
+            || stored.environment_generation != environment.environment_generation
+            || launched.runtime.primary_container_id != process.primary_container_id
+            || launched.runtime.runtime_digest != process.runtime_digest
+            || !stored.readiness.matches_process(
+                &stored.resources,
+                &process,
+                environment.app_server_process_generation,
+            )
+        {
+            return Err(HostControlError::invalid(
+                "launched environment changed before completion",
+            ));
+        }
+        // Hub registration and collaboration publication do not change this
+        // process. Use its final verified observation and the persisted resources.
+        launched.environment_generation = stored.environment_generation;
+        launched.process = process;
+        launched.resources = stored.resources.clone();
+        launched.last_launch_codex_update = stored.last_launch_codex_update.clone();
         timing.next("runtime.launch-receipt");
-        self.controller.finish_runtime_launch(
+        let receipt = self.controller.finish_runtime_launch(
             &request.idempotency_key,
             profile,
             environment,
             connection,
-        )
+        )?;
+        Ok((receipt, launched))
     }
 
-    /// Reconcile at most one registered environment per service tick. The
-    /// caller serializes it with local administration and remote control;
-    /// connection handling must remain independent of this provider work.
-    /// Docker owns compute restart; this path only restores retained services.
-    pub fn recover_next_environment(
+    /// Start one read-only survey after the caller's quiet interval. Journaled
+    /// repair remains on this owner; the worker receives no store or journal.
+    pub fn start_service_recovery(
         &mut self,
         after: &mut Option<Id>,
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
-        let _ = self.reconcile_collaboration();
+        if self.recovery_worker.is_some() {
+            return Ok(None);
+        }
+        let collaboration = self.prepare_collaboration_recovery(true).ok().flatten();
+        let (environment, immediate) = match self.prepare_environment_recovery(after) {
+            Ok((environment, receipt)) => (environment, Ok(receipt)),
+            Err(error) => (None, Err(error)),
+        };
+        if environment.is_none() && collaboration.is_none() {
+            return immediate;
+        }
+        let mut provider = self.backend.provider.fork();
+        provider.set_progress_recorder(None);
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("service-recovery".to_owned())
+            .spawn(move || {
+                let collaboration = collaboration.map(|check| {
+                    let result = provider.collaboration_hub(
+                        "get-collaboration",
+                        serde_json::json!({"projectId": check.project}),
+                    );
+                    (check, result)
+                });
+                let environment = environment.map(|captured| {
+                    let result = captured
+                        .environment
+                        .readiness
+                        .app_server_request(
+                            captured.environment.resources.clone(),
+                            captured.environment.readiness.app_server_process_generation,
+                        )
+                        .map_err(|_| ProviderFailure {
+                            diagnostic: None,
+                            retryable: false,
+                            may_have_mutated: false,
+                        })
+                        .and_then(|request| provider.observe_recovery(request));
+                    (captured, result)
+                });
+                let _ = send.send(RecoverySurvey {
+                    environment,
+                    collaboration,
+                });
+            })
+            .map_err(|_| HostControlError::backend_failure(true))?;
+        self.recovery_worker = Some(receive);
+        immediate
+    }
+
+    fn prepare_environment_recovery(
+        &mut self,
+        after: &mut Option<Id>,
+    ) -> Result<
+        (
+            Option<RecoveryEnvironment<R>>,
+            Option<RuntimeControllerReceipt>,
+        ),
+        HostControlError,
+    > {
         if let Some(key) = self.controller.pending_maintenance_input() {
             let input: MaintenanceInput =
                 crate::project::read(&maintenance_input_path(&self.backend.store.root, key))?;
             if matches!(input, MaintenanceInput::CodexLiveUpdate(_)) {
-                return Ok(None);
+                return Ok((None, None));
             }
         }
         if let Some(pending) = self.controller.pending_stop().cloned() {
-            return self.controller.handle(pending, &mut self.backend).map(Some);
+            return self
+                .controller
+                .handle(pending, &mut self.backend)
+                .map(|receipt| (None, Some(receipt)));
         }
         if let Some(pending) = &self.backend.state.pending {
             return if pending.recovery_only || is_compute_recovery(&pending.request) {
                 self.controller
                     .handle(pending.request.clone(), &mut self.backend)
-                    .map(Some)
+                    .map(|receipt| (None, Some(receipt)))
             } else {
-                Ok(None)
+                Ok((None, None))
             };
         }
         let snapshot = self.controller.capability_snapshot()?;
-        let Some(capability) = snapshot
+        let selected = snapshot
             .environments
             .iter()
             .find(|environment| {
@@ -6541,190 +7445,256 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                     .as_ref()
                     .is_none_or(|after| environment.environment_id > *after)
             })
-            .or_else(|| snapshot.environments.first())
-        else {
-            *after = None;
-            return Ok(None);
-        };
-        *after = Some(capability.environment_id.clone());
-        if !capability.restart_supported {
-            return Ok(None);
-        }
-        let profile = self
-            .controller
-            .profile(&capability.profile_id)
-            .cloned()
-            .ok_or_else(|| HostControlError::backend_failure(false))?;
-        self.backend
-            .complete_storage_transfer(&capability.environment_id)?;
-        let mut environment = self
-            .backend
-            .state
-            .environments
-            .get(&capability.environment_id)
-            .cloned()
-            .ok_or_else(|| HostControlError::backend_failure(false))?;
-        let observed_request = observation_request(&profile, &capability.environment_id)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
-            && environment.resources.running()
-        {
-            match self
-                .backend
-                .provider
-                .observe_protection(&environment.resources)
-            {
-                Ok(resources) => {
-                    let observation = resources
-                        .admission_snapshot()
-                        .map(|admission| admission.observation);
-                    self.retain_protection_observation(&capability.environment_id, &resources)?;
-                    if resources.protection_requires_stop() {
-                        let digest = Digest::of_json(&serde_json::json!({
-                            "environment": capability.environment_id,
-                            "generation": capability.environment_generation,
-                            "boot": resources.compute_instance_id(),
-                        }))
-                        .map_err(|_| HostControlError::backend_failure(false))?;
-                        let request = RuntimeControllerRequest {
-                            operation: RuntimeControllerOperation::StopEnvironment,
-                            project_id: Some(profile.project_id.clone()),
-                            profile_generation: Some(profile.generation),
-                            expected_environment_generation: Some(
-                                capability.environment_generation,
-                            ),
-                            creation_idempotency_key: None,
-                            retain_state: Some(true),
-                            idempotency_key: Id::new(format!(
-                                "{PROTECTION_STOP_PREFIX}{}",
-                                &digest.as_str()[7..39]
-                            ))?,
-                            ..observed_request
-                        };
-                        return self.controller.handle(request, &mut self.backend).map(Some);
-                    }
-                    if matches!(observation, Some(AdmissionObservation::Degraded(_))) {
-                        return Ok(None);
-                    }
-                    if observation == Some(AdmissionObservation::Stopped)
-                        || !resources.running()
-                        || resources.running() != capability.running
-                    {
-                        return self
-                            .controller
-                            .handle(observed_request, &mut self.backend)
-                            .map(Some);
-                    }
-                    environment.resources = resources;
-                }
-                Err(failure) if failure.retryable => {
-                    return Err(HostControlError::backend_failure(true));
-                }
-                Err(_) => {
-                    let mut nonce = [0u8; 16];
-                    getrandom::getrandom(&mut nonce)
-                        .map_err(|_| HostControlError::backend_failure(true))?;
-                    let digest = Digest::of_bytes(&nonce);
-                    let request = RuntimeControllerRequest {
-                        operation: RuntimeControllerOperation::StartEnvironment,
-                        project_id: Some(profile.project_id.clone()),
-                        profile_generation: Some(profile.generation),
-                        expected_environment_generation: Some(capability.environment_generation),
-                        creation_idempotency_key: None,
-                        idempotency_key: Id::new(format!(
-                            "{COMPUTE_RECOVERY_PREFIX}{}",
-                            &digest.as_str()[7..39]
-                        ))?,
-                        ..observed_request
-                    };
-                    return self.controller.handle(request, &mut self.backend).map(Some);
-                }
-            }
-        }
-        // Recreated Hubs lose network endpoints for both stopped and running
-        // environments. The existing provider operation proves ownership and
-        // restores only that attachment; it never starts or creates compute.
-        if !environment.resources.requires_native_lifecycle()
-            && environment.resources.private_control_ingress().is_some()
+            .or_else(|| snapshot.environments.first());
+        *after = selected.map(|environment| environment.environment_id.clone());
+        let environment = if let Some(capability) = selected.filter(|value| value.restart_supported)
         {
             self.backend
-                .provider
-                .restore_hub_attachment(&environment.resources)
+                .complete_storage_transfer(&capability.environment_id)?;
+            let profile = self
+                .controller
+                .profile(&capability.profile_id)
+                .cloned()
+                .ok_or_else(|| HostControlError::backend_failure(false))?;
+            self.backend
+                .realization(&profile)
                 .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        }
-        // Complete a backend commit whose Controller receipt did not survive.
-        if environment.environment_generation != capability.environment_generation
-            || environment.resources.running() != capability.running
-            || environment.readiness.app_server_process_generation
-                != capability.app_server_process_generation
-        {
-            return self
+            let environment = self
+                .backend
+                .state
+                .environments
+                .get(&capability.environment_id)
+                .cloned()
+                .ok_or_else(|| HostControlError::backend_failure(false))?;
+            let recorded = self
                 .controller
-                .handle(observed_request, &mut self.backend)
-                .map(Some);
-        }
-        if self.backend.state.target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
-            && environment.resources.admission_snapshot().is_none()
-        {
+                .environment(&capability.environment_id)
+                .cloned()
+                .ok_or_else(|| HostControlError::backend_failure(false))?;
+            let request = observation_request(&profile, &capability.environment_id)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+            let captured = RecoveryEnvironment {
+                target: self.backend.state.target.clone(),
+                profile,
+                recorded,
+                environment,
+                request,
+            };
+            self.recovery_is_current(&captured).then_some(captured)
+        } else {
+            None
+        };
+        Ok((environment, None))
+    }
+
+    pub fn service_recovery_pending(&self) -> bool {
+        self.recovery_worker.is_some()
+    }
+
+    /// Poll without blocking owner work. Dropping the owner drops this receiver;
+    /// shutdown never waits for a provider survey.
+    pub fn poll_service_recovery(
+        &mut self,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let Some(worker) = &self.recovery_worker else {
             return Ok(None);
-        }
-        self.backend
-            .realization(&profile)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        // Removed components remain in the ownership ledger for idempotent
-        // cleanup. Service recovery acts only on freshly observed running compute.
-        let resources = self
-            .backend
-            .provider
-            .observe_cleanup_resources(&environment.resources)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if !resources.running() || resources.requires_native_lifecycle() {
-            return Ok(None);
-        }
-        let resources = self
-            .backend
-            .inspect(&observed_request, resources)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if !capability.running {
-            let observed = self
-                .controller
-                .handle(observed_request.clone(), &mut self.backend)?;
-            if observed.error_code.is_some() || observed.running != Some(true) {
-                return Ok(Some(observed));
+        };
+        let result = match worker.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.recovery_worker = None;
+                return Err(HostControlError::backend_failure(true));
             }
+        };
+        self.recovery_worker = None;
+        self.accept_recovery_survey(result)
+    }
+
+    fn recovery_is_current(&self, captured: &RecoveryEnvironment<R>) -> bool {
+        let id = &captured.recorded.environment_id;
+        self.backend.state.target == captured.target
+            && self.controller.profile(&captured.profile.profile_id) == Some(&captured.profile)
+            && self.controller.environment(id) == Some(&captured.recorded)
+            && self.backend.state.environments.get(id) == Some(&captured.environment)
+            && !self.controller.environment_has_pending_operation(id)
+            && self.backend.state.pending.is_none()
+            && self.backend.state.physical_effect.is_none()
+            && captured.environment.codex_live.drain.is_none()
+            && !captured
+                .environment
+                .resources
+                .has_pending_storage_transfer()
+    }
+
+    fn accept_recovery_survey(
+        &mut self,
+        result: RecoverySurvey<R>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if let Some((check, status)) = result.collaboration {
+            let _ = self.accept_collaboration_recovery(check, status);
         }
-        if let Some(process) = self
-            .backend
-            .discover_registered_app_server(&resources, &environment.readiness)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-        {
-            if process.process_generation != environment.readiness.app_server_process_generation {
+        match result.environment {
+            Some((captured, result)) if self.recovery_is_current(&captured) => {
+                self.accept_environment_recovery(captured, result)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn accept_environment_recovery(
+        &mut self,
+        captured: RecoveryEnvironment<R>,
+        result: Result<spacesuit_core::backend::RuntimeRecoveryObservation<R>, ProviderFailure>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let RecoveryEnvironment {
+            profile,
+            recorded,
+            mut environment,
+            request,
+            ..
+        } = captured;
+        let survey = match result {
+            Ok(survey) => survey,
+            Err(failure)
+                if !failure.retryable
+                    && self.backend.state.target.provider()
+                        == spacesuit_core::backend::ProviderKind::Kubernetes
+                    && environment.resources.running() =>
+            {
+                let mut nonce = [0u8; 16];
+                getrandom::getrandom(&mut nonce)
+                    .map_err(|_| HostControlError::backend_failure(true))?;
+                let digest = Digest::of_bytes(&nonce);
                 return self
                     .controller
-                    .handle(observed_request, &mut self.backend)
+                    .handle(
+                        RuntimeControllerRequest {
+                            operation: RuntimeControllerOperation::StartEnvironment,
+                            project_id: Some(profile.project_id),
+                            profile_generation: Some(profile.generation),
+                            expected_environment_generation: Some(recorded.environment_generation),
+                            creation_idempotency_key: None,
+                            idempotency_key: Id::new(format!(
+                                "{COMPUTE_RECOVERY_PREFIX}{}",
+                                &digest.as_str()[7..39]
+                            ))?,
+                            ..request
+                        },
+                        &mut self.backend,
+                    )
                     .map(Some);
             }
+            Err(failure) => return Err(HostControlError::backend_failure(failure.retryable)),
+        };
+        let resources = survey.resources;
+        // Protection survives a failed service query, and historical process
+        // facts in a degraded/revoked resource set are never service evidence.
+        self.retain_protection_observation(&recorded.environment_id, &resources)?;
+        if resources.protection_requires_stop() {
+            let digest = Digest::of_json(&serde_json::json!({
+                "environment": recorded.environment_id,
+                "generation": recorded.environment_generation,
+                "boot": resources.compute_instance_id(),
+            }))
+            .map_err(|_| HostControlError::backend_failure(false))?;
+            return self
+                .controller
+                .handle(
+                    RuntimeControllerRequest {
+                        operation: RuntimeControllerOperation::StopEnvironment,
+                        project_id: Some(profile.project_id),
+                        profile_generation: Some(profile.generation),
+                        expected_environment_generation: Some(recorded.environment_generation),
+                        creation_idempotency_key: None,
+                        retain_state: Some(true),
+                        idempotency_key: Id::new(format!(
+                            "{PROTECTION_STOP_PREFIX}{}",
+                            &digest.as_str()[7..39]
+                        ))?,
+                        ..request
+                    },
+                    &mut self.backend,
+                )
+                .map(Some);
+        }
+        if matches!(
+            resources
+                .admission_snapshot()
+                .map(|value| value.observation),
+            Some(AdmissionObservation::Degraded(_))
+        ) {
             return Ok(None);
+        }
+        if survey.hub_attachment_required {
+            self.backend
+                .provider
+                .restore_hub_attachment(&resources)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        }
+        let process = survey
+            .services
+            .transpose()
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if process
+            .as_ref()
+            .and_then(Option::as_ref)
+            .is_some_and(|process| {
+                process.process_generation == 0
+                    || !environment.readiness.matches_process(
+                        &resources,
+                        process,
+                        process.process_generation,
+                    )
+            })
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let generation = process.as_ref().and_then(Option::as_ref).map_or(
+            environment.readiness.app_server_process_generation,
+            |process| process.process_generation,
+        );
+        environment.resources = resources;
+        environment.readiness.app_server_process_generation = generation;
+        let changed = environment.environment_generation != recorded.environment_generation
+            || environment.resources.running() != recorded.running
+            || generation != recorded.app_server_process_generation;
+        let observed = if changed {
+            self.backend
+                .save_live_environment(&environment)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+            Some(
+                self.controller
+                    .accept_observation(&request, observation(&environment, generation))?,
+            )
+        } else {
+            None
+        };
+        if !environment.resources.running()
+            || environment.resources.requires_native_lifecycle()
+            || process != Some(None)
+        {
+            return Ok(observed);
         }
         let digest = Digest::of_json(&serde_json::json!({
             "profile": profile.realization_digest,
-            "environmentId": capability.environment_id,
-            "environmentGeneration": capability.environment_generation,
-            "processGeneration": capability.app_server_process_generation,
-            "computeInstanceId": resources.compute_instance_id(),
+            "environmentId": recorded.environment_id,
+            "environmentGeneration": recorded.environment_generation,
+            "processGeneration": recorded.app_server_process_generation,
+            "computeInstanceId": environment.resources.compute_instance_id(),
         }))
         .map_err(|_| HostControlError::invalid("service recovery identity is invalid"))?;
         let request = RuntimeControllerRequest {
             operation: RuntimeControllerOperation::RestartEnvironment,
             project_id: Some(profile.project_id),
             profile_generation: Some(profile.generation),
-            expected_environment_generation: Some(capability.environment_generation),
+            expected_environment_generation: Some(recorded.environment_generation),
             creation_idempotency_key: None,
             idempotency_key: Id::new(format!(
                 "{SERVICE_RECOVERY_PREFIX}{}",
                 &digest.as_str()[7..39]
             ))?,
-            ..observed_request
+            ..request
         };
         let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self.controller.handle(request, &mut self.backend).map(Some);
@@ -6732,6 +7702,27 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             self.cleanup_maintenance_inputs()?;
         }
         result
+    }
+
+    #[cfg(test)]
+    fn recover_next_environment(
+        &mut self,
+        after: &mut Option<Id>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let immediate = self.start_service_recovery(after)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.service_recovery_pending() {
+            let result = self.poll_service_recovery()?;
+            if !self.service_recovery_pending() {
+                return Ok(result.or(immediate));
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "recovery worker timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(immediate)
     }
 
     pub fn register_fresh_host(
@@ -7031,6 +8022,10 @@ pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
         project_id: Id,
         environment_id: Id,
     },
+    EnvironmentStatus {
+        project_id: Id,
+        environment_id: Id,
+    },
     RefreshAuthentication {
         request: RuntimeControllerRequest,
         authentication: Option<AuthenticationSnapshot>,
@@ -7052,15 +8047,46 @@ pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
     },
     LaunchPrepared {
         launch: Box<crate::PreparedLaunch>,
+        #[serde(default = "wait_for_services", rename = "waitForServices")]
+        wait_for_services: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    ComparePreparedInputs {
+        runtime_id: Id,
+        project_id: Id,
+        environment_instance: EnvironmentInstanceId,
+        identity: crate::DevContainerAttachIdentity,
+        auto_update: bool,
+        desktop_public_key: Option<String>,
+        prepared_input_reference: Option<Id>,
+        nonsecret_input_fingerprint: Digest,
+        #[serde(with = "spacesuit_core::projections::private_bytes")]
+        private_input_digest: spacesuit_core::projections::SecretBytes,
+    },
+    #[serde(rename_all = "camelCase")]
+    OpenExec {
+        runtime_id: Id,
+        project_id: Id,
+        environment_instance: EnvironmentInstanceId,
+        desktop_public_key: Option<String>,
+        selection: ExecInputSelection,
     },
     LaunchRegistered {
+        #[serde(default = "wait_for_services", rename = "waitForServices")]
+        wait_for_services: bool,
         project_id: Id,
         environment_instance: EnvironmentInstanceId,
         idempotency_key: Id,
         desktop_public_key: Option<String>,
+        #[serde(default, rename = "preparedInputReference")]
+        prepared_input_reference: Option<Id>,
     },
     QueryLaunch {
         idempotency_key: Id,
+    },
+    PendingWorkspace {
+        project_id: Id,
+        environment_instance: EnvironmentInstanceId,
     },
     EnvironmentConnection {
         project_id: Id,
@@ -7205,10 +8231,67 @@ impl ControllerUnregistrationFences {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreparedInputComparisonOutcome {
+    Equal,
+    Changed,
+    Unavailable,
+}
+
+enum CurrentInputComparison {
+    Equal {
+        selected: Box<PreparedProject>,
+        applied_matches: bool,
+    },
+    Changed,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ExecInputSelection {
+    #[serde(rename_all = "camelCase")]
+    CurrentInputs {
+        identity: crate::DevContainerAttachIdentity,
+        auto_update: bool,
+        nonsecret_input_fingerprint: Digest,
+        #[serde(with = "spacesuit_core::projections::private_bytes")]
+        private_input_digest: spacesuit_core::projections::SecretBytes,
+    },
+    Saved {},
+    Applied {
+        identity: Option<crate::DevContainerAttachIdentity>,
+    },
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[serde(bound = "")]
 pub enum ControllerAdminResponse<R: RuntimeResources = DockerResourceSet> {
+    WorkspaceReady {
+        workspace: Box<WorkspaceReady<R>>,
+    },
+    NoPendingWorkspace,
+    #[serde(rename = "handoff", rename_all = "camelCase")]
+    ExecHandoff {
+        target: Box<spacesuit_core::backend::AppServerRequest<R>>,
+        prepared_input_reference: Id,
+        collaboration_configuration_required: bool,
+    },
+    #[serde(rename = "configuration-mismatch")]
+    ExecConfigurationMismatch {},
+    #[serde(rename = "not-ready", rename_all = "camelCase")]
+    ExecNotReady {
+        prepared_input_reference: Option<Id>,
+    },
+    #[serde(rename_all = "camelCase")]
+    PreparedInputsCompared {
+        outcome: PreparedInputComparisonOutcome,
+        prepared_input_reference: Option<Id>,
+        connection: Option<Box<LaunchedEnvironment<R>>>,
+        collaboration_configuration_required: bool,
+    },
     CollaborationConfigured {
         enabled: bool,
         generation: u64,
@@ -7240,6 +8323,10 @@ pub enum ControllerAdminResponse<R: RuntimeResources = DockerResourceSet> {
         admission: Option<Box<AdmissionSnapshot>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         governed_origins: Vec<GovernedOrigin>,
+    },
+    EnvironmentStatus {
+        report: Box<spacesuit_core::operations::EnvironmentStatusReport>,
+        target: Option<Box<spacesuit_core::backend::AppServerRequest<R>>>,
     },
     AuthenticationRefresh {
         receipt: RuntimeControllerReceipt,
@@ -7505,6 +8592,24 @@ pub(crate) fn accept_resource_effect<R: RuntimeResources>(
         return Err(uncertain_failure());
     }
     Ok(resources)
+}
+
+fn retain_start_observation<R: RuntimeResources>(
+    prior: &R,
+    observed: R,
+) -> Result<R, RuntimeBackendFailure> {
+    if observed
+        .identity_fingerprint()
+        .map_err(|_| uncertain_failure())?
+        != prior
+            .identity_fingerprint()
+            .map_err(|_| uncertain_failure())?
+        || require_exact_ownership(prior.primary_ownership(), observed.primary_ownership()).is_err()
+        || prior.compute_instance_id() != observed.compute_instance_id()
+    {
+        return Err(uncertain_failure());
+    }
+    Ok(observed)
 }
 
 const fn unavailable_failure() -> RuntimeBackendFailure {
@@ -7927,6 +9032,23 @@ mod tests {
     }
 
     #[test]
+    fn app_start_observation_cannot_replace_compute_with_the_same_resource_fingerprint() {
+        let resources = fake_resources(&target(), true);
+        assert_eq!(
+            retain_start_observation(&resources, resources.clone()).unwrap(),
+            resources
+        );
+        let mut replaced = resources.clone();
+        replaced.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
+        assert_eq!(
+            replaced.identity_fingerprint().unwrap(),
+            resources.identity_fingerprint().unwrap()
+        );
+        let failure = retain_start_observation(&resources, replaced).unwrap_err();
+        assert!(failure.retryable && failure.may_have_mutated);
+    }
+
+    #[test]
     fn realization_accepts_the_exact_provisioned_security_mount_and_gpu_configuration() {
         let target = target();
         let mut resources = fake_resources(&target, false);
@@ -8019,11 +9141,27 @@ mod tests {
         fresh_absence_error: bool,
         fresh_partial_resources: BTreeSet<&'static str>,
         fresh_absence_requests: Vec<(Id, Id)>,
+        storage_transfer_result: Option<DockerResourceSet>,
+        authentication_source_version: Option<SourceVersion>,
+        fail_authentication_publication: bool,
+        batch_launch_inputs: bool,
         codex_runtime: Option<crate::CodexRuntimeIdentity>,
+        runtime_inspections: usize,
+        codex_inspection_threads: Vec<std::thread::ThreadId>,
         fail_codex_before_publish: bool,
         fail_codex_after_publish: bool,
         codex_activity: Option<crate::codex_live_update::Activity>,
         codex_drain_ticks: usize,
+        recovery_gate: Option<RecoveryGate>,
+        collaboration_gate: Option<RecoveryGate>,
+        recovery_threads: Vec<std::thread::ThreadId>,
+        recovery_service_failure: bool,
+    }
+
+    #[derive(Clone)]
+    struct RecoveryGate {
+        entered: std::sync::mpsc::SyncSender<()>,
+        release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
     }
 
     struct FakeDockerLifecycle {
@@ -8606,6 +9744,7 @@ mod tests {
                     .set_read_timeout(Some(std::time::Duration::from_secs(10)))
                     .unwrap();
                 let mut socket = tungstenite::accept(stream).unwrap();
+                let mut project_listed = false;
                 while let Ok(frame) = socket.read() {
                     let tungstenite::Message::Text(text) = frame else {
                         continue;
@@ -8623,6 +9762,19 @@ mod tests {
                             json!({"thread":{"status":{"type":"idle"},"updatedAt":1}})
                         }
                         "thread/backgroundTerminals/list" => json!({"data":[],"nextCursor":null}),
+                        "project/list" => {
+                            assert!(!project_listed);
+                            project_listed = true;
+                            json!({"data":[], "nextCursor":null})
+                        }
+                        "project/create" => {
+                            assert!(
+                                project_listed,
+                                "creation must reuse the discovery connection"
+                            );
+                            assert_eq!(request["params"]["roots"], json!([{"path":"/workspace"}]));
+                            json!({"project":{"id":"workspace-project","roots":[{"path":"/workspace"}]}})
+                        }
                         method => panic!("unexpected activity request: {method}"),
                     };
                     if socket
@@ -8735,7 +9887,17 @@ mod tests {
             action: &str,
             body: serde_json::Value,
         ) -> Result<serde_json::Value, HostControlError> {
-            self.state.lock().unwrap().collaboration.hub(action, body)
+            let mut state = self.state.lock().unwrap();
+            let result = state.collaboration.hub(action, body);
+            let gate = (action == "get-collaboration")
+                .then(|| state.collaboration_gate.clone())
+                .flatten();
+            drop(state);
+            if let Some(gate) = gate {
+                gate.entered.send(()).unwrap();
+                gate.release.lock().unwrap().recv().unwrap();
+            }
+            result
         }
 
         fn restore_hub_attachment(
@@ -8848,9 +10010,11 @@ mod tests {
         fn authentication_matches(
             &mut self,
             _: &DockerResourceSet,
-            _: &AuthenticationSnapshot,
+            snapshot: &AuthenticationSnapshot,
         ) -> Result<bool, ProviderFailure> {
-            panic!("unexpected authentication inspection")
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("inspect-authentication");
+            Ok(state.authentication_source_version.as_ref() == Some(snapshot.source_version()))
         }
         fn publish_generated(
             &mut self,
@@ -8861,10 +10025,44 @@ mod tests {
         }
         fn publish_authentication(
             &mut self,
-            _: &DockerResourceSet,
-            _: AuthenticationSnapshot,
+            resources: &DockerResourceSet,
+            snapshot: AuthenticationSnapshot,
         ) -> Result<(), ProviderFailure> {
-            panic!("unexpected authentication publication")
+            let mut state = self.state.lock().unwrap();
+            assert!(!state.app_servers.contains_key(&resources.environment_id));
+            state.calls.push("publish-authentication");
+            if state.fail_authentication_publication {
+                return Err(ProviderFailure {
+                    diagnostic: None,
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            state.authentication_source_version = Some(snapshot.source_version().clone());
+            Ok(())
+        }
+        fn supports_launch_input_batch(&self, _: &DockerResourceSet) -> bool {
+            self.state.lock().unwrap().batch_launch_inputs
+        }
+        fn publish_launch_inputs(
+            &mut self,
+            resources: &DockerResourceSet,
+            inputs: spacesuit_core::projections::materialize::LaunchInputs,
+        ) -> Result<(), ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            assert!(!state.app_servers.contains_key(&resources.environment_id));
+            state.calls.push("publish-input-batch");
+            if state.fail_authentication_publication {
+                return Err(ProviderFailure {
+                    diagnostic: None,
+                    retryable: false,
+                    may_have_mutated: true,
+                });
+            }
+            let snapshot = inputs.authentication.unwrap();
+            assert!(inputs.authentication_source_changed);
+            state.authentication_source_version = Some(snapshot.source_version().clone());
+            Ok(())
         }
         fn discover_app_server(
             &mut self,
@@ -8894,7 +10092,10 @@ mod tests {
             instance_id: &Id,
         ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>
         {
-            let state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            state
+                .codex_inspection_threads
+                .push(std::thread::current().id());
             let runtime = state
                 .codex_runtime
                 .clone()
@@ -9008,7 +10209,12 @@ mod tests {
             Ok(())
         }
         fn has_authentication(&mut self, _: &DockerResourceSet) -> Result<bool, ProviderFailure> {
-            panic!("unexpected authentication metadata inspection")
+            Ok(self
+                .state
+                .lock()
+                .unwrap()
+                .authentication_source_version
+                .is_some())
         }
         fn start_environment_ssh(
             &mut self,
@@ -9052,7 +10258,10 @@ mod tests {
                 Some(resources)
             );
             state.calls.push("complete-storage-transfer");
-            let mut completed = resources.clone();
+            let mut completed = state
+                .storage_transfer_result
+                .take()
+                .unwrap_or_else(|| resources.clone());
             completed.pending_storage_predecessor = None;
             state
                 .environments
@@ -9091,6 +10300,65 @@ mod tests {
                     Ok(absent)
                 }
             }
+        }
+        fn observe_recovery(
+            &mut self,
+            request: AppServerRequest,
+        ) -> Result<
+            spacesuit_core::backend::RuntimeRecoveryObservation<DockerResourceSet>,
+            ProviderFailure,
+        > {
+            let failure = || ProviderFailure {
+                diagnostic: None,
+                retryable: false,
+                may_have_mutated: false,
+            };
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("recovery-observe");
+            state.recovery_threads.push(std::thread::current().id());
+            let resources = match state.environments.get(&request.resources.environment_id) {
+                Some(resources)
+                    if RuntimeRealization::fingerprint_imported_resources(resources).unwrap()
+                        == RuntimeRealization::fingerprint_imported_resources(
+                            &request.resources,
+                        )
+                        .unwrap() =>
+                {
+                    resources.clone()
+                }
+                Some(_) => return Err(failure()),
+                None => {
+                    let mut resources = request.resources.clone();
+                    resources.running = false;
+                    resources
+                }
+            };
+            let services =
+                (resources.running() && !resources.requires_native_lifecycle()).then(|| {
+                    if state.recovery_service_failure {
+                        Err(failure())
+                    } else {
+                        Ok(state
+                            .app_servers
+                            .get(&resources.environment_id)
+                            .filter(|process| process.running)
+                            .cloned())
+                    }
+                });
+            let result = spacesuit_core::backend::RuntimeRecoveryObservation {
+                hub_attachment_required: resources.private_control_ingress.is_some()
+                    && !resources.requires_native_lifecycle()
+                    && state.hub_attachment_missing,
+                resources,
+                services,
+            };
+            let gate = state.recovery_gate.clone();
+            drop(state);
+            if let Some(gate) = gate {
+                gate.entered.send(()).unwrap();
+                gate.release.lock().unwrap().recv().unwrap();
+            }
+            Ok(result)
         }
         fn remaining_resources(
             &mut self,
@@ -9140,7 +10408,8 @@ mod tests {
             resources: &DockerResourceSet,
             process: &AppServerProcess,
         ) -> Result<spacesuit_core::codex::DrainIdentity, ProviderFailure> {
-            let state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            state.runtime_inspections += 1;
             assert_eq!(
                 state.app_servers.get(&resources.environment_id),
                 Some(process)
@@ -9207,11 +10476,19 @@ mod tests {
         }
         fn prepare_runtime_package(
             &mut self,
-            _: &DockerResourceSet,
-            _: &spacesuit_core::codex::PreparedPackage,
-            _: Vec<u8>,
+            resources: &DockerResourceSet,
+            package: &spacesuit_core::codex::PreparedPackage,
+            archive: Vec<u8>,
         ) -> Result<(), ProviderFailure> {
-            panic!("unexpected background package preparation")
+            let mut state = self.state.lock().unwrap();
+            assert_eq!(
+                state.environments.get(&resources.environment_id),
+                Some(resources)
+            );
+            assert_eq!(state.codex_runtime.as_ref(), Some(&package.current));
+            assert_eq!(Digest::of_bytes(&archive), package.release.package_digest);
+            state.calls.push("prepare-codex");
+            Ok(())
         }
         fn inspect(
             &mut self,
@@ -9543,6 +10820,16 @@ mod tests {
                         .insert(request.resources.environment_id.clone(), process.clone());
                     DockerFoundationResponse::AppServer(process)
                 }
+                DockerFoundationRequest::StopAppServer(request) => {
+                    state.calls.push("stop-app");
+                    let mut process = state
+                        .app_servers
+                        .remove(&request.resources.environment_id)
+                        .unwrap();
+                    assert_eq!(process, fake_app_server(&request, true));
+                    process.running = false;
+                    DockerFoundationResponse::AppServer(process)
+                }
                 DockerFoundationRequest::InspectCodex(_) => {
                     state.calls.push("inspect-codex");
                     let current = state.codex_runtime.clone().expect("explicit Codex fixture");
@@ -9669,11 +10956,13 @@ mod tests {
         ).unwrap();
         let plan = plan_fixture::compile(&configuration);
         PreparedProject {
+            prepared_input_reference: Some(PreparedProject::new_input_reference().unwrap()),
             codex_image_refresh_allowed: false,
             runtime_id: Id::new("runtime-1").unwrap(),
             target_fingerprint: target().fingerprint().clone(), configuration,
             plan_fingerprint: plan.fingerprint().clone(), plan,
             image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            image_root_layout: None,
             workspace: serde_json::from_value(serde_json::json!({
                 "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
                 "creation":{"mode":"local-only","initialBranch":"main"},
@@ -9735,6 +11024,688 @@ mod tests {
     }
 
     #[test]
+    fn prepared_input_comparison_validates_digest_and_current_selection() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let project = native_project(&root, service.installation_quota());
+        service.register_project(project.clone()).unwrap();
+        let mut inputs = project.current_inputs().unwrap();
+        let selected_fingerprint = inputs.nonsecret_input_fingerprint.clone();
+        inputs.nonsecret_input_fingerprint = Digest::of_text("changed selected sources");
+        inputs.private_input_digest =
+            spacesuit_core::projections::SecretBytes::new(vec![0; 32]).unwrap();
+        fake.lock().unwrap().calls.clear();
+        let compare = |service: &mut RuntimeControllerService, inputs| {
+            service.compare_prepared_inputs(
+                project.runtime_id.clone(),
+                Id::new("project-1").unwrap(),
+                EnvironmentInstanceId::default(),
+                project.dev_container_attach.clone(),
+                true,
+                None,
+                None,
+                inputs,
+            )
+        };
+        assert!(matches!(
+            compare(&mut service, inputs.clone()).unwrap(),
+            ControllerAdminResponse::PreparedInputsCompared {
+                outcome: PreparedInputComparisonOutcome::Changed,
+                prepared_input_reference: None,
+                connection: None,
+                collaboration_configuration_required: true,
+            }
+        ));
+        inputs.nonsecret_input_fingerprint = selected_fingerprint;
+        assert!(matches!(
+            compare(&mut service, inputs.clone()).unwrap(),
+            ControllerAdminResponse::PreparedInputsCompared {
+                outcome: PreparedInputComparisonOutcome::Changed,
+                prepared_input_reference: None,
+                connection: None,
+                collaboration_configuration_required: true,
+            }
+        ));
+        for length in [31, 33] {
+            inputs.nonsecret_input_fingerprint = Digest::of_text("changed selected sources");
+            inputs.private_input_digest =
+                spacesuit_core::projections::SecretBytes::new(vec![0; length]).unwrap();
+            assert!(compare(&mut service, inputs.clone()).is_err());
+        }
+        assert!(fake.lock().unwrap().calls.is_empty());
+        let response = compare(&mut service, project.current_inputs().unwrap()).unwrap();
+        let encoded = serde_json::to_value(&response).unwrap();
+        for required in [None, Some(serde_json::json!("false"))] {
+            let mut malformed = encoded.clone();
+            let fields = malformed.as_object_mut().unwrap();
+            fields.remove("collaborationConfigurationRequired");
+            if let Some(required) = required {
+                fields.insert("collaborationConfigurationRequired".to_owned(), required);
+            }
+            assert!(serde_json::from_value::<ControllerAdminResponse>(malformed).is_err());
+        }
+        assert!(
+            matches!(response, ControllerAdminResponse::PreparedInputsCompared {
+            outcome: PreparedInputComparisonOutcome::Equal,
+            prepared_input_reference: Some(reference), connection: None,
+            collaboration_configuration_required: true,
+        } if Some(&reference) == project.prepared_input_reference.as_ref())
+        );
+        fs::remove_file(service.backend.store.root.join("projects/project-1.json")).unwrap();
+        assert!(matches!(
+            compare(&mut service, project.current_inputs().unwrap()).unwrap(),
+            ControllerAdminResponse::PreparedInputsCompared {
+                outcome: PreparedInputComparisonOutcome::Unavailable,
+                collaboration_configuration_required: true,
+                ..
+            }
+        ));
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prepared_input_comparison_skips_only_absent_disabled_collaboration() {
+        for (enabled, retained, required) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+        ] {
+            let mut fixture = FreshFixture::new();
+            let import = fixture.imported_resources();
+            fixture.finish(import).unwrap();
+            let project_id = fixture.claim.project_id.clone();
+            // Imported environments retain runtime identity on first observation.
+            fixture
+                .service
+                .environment_connection(&project_id, &fixture.claim.environment_id)
+                .unwrap();
+            let instance = fixture.claim.environment_instance_id.clone();
+            let mut project = fixture.service.prepared_project(&project_id).unwrap();
+            project.configuration =
+                spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                    &serde_json::to_vec(&serde_json::json!({
+                        "schema_version":"1", "project":{"name":"project-1"},
+                        "workspace":{"mode":"local-only"}, "network":{"mode":"default-allow"},
+                        "radio":{"enabled":true,"collaboration":{"enabled":enabled},
+                            "slack":{"app_token":"env://SPACESUIT_TEST_APP_TOKEN",
+                                "bot_token":"env://SPACESUIT_TEST_BOT_TOKEN"}}
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            project.plan = plan_fixture::compile(&project.configuration);
+            project.plan_fingerprint = project.plan.fingerprint().clone();
+            fixture.service.register_project(project.clone()).unwrap();
+            let applied_path = fixture
+                .service
+                .backend
+                .store
+                .root
+                .join("environment-inputs")
+                .join(format!("{}.json", fixture.claim.environment_id));
+            ensure_private_directory(applied_path.parent().unwrap()).unwrap();
+            crate::project::write(
+                &applied_path,
+                &crate::PreparedLaunch {
+                    project: project.clone(),
+                    environment_instance: instance.clone(),
+                    idempotency_key: Id::new("accepted-comparison").unwrap(),
+                    rebuild: false,
+                    cleanup: None,
+                    desktop_public_key: Some(public_key(2)),
+                    source_ref: None,
+                },
+            )
+            .unwrap();
+            if retained {
+                fixture.service.backend.state.collaboration =
+                    Some(collaboration::DeploymentState::default());
+                fixture
+                    .service
+                    .backend
+                    .store
+                    .save(&fixture.service.backend.state)
+                    .unwrap();
+            }
+            let before = fs::read(&fixture.service.backend.store.state_path).unwrap();
+            let compare = |service: &mut RuntimeControllerService| {
+                service
+                    .compare_prepared_inputs(
+                        project.runtime_id.clone(),
+                        project_id.clone(),
+                        instance.clone(),
+                        project.dev_container_attach.clone(),
+                        true,
+                        None,
+                        None,
+                        project.current_inputs().unwrap(),
+                    )
+                    .unwrap()
+            };
+            assert!(matches!(compare(&mut fixture.service),
+                ControllerAdminResponse::PreparedInputsCompared {
+                    outcome: PreparedInputComparisonOutcome::Equal, connection: Some(_),
+                    collaboration_configuration_required, ..
+                } if collaboration_configuration_required == required
+            ));
+            assert_eq!(
+                fs::read(&fixture.service.backend.store.state_path).unwrap(),
+                before
+            );
+            if !required {
+                fixture
+                    .fake
+                    .lock()
+                    .unwrap()
+                    .app_servers
+                    .remove(&fixture.claim.environment_id);
+                assert!(matches!(
+                    compare(&mut fixture.service),
+                    ControllerAdminResponse::PreparedInputsCompared {
+                        outcome: PreparedInputComparisonOutcome::Equal,
+                        connection: None,
+                        collaboration_configuration_required: true,
+                        ..
+                    }
+                ));
+            }
+        }
+    }
+
+    fn exec_fixture() -> (FreshFixture, PreparedProject) {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import).unwrap();
+        fixture
+            .service
+            .environment_connection(&fixture.claim.project_id, &fixture.claim.environment_id)
+            .unwrap();
+        let mut project = fixture
+            .service
+            .prepared_project(&fixture.claim.project_id)
+            .unwrap();
+        project.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: '1'\nproject: {name: project-1}\nworkspace: {mode: local-only}\ncontainer: {engine: {host: deny}}\nnetwork: {mode: default-allow}\n"
+        ).unwrap();
+        project.plan = plan_fixture::compile(&project.configuration);
+        project.plan_fingerprint = project.plan.fingerprint().clone();
+        fixture.service.register_project(project.clone()).unwrap();
+        let path = fixture
+            .service
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{}.json", fixture.claim.environment_id));
+        ensure_private_directory(path.parent().unwrap()).unwrap();
+        let launch = crate::PreparedLaunch {
+            project: project.clone(),
+            environment_instance: fixture.claim.environment_instance_id.clone(),
+            idempotency_key: Id::new("accepted-exec").unwrap(),
+            rebuild: false,
+            cleanup: None,
+            desktop_public_key: Some(public_key(2)),
+            source_ref: None,
+        };
+        launch.validate(&project.runtime_id, &target()).unwrap();
+        crate::project::write(&path, &launch).unwrap();
+        fixture.fake.lock().unwrap().calls.clear();
+        (fixture, project)
+    }
+
+    fn open_fixture_exec(
+        fixture: &FreshFixture,
+        selection: ExecInputSelection,
+    ) -> Result<ControllerAdminResponse, HostControlError> {
+        fixture.service.open_exec(
+            fixture.claim.runtime_id.clone(),
+            fixture.claim.project_id.clone(),
+            fixture.claim.environment_instance_id.clone(),
+            None,
+            selection,
+        )
+    }
+
+    fn current_exec_selection(project: &PreparedProject) -> ExecInputSelection {
+        let inputs = project.current_inputs().unwrap();
+        ExecInputSelection::CurrentInputs {
+            identity: project.dev_container_attach.clone(),
+            auto_update: project.configuration.project_registration_auto_update(),
+            nonsecret_input_fingerprint: inputs.nonsecret_input_fingerprint,
+            private_input_digest: inputs.private_input_digest,
+        }
+    }
+
+    #[test]
+    fn open_exec_handoff_uses_owner_records_without_queries_or_writes() {
+        let (mut fixture, project) = exec_fixture();
+        let state_before = fs::read(&fixture.service.backend.store.state_path).unwrap();
+        let saved_before = serde_json::to_vec(
+            &fixture
+                .service
+                .prepared_project(&fixture.claim.project_id)
+                .unwrap(),
+        )
+        .unwrap();
+        for selection in [
+            current_exec_selection(&project),
+            ExecInputSelection::Saved {},
+            ExecInputSelection::Applied {
+                identity: Some(project.dev_container_attach.clone()),
+            },
+            ExecInputSelection::Applied { identity: None },
+        ] {
+            let ControllerAdminResponse::ExecHandoff {
+                target,
+                prepared_input_reference,
+                collaboration_configuration_required,
+            } = open_fixture_exec(&fixture, selection).unwrap()
+            else {
+                panic!("expected direct handoff");
+            };
+            let retained =
+                &fixture.service.backend.state.environments[&fixture.claim.environment_id];
+            assert_eq!(target.resources, retained.resources);
+            assert_eq!(
+                target.instance_id,
+                retained.readiness.app_server_instance_id
+            );
+            assert_eq!(
+                target.process_generation,
+                retained.readiness.app_server_process_generation
+            );
+            assert_eq!(
+                target.runtime_digest,
+                retained.readiness.app_server_runtime_digest
+            );
+            assert_eq!(
+                Some(prepared_input_reference),
+                project.prepared_input_reference
+            );
+            assert!(!collaboration_configuration_required);
+        }
+        let baseline = fixture.service.backend.state.clone();
+        for change in [
+            "stopped",
+            "unverified",
+            "storage",
+            "physical-effect",
+            "runtime-drift",
+            "drain",
+        ] {
+            fixture.service.backend.state = baseline.clone();
+            let environment = fixture
+                .service
+                .backend
+                .state
+                .environments
+                .get_mut(&fixture.claim.environment_id)
+                .unwrap();
+            match change {
+                "stopped" => environment.resources.running = false,
+                "unverified" => environment.verified_runtime = None,
+                "storage" => {
+                    environment.resources.pending_storage_predecessor =
+                        Some(Box::new(environment.resources.clone()))
+                }
+                "runtime-drift" => {
+                    environment
+                        .verified_runtime
+                        .as_mut()
+                        .unwrap()
+                        .runtime_digest = Digest::of_text("other runtime")
+                }
+                "drain" => {
+                    environment.codex_live.drain = Some(spacesuit_core::codex::DrainIdentity {
+                        process: fixture.fake.lock().unwrap().app_servers
+                            [&fixture.claim.environment_id]
+                            .clone(),
+                        listener: spacesuit_core::codex::ProcessLifetime {
+                            pid: 100,
+                            start_time: 1,
+                        },
+                        proxies: Vec::new(),
+                    })
+                }
+                "physical-effect" => {
+                    fixture.service.backend.state.physical_effect = Some(PhysicalEffectProgress {
+                        operation_id: Id::new("pending-exec-effect").unwrap(),
+                        idempotency_key: Id::new("pending-exec").unwrap(),
+                        resources: environment.resources.clone(),
+                    })
+                }
+                _ => unreachable!(),
+            }
+            let result =
+                open_fixture_exec(&fixture, ExecInputSelection::Applied { identity: None });
+            if matches!(change, "stopped" | "unverified") {
+                assert!(
+                    matches!(result.unwrap(), ControllerAdminResponse::ExecNotReady { prepared_input_reference: Some(reference) }
+                    if Some(&reference) == project.prepared_input_reference.as_ref()),
+                    "{change}"
+                );
+            } else {
+                assert!(result.is_err(), "{change}");
+            }
+        }
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        assert_eq!(
+            fs::read(&fixture.service.backend.store.state_path).unwrap(),
+            state_before
+        );
+        assert_eq!(
+            serde_json::to_vec(
+                &fixture
+                    .service
+                    .prepared_project(&fixture.claim.project_id)
+                    .unwrap()
+            )
+            .unwrap(),
+            saved_before
+        );
+    }
+
+    #[test]
+    fn open_exec_preserves_selection_references_and_root_ownership() {
+        let (mut fixture, original) = exec_fixture();
+        let mut changed = original.clone();
+        changed.prepared_input_reference = Some(PreparedProject::new_input_reference().unwrap());
+        changed.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: '1'\nproject: {name: project-1, registration: {autoUpdate: false}}\nworkspace: {mode: local-only}\nnetwork: {mode: default-allow}\n"
+        ).unwrap();
+        changed.plan = plan_fixture::compile(&changed.configuration);
+        changed.plan_fingerprint = changed.plan.fingerprint().clone();
+        fixture.service.register_project(changed.clone()).unwrap();
+        assert!(matches!(
+            open_fixture_exec(&fixture, current_exec_selection(&original)).unwrap(),
+            ControllerAdminResponse::ExecConfigurationMismatch {}
+        ));
+        assert!(
+            matches!(open_fixture_exec(&fixture, ExecInputSelection::Saved {}).unwrap(), ControllerAdminResponse::ExecNotReady { prepared_input_reference: Some(reference) }
+            if Some(&reference) == changed.prepared_input_reference.as_ref())
+        );
+        assert!(
+            matches!(open_fixture_exec(&fixture, ExecInputSelection::Applied { identity: None }).unwrap(), ControllerAdminResponse::ExecHandoff { prepared_input_reference, .. }
+            if Some(&prepared_input_reference) == original.prepared_input_reference.as_ref())
+        );
+        let applied_path = fixture
+            .service
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{}.json", fixture.claim.environment_id));
+        let mut applied: crate::PreparedLaunch = crate::project::read(&applied_path).unwrap();
+        applied.project = changed.clone();
+        crate::project::write(&applied_path, &applied).unwrap();
+        fixture.service.register_project(original.clone()).unwrap();
+        assert!(
+            matches!(open_fixture_exec(&fixture, current_exec_selection(&changed)).unwrap(), ControllerAdminResponse::ExecHandoff { prepared_input_reference, .. }
+            if Some(&prepared_input_reference) == changed.prepared_input_reference.as_ref())
+        );
+        let other = fixture.root.join("different-root");
+        fs::create_dir(&other).unwrap();
+        assert!(
+            open_fixture_exec(
+                &fixture,
+                ExecInputSelection::Applied {
+                    identity: Some(
+                        crate::DevContainerAttachIdentity::for_project_root(&other).unwrap()
+                    )
+                }
+            )
+            .is_err()
+        );
+        for (runtime, key, invalid) in [
+            (Id::new("different-runtime").unwrap(), None, true),
+            (
+                original.runtime_id.clone(),
+                Some("invalid-key".to_owned()),
+                true,
+            ),
+            (original.runtime_id.clone(), Some(public_key(99)), false),
+        ] {
+            let result = fixture.service.open_exec(
+                runtime,
+                fixture.claim.project_id.clone(),
+                fixture.claim.environment_instance_id.clone(),
+                key,
+                ExecInputSelection::Applied { identity: None },
+            );
+            if invalid {
+                assert!(result.is_err());
+            } else {
+                assert!(matches!(
+                    result.unwrap(),
+                    ControllerAdminResponse::ExecNotReady {
+                        prepared_input_reference: Some(_)
+                    }
+                ));
+            }
+        }
+        fs::remove_file(applied_path).unwrap();
+        assert!(matches!(
+            open_fixture_exec(&fixture, ExecInputSelection::Applied { identity: None }).unwrap(),
+            ControllerAdminResponse::ExecNotReady {
+                prepared_input_reference: None
+            }
+        ));
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+    }
+
+    #[test]
+    fn open_exec_blocks_only_collaboration_work_affecting_selected_environment() {
+        let (mut fixture, _) = exec_fixture();
+        let configuration = spacesuit_collaboration_protocol::Configuration {
+            enabled: true,
+            ..Default::default()
+        };
+        fixture
+            .service
+            .configure_collaboration(
+                &fixture.claim.project_id,
+                &Digest::of_text("enabled"),
+                &configuration,
+                Some(&collaboration_bundle("exec")),
+            )
+            .unwrap();
+        let baseline = deployment(&fixture.service);
+        fixture.fake.lock().unwrap().calls.clear();
+        for (change, ready) in [
+            ("healthy", true),
+            ("selected-generation", false),
+            ("disabled-generation", true),
+            ("selected-pending", false),
+            ("other-pending-same-release", true),
+            ("other-pending-new-release", false),
+            ("removed", true),
+        ] {
+            let mut state = baseline.clone();
+            match change {
+                "selected-generation" | "disabled-generation" => {
+                    state["projects"]["project-1"]["environments"] = serde_json::json!({});
+                    if change == "disabled-generation" {
+                        state["projects"]["project-1"]["configuration"]["enabled"] =
+                            serde_json::json!(false);
+                    }
+                }
+                "selected-pending" | "other-pending-same-release" | "other-pending-new-release" => {
+                    state["pendingRelease"] = if change == "other-pending-new-release" {
+                        serde_json::json!("a".repeat(64))
+                    } else {
+                        state["release"].clone()
+                    };
+                    state["pendingConfiguration"] = serde_json::json!({
+                        "project": if change == "selected-pending" { "project-1" } else { "other-project" },
+                        "digest": Digest::of_text("pending"), "configuration": configuration,
+                    });
+                }
+                _ => {}
+            }
+            fixture.service.backend.state.collaboration = if change == "removed" {
+                None
+            } else {
+                Some(serde_json::from_value(state).unwrap())
+            };
+            let result =
+                open_fixture_exec(&fixture, ExecInputSelection::Applied { identity: None })
+                    .unwrap();
+            assert_eq!(
+                matches!(result, ControllerAdminResponse::ExecHandoff { .. }),
+                ready,
+                "{change}"
+            );
+            if change == "healthy" {
+                assert!(matches!(
+                    result,
+                    ControllerAdminResponse::ExecHandoff {
+                        collaboration_configuration_required: true,
+                        ..
+                    }
+                ));
+            }
+        }
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+    }
+
+    #[test]
+    fn prepared_input_reference_rechecks_saved_and_applied_selection() {
+        let (root, mut service, _) = recovery_fixture(false);
+        let project_id = Id::new("project-1").unwrap();
+        let instance = EnvironmentInstanceId::default();
+        let environment_id =
+            spacesuit_core::environment::derive_environment_id(project_id.as_str(), &instance)
+                .unwrap();
+        let prepared = |auto_update| {
+            let mut project = native_project(&root, service.installation_quota());
+            project.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                &serde_json::to_vec(&serde_json::json!({
+                    "schema_version":"1", "project":{"name":"project-1", "registration":{"autoUpdate":auto_update}},
+                    "workspace":{"mode":"local-only"},
+                    "container":{"engine":{"host":"deny"}}, "network":{"mode":"default-allow"}
+                })).unwrap(),
+            ).unwrap();
+            project.plan = plan_fixture::compile(&project.configuration);
+            project.plan_fingerprint = project.plan.fingerprint().clone();
+            project
+        };
+        let original = prepared(true);
+        let local_only = prepared(false);
+        let replacement = prepared(true);
+        let applied_path = service
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{environment_id}.json"));
+        ensure_private_directory(applied_path.parent().unwrap()).unwrap();
+        let write_applied = |project: PreparedProject| {
+            crate::project::write(&applied_path, &crate::PreparedLaunch {
+                project, environment_instance: instance.clone(), idempotency_key: Id::new("accepted-1").unwrap(),
+                rebuild: false, cleanup: None,
+                desktop_public_key: Some("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH".to_owned()),
+                source_ref: None,
+            }).unwrap();
+        };
+        service.register_project(original.clone()).unwrap();
+        write_applied(original.clone());
+        assert_eq!(
+            service
+                .registered_launch_project(
+                    &project_id,
+                    &instance,
+                    original.prepared_input_reference.as_ref()
+                )
+                .unwrap()
+                .prepared_input_reference,
+            original.prepared_input_reference
+        );
+        service.register_project(replacement.clone()).unwrap();
+        assert!(
+            service
+                .registered_launch_project(
+                    &project_id,
+                    &instance,
+                    original.prepared_input_reference.as_ref()
+                )
+                .is_err(),
+            "a replaced default-on saved capture cannot be revived through its applied copy"
+        );
+        write_applied(local_only.clone());
+        assert_eq!(
+            service
+                .registered_launch_project(
+                    &project_id,
+                    &instance,
+                    local_only.prepared_input_reference.as_ref()
+                )
+                .unwrap()
+                .prepared_input_reference,
+            local_only.prepared_input_reference
+        );
+        assert!(
+            service
+                .registered_launch_project(
+                    &project_id,
+                    &EnvironmentInstanceId::new("other").unwrap(),
+                    local_only.prepared_input_reference.as_ref()
+                )
+                .is_err()
+        );
+        let before = serde_json::to_vec(&service.prepared_project(&project_id).unwrap()).unwrap();
+        assert!(matches!(service.compare_prepared_inputs(
+            local_only.runtime_id.clone(), project_id.clone(), instance.clone(),
+            local_only.dev_container_attach.clone(), false, None, None,
+            local_only.current_inputs().unwrap(),
+        ).unwrap(), ControllerAdminResponse::PreparedInputsCompared {
+            outcome: PreparedInputComparisonOutcome::Equal,
+            prepared_input_reference: Some(reference), ..
+        } if Some(&reference) == local_only.prepared_input_reference.as_ref()));
+        assert_eq!(
+            before,
+            serde_json::to_vec(&service.prepared_project(&project_id).unwrap()).unwrap()
+        );
+        fs::remove_file(
+            service
+                .backend
+                .store
+                .root
+                .join("projects")
+                .join("project-1.json"),
+        )
+        .unwrap();
+        assert!(
+            service
+                .registered_launch_project(
+                    &project_id,
+                    &instance,
+                    local_only.prepared_input_reference.as_ref(),
+                )
+                .is_ok()
+        );
+        assert!(matches!(
+            service
+                .compare_prepared_inputs(
+                    local_only.runtime_id.clone(),
+                    project_id.clone(),
+                    instance.clone(),
+                    local_only.dev_container_attach.clone(),
+                    false,
+                    None,
+                    None,
+                    local_only.current_inputs().unwrap(),
+                )
+                .unwrap(),
+            ControllerAdminResponse::PreparedInputsCompared {
+                outcome: PreparedInputComparisonOutcome::Equal,
+                ..
+            }
+        ));
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn project_preparation_checks_the_image_before_provisioning() {
         // TC-CON-CONFIGURATION-POLICY-001 / TC-SEC-BACKEND-KUBERNETES-001:
         // incompatible inputs and unavailable images have no provisioning effects.
@@ -9787,6 +11758,7 @@ mod tests {
                     Ok((
                         ContainerImage::new(format!("sha256:{}", "a".repeat(64)))?,
                         false,
+                        None,
                     ))
                 },
                 || {
@@ -10021,6 +11993,7 @@ mod tests {
                 projects: BTreeMap::new(),
                 package_worker: crate::codex_preparation::PackageWorker::default(),
                 live_worker: crate::codex_live_update::Worker::default(),
+                recovery_worker: None,
                 controller: RuntimeController::open(
                     root.join("controller"),
                     runtime.clone(),
@@ -10089,6 +12062,7 @@ mod tests {
                 projects: BTreeMap::new(),
                 package_worker: crate::codex_preparation::PackageWorker::default(),
                 live_worker: crate::codex_live_update::Worker::default(),
+                recovery_worker: None,
                 controller: RuntimeController::open(
                     self.root.join("controller"),
                     Id::new("runtime-1").unwrap(),
@@ -11746,6 +13720,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -11901,6 +13876,189 @@ mod tests {
         (launch, release)
     }
 
+    #[test]
+    fn native_launch_publishes_initial_authentication_before_one_start_and_refreshes_later() {
+        check_native_launch_authentication(false);
+    }
+
+    #[test]
+    fn native_launch_batches_initial_inputs_before_one_start_and_refuses_partial_publication() {
+        check_native_launch_authentication(true);
+    }
+
+    fn check_native_launch_authentication(batch_inputs: bool) {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let (mut launch, release) = cached_native_launch(&mut service, &fake);
+        fake.lock().unwrap().batch_launch_inputs = batch_inputs;
+        launch.project.configuration =
+            spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                &serde_json::to_vec(&serde_json::json!({
+                    "schema_version":"1", "project":{"name":"project-1"},
+                    "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}},
+                    "network":{"mode":"default-allow"},
+                    "agents":{"codex":{"auto_update":true,"update_activation":"on-start"}},
+                    "authentication":{"codex":{"file":"/fixture/auth.json","mode":"copy"}}
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let claims =
+            spacesuit_core::projections::projection_target_claims(&launch.project.configuration)
+                .unwrap();
+        launch.project.plan = plan_fixture::compile_with_binding_and_claims(
+            &launch.project.configuration,
+            "native-launch-authentication",
+            None,
+            &claims,
+        );
+        launch.project.plan_fingerprint = launch.project.plan.fingerprint().clone();
+        let environment = Id::new(
+            spacesuit_core::environment::derive_environment_id(
+                "project-1",
+                &launch.environment_instance,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+        for (attempt, generation, fail_publication) in [
+            ("failed-initial", 1, true),
+            ("initial", 1, false),
+            ("changed", 2, false),
+            ("unchanged", 2, false),
+        ] {
+            if attempt != "unchanged" {
+                launch.project.authentication = Some(
+                    AuthenticationSnapshot::new(
+                        "codex-owner",
+                        launch.project.plan_fingerprint.clone(),
+                        Digest::of_text(&claims[0].claim_id),
+                        claims[0].normalized_target.clone(),
+                        fake.lock().unwrap().authentication_source_version.clone(),
+                        spacesuit_core::projections::SecretBytes::new(
+                            format!("fixture-authentication-{generation}").into_bytes(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap(),
+                );
+            }
+            let source_version = launch
+                .project
+                .authentication
+                .as_ref()
+                .unwrap()
+                .source_version()
+                .clone();
+            launch.idempotency_key = Id::new(format!("authentication-launch-{attempt}")).unwrap();
+            let input = launch
+                .project
+                .workspace_request(&target(), &launch.environment_instance, None, None, false)
+                .unwrap();
+            {
+                let mut state = fake.lock().unwrap();
+                state.calls.clear();
+                state.fail_authentication_publication = fail_publication;
+            }
+            let operation =
+                RuntimeEffect::new(&launch.idempotency_key, "launch", &launch.project.plan)
+                    .unwrap();
+            let mut loads = 0;
+            let error = launch_environment(
+                service.backend.provider.as_ref(),
+                &launch.project,
+                &operation,
+                input,
+                None,
+                None,
+                None,
+                None,
+                Some((
+                    release.clone(),
+                    |release: &crate::codex_update::OfficialCodexRelease| {
+                        loads += 1;
+                        crate::codex_preparation::read_archive(&cache, release).ok()
+                    },
+                )),
+                &mut |generation, resources| {
+                    assert_eq!(generation, 1);
+                    assert_eq!(resources.environment_id(), &environment);
+                    let mut state = fake.lock().unwrap();
+                    assert_eq!(
+                        state.authentication_source_version.as_ref(),
+                        Some(&source_version)
+                    );
+                    let process = state.app_servers.get(&environment).unwrap();
+                    assert!(process.running);
+                    assert!(process.process_generation > 0);
+                    state.calls.push("workspace-ready");
+                },
+            )
+            .err()
+            .unwrap();
+            assert_eq!(loads, usize::from(attempt == "failed-initial"));
+            let state = fake.lock().unwrap();
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "workspace-ready")
+                    .count(),
+                usize::from(!fail_publication)
+            );
+            let publications_and_starts = state
+                .calls
+                .iter()
+                .copied()
+                .filter(|call| {
+                    matches!(
+                        *call,
+                        "publish-codex"
+                            | "stop-app"
+                            | "publish-authentication"
+                            | "publish-input-batch"
+                            | "start-app"
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                publications_and_starts,
+                match attempt {
+                    "failed-initial" if batch_inputs =>
+                        vec!["publish-codex", "publish-input-batch"],
+                    "initial" if batch_inputs => vec!["publish-input-batch", "start-app"],
+                    "failed-initial" => vec!["publish-codex", "publish-authentication"],
+                    "initial" => vec!["publish-authentication", "start-app"],
+                    "changed" => vec!["stop-app", "publish-authentication", "start-app"],
+                    "unchanged" => Vec::new(),
+                    _ => unreachable!(),
+                }
+            );
+            if fail_publication {
+                assert!(error.message.starts_with(if batch_inputs {
+                    "materialize-project-inputs:"
+                } else {
+                    "publish-authentication:"
+                }));
+                assert!(!state.app_servers.contains_key(&environment));
+                assert!(state.authentication_source_version.is_none());
+                continue;
+            }
+            // This fixture stops at the real protocol boundary after process start.
+            assert!(error.message.starts_with("register-remote-project:"));
+            let process = state.app_servers.get(&environment).unwrap();
+            assert!(process.running);
+            assert_eq!(process.process_generation, generation);
+            assert_eq!(process.runtime_digest, release.package_digest);
+            assert_eq!(
+                state.authentication_source_version.as_ref(),
+                Some(&source_version)
+            );
+        }
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     // TC-ACC-HOST-CONTROL-003: unused candidates do not load; eligible packages
     // still pass full cache validation before publication.
     #[test]
@@ -11959,6 +14117,7 @@ mod tests {
                     .unwrap();
             let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
             let mut loaded = 0;
+            let mut workspace_notifications = 0;
             let result = launch_environment(
                 service.backend.provider.as_ref(),
                 &launch.project,
@@ -11975,6 +14134,7 @@ mod tests {
                         crate::codex_preparation::read_archive(&cache, release).ok()
                     },
                 )),
+                &mut |_, _| workspace_notifications += 1,
             );
             let error = result.err().unwrap();
             assert!(
@@ -11982,6 +14142,11 @@ mod tests {
                 "{case}"
             );
             assert_eq!(loaded, loads, "{case}");
+            assert_eq!(
+                workspace_notifications,
+                usize::from(!strong),
+                "{case}: Strong must never publish early workspace completion"
+            );
             let state = fake.lock().unwrap();
             assert_eq!(
                 state
@@ -12013,7 +14178,17 @@ mod tests {
             service.launch_prepared(launch).unwrap().outcome,
             spacesuit_core::runtime_control::FreshOutcome::Pending
         );
-        let receipt = service.execute_pending_runtime_launch().unwrap().unwrap();
+        let pending = service.pending_launch_receipt().unwrap();
+        let mut published = Vec::new();
+        let (receipt, connection) = service
+            .execute_pending_runtime_launch_with_workspace(&mut |workspace, _| {
+                assert_eq!(workspace.receipt, pending);
+                published.push(workspace);
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(published.len(), 1);
+        assert!(connection.is_none());
         assert_eq!(
             receipt.outcome,
             spacesuit_core::runtime_control::FreshOutcome::Uncertain
@@ -12027,7 +14202,10 @@ mod tests {
         );
         assert!(!fake.lock().unwrap().calls.contains(&"publish-codex"));
         drop(service);
-        let service = open_recovery_service(&root, &fake);
+        let mut service = open_recovery_service(&root, &fake);
+        assert!(
+            matches!(service.query_launch(&receipt.idempotency_key).unwrap(), ControllerAdminResponse::Launch { receipt: restored, connection: None } if restored == receipt)
+        );
         assert_eq!(
             service.backend.state.codex_preparation.phase,
             crate::CodexUpdatePhase::Deferred
@@ -12176,6 +14354,309 @@ mod tests {
         (root, service, fake, activity)
     }
 
+    #[test]
+    fn remote_project_registration_discovers_and_creates_on_one_connection() {
+        let (root, mut service, fake, activity) = live_codex_fixture();
+        let resources = service
+            .backend
+            .state
+            .environments
+            .values()
+            .next()
+            .unwrap()
+            .resources
+            .clone();
+        crate::register_remote_project(
+            service.backend.provider.as_mut(),
+            &resources,
+            &activity.process,
+            "Workspace",
+        )
+        .unwrap();
+        assert_eq!(fake.lock().unwrap().calls, ["observe-codex-activity"]);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-ACC-HOST-CONTROL-003: automatic preparation must not add provider
+    // work to an ordinary Controller tick when there is no eligible update.
+    #[test]
+    fn codex_update_tick_skips_provider_work_without_an_eligible_candidate() {
+        for case in [
+            "no-candidate",
+            "current",
+            "attempted",
+            "on-start",
+            "disabled",
+        ] {
+            let (root, mut service, fake, _) = live_codex_fixture();
+            if case == "on-start" {
+                codex_policy(&mut service, true, "on-start");
+            } else if case == "disabled" {
+                codex_policy(&mut service, false, "between-turns");
+            }
+            let candidate = service
+                .backend
+                .state
+                .codex_preparation
+                .candidate
+                .as_mut()
+                .unwrap();
+            let environment = service
+                .backend
+                .state
+                .environments
+                .values_mut()
+                .next()
+                .unwrap();
+            environment.codex_live.prepared = None;
+            match case {
+                "current" => {
+                    candidate.package_digest =
+                        environment.readiness.app_server_runtime_digest.clone()
+                }
+                "attempted" => {
+                    environment.codex_live.attempted = Some(candidate.package_digest.clone())
+                }
+                "no-candidate" => service.backend.state.codex_preparation.candidate = None,
+                _ => {}
+            }
+            fake.lock().unwrap().calls.clear();
+            service
+                .tick_codex_environments(
+                    &crate::codex_preparation::cache_root(&service.backend.store.root),
+                    std::time::Instant::now(),
+                )
+                .unwrap();
+            assert!(!service.live_worker.busy(), "{case}");
+            assert!(fake.lock().unwrap().calls.is_empty(), "{case}");
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    fn completed_codex_work(
+        service: &mut RuntimeControllerService,
+    ) -> crate::codex_live_update::Event {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some(event) = service.live_worker.poll().unwrap() {
+                return event;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Codex preparation worker did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn codex_update_inspection_and_staging_run_off_the_owner_thread() {
+        let (root, mut service, fake, _) = live_codex_fixture();
+        service
+            .backend
+            .state
+            .environments
+            .values_mut()
+            .next()
+            .unwrap()
+            .codex_live
+            .prepared = None;
+        fake.lock().unwrap().codex_inspection_threads.clear();
+        let process = fake.lock().unwrap().app_servers.clone();
+        let now = std::time::Instant::now();
+        service
+            .tick_codex_environments(
+                &crate::codex_preparation::cache_root(&service.backend.store.root),
+                now,
+            )
+            .unwrap();
+        let event = completed_codex_work(&mut service);
+        assert!(matches!(
+            &event.result,
+            Ok(crate::codex_live_update::WorkResult::Staged(_))
+        ));
+        service.accept_live_event(event, now).unwrap();
+        let state = fake.lock().unwrap();
+        assert_eq!(state.codex_inspection_threads.len(), 1);
+        assert_ne!(
+            state.codex_inspection_threads[0],
+            std::thread::current().id()
+        );
+        assert_eq!(state.calls, ["inspect-app", "prepare-codex"]);
+        assert_eq!(state.app_servers, process);
+        assert!(
+            service
+                .backend
+                .state
+                .environments
+                .values()
+                .next()
+                .unwrap()
+                .codex_live
+                .prepared
+                .is_some()
+        );
+        drop(state);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_update_observation_failure_remains_retryable_and_stale_results_are_ignored() {
+        for changed in ["policy", "generation", "candidate"] {
+            let (root, mut service, fake, _) = live_codex_fixture();
+            service
+                .backend
+                .state
+                .environments
+                .values_mut()
+                .next()
+                .unwrap()
+                .codex_live
+                .prepared = None;
+            fake.lock()
+                .unwrap()
+                .app_servers
+                .values_mut()
+                .next()
+                .unwrap()
+                .running = false;
+            let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+            let now = std::time::Instant::now();
+            service.tick_codex_environments(&cache, now).unwrap();
+            let failed = completed_codex_work(&mut service);
+            assert!(failed.result.is_err());
+            assert!(!failed.candidate_checked);
+            service.accept_live_event(failed, now).unwrap();
+            assert!(
+                service
+                    .backend
+                    .state
+                    .environments
+                    .values()
+                    .next()
+                    .unwrap()
+                    .codex_live
+                    .attempted
+                    .is_none()
+            );
+            let failed_state = fs::read(&service.backend.store.state_path).unwrap();
+            service
+                .tick_codex_environments(&cache, now + crate::codex_live_update::POLL_INTERVAL)
+                .unwrap();
+            assert_eq!(
+                fs::read(&service.backend.store.state_path).unwrap(),
+                failed_state
+            );
+            let failed_again = completed_codex_work(&mut service);
+            assert!(failed_again.result.is_err());
+            service.accept_live_event(failed_again, now).unwrap();
+            assert_eq!(
+                fs::read(&service.backend.store.state_path).unwrap(),
+                failed_state
+            );
+            fake.lock()
+                .unwrap()
+                .app_servers
+                .values_mut()
+                .next()
+                .unwrap()
+                .running = true;
+            service
+                .tick_codex_environments(&cache, now + 2 * crate::codex_live_update::POLL_INTERVAL)
+                .unwrap();
+            let prepared = completed_codex_work(&mut service);
+            assert!(matches!(
+                &prepared.result,
+                Ok(crate::codex_live_update::WorkResult::Staged(_))
+            ));
+            match changed {
+                "policy" => codex_policy(&mut service, false, "between-turns"),
+                "generation" => {
+                    service
+                        .backend
+                        .state
+                        .environments
+                        .values_mut()
+                        .next()
+                        .unwrap()
+                        .readiness
+                        .app_server_process_generation += 1
+                }
+                "candidate" => service.backend.state.codex_preparation.candidate = None,
+                _ => unreachable!(),
+            }
+            service.accept_live_event(prepared, now).unwrap();
+            let environment = service.backend.state.environments.values().next().unwrap();
+            assert!(environment.codex_live.prepared.is_none(), "{changed}");
+            assert!(environment.codex_live.attempted.is_none(), "{changed}");
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn codex_update_ineligible_candidate_finishes_without_staging_or_stale_progress() {
+        for case in ["not-newer", "architecture"] {
+            let (root, mut service, fake, _) = live_codex_fixture();
+            let release = service
+                .backend
+                .state
+                .codex_preparation
+                .candidate
+                .as_ref()
+                .unwrap()
+                .clone();
+            {
+                let mut state = fake.lock().unwrap();
+                let current = state.codex_runtime.as_mut().unwrap();
+                if case == "not-newer" {
+                    current.release = release.release.clone();
+                } else {
+                    current.architecture = match release.architecture {
+                        crate::TargetArchitecture::Amd64 => crate::TargetArchitecture::Arm64,
+                        crate::TargetArchitecture::Arm64 => crate::TargetArchitecture::Amd64,
+                    };
+                }
+            }
+            let digest = release.package_digest.clone();
+            let environment = service
+                .backend
+                .state
+                .environments
+                .values_mut()
+                .next()
+                .unwrap();
+            environment.codex_live.prepared = None;
+            environment.codex_live.manual = true;
+            let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+            let now = std::time::Instant::now();
+            service.tick_codex_environments(&cache, now).unwrap();
+            let event = completed_codex_work(&mut service);
+            assert!(event.candidate_checked);
+            assert!(matches!(
+                &event.result,
+                Ok(crate::codex_live_update::WorkResult::Ineligible)
+            ));
+            service.accept_live_event(event, now).unwrap();
+            let environment = service.backend.state.environments.values().next().unwrap();
+            assert!(environment.codex_live.prepared.is_none(), "{case}");
+            assert!(environment.codex_live.reason.is_none(), "{case}");
+            assert!(!environment.codex_live.manual, "{case}");
+            assert_eq!(environment.codex_live.attempted, Some(digest), "{case}");
+            assert_eq!(fake.lock().unwrap().calls, ["inspect-app"], "{case}");
+            service
+                .tick_codex_environments(&cache, now + crate::codex_live_update::POLL_INTERVAL)
+                .unwrap();
+            assert!(!service.live_worker.busy(), "{case}");
+            assert_eq!(fake.lock().unwrap().calls, ["inspect-app"], "{case}");
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     fn idle_event(
         service: &mut RuntimeControllerService,
         activity: &crate::codex_live_update::Activity,
@@ -12187,7 +14668,7 @@ mod tests {
             .unwrap();
         let work = crate::codex_live_update::Work {
             resources: environment.resources.clone(),
-            process: activity.process.clone(),
+            readiness: environment.readiness.clone(),
             policy: live_policy(&project, environment.codex_live.manual).unwrap(),
             kind: crate::codex_live_update::WorkKind::Observe,
         };
@@ -12196,6 +14677,7 @@ mod tests {
                 crate::codex_live_update::Event {
                     work,
                     started: now,
+                    candidate_checked: false,
                     result: Ok(crate::codex_live_update::WorkResult::Observed(
                         activity.clone(),
                     )),
@@ -12629,7 +15111,46 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    // TC-ACC-HOST-CONTROL-002: status observes Controller-owned resources and
+    #[test]
+    fn environment_status_projects_committed_records_without_io() {
+        use spacesuit_core::operations::LifecycleState;
+        let (root, service, fake) = recovery_fixture(false);
+        let paths = [
+            root.join("controller/controller-state.json"),
+            root.join("docker/docker-runtime-state.json"),
+        ];
+        let before = paths.each_ref().map(|path| fs::read(path).unwrap());
+        // A different live fact cannot silently replace the committed lifecycle.
+        fake.lock()
+            .unwrap()
+            .environments
+            .get_mut(&Id::new("env-project-1").unwrap())
+            .unwrap()
+            .running = true;
+        let statuses = service.environment_statuses().unwrap();
+        let [ControllerAdminResponse::EnvironmentStatus { report, target }] = statuses.as_slice()
+        else {
+            panic!("one committed status required")
+        };
+        assert_eq!(report.project_id, Id::new("project-1").unwrap());
+        assert_eq!(report.environment_id, Id::new("env-project-1").unwrap());
+        assert_eq!(report.recorded_lifecycle, LifecycleState::Stopped);
+        assert_eq!(report.environment_generation, Some(1));
+        assert_eq!(
+            report.plan_fingerprint,
+            Some(test_plan("resolved-project-plan-1").fingerprint().clone())
+        );
+        assert!(report.current.is_none() && report.last_verification.is_none());
+        let request = target.as_deref().unwrap();
+        assert_eq!(request.process_generation, 3);
+        assert!(!request.resources.running());
+        assert!(fake.lock().unwrap().calls.is_empty());
+        assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-ACC-HOST-CONTROL-002: deep status observes Controller-owned resources and
     // engine facts without a native host catalog or a lifecycle mutation.
     #[test]
     fn environment_inspection_reports_engine_facts_and_fails_closed() {
@@ -12757,6 +15278,282 @@ mod tests {
             .owner_id = Id::new("foreign-project").unwrap();
         assert!(service.inspect_environment(&project, &environment).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_boot_connection_waits_for_native_launch_completion() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        // Physical publication can survive before the logical launch commits.
+        fixture
+            .service
+            .backend
+            .import_environment(
+                &import.profile,
+                import.realization.clone(),
+                import.environment_generation,
+                import.readiness.clone(),
+                *import.resources.clone(),
+                None,
+            )
+            .unwrap();
+        fixture.fake.lock().unwrap().calls.clear();
+        let statuses = fixture.service.environment_statuses().unwrap();
+        let [ControllerAdminResponse::EnvironmentStatus { report, target }] = statuses.as_slice()
+        else {
+            panic!("one pending native status required")
+        };
+        assert_eq!(report.project_id, fixture.claim.project_id);
+        assert_eq!(report.environment_id, fixture.claim.environment_id);
+        assert_eq!(
+            report.recorded_lifecycle,
+            spacesuit_core::operations::LifecycleState::Creating
+        );
+        assert!(report.current.is_none() && target.is_none());
+        assert!(
+            fixture
+                .service
+                .running_connection_if_available(
+                    &fixture.claim.project_id,
+                    &fixture.claim.environment_id,
+                    None,
+                )
+                .is_err()
+        );
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        fixture.finish(import).unwrap();
+        assert!(
+            fixture
+                .service
+                .running_connection_if_available(
+                    &fixture.claim.project_id,
+                    &fixture.claim.environment_id,
+                    None,
+                )
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn same_boot_connection_observes_process_without_rechecking_package_or_writing_state() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        service
+            .handle(request(
+                RuntimeControllerOperation::StartEnvironment,
+                "start-for-connection",
+                Some(1),
+            ))
+            .unwrap();
+        let project = Id::new("project-1").unwrap();
+        let environment = Id::new("env-project-1").unwrap();
+        let first = service
+            .environment_connection(&project, &environment)
+            .unwrap();
+        let inspections = fake.lock().unwrap().runtime_inspections;
+        let state_before = fs::read(&service.backend.store.state_path).unwrap();
+        fake.lock().unwrap().calls.clear();
+
+        let second = service
+            .running_connection_if_available(&project, &environment, Some(&public_key(2)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.process, first.process);
+        assert_eq!(second.runtime, first.runtime);
+        assert_eq!(fake.lock().unwrap().runtime_inspections, inspections);
+        assert_eq!(fake.lock().unwrap().calls, ["inspect-app"]);
+        assert_eq!(
+            fs::read(&service.backend.store.state_path).unwrap(),
+            state_before
+        );
+
+        // A different requested credential cannot inherit an existing grant.
+        fake.lock().unwrap().calls.clear();
+        assert!(
+            service
+                .running_connection_if_available(&project, &environment, Some(&public_key(99)),)
+                .unwrap()
+                .is_none()
+        );
+        assert!(fake.lock().unwrap().calls.is_empty());
+        fake.lock()
+            .unwrap()
+            .app_servers
+            .get_mut(&environment)
+            .unwrap()
+            .process_generation += 1;
+        assert!(
+            service
+                .environment_connection(&project, &environment)
+                .is_err()
+        );
+        fake.lock().unwrap().app_servers.remove(&environment);
+        assert!(
+            service
+                .running_connection_if_available(&project, &environment, None)
+                .unwrap()
+                .is_none()
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completed_launch_import_uses_exact_proof_without_reinspection() {
+        for invalid in [
+            None,
+            Some("generation"),
+            Some("container"),
+            Some("runtime"),
+            Some("pending"),
+        ] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            let id = Id::new("env-project-1").unwrap();
+            let registered = service.backend.state.environments[&id].clone();
+            let mut resources = registered.resources.clone();
+            resources.running = true;
+            let readiness = registered.readiness;
+            let mut process = fake_app_server(
+                &readiness
+                    .app_server_request(resources.clone(), readiness.app_server_process_generation)
+                    .unwrap(),
+                true,
+            );
+            let mut runtime = crate::CodexRuntimeIdentity {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+                release: "0.153.2".to_owned(),
+                architecture: crate::TargetArchitecture::Arm64,
+                runtime_digest: readiness.app_server_runtime_digest.clone(),
+            };
+            match invalid {
+                Some("generation") => process.process_generation += 1,
+                Some("container") => {
+                    process.primary_container_id = Id::new("foreign-container").unwrap()
+                }
+                Some("runtime") => runtime.runtime_digest = Digest::of_text("other-runtime"),
+                Some("pending") => {
+                    service.backend.state.pending = Some(PendingRuntimeMutation {
+                        request: request(
+                            RuntimeControllerOperation::StartEnvironment,
+                            "pending-start",
+                            Some(1),
+                        ),
+                        realization_digest: registered.realization_digest,
+                        environment_generation: registered.environment_generation,
+                        target_app_server_process_generation: readiness
+                            .app_server_process_generation
+                            + 1,
+                        prior: resources.clone(),
+                        resources: None,
+                        recovery_only: false,
+                        codex_update: None,
+                    })
+                }
+                _ => (),
+            }
+            let launched = LaunchedEnvironment {
+                environment_generation: registered.environment_generation,
+                resources: resources.clone(),
+                runtime: runtime.clone(),
+                process: process.clone(),
+                ssh: RuntimeSshReady {
+                    endpoint: readiness.ssh_endpoint.clone(),
+                    radio_endpoint: None,
+                    host_public_key: readiness.ssh_host_public_key.clone(),
+                },
+                last_launch_codex_update: None,
+            };
+            let result = service.backend.import_completed_launch(
+                &profile(&target(), &resources),
+                RuntimeEnvironmentImport {
+                    realization: realization(&target(), &resources),
+                    environment_generation: registered.environment_generation,
+                    readiness,
+                    resources,
+                    authentication_source_version: None,
+                    last_launch_codex_update: None,
+                },
+                &launched,
+                None,
+            );
+            assert!(fake.lock().unwrap().calls.is_empty(), "{invalid:?}");
+            if invalid.is_some() {
+                assert!(result.is_err(), "{invalid:?}");
+            } else {
+                assert_eq!(result.unwrap().1, Some(process));
+                assert_eq!(
+                    service.backend.state.environments[&id].verified_runtime,
+                    Some(runtime)
+                );
+            }
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn import_returns_verified_process_only_for_unchanged_final_compute() {
+        for change in ["none", "stopped", "replacement"] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            let id = Id::new("env-project-1").unwrap();
+            let registered = service.backend.state.environments[&id].clone();
+            let mut resources = registered.resources.clone();
+            resources.running = true;
+            resources.pending_storage_predecessor = Some(Box::new(registered.resources));
+            let process = fake_app_server(
+                &registered
+                    .readiness
+                    .app_server_request(
+                        resources.clone(),
+                        registered.readiness.app_server_process_generation,
+                    )
+                    .unwrap(),
+                true,
+            );
+            let mut completed = resources.clone();
+            completed.pending_storage_predecessor = None;
+            if change == "stopped" {
+                completed.running = false;
+            } else if change == "replacement" {
+                completed.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
+            }
+            {
+                let mut fake = fake.lock().unwrap();
+                fake.environments.insert(id.clone(), resources.clone());
+                fake.app_servers.insert(id.clone(), process.clone());
+                fake.storage_transfer_result = Some(completed.clone());
+            }
+            let (record, verified) = service
+                .backend
+                .import_with_cleanup(
+                    &profile(&target(), &resources),
+                    RuntimeEnvironmentImport {
+                        realization: realization(&target(), &resources),
+                        environment_generation: registered.environment_generation,
+                        readiness: registered.readiness,
+                        resources,
+                        authentication_source_version: None,
+                        last_launch_codex_update: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            assert_eq!(record.running, completed.running, "{change}");
+            assert_eq!(service.backend.state.environments[&id].resources, completed);
+            assert_eq!(verified, (change == "none").then_some(process), "{change}");
+            assert_eq!(
+                fake.lock()
+                    .unwrap()
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "inspect-app")
+                    .count(),
+                1
+            );
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
@@ -13006,10 +15803,277 @@ mod tests {
         }
     }
 
+    fn block_recovery(
+        service: &mut RuntimeControllerService,
+        fake: &Arc<Mutex<FakeDockerState>>,
+    ) -> std::sync::mpsc::SyncSender<()> {
+        let (entered, waiting) = std::sync::mpsc::sync_channel(1);
+        let (release, released) = std::sync::mpsc::sync_channel(1);
+        fake.lock().unwrap().recovery_gate = Some(RecoveryGate {
+            entered,
+            release: Arc::new(Mutex::new(released)),
+        });
+        assert!(service.start_service_recovery(&mut None).unwrap().is_none());
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        release
+    }
+
+    #[test]
+    fn service_recovery_worker_leaves_owner_responsive_and_accepts_healthy_without_queries() {
+        let (root, mut service, fake, _) = live_codex_fixture();
+        let template = register_native_project(&mut service, &root);
+        let before = service.backend.state.environments.clone();
+        let release = block_recovery(&mut service, &fake);
+        assert!(service.start_service_recovery(&mut None).unwrap().is_none());
+        assert_eq!(fake.lock().unwrap().recovery_threads.len(), 1);
+        assert_ne!(
+            fake.lock().unwrap().recovery_threads[0],
+            std::thread::current().id()
+        );
+        fake.lock().unwrap().calls.clear();
+        service
+            .register_fresh_host(FreshHostRegistration {
+                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                runtime_id: Id::new("runtime-1").unwrap(),
+                host_id: Id::new("responsive-host").unwrap(),
+                host_generation: 1,
+                target_fingerprint: target().fingerprint().clone(),
+                templates: vec![template],
+            })
+            .unwrap();
+        assert_eq!(service.capability_snapshot().unwrap().environments.len(), 1);
+        assert!(service.installation_quota().max_environments > 0);
+        release.send(()).unwrap();
+        assert!(
+            service
+                .recover_next_environment(&mut None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(service.backend.state.environments, before);
+        assert!(fake.lock().unwrap().calls.is_empty());
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn service_recovery_discards_changed_bindings_and_concurrent_stop() {
+        for change in [
+            "profile",
+            "generation",
+            "readiness",
+            "runtime",
+            "resources",
+            "storage",
+            "drain",
+            "pending",
+            "physical-effect",
+            "stop",
+        ] {
+            let (root, mut service, fake, activity) = live_codex_fixture();
+            let release = block_recovery(&mut service, &fake);
+            let id = Id::new("env-project-1").unwrap();
+            if change == "stop" {
+                let generation = service
+                    .controller
+                    .environment(&id)
+                    .unwrap()
+                    .environment_generation;
+                let stopped = service
+                    .handle(request(
+                        RuntimeControllerOperation::StopEnvironment,
+                        "stop-during-survey",
+                        Some(generation),
+                    ))
+                    .unwrap();
+                assert_eq!(stopped.running, Some(false));
+            } else if change == "profile" {
+                let mut recorded = service.controller.environment(&id).unwrap().clone();
+                let mut profile = service
+                    .controller
+                    .profile(&recorded.profile_id)
+                    .unwrap()
+                    .clone();
+                profile.generation += 1;
+                recorded.profile_generation = profile.generation;
+                service
+                    .controller
+                    .register_imported_environment(profile, recorded)
+                    .unwrap();
+            } else if change == "pending" || change == "physical-effect" {
+                let environment = &service.backend.state.environments[&id];
+                let request = request(
+                    RuntimeControllerOperation::RestartEnvironment,
+                    "operation-during-survey",
+                    Some(environment.environment_generation),
+                );
+                if change == "pending" {
+                    service.backend.state.pending = Some(PendingRuntimeMutation {
+                        request,
+                        realization_digest: environment.realization_digest.clone(),
+                        environment_generation: environment.environment_generation + 1,
+                        target_app_server_process_generation: environment
+                            .readiness
+                            .app_server_process_generation
+                            + 1,
+                        prior: environment.resources.clone(),
+                        resources: None,
+                        recovery_only: false,
+                        codex_update: None,
+                    });
+                } else {
+                    service.backend.state.physical_effect = Some(PhysicalEffectProgress {
+                        operation_id: Id::new("effect-during-survey").unwrap(),
+                        idempotency_key: request.idempotency_key,
+                        resources: environment.resources.clone(),
+                    });
+                }
+            } else {
+                let environment = service.backend.state.environments.get_mut(&id).unwrap();
+                match change {
+                    "generation" => environment.environment_generation += 1,
+                    "readiness" => environment.readiness.app_server_process_generation += 1,
+                    "runtime" => {
+                        let mut runtime = fake.lock().unwrap().codex_runtime.clone().unwrap();
+                        runtime.release = "changed-release".to_owned();
+                        environment.verified_runtime = Some(runtime);
+                    }
+                    "resources" => environment.resources.running = false,
+                    "storage" => {
+                        environment.resources.pending_storage_predecessor =
+                            Some(Box::new(environment.resources.clone()))
+                    }
+                    "drain" => {
+                        environment.codex_live.drain = Some(spacesuit_core::codex::DrainIdentity {
+                            process: activity.process,
+                            listener: spacesuit_core::codex::ProcessLifetime {
+                                pid: 100,
+                                start_time: 1,
+                            },
+                            proxies: Vec::new(),
+                        })
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            let state = service.backend.state.environments.clone();
+            let capability = service.capability_snapshot().unwrap();
+            fake.lock().unwrap().calls.clear();
+            release.send(()).unwrap();
+            assert!(
+                service
+                    .recover_next_environment(&mut None)
+                    .unwrap()
+                    .is_none(),
+                "{change}"
+            );
+            assert_eq!(service.backend.state.environments, state, "{change}");
+            assert_eq!(
+                service.capability_snapshot().unwrap(),
+                capability,
+                "{change}"
+            );
+            assert!(fake.lock().unwrap().calls.is_empty(), "{change}");
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn service_recovery_failed_service_inspection_is_not_process_absence() {
+        let (root, mut service, fake, _) = live_codex_fixture();
+        fake.lock().unwrap().recovery_service_failure = true;
+        assert!(service.recover_next_environment(&mut None).is_err());
+        assert_eq!(fake.lock().unwrap().calls, ["recovery-observe"]);
+        assert!(service.backend.state.pending.is_none());
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn service_recovery_observes_hub_while_pending_and_discards_changed_configuration() {
+        use spacesuit_collaboration_protocol::Configuration;
+        let (root, mut service, fake) = recovery_fixture(true);
+        let project = Id::new("project-1").unwrap();
+        let config = Configuration {
+            enabled: true,
+            ..Configuration::default()
+        };
+        let bundle = collaboration_bundle("current");
+        service
+            .configure_collaboration(&project, &Digest::of_text("first"), &config, Some(&bundle))
+            .unwrap();
+        let environment = service.backend.state.environments.values().next().unwrap();
+        service.backend.state.pending = Some(PendingRuntimeMutation {
+            request: request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "pending-during-hub-observation",
+                Some(environment.environment_generation),
+            ),
+            realization_digest: environment.realization_digest.clone(),
+            environment_generation: environment.environment_generation + 1,
+            target_app_server_process_generation: environment
+                .readiness
+                .app_server_process_generation
+                + 1,
+            prior: environment.resources.clone(),
+            resources: None,
+            recovery_only: false,
+            codex_update: None,
+        });
+        service.backend.state.validate().unwrap();
+        let (entered, waiting) = std::sync::mpsc::sync_channel(1);
+        let (release, released) = std::sync::mpsc::sync_channel(1);
+        {
+            let mut state = fake.lock().unwrap();
+            state.collaboration.configuration.as_mut().unwrap().enabled = false;
+            state.collaboration.generation += 1;
+            state.collaboration_gate = Some(RecoveryGate {
+                entered,
+                release: Arc::new(Mutex::new(released)),
+            });
+        }
+        assert!(service.start_service_recovery(&mut None).unwrap().is_none());
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        fake.lock().unwrap().collaboration_gate = None;
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("replacement"),
+                &config,
+                Some(&bundle),
+            )
+            .unwrap();
+        let current = deployment(&service);
+        let payloads = fake.lock().unwrap().collaboration.payloads.len();
+        release.send(()).unwrap();
+        assert!(
+            service
+                .recover_next_environment(&mut None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(deployment(&service), current);
+        assert_eq!(fake.lock().unwrap().collaboration.payloads.len(), payloads);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn service_recovery_reopens_uncertain_readiness_once_and_respects_a_concurrent_stop() {
         for stopped in [false, true] {
             let (root, mut service, fake) = recovery_fixture(false);
+            let environment_id = Id::new("env-project-1").unwrap();
+            let ownership = service
+                .controller
+                .environment(&environment_id)
+                .unwrap()
+                .ownership_fingerprint()
+                .unwrap();
             {
                 let mut state = fake.lock().unwrap();
                 state.environments.values_mut().next().unwrap().running = true;
@@ -13047,6 +16111,27 @@ mod tests {
                 }
             );
             assert!(service.backend.state.pending.is_none());
+            let followup = service.recover_next_environment(&mut None).unwrap();
+            if stopped {
+                // The failed repair retained the old logical running state.
+                // Accept the current stopped observation without another effect.
+                let followup = followup.unwrap();
+                assert_eq!(followup.outcome, RuntimeControllerOutcome::Observed);
+                assert_eq!(followup.running, Some(false));
+                assert_eq!(followup.environment_generation, Some(1));
+                assert_eq!(followup.app_server_process_generation, Some(3));
+                assert_eq!(followup.ownership_fingerprint, Some(ownership));
+                assert_eq!(followup.error_code, None);
+                assert!(
+                    !service
+                        .controller
+                        .environment(&environment_id)
+                        .unwrap()
+                        .running
+                );
+            } else {
+                assert!(followup.is_none());
+            }
             assert!(
                 service
                     .recover_next_environment(&mut None)
@@ -13113,7 +16198,7 @@ mod tests {
                     .unwrap()
                     .calls
                     .iter()
-                    .all(|call| matches!(*call, "inspect" | "cleanup-observe"))
+                    .all(|call| matches!(*call, "recovery-observe"))
             );
             drop(service);
             fs::remove_dir_all(root).unwrap();
@@ -13209,6 +16294,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -13473,6 +16559,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -13597,6 +16684,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -13720,6 +16808,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -13967,6 +17056,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -14089,6 +17179,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -14241,6 +17332,7 @@ mod tests {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
+            recovery_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),

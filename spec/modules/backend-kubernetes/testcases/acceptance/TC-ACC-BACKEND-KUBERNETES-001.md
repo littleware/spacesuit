@@ -7,12 +7,16 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-15'
+updated: '2026-10-21'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, HLR-PLATFORM-011, UC-KUBERNETES-HOSTING-001]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
 use_case_refs: [UC-KUBERNETES-HOSTING-001]
-automated_by: []
+automated_by:
+  - crates/spacesuit-runtime/src/installation/live_tests/model/controller_loss.rs::registered_model_control_continues_during_hub_loss
+  - crates/spacesuit-runtime/src/installation/live_tests/model/client_journeys.rs::online_slack_and_native_continuation
+  - crates/spacesuit-runtime/src/installation/live_tests/model/client_journeys.rs::slack_continues_after_hub_replacement
+  - crates/spacesuit-runtime/src/installation/live_tests/model/client_journeys.rs::strong_slack_and_native_continue_after_hub_replacement
 ---
 
 # Remote clients perform useful work in the same cluster environment
@@ -26,7 +30,11 @@ No user work or real credentials belong in fixtures or reports.
 ## Steps and expected results
 
 Use actual CLI, Desktop, Slack, phone and VS Code clients to perform useful work
-in the same environment and upstream thread, including with client A offline.
+in the same environment and upstream thread.
+Apply the owner-approved phone-interruption deferral in
+[K09](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k09).
+Retain the observed phone outcome; useful work, same-thread reconnect and the
+other clients' interruption requirements are unchanged.
 Verify default sudo, Codex work with forced bypass inside Spacesuit's container,
 persistent installed tools, saved runtime selection and independent Hub control.
 Qualify explicitly selected nested Codex sandbox use separately. A second
@@ -67,8 +75,70 @@ identities required by each case. Record K15, online K10 and default-off K29
 outcomes separately, contingent on exact local and cluster cleanup and public
 uninstall. Apply the K15 Slack cleanup verification exception in the
 [qualification rules](../../../../work-packages/026-kubernetes-hosting/acceptance.md#fixture-and-evidence-rules).
-Offline K10 and advertised collaboration retain their separate qualification
-requirements.
+Advertised collaboration retains its separate qualification requirements. The
+owner removed the additional offline-client K10 repetition on 2026-10-20.
+
+### Online client completion and owner handoff
+
+The owner requests completion of automatable Desktop, native-client and
+Slack observations. The subsequent owner direction removes the powered-off-machine
+and offline-client prerequisite and confirms separate-device Slack, Codex Remote
+and Codex Desktop use.
+Reuse the selected private candidate and existing bounded installed fixture,
+dedicated Slack app, browser session and native-client adapter. Extend only the
+local qualification harness and this direct procedure/evidence record. The owner
+subsequently authorized the bounded production repair for missing admission after
+Hub replacement, with focused contract cases, affected artifact rebuilds and
+real Slack/native requalification. Add no dependency, service or new client transport.
+
+Create one synthetic default environment and a second registered strong project
+within the existing two-project/three-environment limit. Through actual Chrome
+Slack, create the default task, make an independently tested file change, steer
+and interrupt exact active turns, upload a small synthetic attachment, reconnect,
+and continue after stopping and starting the owned Hub. Independently compare the
+actual upstream thread, turn history, environment, managed process and claims.
+For Hub replacement, submit the actual Slack continuation before reading the
+refreshed recorded connection; an old connection's Hub binding is stale by design.
+Require the new binding to name the exact replacement Hub, with matching installed
+protection and unchanged environment, boot, managed process and claims. Do not
+invoke a native lifecycle command to recover Slack. A focused Hub continuation
+may reuse separately identified earlier client results without repeating them.
+After the Slack reply, require healthy admission for the verified replacement Hub
+before any native lifecycle action. Exercise public native exec in explicit
+applied-input and ordinary saved-project modes, then an actual native CLI turn
+with a distinct edit and unchanged independent test on the same upstream thread.
+Preserve boot, process, environment and claims throughout. Cover default and
+strong network modes; clean each exact fixture through public removal.
+After the strong continuation passes, use actual Slack New task/Fresh to create
+one named session in the already registered strong project. Keep the total at
+two projects and two environments. Require a distinct admitted boot and upstream
+thread, non-root authority, a useful file change verified by the existing sum
+cases, preserved original work and exact cleanup. This also supplies K33's
+real-client Fresh observation; no client shutdown interval is required.
+Use a fresh official native CLI process to continue that Slack-created thread and
+make a distinct tested edit. For this useful-work observation, the existing
+native adapter may submit after the exact rendered thread identity and editable
+composer are present; require the resulting distinct file change, unchanged
+independent test and exactly one new completion. This is not a K25 readiness
+measurement and does not change its fresh status-card boundary.
+A second physical Windows machine is not required;
+record the native process independently. No powered-off-machine or fully closed
+originating-client interval is required.
+
+Drive Desktop only through the actual Windows UI and require useful work in the
+same thread. Unavailable capture or controls is BLOCKED; do not substitute a
+protocol client. Reuse previously passing
+online VS Code and duplicate-delivery assertions only with their original
+identities and the applicable impact review.
+
+Keep source/test files and coordination records small, with finite client-action
+deadlines and an immutable independent test. On failure, remove only the owned
+runtime through the public command and verify the original inventory and node
+profiles. A fixture deliberately retained for the owner's manual observations
+must be identified as pending cleanup, with exact continuation and removal
+commands; it cannot establish a complete-case PASS. The final manual procedure
+must cover any remaining assigned owner assertions under the current qualification
+rules. Do not repeat the removed offline-client checks.
 
 On the Windows reference client, the default model journey also opens native SSH
 with a terminal through the saved alias. One running remote command must report
@@ -191,3 +261,23 @@ reach the independently healthy hosting API or obtain its mounted credentials.
 The fixture verifies projected credential scope and removes only recorded owned
 resources after public hosting-runtime removal. Its live result belongs in the
 installation report; source presence alone does not qualify K28.
+
+### Qualification status
+
+Available Windows automatic assertions have passing local evidence under the
+qualification rules. On 2026-10-21 the owner exercised Desktop 26.1013.40934 and
+ChatGPT for iOS 1.2026.279 on the selected Kubernetes candidate after actual
+native 0.163.0 continuation. Independent checks passed for useful edits and the
+unchanged tests, Desktop interruption, one upstream task with eight preserved
+turns, and unchanged environment, app-server and storage identities.
+Phone reconnect reached that task, but the interrupted phone command finished;
+its conditional post-reconnect edit was not executed. Apply the owner-approved
+K09 deferral and retain that outcome without assigning an upstream cause.
+The Hub-admission repair has passing affected-path Default and Strong results.
+Detailed commands, artifact identities, failures and cleanup receipts remain
+local under the package's evidence-storage rule. Public K09 removal restored the
+exact cluster baseline and removed node profiles and native registrations.
+The reused Desktop connection remains for owner removal through the actual app;
+its importer has no automatic removal operation. That housekeeping item, the
+required macOS cell and G12 acceptance remain pending. No complete K09 or G12 PASS
+is claimed, and no additional offline or second-physical-Windows procedure is required.

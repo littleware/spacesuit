@@ -14,8 +14,8 @@ use std::{
 };
 
 use spacesuit_core::runtime_control::{
-    FreshWaitLease, RuntimeControllerCapabilitySnapshot, RuntimeControllerOutcome,
-    private_tls::ControlTlsAcceptor,
+    FreshOutcome, FreshReceipt, FreshWaitLease, RuntimeControllerCapabilitySnapshot,
+    RuntimeControllerOutcome, private_tls::ControlTlsAcceptor,
 };
 
 use super::*;
@@ -26,6 +26,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 const DISCONNECT_CHECK: Duration = Duration::from_millis(100);
 const SERVICE_RECOVERY_IDLE_INTERVAL: Duration = Duration::from_secs(5);
+const SERVICE_RECOVERY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 enum Work<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     Control(
@@ -42,18 +43,52 @@ enum AdminReply<R: RuntimeResources = spacesuit_provider_docker::DockerResourceS
         lease: Arc<FreshWaitLease>,
         completion: Receiver<ControllerAdminResponse<R>>,
     },
+    LaunchWaiting {
+        pending: FreshReceipt,
+        completion: Receiver<ControllerAdminResponse<R>>,
+        live: Arc<()>,
+    },
 }
 
-struct Published {
+struct Published<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     capability: Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure>,
     // A snapshot must not extend connection authority or retain a true liveness
     // bit while a provider blocks the next publication.
     lease: Weak<FreshWaitLease>,
     native_environments: std::collections::BTreeSet<Id>,
     launch: Option<spacesuit_core::runtime_control::FreshReceipt>,
+    workspace: Option<(spacesuit_runtime::WorkspaceReady<R>, bool)>,
+    statuses: Result<Vec<ControllerAdminResponse<R>>, RuntimeControllerControlFailure>,
 }
 
-impl Published {
+impl<R: RuntimeResources> Published<R> {
+    fn environment_status(
+        &self,
+        project_id: &Id,
+        environment_id: &Id,
+    ) -> ControllerAdminResponse<R> {
+        let statuses = match (&self.capability, &self.statuses) {
+            (Ok(_), Ok(statuses)) => statuses,
+            (Err(failure), _) | (_, Err(failure)) => {
+                return ControllerAdminResponse::Failed { failure: *failure };
+            }
+        };
+        statuses
+            .iter()
+            .find(|status| {
+                matches!(status, ControllerAdminResponse::EnvironmentStatus { report, .. }
+                    if &report.project_id == project_id && &report.environment_id == environment_id)
+            })
+            .cloned()
+            .unwrap_or_else(|| ControllerAdminResponse::EnvironmentStatus {
+                report: Box::new(spacesuit_core::operations::EnvironmentStatusReport::absent(
+                    project_id.clone(),
+                    environment_id.clone(),
+                )),
+                target: None,
+            })
+    }
+
     fn health(&self) -> RuntimeControllerControlResponse {
         match &self.capability {
             Ok(capability) => {
@@ -85,7 +120,7 @@ impl Published {
 #[derive(Clone)]
 struct Connections<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     work: SyncSender<Work<R>>,
-    published: Arc<RwLock<Published>>,
+    published: Arc<RwLock<Published<R>>>,
     quota: RuntimeControllerQuota,
 }
 
@@ -97,20 +132,109 @@ struct Waiting<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSe
     completion: SyncSender<ControllerAdminResponse<R>>,
 }
 
+struct LaunchWaiter<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
+    key: Id,
+    wait_for_services: bool,
+    // Receiver lifetime only; this carries no launch or host authority.
+    live: Weak<()>,
+    completion: SyncSender<ControllerAdminResponse<R>>,
+}
+
+fn publish_workspace<R: RuntimeResources>(
+    published: &RwLock<Published<R>>,
+    waiters: &mut Vec<LaunchWaiter<R>>,
+    workspace: spacesuit_runtime::WorkspaceReady<R>,
+    saved_inputs: bool,
+) {
+    let Ok(mut view) = published.write() else {
+        return;
+    };
+    view.workspace = Some((workspace.clone(), saved_inputs));
+    drop(view);
+    let response = ControllerAdminResponse::WorkspaceReady {
+        workspace: Box::new(workspace.clone()),
+    };
+    while let Some(index) = waiters
+        .iter()
+        .position(|wait| !wait.wait_for_services && wait.key == workspace.receipt.idempotency_key)
+    {
+        let wait = waiters.swap_remove(index);
+        let _ = wait.completion.try_send(response.clone());
+    }
+}
+
 struct Owner<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     service: RuntimeControllerService<R>,
-    published: Arc<RwLock<Published>>,
+    published: Arc<RwLock<Published<R>>>,
     lease: Weak<FreshWaitLease>,
     waiting: Option<Waiting<R>>,
+    launch_waiters: Vec<LaunchWaiter<R>>,
 }
 
 impl<R: RuntimeResources> Owner<R> {
+    fn prune_launch_waiters(&mut self) {
+        self.launch_waiters
+            .retain(|wait| wait.live.strong_count() > 0);
+    }
+
+    fn launch_reply(
+        &mut self,
+        response: ControllerAdminResponse<R>,
+        wait_for_services: bool,
+    ) -> AdminReply<R> {
+        self.prune_launch_waiters();
+        if let ControllerAdminResponse::Launch { receipt, .. } = &response
+            && receipt.outcome == FreshOutcome::Pending
+            && self.launch_waiters.len() < CONNECTION_LIMIT
+        {
+            let live = Arc::new(());
+            let (completion, receiver) = mpsc::sync_channel(1);
+            self.launch_waiters.push(LaunchWaiter {
+                key: receipt.idempotency_key.clone(),
+                wait_for_services,
+                live: Arc::downgrade(&live),
+                completion,
+            });
+            return AdminReply::LaunchWaiting {
+                pending: receipt.clone(),
+                completion: receiver,
+                live,
+            };
+        }
+        AdminReply::Complete(Box::new(response))
+    }
+
+    fn complete_launch(&mut self, response: ControllerAdminResponse<R>) {
+        let ControllerAdminResponse::Launch { receipt, .. } = &response else {
+            return;
+        };
+        self.prune_launch_waiters();
+        while let Some(index) = self
+            .launch_waiters
+            .iter()
+            .position(|wait| wait.key == receipt.idempotency_key)
+        {
+            let wait = self.launch_waiters.swap_remove(index);
+            let _ = wait.completion.try_send(response.clone());
+        }
+    }
+
     fn publish(&self) -> io::Result<()> {
+        // Expire workspace handoffs before any observation needed to publish
+        // the operation's terminal status, including a late service failure.
+        self.published
+            .write()
+            .map_err(|_| io::Error::other("controller publication failed"))?
+            .workspace = None;
         // Validate and build before taking the publication lock. No filesystem
         // or provider operation can run while a connection is reading it.
         let capability = self
             .service
             .capability_snapshot()
+            .map_err(|e| classify_error(&e));
+        let statuses = self
+            .service
+            .environment_statuses()
             .map_err(|e| classify_error(&e));
         *self
             .published
@@ -120,11 +244,14 @@ impl<R: RuntimeResources> Owner<R> {
             lease: self.lease.clone(),
             native_environments: self.service.native_environment_ids(),
             launch: self.service.pending_launch_receipt(),
+            workspace: None,
+            statuses,
         };
         Ok(())
     }
 
     fn complete_wait(&mut self) -> io::Result<()> {
+        self.prune_launch_waiters();
         if self.lease.strong_count() == 0 {
             self.waiting = None;
         }
@@ -182,6 +309,20 @@ impl<R: RuntimeResources> Owner<R> {
                 let _ = reply.send(response);
             }
             Work::Admin(request, reply) => {
+                let wait_for_services = match &*request {
+                    ControllerAdminRequest::LaunchPrepared {
+                        wait_for_services, ..
+                    }
+                    | ControllerAdminRequest::LaunchRegistered {
+                        wait_for_services, ..
+                    } => *wait_for_services,
+                    _ => true,
+                };
+                let launching = matches!(
+                    *request,
+                    ControllerAdminRequest::LaunchPrepared { .. }
+                        | ControllerAdminRequest::LaunchRegistered { .. }
+                );
                 let allow_delete = matches!(
                     *request,
                     ControllerAdminRequest::WaitAndClaimHostOperation { .. }
@@ -232,7 +373,13 @@ impl<R: RuntimeResources> Owner<R> {
                     admin_response(&mut self.service, *request)
                 };
                 self.complete_wait()?;
-                let _ = reply.send(AdminReply::Complete(Box::new(response)));
+                let response = if launching {
+                    self.launch_reply(response, wait_for_services)
+                } else {
+                    AdminReply::Complete(Box::new(response))
+                };
+                let _ = reply.send(response);
+                self.prune_launch_waiters();
             }
         }
         Ok(())
@@ -243,6 +390,8 @@ impl<R: RuntimeResources> Drop for Owner<R> {
     fn drop(&mut self) {
         if let Ok(mut published) = self.published.write() {
             published.capability = Err(RuntimeControllerControlFailure::Unavailable);
+            published.statuses = Err(RuntimeControllerControlFailure::Unavailable);
+            published.workspace = None;
         }
     }
 }
@@ -268,6 +417,8 @@ pub(super) fn serve<R: RuntimeResources>(
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
         launch: service.pending_launch_receipt(),
+        workspace: None,
+        statuses: Ok(service.environment_statuses()?),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
     let connections = Connections {
@@ -314,6 +465,7 @@ pub(super) fn serve<R: RuntimeResources>(
         published,
         lease: Weak::new(),
         waiting: None,
+        launch_waiters: Vec::new(),
     };
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
@@ -359,27 +511,54 @@ pub(super) fn serve<R: RuntimeResources>(
         reported_update_failure = update_failed;
         // Admission replies/published snapshots precede long provider effects.
         // A persisted pending creation is also picked up after Controller restart.
-        if owner.service.execute_pending_runtime_launch()?.is_some() {
+        let published = Arc::clone(&owner.published);
+        let waiters = &mut owner.launch_waiters;
+        if let Some((receipt, connection)) = owner
+            .service
+            .execute_pending_runtime_launch_with_workspace(&mut |workspace, saved_inputs| {
+                publish_workspace(&published, waiters, workspace, saved_inputs);
+            })?
+        {
             owner.publish()?;
+            owner.complete_launch(ControllerAdminResponse::Launch {
+                receipt,
+                connection: connection.map(Box::new),
+            });
         }
-        let recovery_wait = service_recovery_at.saturating_duration_since(Instant::now());
+        let recovery_wait = if owner.service.service_recovery_pending() {
+            SERVICE_RECOVERY_POLL_INTERVAL
+        } else {
+            service_recovery_at.saturating_duration_since(Instant::now())
+        };
         let wait = owner
             .service
             .collaboration_cleanup_wait_bound(now)
             .map(|wait| wait.max(cleanup_retry_at.saturating_duration_since(Instant::now())))
             .map_or(recovery_wait, |wait| wait.min(recovery_wait));
-        // Queued requests run before the next recovery tick. Nothing in the
-        // acceptors or health/quota path waits for this loop or for the provider.
+        // Queued requests run before starting or accepting a recovery survey.
+        // The acceptors and health/quota path never wait for this loop or provider.
         match requests.recv_timeout(wait) {
-            Ok(work) => owner.handle(work)?,
+            Ok(work) => {
+                owner.handle(work)?;
+                service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if Instant::now() < service_recovery_at {
+                let pending = owner.service.service_recovery_pending();
+                if !pending && Instant::now() < service_recovery_at {
                     continue;
                 }
-                let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {
+                let result = if pending {
+                    owner.service.poll_service_recovery()
+                } else {
+                    owner.service.start_service_recovery(&mut recovery_cursor)
+                };
+                if pending && owner.service.service_recovery_pending() {
+                    continue;
+                }
+                let failed = match result {
                     Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
                         eprintln!(
                             "Restored retained client services for {}.",
@@ -564,6 +743,35 @@ impl<R: RuntimeResources> Connections<R> {
             Ok(ControllerAdminRequest::QueryInstallationQuota) => {
                 ControllerAdminResponse::InstallationQuota { quota: self.quota }
             }
+            Ok(ControllerAdminRequest::PendingWorkspace {
+                project_id,
+                environment_instance,
+            }) => {
+                let view = self
+                    .published
+                    .read()
+                    .map_err(|_| io::Error::other("controller publication failed"))?;
+                match &view.workspace {
+                    Some((workspace, true))
+                        if workspace.resources.project_id() == &project_id
+                            && workspace.resources.environment_instance_id()
+                                == &environment_instance =>
+                    {
+                        ControllerAdminResponse::WorkspaceReady {
+                            workspace: Box::new(workspace.clone()),
+                        }
+                    }
+                    _ => ControllerAdminResponse::NoPendingWorkspace,
+                }
+            }
+            Ok(ControllerAdminRequest::EnvironmentStatus {
+                project_id,
+                environment_id,
+            }) => self
+                .published
+                .read()
+                .map_err(|_| io::Error::other("controller publication failed"))?
+                .environment_status(&project_id, &environment_id),
             Ok(request) => {
                 // Long provider effects run on the owner, but pending status is
                 // already committed and can be read without queuing behind them.
@@ -591,9 +799,18 @@ impl<R: RuntimeResources> Connections<R> {
                     ControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
                         | ControllerAdminRequest::WaitAndClaimHostOperation { .. }
                 );
+                let launching = matches!(
+                    request,
+                    ControllerAdminRequest::LaunchPrepared { .. }
+                        | ControllerAdminRequest::LaunchRegistered { .. }
+                );
+                let deadline = Instant::now() + WAIT_TIMEOUT;
                 match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
                     Ok(reply) if waiting => {
-                        return wait_for_host(stream, reply, Instant::now() + WAIT_TIMEOUT);
+                        return wait_for_host(stream, reply, deadline);
+                    }
+                    Ok(reply) if launching => {
+                        return wait_for_launch(stream, reply, deadline);
                     }
                     Ok(reply) => match reply.recv() {
                         Ok(AdminReply::Complete(response)) => *response,
@@ -646,9 +863,35 @@ fn wait_for_host<R: RuntimeResources>(
             response
         }
         Some(AdminReply::Complete(response)) => Some(*response),
-        None => None,
+        Some(AdminReply::LaunchWaiting { .. }) | None => None,
     }
     .unwrap_or(ControllerAdminResponse::FreshEmpty);
+    stream.set_nonblocking(false)?;
+    write_runtime_controller_frame(stream, &response)
+}
+
+fn wait_for_launch<R: RuntimeResources>(
+    stream: &mut UnixStream,
+    reply: Receiver<AdminReply<R>>,
+    deadline: Instant,
+) -> io::Result<()> {
+    stream.set_nonblocking(true)?;
+    let response = match receive_while_connected(stream, reply, deadline) {
+        Some(AdminReply::LaunchWaiting {
+            pending,
+            completion,
+            live,
+        }) => {
+            let response = receive_while_connected(stream, completion, deadline);
+            drop(live);
+            response.unwrap_or(ControllerAdminResponse::Launch {
+                receipt: pending,
+                connection: None,
+            })
+        }
+        Some(AdminReply::Complete(response)) => *response,
+        _ => return Err(io::Error::other("launch admission was not observed")),
+    };
     stream.set_nonblocking(false)?;
     write_runtime_controller_frame(stream, &response)
 }

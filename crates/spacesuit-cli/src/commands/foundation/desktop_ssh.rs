@@ -81,6 +81,9 @@ pub(crate) struct DesktopSshIdentity {
 }
 
 impl DesktopSshIdentity {
+    pub(super) fn host_alias(&self) -> &str {
+        &self.host_alias
+    }
     pub(crate) fn public_key(&self) -> &[u8] {
         &self.public_key
     }
@@ -211,6 +214,15 @@ pub(crate) fn prepare_identity(
     validate_project(project)?;
     let home = dirs::home_dir()
         .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
+    prepare_identity_at(&home, project, environment_instance, environment_id)
+}
+
+fn prepare_identity_at(
+    home: &Path,
+    project: &str,
+    environment_instance: &EnvironmentInstanceId,
+    environment_id: &Id,
+) -> Result<DesktopSshIdentity, CommandError> {
     let ssh = home.join(".ssh");
     ensure_directory(&ssh, false)?;
     let directory = ssh.join("spacesuit");
@@ -688,7 +700,7 @@ pub(super) fn register(
     selector: Option<&ConnectionSelector>,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let clients = identity.client_registration()?;
-    register_transport(identity, ready, selector, None, &clients)
+    register_transport(identity, ready, selector, None, &clients, true)
 }
 
 pub(super) fn register_kubernetes(
@@ -708,6 +720,18 @@ pub(super) fn register_kubernetes(
     let mut clients = identity.client_registration()?;
     clients.container = None;
     clients.kubernetes = Some(resources.clone());
+    let proxy = kubernetes_proxy(selector)?;
+    register_transport(
+        identity,
+        ready,
+        Some(selector),
+        Some(&proxy),
+        &clients,
+        true,
+    )
+}
+
+fn kubernetes_proxy(selector: &ConnectionSelector) -> Result<String, CommandError> {
     let executable = env::current_exe().map_err(|_| ssh_io("native executable discovery"))?;
     let executable = executable
         .to_str()
@@ -721,13 +745,122 @@ pub(super) fn register_kubernetes(
             format!("'{}'", value.replace('\'', "'\\''"))
         }
     };
-    let proxy = format!(
+    Ok(format!(
         "{} ssh-proxy --registered-project {} --session {}",
         quote(executable),
         quote(selector.project_id.as_str()),
         quote(selector.session.as_str())
-    );
-    register_transport(identity, ready, Some(selector), Some(&proxy), &clients)
+    ))
+}
+
+pub(super) fn declare_pending_docker(
+    identity: &DesktopSshIdentity,
+    selector: &ConnectionSelector,
+    target: &spacesuit_provider_docker::DockerTarget,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+) -> Result<(), CommandError> {
+    let mut clients = identity.client_registration()?;
+    clients.container = Some(ConnectionContainer {
+        target: target.clone(),
+        id: resources
+            .compute_instance_id
+            .clone()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?,
+        name: resources.container_name.clone(),
+    });
+    clients.kubernetes = None;
+    declare_pending(identity, selector, &clients)
+}
+
+pub(super) fn declare_pending_kubernetes(
+    identity: &DesktopSshIdentity,
+    selector: &ConnectionSelector,
+    resources: &spacesuit_provider_kubernetes::KubernetesResourceSet,
+) -> Result<(), CommandError> {
+    let _environment_set = lock_kubernetes_registration(resources)?;
+    let mut clients = identity.client_registration()?;
+    clients.container = None;
+    clients.kubernetes = Some(resources.clone());
+    declare_pending(identity, selector, &clients)
+}
+
+fn declare_pending(
+    identity: &DesktopSshIdentity,
+    selector: &ConnectionSelector,
+    clients: &ClientRegistration,
+) -> Result<(), CommandError> {
+    if selector_alias(selector) != identity.host_alias {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    // No old endpoint may satisfy the first preparation of this launch.
+    let endpoint = identity
+        .directory
+        .join(format!("{}.endpoint", identity.key_id));
+    if read_regular_file(&endpoint, MAX_SSH_CONFIG_BYTES)?.is_some() {
+        fs::remove_file(&endpoint).map_err(|_| ssh_io("pending SSH endpoint removal"))?;
+    }
+    let configuration = connection_wrapper(identity, Some(selector), clients, true)?;
+    replace_file(
+        &identity.directory.join(format!("{}.conf", identity.key_id)),
+        configuration.as_bytes(),
+        Some(0o600),
+    )?;
+    Ok(())
+}
+
+/// OpenSSH holds the static wrapper while preparation runs. Publish only the
+/// verified endpoint/host key and retain its exact recorded cleanup identity.
+pub(super) fn complete_preparation(
+    identity: &DesktopSshIdentity,
+    selector: &ConnectionSelector,
+    ready: RuntimeSshReady,
+    kubernetes: bool,
+) -> Result<DesktopSshRegistration, CommandError> {
+    let clients = identity.client_registration()?;
+    let proxy = kubernetes.then(|| kubernetes_proxy(selector)).transpose()?;
+    register_transport(
+        identity,
+        ready,
+        Some(selector),
+        proxy.as_deref(),
+        &clients,
+        false,
+    )
+}
+
+fn connection_wrapper(
+    identity: &DesktopSshIdentity,
+    selector: Option<&ConnectionSelector>,
+    clients: &ClientRegistration,
+    prepare: bool,
+) -> Result<String, CommandError> {
+    let alias = &identity.host_alias;
+    let connection = selector
+        .map(|selector| {
+            selector
+                .encode()
+                .map(|encoded| format!("{CONNECTION_PREFIX}{encoded}\n"))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let (preparation, failed_preparation) = match selector.filter(|_| prepare) {
+        Some(selector) => {
+            let command = preparation_command(
+                &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?,
+                selector,
+            )?;
+            (
+                format!("Match originalhost {alias} exec {command}\n"),
+                failed_preparation_cleanup(&command),
+            )
+        }
+        None => (String::new(), String::new()),
+    };
+    Ok(format!(
+        "{}{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
+        client_registration_prefix(clients)?,
+        identity.key_id,
+    ))
 }
 
 fn register_transport(
@@ -736,6 +869,7 @@ fn register_transport(
     selector: Option<&ConnectionSelector>,
     proxy: Option<&str>,
     clients: &ClientRegistration,
+    publish_wrapper: bool,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
     let known_hosts = identity
@@ -776,29 +910,17 @@ fn register_transport(
         identity.key_id,
         identity.key_id,
     );
-    let (preparation, failed_preparation) = match selector.filter(|_| proxy.is_none()) {
-        Some(selector) => {
-            let command = preparation_command(
-                &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?,
-                selector,
-            )?;
-            (
-                format!("Match originalhost {alias} exec {command}\n"),
-                failed_preparation_cleanup(&command),
-            )
-        }
-        None => (String::new(), String::new()),
-    };
     // Publish the exact reconnect and cleanup identity with the wrapper, even
     // when the subsequent SSH check fails before Desktop enrollment.
-    let client_registration = client_registration_prefix(clients)?;
-    let configuration = format!(
-        "{client_registration}{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
-        identity.key_id,
-    );
+    let prepare = proxy.is_none()
+        || clients
+            .kubernetes
+            .as_ref()
+            .is_some_and(|resources| !resources.defers_runtime_activation());
+    let configuration = connection_wrapper(identity, selector, clients, prepare)?;
     // Preparation may be called while OpenSSH is reading this static wrapper.
     // Only the endpoint include changes when a port or service is recovered.
-    if previous.as_deref() != Some(configuration.as_bytes()) {
+    if publish_wrapper && previous.as_deref() != Some(configuration.as_bytes()) {
         replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     }
     if read_regular_file(&endpoint_path, MAX_SSH_CONFIG_BYTES)?.as_deref()
@@ -1331,6 +1453,101 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn prepared_default_identity_is_reused_without_publishing_an_endpoint() {
+        let fixture = Fixture::new();
+        let instance = EnvironmentInstanceId::default();
+        let environment = Id::new(derive_environment_id("project-a", &instance).unwrap()).unwrap();
+        let identity =
+            prepare_identity_at(&fixture.0, "project-a", &instance, &environment).unwrap();
+        let private = identity.directory.join(format!("{}.key", identity.key_id));
+        let before = fs::read(&private).unwrap();
+        let repeated =
+            prepare_identity_at(&fixture.0, "project-a", &instance, &environment).unwrap();
+        assert_eq!(identity.public_key, repeated.public_key);
+        assert_eq!(fs::read(&private).unwrap(), before);
+        assert_eq!(
+            fs::read_to_string(fixture.0.join(".ssh/config"))
+                .unwrap()
+                .matches(INCLUDE_LINE)
+                .count(),
+            1
+        );
+        let names = fs::read_dir(&identity.directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 2);
+        assert!(
+            names
+                .iter()
+                .all(|name| name.ends_with(".key") || name.ends_with(".key.pub"))
+        );
+    }
+
+    #[test]
+    fn pending_connection_removes_old_endpoint_and_preparation_preserves_open_wrapper() {
+        let fixture = Fixture::new();
+        let selector = fixture.selector(EnvironmentInstanceId::default());
+        let (key_id, host_alias) =
+            identity_names("project-a", &selector.session, &selector.environment_id);
+        let identity = DesktopSshIdentity {
+            key_id,
+            host_alias,
+            directory: fixture.0.join("ssh"),
+            public_key: Vec::new(),
+        };
+        let wrapper = identity.directory.join(format!("{}.conf", identity.key_id));
+        let endpoint = wrapper.with_extension("endpoint");
+        fs::write(&endpoint, b"stale endpoint").unwrap();
+        let clients = ClientRegistration::default();
+        declare_pending(&identity, &selector, &clients).unwrap();
+        assert!(!endpoint.exists());
+        assert!(!wrapper.with_extension("known_hosts").exists());
+        let before = fs::read(&wrapper).unwrap();
+        assert_eq!(read_selector(&before).unwrap(), Some(selector.clone()));
+        assert!(
+            std::str::from_utf8(&before)
+                .unwrap()
+                .contains("Match originalhost spacesuit-project-a exec")
+        );
+        #[cfg(windows)]
+        let _reader = {
+            use std::os::windows::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&wrapper)
+                .unwrap()
+        };
+        let result = register_transport(
+            &identity,
+            RuntimeSshReady {
+                endpoint: RuntimeSshEndpoint {
+                    host_address: "127.0.0.1".into(),
+                    host_port: 0,
+                    runtime_user: Id::new("developer").unwrap(),
+                },
+                host_public_key: "fixture key".into(),
+                radio_endpoint: None,
+            },
+            Some(&selector),
+            None,
+            &clients,
+            false,
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("nonzero loopback port")
+        );
+        assert_eq!(fs::read(&wrapper).unwrap(), before);
+        let endpoint = fs::read_to_string(&endpoint).unwrap();
+        assert!(endpoint.contains("StrictHostKeyChecking yes"));
+        assert!(endpoint.contains("PasswordAuthentication no"));
+    }
+
     #[allow(dead_code)]
     mod kubernetes_fixture {
         include!(concat!(
@@ -1862,9 +2079,16 @@ mod tests {
         let invalid_endpoint =
             "OPS_INVALID_REQUEST: the SSH endpoint must use a nonzero loopback port";
         assert_eq!(
-            register_transport(&identity, ready.clone(), Some(&selected), None, &clients)
-                .unwrap_err()
-                .to_string(),
+            register_transport(
+                &identity,
+                ready.clone(),
+                Some(&selected),
+                None,
+                &clients,
+                true
+            )
+            .unwrap_err()
+            .to_string(),
             invalid_endpoint
         );
         let published = fs::read(&path).unwrap();
@@ -1894,7 +2118,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(
-                register_transport(&identity, ready, Some(&selected), None, &clients)
+                register_transport(&identity, ready, Some(&selected), None, &clients, true)
                     .unwrap_err()
                     .to_string(),
                 invalid_endpoint
@@ -1986,7 +2210,9 @@ mod tests {
         };
         // Windows must refuse the changed wrapper before advancing its endpoint.
         // The invalid port also prevents external SSH if publication regresses.
-        assert!(register_transport(&identity, ready, Some(&selector), None, &clients).is_err());
+        assert!(
+            register_transport(&identity, ready, Some(&selector), None, &clients, true).is_err()
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         assert_eq!(fs::read_to_string(&endpoint).unwrap(), endpoint_before);
         drop(reader);

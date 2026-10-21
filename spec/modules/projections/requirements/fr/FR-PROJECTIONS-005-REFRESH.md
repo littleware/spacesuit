@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-15'
+updated: '2026-10-18'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-REL-001]
@@ -74,18 +74,28 @@ And a moved ref content drift stale consent or failed command retains the prior 
 
 ## Data requirements
 
-### AC-7: Current configuration on managed reconnect
+### AC-7: Conditional refresh on managed activation
 ```gherkin
 Given project configuration or an eligible configured source changed since the previous connection
-When Spacesuit establishes a managed connection
+When local launch or managed activation reconciles the selected environment
 Then it stages and applies the current complete owned projections and current Codex settings before reporting them active
 And current model and effort govern the native Codex invocation unless explicitly overridden for that invocation
 And an immutable container-setting change preserves the existing workspace and Codex home through compute replacement
+And other changes use their existing activation rules without an unconditional compute or app-server restart
 And a failed source or activation returns failure or the declared unavailable result without erasing a prior complete target
 ```
 
+### AC-8: Reuse equal prepared inputs
+```gherkin
+Given current configuration and eligible selected inputs are proven equal to the existing prepared definition
+When Spacesuit executes or reconnects to the exact running environment
+Then it reuses those inputs without repeating full projection capture or publication
+And current ownership boot process transport and authority checks still govern access
+And source-content-only changes and unavailable sources are not treated as equal merely because the project document is unchanged
+```
+
 - Inputs: Existing owned target and receipt, projection refresh policy, stable source-version capture, target claim, current permissions and lifetime, and provider atomic-publication capability.
-- Outputs: Exactly one `synchronized`, `unavailable-with-prior`, or
+- Outputs when refresh runs: Exactly one `synchronized`, `unavailable-with-prior`, or
   `unavailable-without-prior` decision. Synchronized decisions carry an
   available source and real source version with optional prior version;
   unavailable-with-prior carries a real prior version, `retain-prior`, and a
@@ -97,9 +107,15 @@ And a failed source or activation returns failure or the declared unavailable re
   missing, empty, unreadable, partial, concurrent, and unstable capture as
   non-publishable metadata-only unavailability; validate and stage completely
   before publish; preserve read-only, lifetime, ownership, and no-write-back
-  semantics. A managed connection is an explicit re-materialization boundary
-  for current copied/generated project inputs: remove obsolete owned targets
-  after successful replacement and preserve unrelated workspace content.
+  semantics. Local launch and managed activation compare current eligible inputs
+  under the existing private capture rules before deciding whether materialization
+  is needed. Equal prepared inputs need no repeated full capture or publication;
+  unavailable or unverifiable sources keep their declared failure or warning
+  behavior. Do not persist a secret-derived equality fingerprint. Changed inputs
+  follow their existing activation rules: remove obsolete owned targets after
+  successful replacement and preserve unrelated workspace content. This comparison
+  does not refresh live content, follow Git refs or execute commands outside their
+  declared boundaries; Kubernetes host seed/refresh remains explicit.
   A Git-backed source never follows a ref outside its declared refresh flow and
   never mutates an immutable cache entry. A one-time command secret never
   refreshes; a refreshable command executes only at its declared boundary with
@@ -122,6 +138,9 @@ And a failed source or activation returns failure or the declared unavailable re
 6. Git ref moves between plan and fetch, cache commit matches while content
    digest differs, one-time command receives refresh, and refreshable command
    consent names the prior plan or command digest.
+7. unchanged project text with changed selected source bytes or environment
+   values; equal prepared inputs with changed boot/process identity; and an
+   unavailable source that previously had a complete prepared snapshot.
 
 ## Observability evidence
 

@@ -1,9 +1,6 @@
 //! Native capture for a saved cluster. Lifecycle and prepared-project ownership
 //! remain in the same shared Controller implementation used by Docker.
-use crate::{
-    ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration,
-    KubernetesControllerAdministration, PreparedProject,
-};
+use crate::{KubernetesControllerAdministration, PreparedProject};
 use spacesuit_core::{
     backend::ContainerImage,
     configuration::{ConfigurationDocument, ConfigurationError},
@@ -91,6 +88,7 @@ where
         .map_err(HostControlError::from)?;
     let mut provider = KubernetesRuntimeProvider::new(system.client().clone(), deployment.clone())
         .map_err(HostControlError::from)?;
+    let normal = !configuration.network_control_enabled();
     let (project, ()) = crate::preparation::prepare_project(
         root,
         configuration,
@@ -99,20 +97,12 @@ where
         Some(&binding),
         |_| {
             let image = ContainerImage::new(resolve_image(&reference)?.as_str())?;
-            Ok::<_, E>((image, false))
+            let layout = normal
+                .then(|| crate::installation::inspect_image_root_layout(&image))
+                .transpose()?;
+            Ok::<_, E>((image, false, layout))
         },
-        || {
-            system.ensure_controller()?;
-            let ControllerAdminResponse::InstallationQuota { quota } =
-                system.controller_admin(&ControllerAdminRequest::QueryInstallationQuota)?
-            else {
-                return Err(HostControlError::backend_rejected(
-                    "selected Controller quota is unavailable",
-                )
-                .into());
-            };
-            Ok((quota, ()))
-        },
+        || Ok((deployment.quotas, ())),
     )?;
     if project.projections.mounts != mounts {
         return Err(HostControlError::backend_rejected(
@@ -130,15 +120,7 @@ pub fn publish_sources(
     project: &PreparedProject,
     refresh: bool,
 ) -> Result<usize, HostControlError> {
-    let checked = system.controller_admin(&ControllerAdminRequest::CheckProjectName {
-        project_id: spacesuit_core::host_control::Id::new(project.configuration.project_id())?,
-        identity: project.dev_container_attach.clone(),
-    })?;
-    if !matches!(checked, ControllerAdminResponse::ProjectNameAvailable) {
-        return Err(HostControlError::backend_rejected(
-            "Controller could not verify the project name",
-        ));
-    }
+    system.check_project_name_for_registration(project)?;
     let sources = system
         .client()
         .prepare_source_bindings(system.deployment(), &project.projections.mounts)?;

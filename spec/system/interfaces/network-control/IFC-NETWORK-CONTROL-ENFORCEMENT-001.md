@@ -7,12 +7,12 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-10'
-version: 5.0.0
+updated: '2026-10-17'
+version: 6.0.0
 provided_by:
   module: network-control
   spec: SPEC-NETWORK-CONTROL-001-ENFORCEMENT
-breaking_change_from: 4.x
+breaking_change_from: '5.x'
 deprecation_date: null
 ---
 
@@ -261,9 +261,22 @@ optional policy listener binding. Early installation may precede primary startup
 opening additionally requires current container/restart/boot identity. A workload-reported namespace inode alone
 is insufficient. The engine independently binds and holds the namespace across
 the effect. Successful admission requires the actual normalized program matched
-and installed, fresh for at most 2000 ms by monotonic elapsed time. Restricted
-admission additionally requires healthy policy listeners. A cached Ready Pod or
-timestamp is not evidence. Shared host-control checks the same receipt and plan.
+and installed, fresh for at most 2000 ms by monotonic elapsed time. In both
+Kubernetes modes the closed supervisor first completes protected preparation,
+including any staged-package activation, and then records a boot-local attempt
+token and monotonic start instant. Only after receiving that token does the
+Controller obtain the final actual normalized primary-program read-back and,
+for restricted admission, current policy baseline, listener and endpoint bindings.
+Opening binds that exact preparation and token. The supervisor checks elapsed
+time from its own instant at the actual Closed-to-Open transition; time spent
+reading back, comparing, transporting or dispatching the request counts toward
+the bound. No caller clock, timestamp, cached Ready Pod or earlier observation
+substitutes for this proof. Missing, changed or expired preparation leaves a new
+boot closed. The private handshake and replay rules are defined in
+[IFC-BACKEND-KUBERNETES-PROVIDER-001](../backend-kubernetes/IFC-BACKEND-KUBERNETES-PROVIDER-001.md#private-protected-admission).
+This bounds new admission only, never the lifetime of admitted work or its
+authenticated same-boot continuation. Shared host-control checks the same receipt
+and plan. Docker retains its existing admission path.
 
 `KubernetesNetworkRealization` carries Controller-observed physical bindings in
 both the desired target and the matching observation. Its `privateControlIngress`

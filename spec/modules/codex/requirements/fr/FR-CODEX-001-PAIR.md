@@ -3,13 +3,13 @@ id: FR-CODEX-001-PAIR
 aliases: []
 type: fr
 title: Use one image-owned Codex runtime with compatible clients
-status: draft
+status: active
 module: codex
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-002]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-002]
@@ -107,7 +107,12 @@ And every direct tool runs inside the primary environment
 - `CDX_INCOMPATIBLE`: initialization or a required operation is unsupported.
 - None of these errors may fall back to another release or host harness.
 
-## Evidence
+## Observability evidence
+
+- Logs: `native_version` and `managed_version` in the bounded pair-check evidence, with the observed compatibility result.
+- Metrics: `app_server_count` is the observed process count for the selected environment; metadata/binary disagreements are test failures.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 Ordinary Rust tests and bounded platform journeys prove metadata/binary
 agreement, installed-client discovery, no startup release lookup, compatible

@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-17'
+updated: '2026-10-20'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -31,15 +31,57 @@ behavior against the relevant passing evidence and reuse that evidence where
 the exercised behavior and dependencies are unchanged. A changed commit identity
 alone does not require a repeated journey. New tests must address a concrete
 uncovered change or suspected defect; do not repeat the complete installed matrix
-or retry a failed journey merely to obtain a pass. Run current-head trusted full
-specification validation and merge when the review identifies no concrete blocker.
+or retry a failed journey merely to obtain a pass. Run current-head scoped
+validation under the ordinary feedback guidance and merge when review identifies
+no concrete blocker.
 
 T005, T006, T007, T008 and G12 remain open until their unchanged automatic and
 owner-manual requirements are met. The merge expands no support or qualification
 claim. Disclose unexplained earlier failures in the local qualification record
 and pull request; a later passing run alone does not establish their root cause.
 
+## Iteration and campaign boundaries
+
+The [ordinary development and profiling rules](acceptance.md#ordinary-development-and-profiling)
+govern every same-change feedback batch, including test compilation and cleanup.
+Validate changed schemas, traces, interfaces, work-package readiness and affected
+behavior proportionately to the decision, using five minutes as a planning target.
+Reuse verified task-owned fixtures
+and existing applicable evidence. A complete diagnostic baseline, fixed sample
+count, tool self-test suite or installed qualification matrix does not gate an
+ordinary implementation or profiling repair.
+
+The full journeys and endurance procedures below define separate qualification
+campaigns. Start one only when explicitly requested under the feedback guidance;
+past campaign instructions or a broad delivery goal do not authorize repetition.
+Missing campaign evidence remains unproven and cannot establish task completion,
+full K25, manual acceptance or G12. Actual safety and completion failures remain
+failures; incomplete diagnostic collection affects only the evidence it supplies.
+
 ## Footprint and ownership
+
+The 2026-10-20 Hub-replacement repair is limited to the existing Kubernetes boot
+admission implementation, its focused contract cases and the existing local
+Slack/native qualification adapter. Fresh network-install/read-back evidence may
+replace the retained binding only for the current owned Hub source on the same
+admitted boot with unchanged plan, policy binding and workload authority. Ordinary
+read-only recovery still cannot mint a new admission binding. Rebuild the affected
+native CLI and Controller/engine artifacts, retain unchanged workload/Hub pins,
+run actual Slack recovery followed by native useful work in both modes, and verify
+exact public cleanup. Use existing caches and the bounded cell; add no service,
+dependency, store, transport or bulk evidence. The removed offline-client
+prerequisite does not require a replacement shutdown procedure.
+
+The owner-requested K32 validation and attribution repair is bounded to the
+activated requirement declarations, their two directly affected testcase links,
+one small public-content test using existing Python dependencies, and a test-ID
+annotation in the existing Radio spool tests. It introduces no runtime telemetry,
+service or dependency. Inspect recorded image inventories and the latest official
+Codex package and its exact upstream sources for attribution. Historical package
+versions do not constrain new builds or managed updates. Retain concise review
+results and keep source downloads and inspection fixtures disposable. Do not
+replace running images or claim public distribution qualification from this
+private-candidate review.
 
 | Area | Bound |
 |---|---|
@@ -96,7 +138,7 @@ Uncertain ownership preserves recovery identities and fails cleanup visibly.
 These are test resources only: no production dependency, hook, code path,
 configuration setting, process, service, storage, DNS change or global trust
 change is introduced. Begin implementation only after T005's automatic assertions
-and exact cleanup pass and this amendment passes trusted full validation.
+and exact cleanup pass and this amendment passes scoped validation.
 
 For Strong owner probes and same-boot benign-DNS restoration, use the existing
 retained Kubernetes provider execution API with the saved environment resources.
@@ -110,7 +152,7 @@ changes 40 gross Rust lines across the existing `network.rs` and
 superseded owner-failure diagnostic: the combined change from the current
 candidate is 64 gross lines (35 additions and 29 deletions). Add no resource,
 dependency, process, production interface or execution path. Apply it after the
-direct testcase and plan amendment pass trusted full validation.
+direct testcase and plan amendment pass scoped validation.
 
 K17 separates incompatible public registration requests from closed-schema
 authority rejection and fixed strong runtime protections. Engine access and
@@ -136,7 +178,7 @@ Add no dependency, process, interface, store, source file or supervisor expansio
 The maintained base's release pins and notice inputs remain unchanged; a complete
 0.163.0 base-image release or notice refresh is outside this correction. Amend
 SPEC-CODEX-001-SESSION, TC-CON-CODEX-001, TC-CON-ENVIRONMENT-001 and this package's
-specification, plan and tasks before implementation. Run trusted full validation
+specification, plan and tasks before implementation. Run scoped validation
 of those direct amendments, then focused package/inspection checks and the
 affected installed Strong update and retained-work qualification. Bounded runtime
 facts remain separate from exact archive-inventory proof; existing acceptance
@@ -154,7 +196,7 @@ deadlines, uncertainty, request counts and effects; add no retry, query, interfa
 dependency, source file, process or store. This changes no acceptance assertion.
 Keep the canonical amendment within 30–45 gross lines in this plan, tasks and
 TC-CON-BACKEND-KUBERNETES-001. After the active K34 run is terminal with exact
-cleanup confirmed, run trusted full validation before implementation. Then run
+cleanup confirmed, run scoped validation before implementation. Then run
 focused checks, rebuild the host and Controller, freeze the artifacts and run
 the full Strong model selector once with diagnostics. Retain every assertion,
 public uninstall and independent cleanup. Existing manual-evidence and T006/T007
@@ -179,7 +221,7 @@ TC-INT-BACKEND-KUBERNETES-001. Emit it once to existing test stderr on unwind;
 remain silent on success. Keep deadlines, error classifications/uncertainty,
 request counts, assertions, cancellation, output bounds and cleanup unchanged.
 Add no RPC, timer, retry, file, dependency, helper process, interface or store;
-Default changes no production path. Run trusted full validation before Rust,
+Default changes no production path. Run scoped validation before Rust,
 then focused checks, host/Controller rebuilds and artifact freeze. Execute one
 full Strong journey, exact cleanup, then one full Default journey and exact
 cleanup. Before Controller deletion, use bounded log commands for its exact
@@ -233,12 +275,12 @@ this arrangement does not promise restoration after abrupt host termination.
 The strong invocation also supplies the positive policy witness in
 TC-SEC-BACKEND-KUBERNETES-001; it does not complete K33's negative cases or
 open-call count. Implement after the strong ordinary-Pod replacement extension,
-only once this amendment passes trusted full validation and T005's automatic
+only once this amendment passes scoped validation and T005's automatic
 assertions and exact local/cluster cleanup pass.
 
 Repair K07 restoration in existing `model/controller_loss/worker.rs` within
 120 gross Rust lines, including focused tests. Add no file, dependency, process
-or production change. Run trusted full validation before implementation, then
+or production change. Run scoped validation before implementation, then
 focused checks, one full Strong journey, then the existing full Default journey
 serially, with all assertions, public removal and independent cleanup.
 
@@ -272,8 +314,9 @@ reuse installation cleanup for claims, node files, namespaces and storage
 configuration. Uncertain identity or cleanup fails visibly and preserves recovery
 information. Keep evidence to concise identities, named assertions and phase
 intervals. This amendment changes test methods only. Implementation requires
-trusted full validation and the existing T005 automatic/cleanup gate; full K33
-acceptance still requires the reused journeys and owner-manual offline result.
+scoped validation and the existing T005 automatic/cleanup gate; full K33
+acceptance still requires the reused journeys and real Slack Fresh result under
+the current qualification rules.
 
 One Spacesuit installation is supported per cluster. Atomic creation of the fixed
 system Namespace establishes its identity. Repeated setup and additional native
@@ -301,10 +344,10 @@ Strong managed requirements use a read-only exact-file mount from the existing
 bootstrap ConfigMap and the shared prepared TOML. The existing seed step checks
 image-path collisions; verify root ownership, binding and digest without sudo.
 Changes/removal use stopped reconfiguration with exact ownership through
-interruption. Default Kubernetes may overlap app-server startup with input
-publication after admission, but publication completes before supported client
-access to the new boot. Docker retains publication before process startup;
-strong Kubernetes verifies its protected mount before opening.
+interruption. Both Kubernetes modes publish selected initial inputs and
+authentication after boot admission and before the first app-server/sshd start.
+Docker retains its existing publication-before-start order; strong Kubernetes
+also verifies its protected mount before opening.
 
 ## Interfaces and native behavior
 
@@ -366,7 +409,7 @@ finite supervised PowerShell command to create the clone with an owner-only ACL
 before writing credential bytes through private stdin. Temporarily change
 only the exact fixture-owned saved runtime; preserve its identity and project
 binding, and restore before deleting the clone or public cleanup. Add no dependency,
-source file, production path, sidecar or retained transcript. Trusted full validation
+source file, production path, sidecar or retained transcript. Scoped validation
 precedes implementation; qualification remains open until the integration testcase's
 complete observations pass.
 
@@ -463,7 +506,7 @@ bound creation, writing and reading, and remove it during existing cleanup.
 Diagnostic file writes add overhead to recorded timings. Only the direct testcase's
 three methods, local ordinals, request stages and capture markers may be retained or emitted.
 Add no RPC, retry, timer, dependency, worker or process; change no deadline,
-acceptance assertion or cleanup guarantee. Run trusted full validation before code.
+acceptance assertion or cleanup guarantee. Run scoped validation before code.
 Focused checks must prove schema/bounds, incomplete-evidence handling and normal-build exclusion.
 Then perform isolated host builds and freeze their artifacts with current images unchanged.
 Run exactly one full Default journey, no Strong, with public uninstall and independent
@@ -491,13 +534,18 @@ all remaining installation, retained-state and cleanup assertions.
    and closed next-start update activation.
 7. T007: qualify faults, drift/open-stream cutoff, automatic node recovery, upgrades
    and exact cleanup.
-8. T008: run complete frozen-candidate acceptance and record G12.
+8. T008: qualify the frozen candidate under the qualification rules and record G12
+   only after full acceptance.
 
 The bounded execution exceptions in [tasks](tasks.md) permit automatic T006 after
 T005's automatic assertions and exact cleanup pass, and automatic T007 after all
 T006 automatic assertions and exact cleanup pass. T005's owner-manual results and
-T006's owner-manual K33 result may remain pending. Required manual evidence remains
-an entry condition for T008 and a completion condition for T005, T006 and G12.
+T006's required real-client results may remain pending. T008's automatic entry, evidence
+reuse and deferred manual procedure/result readiness follow the authoritative
+[qualification rules](acceptance.md#fixture-and-evidence-rules). Manual evidence
+remains required for assertions assigned to the owner. The 2026-10-20 removal of
+the offline-originating-client prerequisite supersedes earlier shutdown procedures;
+the owner's separate-device verification is recorded in the qualification rules.
 
 Each stage is separately reviewable with focused verification; T002 is independently
 mergeable before Kubernetes effects. Shared conformance must find one implementation.
@@ -505,11 +553,13 @@ User documentation and the public project schema describe behavior as merged.
 
 ## Performance and rollout
 
-Measure shared launch on Docker in T002. K25 owns the measurement procedure:
-one warm-up and 20 measured samples each for warm start, actual Codex-client
-attachment through `spacesuit launch --connect`, SSH-shell attachment and status.
-Report attachment distributions separately. The warm launch goal is 2–3 seconds;
-p95 targets are start 15 s, each attachment 6 s and status 1 s. All latency targets
+K25 owns the measurement procedure for warm start, actual Codex-client attachment
+through `spacesuit launch --connect`, SSH-shell attachment and status. Ordinary
+feedback uses proportionate representative observations, with actual counts and
+individual times for small samples. Report supported
+quantiles only with their sampling method and count. The warm launch goal is
+2–3 seconds; p95 targets are start 15 s, each attachment 6 s and status 1 s.
+All latency targets
 are advisory; measurement, automation, useful work, CPU/RSS bounds and security
 remain required. Keep K25 separate from broader Docker/G9 performance qualification
 under NFR-PLATFORM-PERF-001.
@@ -519,6 +569,278 @@ storage attach separately. Use event-driven readiness and short justified recove
 waits; never recopy or reverify the image runtime on every start. Address measured
 straightforward bottlenecks, remeasure and report remaining misses and known causes.
 Further optimization requires owner direction.
+
+Validate the directly affected contract before optimization. Profiling is optional;
+record available before/after timings and coverage without requiring a complete
+baseline. Shared live request totals are observations, never expected-count equality
+assertions or wait barriers; only deterministic tests controlling every sender may
+assert exact counts. Collector mismatches or incomplete capture make affected
+metrics partial or unavailable; they cannot by themselves fail a product-behavior
+verdict or block implementation.
+Keep K25's completion boundaries and distinguish client readiness from later
+useful-work proof. The bounded implementation is:
+
+1. Reuse verified installation and exact-target facts within one bounded read-only
+   operation. Keep fresh checks at effects, credential delivery and result acceptance;
+   in particular, recheck the three Namespace UIDs after owner exec opens and before
+   writing private request bytes. Mutations and changed or failed observations
+   invalidate affected facts; independent requests start with current observation.
+2. Receive the existing engine Hello and send Inspect on the same connection for
+   one exact target. Preserve Apply's separately prepared engine-incarnation check,
+   current admission, policy readiness and boot-bound opening.
+3. Derive related readiness fields from one coherent current observation. During
+   deep inspection or package execution/activation/recovery, combine fixed
+   image/package metadata reads and validate them before invoking the package's
+   version command as the unprivileged runtime user. Ordinary status follows the
+   separate bounded observation below.
+4. Start or wait for the Controller only when current selection requires it, before
+   request delivery. Native preparation may use quotas from the already validated
+   immutable Deployment; Controller initialization and authoritative quota admission
+   remain unchanged. Uncertain delivery never triggers another launch request.
+5. Use the existing owner queue and launch identity for a bounded completion reply
+   carrying the existing ready connection result. Preserve pending reconciliation
+   after timeout or disconnect and keep health responsive while the operation runs.
+6. Preserve Controller-independent authenticated same-boot attachment, degraded
+   continuation, drift cutoff, exact ownership and unknown-completion handling.
+7. Select proportionate affected boundary checks and useful representative before/after
+   observations. Report physical exchanges, timings, actual counts and missing coverage.
+
+The approved safety correction also enforces the existing new-boot freshness
+bound inside the protected Kubernetes supervisor. Split its private path into
+closed PrepareOpen and token-bound Open, with the exact messages and replay rules
+in IFC-BACKEND-KUBERNETES-PROVIDER-001. Generate token material before any staged
+activation, then record the successful full preparation, token and local instant
+only after activation finishes. An identical successful preparation while Closed
+may refresh the attempt without reactivation; changed preparation refuses, and
+failed activation cannot become success from a selected symlink. Both modes obtain
+new final actual network evidence after preparation; strong also obtains current
+policy baseline/listener/endpoint bindings. Enforce the network interface's bound
+at the actual Open transition, with no caller clock or legacy fallback. Exact
+committed Open replay does not respawn children or impose a lease on admitted work.
+Keep Docker's separate no-argument supervisor path unchanged. Qualify preparation
+failure, refresh/replay, boot/token mismatch and the canonical elapsed-time boundary
+through existing focused tests. The affected K23/K33 journeys retain their assertions
+as separately requested qualification campaigns.
+
+Keep this work in the existing Rust supervisor, provider, shared runtime, CLI and
+focused tests. The original observation/admission optimization adds no production
+process, store, persistent cache, general batching protocol, public schema or
+provider port. The subsequent running-path amendment below changes only the
+directly named existing interfaces. The only workload-image change
+permitted for the original K25 comparison is the supervisor replacement defined in K25;
+report the combined safety/performance result with its provenance. Complete
+comparative qualification includes matched per-arm bare-Pod measurements; missing
+controls limit the timing claim without blocking implementation. Reuse existing
+bounded phase records and local qualification tooling; retain concise measurements
+   only and remove temporary instrumentation at handoff.
+Request observations never waive a security check. Manual gates and G12 require
+their complete stated evidence.
+
+### Prepared startup and running paths
+
+On 2026-10-18 the owner approved separating startup from ordinary status, exec
+and reconnect, including the lightweight status JSON contract. The owning
+ADR-025, host-control/runtime and operations interfaces define these paths:
+
+- Registration captures and validates reusable selected inputs and an available
+  image. Registered-only startup consumes those inputs without recapturing an
+  absent native checkout. First launch still allocates owned compute/storage,
+  prepares the workspace and services, and completes new-boot admission.
+- A configuration-backed managed connection first checks effective configuration,
+  selected copied-source contents/membership and binding identity. Nonsecret
+  fingerprints and the runtime interface's transient fixed-size private digest
+  use existing storage and source rules through authenticated private administration.
+  Do not hash live-source contents or log, publish, persist or cache private digests.
+  Equal inputs reuse authoritative preparation; changed inputs use existing
+  preparation and activation, with replacement only where existing immutable
+  setting or stopped-reconfiguration rules require it. Explicit refresh and
+  auto-update false keep their specified behavior.
+- An unchanged running request authenticates the exact owned boot/process and
+  existing authority directly, without another launch operation, workload
+  realization, network Apply, projection publication or SSH/app-server setup.
+  Current authority, credential and ownership boundaries remain mandatory. A
+  changed, stopped, missing or unknown identity cannot use this path.
+  The comparison response may suppress the separate collaboration configuration
+  exchange only for its specified running, disabled, absent-state case. Reuse
+  the existing durable state read; keep comparison read-only and retain all
+  enabled and pending-cleanup retries. Add no state, request or framework.
+- Ordinary status performs a bounded current compute/process observation and
+  labels recorded lifecycle and last full verification separately. It neither
+  claims current compatibility/network proof from historical evidence nor repairs
+  or starts anything. Explicit deep status and doctor keep the existing full audit.
+
+Keep the change in existing Rust modules, private administration and selected
+registration/environment records. The new closed status report and private input
+comparison are the necessary interface amendments; add no service, database,
+readiness lease, general cache or metrics system. Update current consumers and
+direct contract tests together before implementation. Preserve new-boot
+PrepareOpen/read-back/Open, degraded continuation and drift containment.
+
+Automatic Codex discovery/download and update-only runtime observation belong to
+the existing background preparation workers. The owner checks candidate and
+policy eligibility before requesting any such observation; no-candidate,
+already-current and already-deferred cases must not probe the runtime on the
+foreground owner queue. Preserve the existing serialized activation, idle/drain
+checks and strong-mode closed-start activation. An unchanged connection does not
+enter update selection or activation. Focused tests distinguish background
+preparation from a real pending activation; the prior update-disabled latency
+samples are not evidence of update-related delay.
+
+The owner's subsequent asynchronous-recovery and combined-request direction adds
+one read-only recovery worker and one configured Kubernetes shell-exec handoff.
+Keep the five-second quiet trigger, one selected environment and one in-flight
+worker, using the existing provider fork and a bounded result channel. The worker
+has no store/journal handles or effects. Consume its coherent result through the
+existing owner's observation validation after exact current-state checks; discard
+stale results. Healthy acceptance performs no provider I/O. Exceptional recovery
+retains owner/journal authority and fresh effect-boundary checks, without a hidden
+query cache, new durable revision or a second recovery state machine.
+
+The private `OpenExec` entry selects current, saved or explicitly applied inputs
+under the serialized Controller owner. Its closed handoff reuses `AppServerRequest`
+and the accepted input reference; command I/O goes directly to the Runtime with
+the provider interface's current checks and bounded prefix. Ordinary comparison
+stays connection-only. Default mismatch uses existing preparation/launch and then
+consumes final facts directly. Only definite pre-command not-started permits one
+ordinary startup/setup using the reference; retain collaboration configuration on
+that fallback. Applied mode uses current applied running state without any setup,
+configuration or startup. Healthy enabled collaboration remains eligible. Unknown,
+incompatible, changed or security-refused results never trigger command replay.
+The input decision is a finite snapshot, not a lease through command start; fresh
+Runtime binding checks remain mandatory. No Controller I/O proxy or config replica
+is introduced, and Controller loss after handoff does not break the command stream.
+One combined request means one request per participating Controller/Runtime
+boundary, not one Kubernetes GET per resource or removal of action-boundary fences.
+Startup, SSH and headless consolidation remain separate work under the same owner
+direction; this step neither implements nor qualifies those paths.
+
+Keep implementation in existing core/provider ports, Controller service/owner,
+CLI execution and protected helper modules and directly affected tests. Add one
+transient in-process worker/result and the closed private OpenExec selection/result;
+the explicit CLI applied-input option belongs to command selection. Add no process,
+service, dependency, public operation-schema field, persistent field or store.
+Reuse `AppServerRequest`, existing framing and provider failure types. The owner
+accepts the result directly, never by storing a one-use observation cache. Review
+the source-file/line footprint before code, and ship the paired CLI, Controller
+and helper after the two private IFC major amendments pass scoped validation.
+Focused tests block the worker, invalidate its captured owner state and exercise
+definite absence versus every uncertain delivery class. Reuse the existing release
+comparison and exact cleanup; do not claim full K25, T008 or G12.
+
+The next bounded reconnect change combines retained owner SSH validation and
+transport through the immutable guard's existing prefix followed by a fixed Rust
+loopback relay. Preserve the provider contract's current checks and SSH security;
+add no sshd hook, shell forwarding, public schema, dependency, listener or store.
+Expected implementation is roughly 70–130 production lines in existing supervisor,
+provider SSH/process, transport and CLI SSH-proxy routing modules, plus focused
+existing fixture coverage. A saved retained target's failure propagates without
+retrying through new access; only absent saved resources select the existing new
+access path.
+One helper lives only for the connection, with at most one I/O pump thread.
+Before implementation, independently review this seven-artifact amendment and
+run scoped trusted validation. Verify actual bidirectional SSH, input half-close,
+remote EOF and cancellation cleanup, then repeat the bounded release reconnect
+observation. New-authority startup and headless consolidation remain outstanding;
+this retained transport result does not qualify those paths or complete G12.
+
+Focused release verification uses one owned installation, one active measured
+environment at a time and an explicit frozen candidate release CLI and release
+Controller image. Use a frozen release baseline when available; unavailable
+baseline coverage does not gate implementation or candidate verification. Compare
+only matching commands and build profiles, and label other historical evidence.
+Preregister outside the timer, then measure first
+launch before any seed exec. Measure unchanged exec, actual saved-alias SSH and
+ordinary status separately for a small representative series, initially three
+individually reported rounds on the same boot; report first use separately and
+make no p95 claim from these samples. Exercise a changed local
+configuration through the public command and prove the selected change and retained
+work. Check exact Pod/container/process/storage continuity outside unchanged-path
+timers. Source/input comparisons need deterministic focused tests for equality,
+edits, deletion, missing inputs, canonical private-digest membership/length bounds,
+fixed-size requests for large valid captures, explicit refresh, auto-update false and changed
+registration/runtime/root identities. Failures and unknown observations must
+remain visible. Native and Controller request counts, when available, are
+observations rather than exact live barriers.
+
+The owner targets roughly 600 ms for unchanged exec/reconnect/status. Measure and
+report misses without weakening security to reach that target. First launch is
+reported separately against the existing warm-start goal. Setup, artifact switch
+and final public uninstall are outside timings; independently verify exact cleanup.
+This focused comparison does not complete the full K25 resource campaign, T008 or
+G12, and does not authorize unrelated manual or security qualification campaigns.
+
+The bounded startup correction also handles SIGTERM in the protected supervisor's
+existing event loop, using the hosting design's whole-boot Close semantics in
+both Closed and Open states. Register before child creation and prioritize a
+pending termination event before another control request. An in-progress
+synchronous handler can delay the event; this is not an interruptible-handler or
+graceful-child-drain redesign. Keep runtime-only StopRuntime HUP behavior unchanged.
+
+Limit authored implementation changes to the supervisor's existing `protected.rs`,
+`Cargo.toml`, the existing package's `Cargo.lock` dependency edge, and
+`tests/protected_boot.rs`. Add the already-locked `signal-hook` 0.3.18 as a Linux
+dependency with default features disabled. Its safe pipe registration uses one
+`UnixStream` pair, two descriptors and the existing poll loop, respecting the
+workspace's unsafe-code prohibition. Expect fewer than 130 added Rust lines,
+including focused tests; add no source file, thread, process, store, wire message,
+privilege, seccomp exception or provider orchestration. Retain the configured
+30-second termination grace and every exact Pod-absence, zero-replica and storage
+ownership check. Signal delivery and supervisor exit cannot replace those checks.
+
+Build the existing helper-builder stage and one private workload candidate over
+the current immutable parent
+`docker.io/library/spacesuit-base@sha256:ff197bd1014ffa64e86edcf333025a0a03ca2654b89aa15e780ed0e08c354068`,
+replacing only the two supervisor paths allowed in K25. Record source, build,
+binary and image identities and verify that the existing notices cover the
+already-locked dependency. Keep base packages and Codex unchanged; this correction
+requires no Controller or CLI rebuild. Do not substitute the candidate into a
+running frozen measurement or use the old supervisor's results to qualify it.
+
+Extend the existing owned real-PID-1 fixture with the contract testcase's Closed
+and Open TERM cases, fresh Closed restart and stale-admission refusal. Rerun the
+existing supervisor suite, including HUP drain and PrepareOpen boundaries. Then
+use one first-launch observation with the new candidate to report seed-handoff
+phase time and actual useful readiness, preserving physical fences and exact
+cleanup. Keep concise results; this adds no full security or K25 campaign and
+does not complete T008 or G12. Validate this direct amendment and review the frozen
+diff before implementation.
+
+The owner-authorized initial-authentication correction removes the temporary
+app-server created by Open and stopped again for initial credential publication.
+Open instead admits a childless boot. Existing shared initialization and current
+API-exec publication checks run before the first StartRuntime, which starts Codex,
+sshd and their existing child-exit supervision. Keep observed process generation
+zero until that first child exists, separately from Open's positive intended
+generation; the first request must match that intention, including a successor's
+prior generation plus one. Preserve current installed-artifact verification and
+authorized cached updates before first start. Later changed credentials retain
+the existing exact-child stop, publication and restart behavior.
+
+Keep this implementation in the existing protected supervisor, Kubernetes
+physical-observation, boot and process-control code and directly affected tests.
+The existing shared resource trait and launch owner also retain the already-
+returned successful start observation through the Kubernetes resource adapter;
+Docker keeps its existing resource value. Verify unchanged provisioned resources,
+primary ownership and current compute identity, and save the actual started
+generation/readiness without another query or result type. This requires only
+the existing core runtime resource port, shared launch code and Docker/Kubernetes
+resource implementations.
+Separate complete boot/protection admission from strict process/session readiness
+using existing observations; do not invent a running generation or a second
+state machine. A never-started boot cannot use retained execution or connection
+authority. API-exec initialization remains available only through current boot,
+network and storage checks. No new dependency, message, flag, grant, module,
+process, service, store or secret payload is needed. Preserve the existing shared
+launch order and Docker behavior.
+
+Validate the direct interface/schema, hosting/strong launch order and contract/
+security intent before implementation. Extend the existing PID-1 fixture and
+focused shared launch/provider tests for childless Open, initial publication
+before one start with no stop, failed publication, stale keys/boot/generation,
+cached updates and retained-access refusal. Keep all existing token, HUP, TERM,
+later-refresh and readiness assertions. Rebuild the paired Controller/supervisor
+artifacts and rerun the approved focused release observations with exact cleanup;
+this does not reopen a full security or K25 campaign or complete T008/G12.
 
 Registration freezes the runtime and available image. Default Codex updates activate
 at observed idle in the same Pod; running strong environments defer until start.
@@ -531,13 +853,162 @@ state unchanged and never run duplicate writers. Environment removal deletes its
 disk through claim ownership; stop/Pod replacement preserves it indefinitely.
 Runtime uninstall and retained reinstall follow hosting design section 11 and K27.
 
+### Normal-mode registration and single-Pod seeding
+
+Apply the owner-authorized 2026-10-19 amendment in the existing registration,
+prepared-project/provider request, seed and workload lifecycle code. Capture the
+exact image's bounded root layout once through the qualified native Docker
+connection and save it in existing private project storage. Use one temporary
+non-root inspection container, remove its exact identity/anonymous volumes and
+retain only the ordinary image cache. Add no service, store, public flag or
+dependency. Registration creates no environment or PVC.
+
+Predeclare final mounts for normal first seed and image replacement and retain the original Pod through
+init completion and useful admission. Verify returned layout, remove init from the
+future OnDelete template, and make completed init retries read protected metadata
+without modifying retained files. Keep interrupted data protection/recovery and
+all current ownership/admission checks. Strong seeding and replacement stay as-is.
+Extend existing focused registration/provider/seed tests and the existing local
+fixture for custom-directory persistence, exact Pod UID, interrupted/completed
+retry behavior and offline image changes. Preserve existing explicit storage
+transfer behavior and tests without adding migration or deferred cleanup. Rebuild the paired candidate
+artifacts, measure registration separately, compare normal first launch to the
+recorded baseline and verify exact fixture cleanup. No broad security/resource
+campaign or new evidence system is part of this amendment.
+
+### Normal workspace and initial-publication batching
+
+The owner authorizes the follow-on batching amendment. Keep the current modules
+and data of record. Refactor existing publisher command construction into reusable
+preparation/verification functions and execute their fixed commands in one bounded
+normal-mode initial-publication call. The existing neutral provider port accepts
+the same typed projection/auth inputs plus the shared owner's source-change
+decision; it adds no wire operation or serialized executable program. Preserve
+current stream/content limits, secret redaction/zeroization and per-target checks.
+Transient owned scratch is cleaned on exit; no second persistent payload cache,
+new dependency, daemon, service or store is introduced. Keep running-process
+refresh and Strong mode on their existing paths.
+
+Combine adjacent workspace commands while retaining the durable Acquiring to
+Publishing boundary and exact-commit checks. Default native SSH identity/scaffolding
+is prepared during normal registration, with endpoint/server-key publication still
+at launch. Existing image facts and captured bytes remain the canonical prepared
+inputs. Do not add node pre-pull machinery or cache dynamic admission observations.
+Expected scope is the existing shared publisher/provider/runtime/CLI files, a small
+publisher batching module and their direct tests; no standalone probe is needed.
+
+Validate the direct lifecycle/hosting/provider and security/test intent before
+implementation. Exercise batch failure, preserved refreshed authentication, unsafe
+targets, workspace interruption/recovery and unchanged Strong behavior. Rebuild the
+paired native/Controller candidate, rerun the existing single-Pod persistence
+fixture and record storage-ready wait separately from actual seed work and main
+startup, including timestamp precision. Measure registration separately and retain
+exact cleanup. Keep T007 in progress and T008/G12 unqualified.
+
+### Native-to-Controller handoff measurement and optimization
+
+Apply the owner's 2026-10-19 follow-on request as a bounded amendment in the
+existing CLI, native administration and Kubernetes owner-exchange code. First
+instrument with existing metadata-only phase timers and freeze a baseline release.
+Use the existing installed fixture and actual CLI registration, retaining only
+the private image registry lookup arrangement at the Docker executable boundary.
+A small disposable fixture shim may serve the exact recorded platform descriptor
+and delegate every ordinary Docker operation to its exact real executable; it is
+not product code, a registry service or an availability claim. Its source/binary
+and temporary invocation directory are bounded and task-owned.
+Keep native client declarations in a task-owned temporary Codex home; retain the
+explicit selected authentication source. Exercise real declaration writing and
+SSH verification without importing disposable connections into the owner's
+running Desktop. This comparison does not qualify the Desktop UI.
+
+Measure two fresh normal launches and checked useful work before selecting the
+optimization. Attribute native setup, Controller selection/opening/completion,
+reply acceptance and client registration. Choose only demonstrated expensive
+work while preserving authority, observation fences, storage and protocol behavior.
+Do not cache observations across fences. If the
+evidence instead requires a new interface, dependency or ownership boundary,
+present that expansion before implementation. Revalidate directly affected design
+and test intent if the selected mechanism changes the drafted scope.
+
+The two measured baseline launches put 1.065/1.094 seconds in Windows Desktop
+declaration/import, compared with 0.408/0.426 seconds in SSH registration and
+roughly 0.05 seconds in Controller selection plus final acceptance. A three-pair
+hidden no-op probe measured 443–480 ms for the current PowerShell cmdlet and
+386–415 ms for direct .NET process activation. Select that bounded wrapper change;
+preserve shell activation, hidden startup, inherited environment, immediate error
+reporting and the existing supervision. Exercise real launch afterward and report
+the actual difference, including the larger scheduling/storage variation. Do not
+change Kubernetes identity reads for this sample's small read cost.
+
+Expected authored footprint is a few existing phase call sites, the measured
+handoff implementation and its existing tests, and one bounded extension of the
+local architecture fixture. Add no product process, service, store, public option
+or dependency. Keep sandbox/admission, exact ownership, exclusive storage writers,
+flushes, recovery journals and retained claims unchanged. Run focused affected
+fault checks and build the measured release artifacts locally. Repeat two fresh
+launches with the same image/cache arrangement, prove actual registration/key
+reuse, useful work and retained-file/claim continuity, and restore exact inventory.
+Retain concise per-sample timings and provenance with explicit limits; this does
+not reopen full K25 or complete T008/G12.
+
+### Asynchronous native launch amendment
+
+The owner's 2026-10-19 request brings deferred asynchronous launch into this
+package's current shared Controller design, before implementation. Implement the
+normal workspace-ready boundary and full-ready option specified by
+SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH and its private/public interfaces. Keep Strong
+on its existing full admission and readiness path. Use the current owner loop,
+journal, bounded publication and native connection bootstrap. Add no service,
+background native process, dependency, store, durable readiness cache or retry
+layer. Expected changes are the existing runtime launch/owner/admin code, native
+launch/exec/SSH consumers, and their focused tests and direct contract documents.
+
+First validate the directly amended schema, traces, interfaces and package
+readiness. Then exercise early normal completion, actual shell work, full-ready
+waiting, late failure, disconnect/restart and exact ownership refusal. Require
+Strong to withhold early success before admission and before client readiness.
+The retained-restart probe found that protected shell execution also requires an
+accepted runtime process start. Keep that guard unchanged and publish normal
+workspace completion after it, while project/SSH/Hub readiness remains pending.
+This moves the existing publication callback; it adds no protocol or helper path.
+Build locally and repeat Docker and Kubernetes measurements with registration
+outside timing. Report workspace return, checked shell work and full readiness
+separately; compare two fresh samples and retained/running reuse where available.
+Verify retained files/claims and exact cleanup with the existing disposable
+fixtures. Keep concise results, distinguish fixture arrangements and untested
+client UI, and do not treat this amendment as full K25/T008/G12 qualification.
+
+Implementation and bounded Docker/Kubernetes feedback are retained locally under
+the package's evidence-storage rule; complete G12 acceptance remains separate.
+
+The owner's follow-on request resolves the registration refusal and lock
+contention before finishing those bounded checks. Reuse the existing finite
+foreground lock wait in the owning operations store, with unchanged lock scope,
+post-acquisition identity checks and fail-closed timeout. Use it in project
+registration, Kubernetes launch/configured exec, setup and removal. Keep SSH
+settings preparation and opportunistic cleanup nonblocking. Expected authored
+scope is the existing store helper/tests and these native entry points; add no
+process, store, dependency, retry of command execution or lock hierarchy.
+Reproduce contention with isolated native state, then prove waiting, release,
+timeout and preserved ownership. Retain bounded error classification in the
+existing fixture and finish its two normal registrations/fresh launches,
+retained-file checks, three Strong running rounds and Controller-offline/drained
+SSH check. Reuse unchanged Controller/security artifacts only with an explicit
+source-impact review; rebuild affected native artifacts and verify exact cleanup.
+
+The follow-on is implemented. Its bounded runtime checks, earlier failed attempts
+and ownership-proven cleanup are recorded locally without a full G12 claim.
+
 ## Verification
 
-Use focused schema, trace, semantic and direct acceptance checks while authoring;
-run trusted full validation before review or dependent implementation. T008 runs
-all automatic local-k3d cases and required Docker regressions and incorporates
-the required owner-manual results from the same frozen cell. Missing storage,
-required client automation or required observations, including owner-manual
+Use scoped schema, trace, interface, work-package readiness and affected behavior
+checks under the ordinary feedback guidance before review or dependent
+implementation. Full tooling self-tests and complete specification/qualification
+campaigns require a separate explicit request; they are not automatic per-edit gates.
+T008 qualifies all automatic local-k3d cases and required Docker regressions under the
+[evidence-reuse and sequencing rules](acceptance.md#fixture-and-evidence-rules),
+then incorporates the required owner-manual results for full acceptance. Missing
+storage, required client automation or required observations, including owner-manual
 evidence, remain BLOCKED. Keep exact commands,
 concise outcomes and qualification limits in the implementation report; retain no
 raw transcript, credential, user content or generated evidence corpus.

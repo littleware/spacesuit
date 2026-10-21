@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-12'
+updated: '2026-10-20'
 priority: must
 ---
 
@@ -15,7 +15,7 @@ priority: must
 
 An owner runs the existing Spacesuit Controller, optional Hub and development
 environments in an existing Kubernetes cluster and continues the same useful work
-through supported remote clients with every native machine off. Setup is one
+through supported remote clients. Setup is one
 automatic command; the owner needs no Kubernetes knowledge or administrator.
 Codex owns conversation history and each environment has one official app-server.
 
@@ -42,7 +42,7 @@ not an installation or execution prerequisite.
 - Two projects and two environments in one project perform useful work with
   private state and explicitly shared live inputs, including host refresh.
 - CLI, Desktop SSH, Slack, phone Remote and VS Code SSH reach the same environment;
-  applicable clients continue the same upstream thread with the original machine off.
+  applicable clients continue the same upstream thread.
 - Installed tools and filesystem changes survive restart and movement between nodes.
   Default-mode Codex updates activate inside the existing Pod without losing tools.
 - Both modes install and read back the shared rules before execution. Strong mode

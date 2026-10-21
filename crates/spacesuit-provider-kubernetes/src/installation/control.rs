@@ -1,7 +1,9 @@
 //! Native owner's private administration and independent Hub scale effects,
 //! plus the Controller's two exact-name reads for current Hub ingress.
 use super::{
-    CONTROLLER, objects,
+    CONTROLLER,
+    maintenance::{maintenance, require_controller_workload},
+    objects,
     workloads::{
         ADMIN_SOCKET, CONTROL_SERVICE, CONTROLLER_BINARY, CONTROLLER_COMMAND, DEPLOYMENT_FILE, HUB,
         HUB_BINARY, MAINTENANCE_COMMAND,
@@ -22,7 +24,7 @@ use spacesuit_core::{
     process::CancellationToken,
     runtime_control::MAX_PREPARED_PROJECT_BYTES,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const CONTROLLER_ADMIN_ARGUMENTS: [&str; 6] = [
@@ -86,6 +88,123 @@ fn selected_pod(
         pod,
         &ObjectName::new(component)?,
     )
+}
+
+fn system_pod_status(
+    deployment: &Deployment,
+    component: &str,
+    workload: &StatefulSet,
+    pod: Option<&Pod>,
+) -> Result<RuntimeServiceStatus, KubernetesError> {
+    let namespace = &deployment.system_namespace;
+    let replicas = workload
+        .spec
+        .as_ref()
+        .ok_or_else(unavailable)?
+        .replicas
+        .unwrap_or(1);
+    let Some(pod) = pod else {
+        return Ok(if replicas == 0 {
+            RuntimeServiceStatus::Stopped
+        } else {
+            RuntimeServiceStatus::Starting
+        });
+    };
+    if !pod
+        .metadata
+        .annotations
+        .as_ref()
+        .is_some_and(|annotations| {
+            annotations
+                .get(super::RUNTIME_ANNOTATION)
+                .map(String::as_str)
+                == Some(deployment.runtime_id.as_str())
+                && annotations
+                    .get(super::NAMESPACE_ANNOTATION)
+                    .map(String::as_str)
+                    == Some(namespace.uid.as_str())
+        })
+        || !pod
+            .metadata
+            .owner_references
+            .as_ref()
+            .is_some_and(|owners| {
+                owners.len() == 1
+                    && owners[0].controller == Some(true)
+                    && owners[0].kind == "StatefulSet"
+                    && owners[0].name == component
+                    && Some(&owners[0].uid) == workload.metadata.uid.as_ref()
+            })
+    {
+        return Err(unavailable());
+    }
+    if replicas == 0 || pod.metadata.deletion_timestamp.is_some() {
+        return Ok(RuntimeServiceStatus::Stopping);
+    }
+    let container = pod
+        .status
+        .as_ref()
+        .and_then(|status| status.container_statuses.as_ref())
+        .and_then(|containers| {
+            containers
+                .iter()
+                .find(|container| container.name == component)
+        });
+    let Some(container) = container else {
+        return Ok(RuntimeServiceStatus::Starting);
+    };
+    if container
+        .state
+        .as_ref()
+        .is_some_and(|state| state.terminated.is_some())
+    {
+        return Ok(RuntimeServiceStatus::Unhealthy);
+    }
+    if !container.ready {
+        return Ok(RuntimeServiceStatus::Starting);
+    }
+    if component == CONTROLLER
+        && pod
+            .spec
+            .as_ref()
+            .and_then(|spec| spec.containers.first())
+            .and_then(|container| container.command.as_deref())
+            .is_none_or(|command| command != CONTROLLER_COMMAND)
+    {
+        return Ok(RuntimeServiceStatus::Unhealthy);
+    }
+    selected_pod(deployment, component, workload, pod.clone())?;
+    Ok(RuntimeServiceStatus::Healthy)
+}
+
+fn selected_controller(
+    deployment: &Deployment,
+    workload: &StatefulSet,
+    pod: Pod,
+    maintenance: bool,
+) -> Result<PodSelection, KubernetesError> {
+    require_controller_workload(deployment, workload)?;
+    let expected = if maintenance {
+        &MAINTENANCE_COMMAND[..]
+    } else {
+        &CONTROLLER_COMMAND[..]
+    };
+    let template = workload
+        .spec
+        .as_ref()
+        .and_then(|spec| spec.template.spec.as_ref())
+        .ok_or_else(unavailable)?;
+    let actual = pod.spec.as_ref().ok_or_else(unavailable)?;
+    if [template, actual].iter().any(|spec| {
+        spec.containers.len() != 1
+            || spec.containers[0]
+                .command
+                .as_deref()
+                .is_none_or(|command| command != expected)
+    }) {
+        return Err(unavailable());
+    }
+    selected_pod(deployment, CONTROLLER, workload, pod)
 }
 
 fn hub_ingress_binding(
@@ -196,82 +315,11 @@ impl KubernetesClient {
             false,
             pods.get_opt(&format!("{component}-0")),
         )?;
-        let Some(pod) = pod else {
-            return Ok(if replicas == 0 {
-                RuntimeServiceStatus::Stopped
-            } else {
-                RuntimeServiceStatus::Starting
-            });
-        };
-        if !pod
-            .metadata
-            .annotations
-            .as_ref()
-            .is_some_and(|annotations| {
-                annotations
-                    .get(super::RUNTIME_ANNOTATION)
-                    .map(String::as_str)
-                    == Some(deployment.runtime_id.as_str())
-                    && annotations
-                        .get(super::NAMESPACE_ANNOTATION)
-                        .map(String::as_str)
-                        == Some(namespace.uid.as_str())
-            })
-        {
-            return Err(unavailable());
+        let status = system_pod_status(deployment, component, &workload, pod.as_ref())?;
+        if status == RuntimeServiceStatus::Healthy {
+            self.check_installation(deployment)?;
         }
-        if !pod
-            .metadata
-            .owner_references
-            .as_ref()
-            .is_some_and(|owners| {
-                owners.len() == 1
-                    && owners[0].controller == Some(true)
-                    && owners[0].kind == "StatefulSet"
-                    && owners[0].name == component
-                    && Some(&owners[0].uid) == workload.metadata.uid.as_ref()
-            })
-        {
-            return Err(unavailable());
-        }
-        if replicas == 0 || pod.metadata.deletion_timestamp.is_some() {
-            return Ok(RuntimeServiceStatus::Stopping);
-        }
-        let container = pod
-            .status
-            .as_ref()
-            .and_then(|status| status.container_statuses.as_ref())
-            .and_then(|containers| {
-                containers
-                    .iter()
-                    .find(|container| container.name == component)
-            });
-        let Some(container) = container else {
-            return Ok(RuntimeServiceStatus::Starting);
-        };
-        if container
-            .state
-            .as_ref()
-            .is_some_and(|state| state.terminated.is_some())
-        {
-            return Ok(RuntimeServiceStatus::Unhealthy);
-        }
-        if !container.ready {
-            return Ok(RuntimeServiceStatus::Starting);
-        }
-        if component == CONTROLLER
-            && pod
-                .spec
-                .as_ref()
-                .and_then(|spec| spec.containers.first())
-                .and_then(|container| container.command.as_deref())
-                .is_none_or(|command| command != CONTROLLER_COMMAND)
-        {
-            return Ok(RuntimeServiceStatus::Unhealthy);
-        }
-        selected_pod(deployment, component, &workload, pod)?;
-        self.check_installation(deployment)?;
-        Ok(RuntimeServiceStatus::Healthy)
+        Ok(status)
     }
 
     /// Bind the declared private route to the current owned, ready Hub Pod.
@@ -454,6 +502,21 @@ impl KubernetesClient {
         component: &str,
     ) -> Result<(StatefulSet, Pod), KubernetesError> {
         self.check_installation(deployment)?;
+        let (workload, pod) = self.read_system_objects(deployment, component)?;
+        let pod = pod.ok_or_else(unavailable)?;
+        self.check_installation(deployment)?;
+        Ok((workload, pod))
+    }
+
+    fn read_system_objects(
+        &self,
+        deployment: &Deployment,
+        component: &str,
+    ) -> Result<(StatefulSet, Option<Pod>), KubernetesError> {
+        let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+            &deployment.runtime_id,
+            "kubernetes.system-workload-read",
+        );
         let namespace = &deployment.system_namespace;
         let workloads: Api<StatefulSet> =
             Api::namespaced(self.api.clone(), namespace.name.as_str());
@@ -464,15 +527,13 @@ impl KubernetesClient {
                 workloads.get_opt(component),
             )?
             .ok_or_else(unavailable)?;
+        timing.next("kubernetes.system-pod-read");
         let pods: Api<Pod> = Api::namespaced(self.api.clone(), namespace.name.as_str());
-        let pod = self
-            .call(
-                "read selected system Pod",
-                false,
-                pods.get_opt(&format!("{component}-0")),
-            )?
-            .ok_or_else(unavailable)?;
-        self.check_installation(deployment)?;
+        let pod = self.call(
+            "read selected system Pod",
+            false,
+            pods.get_opt(&format!("{component}-0")),
+        )?;
         Ok((workload, pod))
     }
 
@@ -508,6 +569,7 @@ impl KubernetesClient {
         &self,
         deployment: &Deployment,
         body: Zeroizing<Vec<u8>>,
+        allow_start: bool,
         cancellation: CancellationToken,
     ) -> Result<CapturedExecResult, KubernetesError> {
         self.exchange_controller(
@@ -515,6 +577,7 @@ impl KubernetesClient {
             body,
             &CONTROLLER_ADMIN_ARGUMENTS,
             false,
+            allow_start,
             cancellation,
         )
     }
@@ -537,6 +600,7 @@ impl KubernetesClient {
                 DEPLOYMENT_FILE,
             ],
             true,
+            false,
             cancellation,
         )
     }
@@ -557,6 +621,7 @@ impl KubernetesClient {
                 DEPLOYMENT_FILE,
             ],
             true,
+            false,
             cancellation,
         )
     }
@@ -565,6 +630,7 @@ impl KubernetesClient {
         &self,
         deployment: &Deployment,
         body: Zeroizing<Vec<u8>>,
+        allow_start: bool,
         cancellation: CancellationToken,
     ) -> Result<CapturedExecResult, KubernetesError> {
         self.exchange_controller(
@@ -572,6 +638,7 @@ impl KubernetesClient {
             body,
             &[CONTROLLER_BINARY, "request"],
             false,
+            allow_start,
             cancellation,
         )
     }
@@ -582,27 +649,70 @@ impl KubernetesClient {
         maintenance: bool,
     ) -> Result<PodSelection, KubernetesError> {
         let (workload, pod) = self.read_system_pod(deployment, CONTROLLER)?;
-        let expected = if maintenance {
-            &MAINTENANCE_COMMAND[..]
-        } else {
-            &CONTROLLER_COMMAND[..]
-        };
-        let template = workload
-            .spec
-            .as_ref()
-            .and_then(|spec| spec.template.spec.as_ref())
-            .ok_or_else(unavailable)?;
-        let actual = pod.spec.as_ref().ok_or_else(unavailable)?;
-        if [template, actual].iter().any(|spec| {
-            spec.containers.len() != 1
-                || spec.containers[0]
-                    .command
-                    .as_deref()
-                    .is_none_or(|command| command != expected)
-        }) {
-            return Err(unavailable());
+        selected_controller(deployment, &workload, pod, maintenance)
+    }
+
+    fn select_controller_for_exchange(
+        &self,
+        deployment: &Deployment,
+        maintenance_mode: bool,
+        allow_start: bool,
+    ) -> Result<PodSelection, KubernetesError> {
+        let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+            &deployment.runtime_id,
+            "native.controller-installation-check",
+        );
+        self.check_installation(deployment)?;
+        timing.next("native.controller-setup-check");
+        if allow_start {
+            self.require_setup_available(&deployment.system_namespace)?;
         }
-        selected_pod(deployment, CONTROLLER, &workload, pod)
+        timing.next("native.controller-object-read");
+        let (workload, pod) = self.read_system_objects(deployment, CONTROLLER)?;
+        timing.next("native.controller-running-selection");
+        require_controller_workload(deployment, &workload)?;
+        if !allow_start {
+            return selected_controller(
+                deployment,
+                &workload,
+                pod.ok_or_else(unavailable)?,
+                maintenance_mode,
+            );
+        }
+        let start = maintenance(&workload)
+            || workload.spec.as_ref().ok_or_else(unavailable)?.replicas == Some(0);
+        if start {
+            self.start_controller(deployment)?;
+        } else {
+            match system_pod_status(deployment, CONTROLLER, &workload, pod.as_ref())? {
+                RuntimeServiceStatus::Healthy => {
+                    return selected_controller(
+                        deployment,
+                        &workload,
+                        pod.ok_or_else(unavailable)?,
+                        false,
+                    );
+                }
+                RuntimeServiceStatus::Starting => {}
+                _ => return Err(unavailable()),
+            }
+        }
+        // Only a permitted start or an already Starting workload reaches this
+        // wait. The request has not entered stdin, and selection is fresh after it.
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let selected = (|| loop {
+            match self.controller_status(deployment)? {
+                RuntimeServiceStatus::Healthy => return self.select_controller(deployment, false),
+                RuntimeServiceStatus::Starting if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                _ => return Err(unavailable()),
+            }
+        })();
+        selected.map_err(|mut error| {
+            error.may_have_mutated |= start;
+            error
+        })
     }
 
     fn exchange_controller(
@@ -611,16 +721,22 @@ impl KubernetesClient {
         body: Zeroizing<Vec<u8>>,
         argv: &[&str],
         maintenance: bool,
+        allow_start: bool,
         cancellation: CancellationToken,
     ) -> Result<CapturedExecResult, KubernetesError> {
+        let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
+            &deployment.runtime_id,
+            "native.controller-selection",
+        );
         if body.is_empty() || body.len() > MAX_PREPARED_PROJECT_BYTES {
             return Err(KubernetesError::new(
                 KubernetesReason::StateIncompatible,
                 "Controller administration exceeds its input bound",
             ));
         }
-        let selected = self.select_controller(deployment, maintenance)?;
-        let result = self.exec_captured(
+        let selected = self.select_controller_for_exchange(deployment, maintenance, allow_start)?;
+        timing.next("native.controller-exchange");
+        let result = self.exec_captured_owner_exchange(
             deployment,
             &selected,
             &argv
@@ -639,11 +755,19 @@ impl KubernetesClient {
                 may_have_mutated: true,
             });
         }
+        timing.next("native.controller-acceptance");
         // A successful exec exit is insufficient if the selected workload or
         // Pod changed during the exchange. Shared reconciliation owns recovery.
-        self.select_controller(deployment, maintenance)
-            .and_then(|current| {
+        self.read_system_objects(deployment, CONTROLLER)
+            .and_then(|(workload, pod)| {
+                let current = selected_controller(
+                    deployment,
+                    &workload,
+                    pod.ok_or_else(unavailable)?,
+                    maintenance,
+                )?;
                 if current == selected {
+                    self.check_installation(deployment)?;
                     Ok(result)
                 } else {
                     Err(unavailable())

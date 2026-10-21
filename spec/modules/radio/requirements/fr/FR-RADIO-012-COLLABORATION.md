@@ -3,13 +3,13 @@ id: FR-RADIO-012-COLLABORATION
 aliases: []
 type: fr
 title: Discover peers and exchange provider-owned project messages
-status: draft
+status: active
 module: radio
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-10-04'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-009]
 depends_on: [FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -92,27 +92,62 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 
 ## Scenarios
 
-- A discovery query is confirmed, but one environment cannot be read: return
-  the query and a visibly partial response; do not publish an empty full census.
-- A provider write times out after submission: return outcome_unknown. A later
-  explicit read may establish what the provider retained; recovery does not post.
-- The observer attaches after a native helper starts: repeated readiness output
-  permits a challenge; the subsequent authenticated completion permits the call.
-- The observer or Hub restarts after the challenge: the old completion cannot
-  satisfy a fresh context. The caller receives uncertainty/unavailability, and
-  no recovered request automatically posts.
-- Another project supplies a valid-looking conversation or cursor: deny it
-  before reading or posting in that other space.
-- The owner types control-like prose inside a collaboration thread: readers see
-  human text and participants may receive a reference-only tool notification;
-  no lifecycle/control/approval action or fabricated user prompt follows.
-- A task using a native client is idle or waiting for approval: its tool-output
-  notification preserves the existing task and approval while allowing a tool
-  reply in the separate discussion.
-- A task is archived while provider access fails: reconciliation remains
-  pending and later closes its owned discussions without deleting history.
+```gherkin
+Scenario: Discovery has an unavailable task source
+  Given a confirmed discovery query
+  When one environment cannot be read
+  Then return the query and a visibly partial response
+  And do not publish an empty full census
 
-## Verification and evidence
+Scenario: Provider submission is uncertain
+  Given a provider write was submitted
+  When it times out before acknowledgement
+  Then return outcome_unknown
+  And an explicit read may establish what the provider retained
+  And recovery does not post
+
+Scenario: The observer attaches after helper startup
+  Given a native helper has started before the observer attaches
+  When repeated readiness output permits a fresh challenge
+  Then the subsequent authenticated completion permits the call
+
+Scenario: Observation context is lost
+  Given a challenge was issued
+  When the observer or Hub restarts
+  Then the old completion cannot satisfy the fresh context
+  And the caller receives uncertainty or unavailability
+  And no recovered request automatically posts
+
+Scenario: A reference belongs to another project
+  Given a valid-looking conversation or cursor from another project
+  When the caller requests a read or post
+  Then deny it before accessing that other space
+
+Scenario: Owner prose resembles a control
+  Given the owner types control-like prose inside a collaboration thread
+  When the message is read or notified
+  Then readers see human text and participants may receive a reference-only tool notification
+  And no lifecycle control approval action or fabricated user prompt follows
+
+Scenario: A native task is idle or awaiting approval
+  Given a native-client task is idle or waiting for approval
+  When a tool-output notification arrives
+  Then preserve the existing task and approval
+  And allow a tool reply in the separate discussion
+
+Scenario: Retirement occurs during provider failure
+  Given provider access is failing
+  When a task is archived
+  Then reconciliation remains pending
+  And later closes the task's owned discussions without deleting history
+```
+
+## Observability evidence
+
+- Logs: `error.code` (the existing typed error's `code` field) from typed collaboration failures and sanitized provider/native-notification dispositions.
+- Metrics: `provider_write_count` measures actual provider calls in replay/recovery tests; `cross_project_call_count` measures calls escaping the project binding.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 TC-CON-RADIO-004, TC-SEC-RADIO-005 and TC-ACC-RADIO-004 verify the concrete
 contract in WP-022. Retain exact revisions, commands and concise sanitized

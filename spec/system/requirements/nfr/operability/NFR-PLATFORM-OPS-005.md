@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-14'
+updated: '2026-10-17'
 category: operability
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -21,7 +21,7 @@ compliance: []
 The launch goal is 2 to 3 seconds for an existing environment whose image is on
 the node. Measure stopped-to-useful start, warm Codex-client attachment through
 `spacesuit launch --connect`, warm SSH-shell attachment through the supported
-Spacesuit SSH path, and status as separate distributions. Report first image pull,
+Spacesuit SSH path, and status as separate timing series. Report first image pull,
 first volume provisioning and the storage system's own attach time separately;
 never hide them inside an unexplained allowance or subtraction.
 
@@ -46,12 +46,26 @@ file seed or refresh. Queues, buffers, scratch storage and retained state are bo
 
 Use the frozen local k3d cell, cached images, healthy storage, API RTT at most
 50 ms, one server and two schedulable agents sharing a recorded 8-vCPU/16-GiB
-allocation. Record exact versions and resources. K25 records 20 measured samples
-after one unmeasured warm-up for each distribution: start, Codex-client attachment,
-SSH-shell attachment and status. Both attachment series target an already running,
-ready environment. Record the exact command and readiness/completion boundary for
-each series and report its p50/p95/max separately, plus the ten-minute idle window.
-Missing samples block a claim. API-outage diagnostics appear within 30 seconds.
+allocation. Record exact versions and resources. Ordinary development and profiling
+follow WP-026's
+[ordinary feedback guidance](../../../../work-packages/026-kubernetes-hosting/acceptance.md#ordinary-development-and-profiling).
+Take representative observations proportionate to the decision they support,
+reuse verified task-owned prepared fixtures, and report actual counts and missing
+or partial coverage. Neither a complete baseline nor a fixed number of samples or
+warm-ups gates implementation. Both attachment series target an already running,
+ready environment. Record each exact command and readiness/completion boundary.
+Small samples report individual times; p50/p95 require a supporting sampling method
+and sample size, reported with the count. Shared live request totals are observations,
+never expected-count pass/fail assertions or wait barriers. Only deterministic
+tests controlling every sender may assert exact counts. Collector defects make
+affected metrics partial or unavailable; they cannot by themselves fail a
+product-behavior verdict or block implementation. Actual ownership, security and
+completion failures remain failures. API-outage diagnostics appear within 30 seconds.
+
+Complete K25 qualification and ten-minute resource observations are separate,
+explicitly requested campaigns. Their full series, useful-work and CPU/RSS evidence
+remain required for a complete qualification claim; an ordinary bounded run does
+not establish that claim or G12. Missing qualification evidence remains unproven.
 
 Setup, recovery, updates and cleanup are automatic. Real-client acceptance
 actions follow WP-026's qualification rules; K25 remains fully automatic.

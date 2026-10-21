@@ -3,13 +3,13 @@ id: FR-HOST-CONTROL-006-OPERATIONS
 aliases: []
 type: fr
 title: Diagnose and recover safely
-status: draft
+status: active
 module: host-control
 owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-002]
@@ -19,15 +19,19 @@ applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001,
 
 ## Requirement statement
 
-The system SHALL provide typed product/build/schema version reporting, environment-aware runtime/session/backend compatibility status, doctor, bounded logs, explicit diagnostic bundles, recovery, export, and owned-only garbage collection without automatic upload or installation. Native package update and rollback remain owned by the platform distribution channel and SHALL NOT be duplicated in host control.
+The system SHALL provide typed product/build/schema version reporting, bounded environment status, explicit deep runtime/session/backend compatibility inspection, doctor, bounded logs, explicit diagnostic bundles, recovery, export, and owned-only garbage collection without automatic upload or installation. Native package update and rollback remain owned by the platform distribution channel and SHALL NOT be duplicated in host control.
 
 ## Scenarios / acceptance criteria (source of truth)
 
 ### AC-1: Read-only status and doctor
 ```gherkin
 Given an environment is ready stopped partial failed or absent
-When spacesuit status --format json or doctor runs
-Then status returns the closed environment compatibility report for the selected project and environment and both commands remain read-only and contain no secret values
+When spacesuit status --format json runs
+Then it returns one closed EnvironmentStatusReport for the selected project and environment
+And committed Controller-known lifecycle and generation remain separate from a bounded current exact-target compute and managed-process observation
+And unavailable or changed current identity is unknown rather than proof of absence
+And historical full verification retains its original timestamps and observation state without claiming current readiness compatibility or authority
+And status and doctor remain read-only and contain no secret values
 ```
 
 ### AC-2: Global product version
@@ -40,8 +44,9 @@ Then it reports only the product version build identity build target and support
 ### AC-3: Resolved environment compatibility
 ```gherkin
 Given a project and environment are selected
-When spacesuit status --format json runs
+When spacesuit status --deep --format json runs
 Then one report identifies the exact product build active schema versions plan fingerprint backend runtime image Codex native-client and Linux-runtime pair active session or null evidence references component verdicts and aggregate verdict
+And deep status retains full inspection and enforcement semantics while doctor retains its existing compatibility inspection
 ```
 
 ### AC-4: Bounded logs
@@ -137,9 +142,10 @@ And malformed ambiguous unsupported or exhausted project discovery fails visibly
 
 ## Data requirements
 
-- Inputs: Installed Spacesuit product/build identity and supported schema sets; selected project/environment identity; accepted plan fingerprint when one exists; active configuration, state, journal, machine-output, and host-control contract schema versions; typed backend runtime, environment image, Codex pair/evidence, and optional active-session records; current journal, bounded component logs, ownership inventory, compatibility manifest, redaction policy, and explicit diagnostic or destructive authorization.
-- Outputs: A closed global `VersionReport`; a closed environment-scoped `EnvironmentCompatibilityReport` returned by JSON status; typed human status/doctor results derived from the same records; bounded log stream; previewed local diagnostic bundle; recovery plan; export receipt; and owned-only garbage-collection diff.
-- Validation rules: Global version performs no project discovery, configuration resolution, backend access, credential access, or mutation. Environment status is read-only, uses only the selected scope and observed/accepted records, represents unavailable required plan/backend/image/Codex facts as null plus an `unverified` aggregate rather than guessing, and exposes evidence references rather than secret bytes or host-private paths. A null session means that no session is active and does not by itself change the aggregate verdict. A `compatible` aggregate requires every required component verdict to be compatible and the reported plan/schema/product identities to match the observed environment; incompatible takes precedence over unverified. Neither report carries selectors, grants, destructive authorization, secret handles, or any other authority. Diagnostics are explicit, local, bounded, and redacted; their source allowlist categorically excludes full process-environment listings/blocks and core, minidump, crash-dump, crash-report, or debugger-memory artifacts, which are not opened or read even after ordinary bundle consent. Garbage collection uses immutable ownership proof. Host control has no package-install authority.
+- Inputs: Installed Spacesuit product/build identity and supported schema sets; selected project/environment identity; committed Controller-known lifecycle, generation and last full verification; bounded current exact-target compute and managed-process observation; accepted plan fingerprint when one exists; active configuration, state, journal, machine-output, and host-control contract schema versions; typed backend runtime, environment image, Codex pair/evidence, and optional active-session records; current journal, bounded component logs, ownership inventory, compatibility manifest, redaction policy, and explicit diagnostic or destructive authorization.
+- Outputs: A closed global `VersionReport`; a closed environment-scoped `EnvironmentStatusReport` returned by ordinary JSON status; the existing `EnvironmentCompatibilityReport` returned by `status --deep --format json`; typed human status/doctor results derived from the same records; bounded log stream; previewed local diagnostic bundle; recovery plan; export receipt; and owned-only garbage-collection diff.
+- Ordinary-status contract: `schema` is `spacesuit.environment-status/v1`. Its other fields are `projectId`, `environmentId`, nullable `planFingerprint`, `recordedLifecycle` using the existing `LifecycleState`, nullable positive `environmentGeneration`, nullable `current` containing `observedAt`, boolean `computeRunning` and nullable boolean `appServerRunning`, and nullable `lastVerification` containing the original `verifiedAt`, `observedAt` and existing `AdmissionObservation` state/cause in `observation`. Committed records do not supply missing current facts. Failed, partial or changed-identity observation leaves affected current facts unknown; only exact observed absence establishes absence. Historical verification is never relabeled as current. The report introduces no TTL, freshness taxonomy, compatibility verdict or authority.
+- Validation rules: Global version performs no project discovery, configuration resolution, backend access, credential access, or mutation. Both status modes are read-only and use only the selected scope. Deep environment compatibility inspection represents unavailable required plan/backend/image/Codex facts as null plus an `unverified` aggregate rather than guessing, and exposes evidence references rather than secret bytes or host-private paths. A null session means that no session is active and does not by itself change the aggregate verdict. A `compatible` aggregate requires every required component verdict to be compatible and the reported plan/schema/product identities to match the observed environment; incompatible takes precedence over unverified. No report carries selectors, grants, destructive authorization, secret handles, or any other authority. Diagnostics are explicit, local, bounded, and redacted; their source allowlist categorically excludes full process-environment listings/blocks and core, minidump, crash-dump, crash-report, or debugger-memory artifacts, which are not opened or read even after ordinary bundle consent. Garbage collection uses immutable ownership proof. Host control has no package-install authority.
 
 ## Error handling
 
@@ -154,15 +160,21 @@ And malformed ambiguous unsupported or exhausted project discovery fails visibly
 4. recovery discovers a resource recreated under the same display name.
 5. garbage-collection dry run races with a newly active owned resource.
 6. version runs outside a project with every backend unavailable and proves zero project/configuration/backend access.
-7. status observes a stopped or absent environment, a missing active session, mixed schema versions, mismatched Codex versions, an unverified image, and an incompatible backend; required-fact null, optional-session null, and aggregate-verdict rules remain deterministic.
+7. deep status observes a stopped or absent environment, a missing active session, mixed schema versions, mismatched Codex versions, an unverified image, and an incompatible backend; required-fact null, optional-session null, and aggregate-verdict rules remain deterministic.
 8. process environment sentinels exposed through host process APIs,
    `/proc/*/environ`, runtime/engine inspection, and Kubernetes inspection;
    plus core files, native crash dumps, minidumps, crash reports, and debugger
    memory images adjacent to otherwise eligible logs.
+9. ordinary status has no committed record or last verification, a known running compute with unavailable app-server observation, unavailable current observation, or a replacement boot/process identity; nulls preserve uncertainty, historical timestamps remain unchanged, and inspection causes no mutation.
 
 ## Observability evidence
 
-- Golden global version and environment compatibility reports for every lifecycle and compatibility state, zero-I/O spies for global version, status/doctor schemas, log retention and loss counters, diagnostic manifests plus zero-sentinel and forbidden-source open/read scans, recovery before/after inventories, proof that host-control launch performs no package-update work, export receipts, and garbage-collection dry-run/apply diffs.
+- Logs: `operation_id` and typed status/error outcomes from the existing operation envelopes.
+- Metrics: `diagnostic_canary_match_count` counts forbidden canary matches; `global_version_io_count` is the test spy's observed I/O count.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
+
+- Golden global version, ordinary environment status and deep compatibility reports for the applicable lifecycle, uncertainty and compatibility states; zero-I/O spies for global version and no-mutation spies for ordinary status; status/doctor schemas, original historical verification timestamps, log retention and loss counters, diagnostic manifests plus zero-sentinel and forbidden-source open/read scans, recovery before/after inventories, proof that host-control launch performs no package-update work, export receipts, and garbage-collection dry-run/apply diffs.
 
 ## Open questions
 

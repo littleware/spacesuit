@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-14'
-version: 1.1.0
+updated: '2026-10-19'
+version: 4.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: null
+breaking_change_from: '1.x'
 deprecation_date: null
 ---
 
@@ -99,6 +99,8 @@ uncertainty conversions. The following inputs/results are the complete seam:
 | `exec` | `transport` envelope, exact owned set and current `ExecOperation` argv/stdio/TTY intent | Existing bounded captured exit result or cancellable byte stream |
 | `open_transport` | Exact owned set, existing connection identity and SSH/session transport kind | Cancellable opaque stream; fixed primary port 2222 for Kubernetes SSH |
 | `inspect_primary` | Exact owned set and current boot identity | `PrimaryProcessObservation`; no caller PID, path or argv |
+| `observe_recovery` | Exact recorded resource set through the existing read-only provider fork | One coherent resource/protection result and separately classified current service observation; no mutation or readiness grant |
+| `observe_running_app_server` | Exact owned set and accepted app-server instance, runtime digest and process generation | Current `AppServerProcess`, authenticated known process absence on the unchanged admitted boot, or confirmed stopped owned compute |
 | `prepare_runtime_package` | Exact owned set, existing verified Codex release/architecture/digest/archive request | Prepared artifact identity; never an update decision or activation |
 | `activate_runtime_package` | Exact owned set, prepared identity and shared observed-idle fence | Current process/runtime identity; default Kubernetes activation occurs inside the same running Pod |
 | `materialize` / `collect` | Exact owned set and existing projection/Radio typed plan, bounded bytes or derived file IDs | Existing materialization/result receipt and bounded bytes |
@@ -112,6 +114,72 @@ Exec accepts the current typed owner argv/stdio intent, never a Pod spec, kubect
 command, arbitrary API URL or operation. Trusted bootstrap/file/update effects
 use fixed implementation entrypoints.
 
+The existing neutral materialization port also accepts a bounded initial launch
+batch of the existing typed projection/context/managed-requirement inputs, optional
+authentication snapshot and host-source-change decision. This is an internal
+physical call, not a new JSON operation or executable program supplied by a client.
+Only normal-mode startup with no running managed process uses it. Current exact
+primary/admission checks cover the batch; shared fixed publishers retain their
+target checks and required privilege. Failure or unknown completion returns the
+existing partial-effect meaning and no readiness. Strong and running-process
+refresh keep their current individual publication boundaries.
+
+`observe_running_app_server` is a bounded read on the existing neutral provider
+port. It verifies the exact installation, namespace, Pod/container, boot nonce,
+supervisor and managed-process identities and that recorded admission permits
+`AttachOrExec`. Changed or unknown identity, recorded revocation/drift and failed
+observation refuse reuse. A missing expected Pod yields known absence only after
+current reads confirm the exact owned StatefulSet has zero replicas and the Pod
+remains absent. This stopped result permits ordinary startup admission; it does
+not reuse an admitted boot or grant execution authority. It does not execute a package/version check, mutate or
+reapply network policy, configure SSH, grant authority or assert fresh network
+health. Its facts end with the operation; `inspect_primary`, new-boot admission and
+credential-release checks retain their existing meanings. No JSON or supervisor
+wire operation is added.
+
+An inspection may reuse its verified installation, exact target and physical/process
+facts across its subordinate reads and derive related result fields from the same
+observation. This is local to one bounded read-only operation on the existing
+provider port, adds no serialized observation token, and expires on return.
+Mutation, changed binding or failed
+observation invalidates affected facts. All action and credential boundaries retain
+current ownership checks; owner exec rechecks the Namespace UIDs and selected
+Controller Pod/container after opening and before sending private request bytes.
+Result acceptance still verifies its exact binding. Unknown facts never imply health.
+
+Recovery returns process facts only from this call's completed survey, never from
+historical physical fields retained by degraded/revoked protection. A successful
+protection observation remains available when service inspection fails; that
+failure is not a completed empty process list. The owner handles protection first:
+revocation uses existing stop, degraded observation permits only retained
+continuation, and stopped compute remains stopped. Only complete healthy current
+facts may inform service recovery. Accepting an unchanged worker result uses
+existing logical observation validation without another physical survey. Actual
+recovery effects retain current target/package checks and existing journal authority.
+
+### Retained owner SSH transport
+
+An unchanged owner SSH reconnect uses one API exec stream to the exact saved
+primary. Recorded admission must still permit retained access; require saved
+physical identity and all three Namespace/owned Pod/container/restart checks
+before and after opening. Run the existing immutable `exec-start` guard with
+the saved boot nonce and supervisor identity, then exec the same immutable
+helper's fixed `ssh-relay` subcommand. The guard authenticates PID 1, validates
+protected-primary security, complete Open admission and positive process generation
+before its existing 12-byte process prefix. A deliberately drained child with a
+positive generation remains eligible; a never-started boot does not.
+Consume that prefix before releasing client bytes. The relay connects only to
+literal `127.0.0.1:2222`, using bounded Rust socket connection and byte I/O, with
+no shell, external forwarding program, destination argument or new listener.
+Stdout after the prefix is unchanged SSH bytes; diagnostics stay on stderr.
+Stdin EOF half-closes the socket's write side and permits the server response
+to drain. Remote EOF, failure or cancellation releases the relay and its streams
+without stopping the managed app-server, sshd or boot. Unknown guard completion
+is an error, never authority to substitute a boot or bypass validation.
+Host-key pinning, user authentication and restricted Radio keys remain unchanged.
+New access retains its current network/admission/credential checks; this shortcut
+grants no new authority and does not depend on writable sshd honoring a hook.
+
 ### Foreground native process stop
 
 Foreground Kubernetes `spacesuit codex` and `spacesuit exec` use ordinary API
@@ -121,6 +189,34 @@ process-start-time prefix, then execs the requested command in `/workspace`.
 The PID remains the same. The provider consumes only that prefix; it is not user
 output. No waiting wrapper, control socket, completion protocol or run store is
 created. Both commands run as the normal environment user without added privilege.
+
+Configured shell exec consumes the private `OpenExec` `Handoff` target, the
+existing `AppServerRequest` expectation, directly from the client. The Controller
+decides current requested/applied input selection without a provider process
+probe and does not proxy command I/O. Its finite decision grants no input lease;
+later authorized input updates retain their existing behavior. One API exec
+validates and executes: retain current Namespace/Pod/container checks around
+opening, then authenticate the original supervisor and boot locally, verify its
+security facts, complete Open admission, expected positive process generation,
+and exactly one running managed child with the expected runtime digest. The
+supervisor proves the current child's PID/start/executable; no saved PID equality
+is required. All checks precede user argv and its process prefix.
+
+Only this configured-exec path interprets the existing 12-byte big-endian
+PID/start-time prefix `(0, 0)` as `DefiniteNotStarted`: the same fully validated
+admitted boot and expected generation has a complete empty child list, and no
+user command ran. Exact owned stopped compute is also definite only after the
+existing zero-replica and final Pod-absence proof before opening. A successful
+prefix has PID greater than one and positive start time. Any other, missing,
+partial or lost prefix, changed identity/generation/artifact, incomplete facts or
+security failure is an error with no startup/replay permission. After a definite
+not-started result alone, ordinary current/saved selection may run its existing
+launch/setup once using the accepted reference and then execute once. Explicit
+applied selection fails without startup or configuration. Final launch facts
+feed the direct guarded request without another Controller selection or provider
+connection probe; an uncertain attempted command is never repeated. Existing
+direct retained execution, headless validation and exact-process stop keep their
+current meanings. This adds no general framing protocol or persistent run state.
 
 Explicit Ctrl+C requests one stop of that process. The provider retains the
 original RuntimeId, namespace UID, Pod UID, container identity/restart count and
@@ -236,6 +332,26 @@ Registration checks the selected image before effects. Unavailable images fail w
 their identity. No build runs in the cluster; delivering a host-built image to a
 cluster belongs to a separate package.
 
+Normal-mode registration additionally saves `ImageRootLayout` with `image` and
+`roots` in the existing prepared project; the neutral `RuntimeWorkspaceRequest`
+carries the same optional typed value to realization. `image` is the exact
+linux/amd64 digest selected for that project. `roots` is a sorted unique list of
+1–32 top-level directory names, each 1–64 ASCII characters matching
+`[A-Za-z0-9][A-Za-z0-9_.-]*`. It includes `home`, `opt` and `workspace` and excludes
+`dev`, `proc`, `sys`, `tmp`, `run`, `spacesuit` and `seed`. Reject an invalid layout
+or an image mismatch before effects. Normal realization requires this value;
+registrations without it must be registered again. No legacy migration or runtime
+layout-discovery fallback is introduced. Docker and strong mode do not require or inspect it.
+This is bounded image metadata, not current storage, ownership or admission proof.
+
+Normal realization mounts the registered roots in the first Pod and verifies the
+init result against them. Successful first seed or image replacement retains that exact Pod, publishes the
+completed layout and removes init from the future OnDelete template. Lost replies
+reconcile that same owned Pod and operation. A completed-operation init retry
+reads protected markers only and performs no retained-filesystem mutation.
+Explicit storage-scope transfer keeps its existing retirement sequence; this
+amendment adds no deferred claims or cleanup state.
+
 `PreparedSourceBindings` v1 is internally produced during registration or explicit
 source refresh. Every enabled source declaration maps automatically to an exact
 `ClusterInputBinding`: namespace/claim UID, safe relative path, file/directory type,
@@ -267,9 +383,14 @@ seeded once from the image and mounted over each top-level directory.
 `PhysicalObservation` contains Pod/container/node/restart identities, image/runtime
 digests, logical generations, exact session, complete primary process inspection,
 environment and selected separate storage observations, network and termination
-facts. Unknown observations invent no facts. `applicationReady=true` requires one
-managed app-server, all selected bound exclusive claims and matching current
-network protection. A real session handshake is an additional semantic check.
+facts. Unknown observations invent no facts. `appServerProcessGeneration=0` means
+the current boot has never started its managed app-server and requires an empty
+managed-process list. The positive generation selected by Prepare/Open is an
+intended first start, not an observed process. A deliberately drained child keeps
+its last positive generation. `applicationReady=true` still requires a positive
+observed generation, one managed app-server, all selected bound exclusive claims
+and matching current network protection. A real session handshake is an
+additional semantic check.
 Each storage observation binds the exact PVC `claimUid` and the bound
 `volumeName` read from that PVC's `spec.volumeName`. The volume name is an API
 observation, not ownership or permission to adopt a different claim. Retained
@@ -284,6 +405,12 @@ The fixed `spacesuit-runtime-controller network-engine connect` API exec command
 connects to the engine's private Pod-local socket. `NetworkEngineHello` binds the
 API-selected Pod/container, node, executable and fresh process incarnation.
 Validate it before a request. No network control listener or API token exists.
+
+For Inspect, receive and validate that Hello, construct the existing request from
+its incarnation and receive the matching response on one connection. Do not open
+a separate hello-only connection for the same inspection. Apply retains its
+separate preparation boundary and rejects a changed engine incarnation before
+effects; connections are not held across unrelated preparation or queued work.
 
 Each request concerns one environment and one exact namespace. `apply` carries
 one desired target, shared `NetworkPlan`, `KubernetesNetworkRealization` bindings
@@ -327,6 +454,96 @@ commands. Policy services consume closed listener/peer-address configuration and
 report their bound listener identity through fixed API exec. The Controller supplies
 the peer address through that entrypoint when the environment's address is known.
 
+## Private protected admission
+
+Both Kubernetes modes use the protected supervisor's existing private socket and
+fixed API-exec commands. The engine protocol and supervisor message shapes are
+unchanged. The Rust supervisor request/reply types are the executable
+private wire definition; their JSON objects reject unknown fields and use camelCase
+fields. Socket requests/replies retain the closed `kind` discriminator:
+
+| Type and socket kind | Exact fields |
+|---|---|
+| `PrepareOpenRequest`, `prepare-open` | `admissionNonceDigest`, `runtimeArtifactDigest`, positive `processGeneration`, optional `stagedPackage` |
+| `PreparedOpen`, `prepared-open` | `admissionAttemptToken` |
+| `OpenRequest`, `open` | `admissionNonceDigest`, `runtimeArtifactDigest`, positive `processGeneration`, mandatory `admissionAttemptToken` |
+
+Digest and token strings use the existing lowercase `sha256:` plus 64 hexadecimal
+digits format. `stagedPackage` retains its closed `digest`, `release`,
+`architecture` shape, digest equality with `runtimeArtifactDigest`, 1–64-character
+ASCII alphanumeric/dot/hyphen/plus release grammar, and `amd64`/`arm64` architecture.
+Open accepts no package or caller time/deadline. The fixed `prepare-open` command
+reads one strict PrepareOpenRequest from private stdin and prints one untagged
+PreparedOpen JSON object. Requests remain bounded to 4096 bytes and socket replies
+to 16 KiB; the provider captures at most 1024 bytes for that command's reply.
+Tokens and request bodies do not enter diagnostics or retained evidence.
+
+Prepare validates the exact current boot and existing protected-runtime authority
+before effects. It generates fresh unpredictable token material before any package
+activation, completes any staged activation while Closed, and only after success
+records the full preparation request, token and local monotonic instant together.
+It starts no sshd, app-server, project work or credential delivery. A successful
+preparation freezes the full request for that boot. An identical preparation while
+still Closed may reuse that successfully verified package selection and returns a
+fresh token/instant, invalidating the old token. A changed request is refused.
+Failed activation produces no successful preparation or token; a selected package
+symlink alone never proves success on a later attempt. Prepare after committed
+Open is refused. Lost preparation replies may be reconciled on the original boot
+by repeating that exact request while Closed; final observations must follow the
+returned replacement token.
+
+The Controller obtains the final current network and policy evidence after Prepare
+as required by the network interface's admission freshness bound. Open must match
+the prepared boot, runtime digest, generation and current token. Immediately before
+the actual Closed-to-Open transition, the supervisor checks its own elapsed time
+against that bound, without package activation or other blocking work between
+the check and transition. Absent, malformed, changed or expired preparation refuses
+before a child starts. The token is private attempt identity, not independent
+network authority. An exact replay of a committed Open is accepted without a new
+transition or child spawn, even after the bound expires or a managed-runtime update
+advances its process generation. It cannot refresh admission. Other Open requests
+are refused. Lost Open replies reconcile that same boot and request; they never
+select a successor or replay a launch. No admission lease applies to running work.
+
+Open commits only that boot's admission. It starts neither Codex nor sshd and
+leaves a complete empty managed-process observation at generation zero. The
+existing shared launch then initializes selected inputs and publishes initial
+authentication through authenticated API exec, rechecking current boot and
+protection at those existing publication boundaries. This does not require SSH.
+The existing StartRuntime request starts the first Codex child and sshd, with
+their existing child-exit supervision, only after that initialization succeeds.
+Its nonce must identify the admitted boot and its positive generation must equal
+the generation committed by Open; a replacement boot may intend the prior
+generation plus one. The provider verifies the current selected installed
+artifact against the requested runtime digest before StartRuntime. Existing
+authorized cached package activation before the first start remains valid; the
+original Open digest is not a restriction against that update.
+
+Keep StartRuntime's existing identical-running replay and later stopped-process
+generation rules. StopRuntime on a never-started boot refuses without ending the
+boot; a later deliberate stop still drains only its exact child. Boot admission
+snapshots require complete current boot/protection and exclusive storage evidence,
+but do not supply application readiness. A never-started generation cannot use
+retained exec, headless or connection authority. No connection, session or usable
+target is published before the existing actual-process, SSH and session checks
+succeed. Initial publication failure leaves no Codex or sshd child; later changed
+credentials retain the existing stop, publish and restart sequence so the old
+process cannot overwrite them. No secret-bearing Open field, additional request,
+flag, grant, service or store is introduced.
+
+Before saving launch readiness, the shared owner retains the actual physical
+observation already returned by the successful StartRuntime effect under the same
+provisioned resources, primary ownership and current compute identity. The saved
+observation must contain the started child's
+real generation and readiness facts rather than the earlier childless snapshot.
+Reuse existing resource-observation validation; do not synthesize readiness or add
+another query. This narrow use of the existing provider result adds no transport.
+
+Ship the Controller and protected supervisor changes together. An incompatible
+supervisor lacking this mandatory private mechanism cannot admit a new Kubernetes
+boot; there is no legacy-open fallback. Docker's separate no-argument supervisor
+path and its admission semantics are unchanged.
+
 ## Behavioral contract
 
 ### Invariants
@@ -338,7 +555,12 @@ the peer address through that entrypoint when the environment's address is known
 - INV-5: Mutate with UID/resourceVersion checks; delete with UID preconditions.
 - INV-6: Failed observation is uncertainty; only authenticated exact absence is absence.
 - INV-7: At most one admitted writer; uncertain old execution requires fencing.
-- INV-8: Image, process, network and session admission precedes selected credentials/project code.
+- INV-8: Selected input and credential initialization requires current image,
+  exact boot, network and exclusive-storage admission. Initial publication
+  precedes the first Codex and sshd start; usable connections and sessions require
+  the real current managed process and authenticated session. Every new Kubernetes
+  boot requires the mandatory private preparation and token-bound Open, with the
+  protected supervisor enforcing the network interface's monotonic freshness bound.
 - INV-9: Realize accepted authority and storage exactly; report ineffective default engine grants and reject incompatible strong requests.
 - INV-10: Transport reaches only the selected process and grants no lifecycle authority.
 - INV-11: Preserve upstream history; never replay uncertain task input automatically.
@@ -372,8 +594,12 @@ architecture, storage, process and packet behavior; synthetic values prove none.
 
 ## Compatibility notes
 
-The additive interface revision is 1.1.0; the provider schema bundle stays at
-1.0.0 with unchanged records and consumers. Existing lifecycle shapes and semantics keep
+Interface revision 3.0.0 adds the private configured-exec expectation and definite
+not-started outcome. Native CLI, Controller adapter and protected helper update
+together; an incompatible helper fails closed without retrying user argv. The
+mandatory PrepareOpen/token-bound Open contract from revision 2 is unchanged.
+The public provider schema bundle stays at 1.0.0.
+Existing public lifecycle shapes and semantics keep
 provider contract `1.0.0`, generated Deployment v1, RuntimeConnection v1,
 PreparedSourceBindings v1 and engine protocol v1. The shared provider envelope is v2 and inventory is v3.
 Update the adapter, automatic setup, shared runtime, registration, configuration,
@@ -388,12 +614,21 @@ SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH,
 SPEC-CONFIGURATION-POLICY-001-PLAN, SPEC-PROJECTIONS-001-MATERIALIZATION and
 SPEC-NETWORK-CONTROL-001-ENFORCEMENT. Existing Docker realization/serialization,
 Runtime Controller operation frames and Radio session wire v3 retain their
-existing shape.
+existing shape. The private admission consumers are the Kubernetes adapter in the
+Controller and the protected admission-supervisor executable shipped in the
+selected workload image.
 
 ## Migration guidance
 
-There is no deployed Kubernetes state or automatic migration. Current consumers
-are updated together before implementation, under the work-package entry gate.
+There is no automatic retained-state migration or compatibility window for the
+superseded private handshake. Update the Controller adapter and selected workload
+image's protected supervisor and native configured-exec consumer together under
+the work-package entry gate. Take final read-back after PrepareOpen and supply
+its token on Open. A missing or incompatible private mechanism
+refuses new admission without a legacy fallback. Existing admitted same-boot
+continuation retains its current protection and authentication rules. Public
+provider records, engine frames and Runtime Controller operation frames require
+no migration.
 
 ## Versioning policy
 

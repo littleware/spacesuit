@@ -7,12 +7,21 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-11'
+updated: '2026-10-19'
 interfaces: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-ENVIRONMENT-RADIO-SESSION-001]
 data_assets: [runtime-authority, provider-credentials, selected-project-credentials, workspace, codex-home, operation-journal, hub-delivery-state]
 ---
 
 # Trust and scope
+
+Normal asynchronous workspace completion must not become an admission or readiness
+bypass. The Controller derives the actual policy from validated admitted inputs;
+Strong never publishes early workspace success. Normal publication follows exact
+ownership, storage/workspace setup and selected-input/authentication publication.
+It is transient and discarded on completion, failure or restart. Each consuming
+shell/SSH request retains current exact identity checks; SSH waits for verified
+services and authenticates its host. No new authority-bearing lease or credential
+store is introduced.
 
 The owner and cluster are trusted. The base includes API, nodes/kernel/runtime,
 qualified storage/routing, verified images, Controller and network engine. The
@@ -48,15 +57,17 @@ text, files, attachments and process output are untrusted.
 | Stale or forged control credentials | Automatic coherent renewal/revocation, chain/name/usage/validity checks and old-connection retirement | K22 |
 | Agent reaches infrastructure or modifies network rules | No hosting token/socket/metadata grant; Pod user namespace, fixed capabilities and external kernel program | K04, K14–K17 |
 | New node lacks sandbox protection | Automatic pinned unconditional profile and engine installation; closed startup until ready | K01, K33 |
-| Workload replaces control entrypoints | Protected supervisor/SSH configuration; boot-bound opening; nothing the agent persists runs before admission. Default Codex files remain agent-writable | K11, K23, K33, K35 |
+| Workload replaces control entrypoints | Protected supervisor/SSH configuration; boot-bound opening; nothing the agent persists runs before admission. Retained owner SSH validates the immutable guard before its fixed relay, without relying on writable sshd honoring an authentication hook. Default Codex files remain agent-writable | K11, K23, K33, K35, TC-CON-BACKEND-KUBERNETES-001 |
 | Update loses tools or silently replaces the Pod | Durable verified staging and observed-idle default activation inside the same Pod | K23 |
 | Peer reaches another environment's session/data | Exact private ingress, unique generation-bound credential and isolated storage | K15, K22 |
 | Source binding exposes another file/claim | Automatic declaration-bound exact UID/path/type/access; no parent fallback | K16–K17 |
 | Reconnect overwrites newer live data | Upload only on explicit refresh; update the same live file in place; uncertain write is not replayed | K16 |
 | Radio file masquerades as authority | Bounded direct-file snapshots and digest/race/escape checks; contents remain untrusted | K10, K16, K22 |
-| Lost reply invents success or absence | Existing journal identity and exact reconciliation; failed reads remain unknown | K13, K18–K19 |
+| Lost reply invents success or absence | Existing journal identity and exact reconciliation; failed reads remain unknown. OpenExec handoff grants no readiness or input lease; its direct Runtime guard proves the current exact binding. Only exact pre-command not-started permits ordinary startup, never a lost/malformed prefix; applied selection grants no startup/configuration authority. Stale asynchronous results cannot change readiness or authorize effects | K13, K18–K19, TC-CON-BACKEND-KUBERNETES-001, TC-CON-HOST-CONTROL-002 |
 | Partition creates two writers | Cluster-established node death and safe storage release; no product death decision or force deletion | K11, K21 |
 | Lost Pod loses installed tools | Environment-lifetime storage survives replacement/stop; separately retained scopes remain distinct | K07, K11, K21 |
+| Image layout or repeated init damages retained files | Exact-image layout captured at registration, final mounts declared before normal init, completion matched before admission; protected markers outside main mounts make completed init retries read-only. Strong keeps its existing sequence | TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001 |
+| Launch batching bypasses ownership or restores stale credentials | Bind the bounded batch to current exact admitted primary, retain existing publisher path/mode/hash/ownership checks and workspace journal boundaries, preserve valid renewed auth on unchanged host source, and stop before service start on partial/unknown completion. No executable program or second secret cache enters the registration contract | TC-CON-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001 |
 | Cleanup leaks installation resources or deletes other data | Exact preview and ownership, positive quiescence, claim-owner/Delete reclamation and verified node/storage cleanup; retention only when explicitly selected | K27, K30 |
 | Ready state hides unusable services | Complete process identity plus actual session, useful file edit and independent test | K04, K08–K11 |
 | Object acceptance masquerades as enforcement | Actual program install/read-back/compare; setup and automated packet tests with CNI policy disabled | K15, K33–K35 |

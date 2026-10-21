@@ -7,12 +7,12 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-09'
-version: 7.0.0
+updated: '2026-10-19'
+version: 8.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-001-OPERATIONS
-breaking_change_from: '6.x'
+breaking_change_from: '7.x'
 deprecation_date: null
 ---
 
@@ -36,7 +36,7 @@ publishes stable IDs and closed discriminated `ColorMode`, `Operation`, `Operati
 `MachineEnvelope`, `Error`, `LifecycleEvent`, `OwnershipProof`,
 `ResourceReceipt`, `DurabilityDecision`, `LockRecord`, `LeaseRecord`,
 `ProviderCredentialHandle`, `RadioOperation`, `RadioOperationResult`, `VersionReport`,
-`EnvironmentCompatibilityReport`, `EnforcementProof`, `ProvenOriginObservation`,
+`EnvironmentStatusReport`, `EnvironmentCompatibilityReport`, `EnforcementProof`, `ProvenOriginObservation`,
 `UnverifiedOriginObservation`, `RecoveryVerificationAggregate`,
 `EnforcementState`,
 `ProviderRequestEnvelope`, and `ProviderResponseEnvelope`.
@@ -48,6 +48,18 @@ envelopes with a closed typed extension owned by the selected provider
 contract; generic payload or facts objects are not a provider boundary.
 
 ## Lifecycle owner
+
+Ordinary native normal-mode launch can return `kind: launch`,
+`state: workspace-ready`, the exact environment/session/generation and
+`services: pending`. This variant omits app-server identity, Codex release and
+verified SSH/Radio readiness. Its Desktop alias is a declared connection whose
+finite preparation waits for authenticated client services. `--wait-ready` selects
+the existing full-ready result; `--connect` and `--pair` imply it. Strong/default-deny
+launch always retains the full-ready result. A workspace-ready result does not
+settle the durable pending launch receipt or change lifecycle status to Ready.
+The workspace variant also exposes `launchId`, the original opaque launch key.
+Already-ready reuse and local launch needing native collaboration-payload
+publication may return the existing full-ready result.
 
 The native CLI prepares inputs/images and requests default-allow operations from
 the existing Controller. Inventory, operation intent, lifecycle and cleanup are
@@ -100,6 +112,48 @@ missing/unknown observations cannot imply health. Unfinished creation uses its
 existing Fresh receipt/session/optional removal request, without inventing readiness.
 Project filtering changes no authority. Extract the neutral admin/preparation/
 inventory types once and update consumers together; no parallel output format.
+
+### Ordinary status and deep inspection
+
+`spacesuit status --format json` returns one closed `EnvironmentStatusReport`:
+
+| Field | Meaning |
+|---|---|
+| `schema` | `spacesuit.environment-status/v1` |
+| `projectId`, `environmentId` | Selected logical identities |
+| `planFingerprint` | Nullable plan from the selected Controller record |
+| `recordedLifecycle` | Existing lifecycle value in that committed record, not a current readiness claim |
+| `environmentGeneration` | Nullable positive generation from that record |
+| `current` | Nullable `{observedAt, computeRunning, appServerRunning}` from one bounded observation of the exact recorded compute and managed process |
+| `lastVerification` | Nullable `{verifiedAt, observedAt, observation}` from the existing admission record, explicitly historical |
+
+`current.computeRunning` is a boolean. `current.appServerRunning` is a boolean
+when the exact managed process is proven running or absent, and null when its
+observation is incomplete. Unavailable or changed compute identity makes `current`
+null, never absent or stopped. Identity checks remain provider-specific and internal:
+Kubernetes checks its recorded Pod/container, boot nonce and supervisor; Docker
+checks its recorded immutable container and managed-process generation, bracketing
+the current container lifetime across the observation. Existing Strong admission
+bindings still apply. The report is the same on both backends.
+`lastVerification.observation` retains the existing admission state/cause shape:
+`healthy`, `stopped`, `revoked`, or `degraded` with its actual unavailability cause.
+Its original timestamps are preserved, with `verifiedAt <= observedAt`; reading
+status neither refreshes them nor turns historical verification into current proof.
+Skipping a deep check is not an observed outage and does not create a degraded cause.
+
+Ordinary status uses the Controller's existing published committed records without
+waiting for lifecycle effects, followed by the bounded exact-target observation.
+It performs no launch, registration, repair, credential delivery, package/version
+execution, network-policy read-back or authenticated-session readiness audit.
+It writes no lifecycle or observation record. An unavailable Controller is a visible
+command failure, not a successful absence report. There is no TTL, readiness cache
+or continuous-observation lease, and this report grants no authority.
+
+`spacesuit status --deep --format json` retains `EnvironmentCompatibilityReport`
+and the existing full compatibility and enforcement inspection used by doctor.
+Only that deep path may make its existing current compatibility/enforcement claims;
+ordinary human status displays the same recorded/current/historical distinctions
+as its JSON report.
 
 ## Behavioral contract
 
@@ -159,6 +213,16 @@ inventory types once and update consumers together; no parallel output format.
   ancestor when `--project` is omitted and select the exact filesystem project
   root when it is present. Initialization accepts the same explicit path as
   its target root.
+  Configured Kubernetes `exec --use-applied-config` selects the exact session's
+  already-applied running inputs through the private runtime interface. It skips
+  current-input equality, preserves canonical-root ownership and all execution
+  guards, and performs no configuration or startup effects. The option belongs
+  to native command selection; the existing argv-only `ExecOperation` is unchanged.
+  It is not a generic force option or a change to autoUpdate/registered launch.
+  Reject its combination with `--repo`, `--ref`, `--branch`, `--config-overlay`
+  or `--set`, which request changed invocation inputs. Existing project/session
+  selection, output and supervision options remain available.
+  Docker rejects this option visibly before effects and keeps normal exec unchanged.
 - INV-1b: A plan-consuming operation requires its accepted plan fingerprint;
   plan-free inspection, initialization, and garbage
   discovery forbid one. Reset, recreate, recovery apply, and garbage-
@@ -247,8 +311,10 @@ inventory types once and update consumers together; no parallel output format.
   exact Spacesuit product version, build ID, source revision, build target, and
   supported configuration/state/journal/machine-output/host-control contract
   schema-version sets. It performs no project discovery, configuration or
-  backend access, and carries no authority. Environment-scoped JSON `status`
-  returns exactly one `EnvironmentCompatibilityReport`: product/build,
+  backend access, and carries no authority. Ordinary environment-scoped JSON
+  `status` returns exactly one `EnvironmentStatusReport` as defined above.
+  Explicit `status --deep --format json` returns one
+  `EnvironmentCompatibilityReport`: product/build,
   resolved schema versions, selected IDs and nullable plan fingerprint,
   nullable backend/image/Codex/session records, typed evidence references,
   component verdicts, aggregate verdict, and evaluation time. Missing required
@@ -256,7 +322,7 @@ inventory types once and update consumers together; no parallel output format.
   means no active session and does not affect the aggregate. Any incompatible
   component forces `incompatible`; only complete matching compatible required
   facts yield `compatible`.
-  Neither report contains a selector, grant, authorization, secret handle,
+  None of these reports contains a selector, grant, authorization, secret handle,
   secret value, or host-private path.
 - INV-6: Every conflicting mutation holds a `LockRecord` for the exact scope
   and intent. Monotonic fencing tokens reject stale holders after expiry or
@@ -290,9 +356,16 @@ inventory types once and update consumers together; no parallel output format.
   `NetworkAdmissionDecision` from
   `IFC-NETWORK-CONTROL-ENFORCEMENT-001` bind the same plan, primary-container
   identity, network-namespace identity, and one-use nonce. Restart, restore,
-  namespace recreation, late attachment, provider transition, or stale
-  evidence closes every gate before the transition and requires a fresh
-  admission epoch.
+  namespace recreation, a changed network/origin attachment, provider transition,
+  or stale evidence for new admission closes every gate before the transition and
+  requires a fresh admission epoch. Here attachment means adding or changing an
+  origin, namespace, route or interface, not connecting an owner to admitted work.
+  Ordinary owner-authenticated exec or attachment within the exact admitted
+  environment, plan and boot uses existing authority after current provider and
+  boot/process identity checks. It does not open admission or assert fresh network
+  health. It supplies no new credentials, projections or authority; ADR-013 permits
+  degraded continuation. Changed or unknown identity, recorded revocation or drift
+  refuses that path. A saved receipt alone is not authority.
 - INV-8: V1 exposes no operation that creates or manages a recursive
   Spacesuit-managed environment.
 - INV-8a: Operation selectors, arguments, actions, and target IDs never grant
@@ -399,9 +472,13 @@ transition changes are breaking.
 
 ## Migration guidance
 
-Not applicable: this unreleased replacement updates current CLI, Controller,
-Hub and provider consumers together. No state/journal conversion, historical
-output adapter, migration or rollback implementation is required.
+Version 8 changes ordinary status stdout from `EnvironmentCompatibilityReport`
+to `EnvironmentStatusReport`. Current automation that requires full compatibility
+or enforcement inspection selects `status --deep --format json`; lightweight
+callers consume the new report and its explicit unknown/historical fields.
+This unreleased replacement updates current consumers together. Compatibility
+report v1, machine-envelope v1, persisted state/journal schemas and the provider
+envelopes are unchanged. No historical output adapter or state conversion is needed.
 
 ## Versioning policy
 

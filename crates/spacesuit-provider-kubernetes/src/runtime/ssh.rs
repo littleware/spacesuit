@@ -16,6 +16,21 @@ use spacesuit_core::{
 };
 use zeroize::Zeroizing;
 
+const SSH_READY_SCRIPT: &str = r#"
+set -eu
+/usr/bin/timeout --signal=KILL 5 /bin/sh -c '
+    mkdir -p -m 0700 "$1" &&
+    ln -sfn "$2" "$1/app-server-control.sock" &&
+    test -S "$1/app-server-control.sock"
+' spacesuit-codex-control-socket "$1" "$2"
+/usr/bin/timeout --signal=KILL 8 /bin/sh -c '
+    while ! printf "%s" "$1" | /usr/bin/cmp -s - /spacesuit/keys/authorized_keys; do
+        /usr/bin/sleep 0.05
+    done
+' spacesuit-projected-ssh-keys "$3"
+exec /usr/bin/timeout --signal=KILL 3 /usr/bin/ssh-keyscan -T 2 -p 2222 -t ed25519 127.0.0.1
+"#;
+
 fn invalid() -> KubernetesError {
     failure(
         KubernetesReason::AdmissionFailed,
@@ -30,6 +45,17 @@ impl KubernetesRuntimeProvider {
         resources: &KubernetesResourceSet,
         access: RuntimeTransportAccess,
     ) -> Result<crate::KubernetesStream, KubernetesError> {
+        if access == RuntimeTransportAccess::Retained {
+            return self
+                .spawn_tty_free_exec(
+                    resources,
+                    &[
+                        spacesuit_admission_supervisor::EXECUTABLE.into(),
+                        "ssh-relay".into(),
+                    ],
+                )
+                .map(crate::transport::NativeExecution::into_stream);
+        }
         let (selected, _, _) = self.current_primary(resources, access)?;
         self.client.forward_ssh(&self.deployment, &selected)
     }
@@ -175,58 +201,25 @@ impl KubernetesRuntimeProvider {
         (|| {
             // Official SSH clients use Codex's standard control-socket name.
             // Publish the same alias as Docker, bound to this observed listener.
-            let control = self.captured(
+            // Only this batch's SSH scan reaches stdout. Projection polling stays
+            // inside its finite command and compares the complete public bytes.
+            let scanned = self.captured(
                 &selected,
                 &[
                     "/bin/sh".into(),
                     "-c".into(),
-                    "mkdir -p -m 0700 \"$1\" && ln -sfn \"$2\" \"$1/app-server-control.sock\" && test -S \"$1/app-server-control.sock\"".into(),
-                    "spacesuit-codex-control-socket".into(),
-                    format!("/home/{}/.codex/app-server-control", resources.runtime_user().as_str()),
+                    SSH_READY_SCRIPT.into(),
+                    "spacesuit-ssh-ready".into(),
+                    format!(
+                        "/home/{}/.codex/app-server-control",
+                        resources.runtime_user().as_str()
+                    ),
                     process.socket_path.clone(),
-                ],
-                Zeroizing::default(),
-                2048,
-                Duration::from_secs(5),
-            )?;
-            if control.exit_code != Some(0) {
-                return Err(invalid());
-            }
-            let deadline = std::time::Instant::now() + Duration::from_secs(8);
-            loop {
-                let projected = self.captured(
-                    &selected,
-                    &[
-                        "/usr/bin/cat".into(),
-                        "/spacesuit/keys/authorized_keys".into(),
-                    ],
-                    Zeroizing::default(),
-                    8192,
-                    Duration::from_secs(2),
-                )?;
-                if projected.exit_code == Some(0) && projected.stdout == keys.as_bytes() {
-                    break;
-                }
-                if std::time::Instant::now() >= deadline {
-                    return Err(invalid());
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            let scanned = self.captured(
-                &selected,
-                &[
-                    "/usr/bin/ssh-keyscan".into(),
-                    "-T".into(),
-                    "2".into(),
-                    "-p".into(),
-                    "2222".into(),
-                    "-t".into(),
-                    "ed25519".into(),
-                    "127.0.0.1".into(),
+                    keys,
                 ],
                 Zeroizing::default(),
                 8192,
-                Duration::from_secs(3),
+                Duration::from_secs(16),
             )?;
             let matches = std::str::from_utf8(&scanned.stdout)
                 .ok()
@@ -262,5 +255,169 @@ impl KubernetesRuntimeProvider {
             })
         })()
         .map_err(after_mutation)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::SSH_READY_SCRIPT;
+    use std::{
+        fs,
+        os::unix::{fs::PermissionsExt, net::UnixListener},
+        path::PathBuf,
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, Instant},
+    };
+
+    const KEY: &str = "ssh-ed25519 synthetic-desktop\n";
+    const SCAN: &str = "[127.0.0.1]:2222 ssh-ed25519 synthetic-host\n";
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Fixture {
+        root: PathBuf,
+        _listener: UnixListener,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "spacesuit ssh's ready-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let listener = UnixListener::bind(root.join("codex.sock")).unwrap();
+            let fixture = Self {
+                root,
+                _listener: listener,
+            };
+            fixture.scanner(&format!(
+                "test \"$*\" = '-T 2 -p 2222 -t ed25519 127.0.0.1'\nprintf '%s' '{SCAN}'"
+            ));
+            fixture
+        }
+
+        fn scanner(&self, body: &str) {
+            let path = self.root.join("scanner");
+            fs::write(
+                &path,
+                format!("#!/bin/sh\nset -eu\n: > \"${{0%/*}}/scanned\"\n{body}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        fn command(&self, keys: &str) -> Command {
+            // Only the test copy substitutes disposable files and a scanner.
+            // Production retains its fixed projection and executable paths.
+            let quote = |name| {
+                format!(
+                    "'{}'",
+                    self.root
+                        .join(name)
+                        .to_str()
+                        .unwrap()
+                        .replace('\'', "'\\''")
+                )
+            };
+            // The projection path sits inside the outer single-quoted sh -c
+            // argument, so preserve its inner quoting through that shell too.
+            let projection = quote("authorized_keys").replace('\'', "'\\''");
+            let script = SSH_READY_SCRIPT
+                .replace("/spacesuit/keys/authorized_keys", &projection)
+                .replace("/usr/bin/ssh-keyscan", &quote("scanner"));
+            let mut command = Command::new("/bin/sh");
+            command
+                .args(["-c", &script, "spacesuit-ssh-ready"])
+                .arg(self.root.join("control"))
+                .arg(self.root.join("codex.sock"))
+                .arg(keys);
+            command
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn ssh_batch_preserves_exact_public_lines_and_scanner_output() {
+        for keys in [
+            KEY.to_owned(),
+            format!(
+                "{KEY}from=\"10.0.0.2\",restrict,command=\"/usr/local/bin/spacesuit-agent-session --project-id sample\" ssh-ed25519 synthetic-radio\n"
+            ),
+        ] {
+            let fixture = Fixture::new();
+            fs::write(fixture.root.join("authorized_keys"), &keys).unwrap();
+            let output = fixture.command(&keys).output().unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert_eq!(output.stdout, SCAN.as_bytes());
+            assert_eq!(
+                fs::read_link(fixture.root.join("control/app-server-control.sock")).unwrap(),
+                fixture.root.join("codex.sock")
+            );
+        }
+    }
+
+    #[test]
+    fn ssh_batch_reopens_projection_until_exact_bytes_arrive() {
+        let fixture = Fixture::new();
+        let root = fixture.root.clone();
+        let publication = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !root.join("control/app-server-control.sock").exists() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!root.join("scanned").exists());
+            fs::write(root.join("next_keys"), KEY).unwrap();
+            fs::rename(root.join("next_keys"), root.join("authorized_keys")).unwrap();
+        });
+        let output = fixture.command(KEY).output();
+        publication.join().unwrap();
+        let output = output.unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(output.stdout, SCAN.as_bytes());
+    }
+
+    #[test]
+    fn ssh_batch_rejects_changed_or_missing_newlines_before_scanning() {
+        let fixture = Fixture::new();
+        for projected in [
+            KEY.trim_end().to_owned(),
+            format!("{KEY}\n"),
+            "wrong\n".into(),
+        ] {
+            fs::write(fixture.root.join("authorized_keys"), projected).unwrap();
+            let started = Instant::now();
+            let output = fixture.command(KEY).output().unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert!(!fixture.root.join("scanned").exists());
+            assert!(started.elapsed() < Duration::from_secs(12));
+        }
+    }
+
+    #[test]
+    fn ssh_batch_propagates_alias_and_scanner_failures() {
+        let fixture = Fixture::new();
+        fs::write(fixture.root.join("authorized_keys"), KEY).unwrap();
+        fs::remove_file(fixture.root.join("codex.sock")).unwrap();
+        assert!(!fixture.command(KEY).status().unwrap().success());
+        assert!(!fixture.root.join("scanned").exists());
+
+        let fixture = Fixture::new();
+        fs::write(fixture.root.join("authorized_keys"), KEY).unwrap();
+        fixture.scanner("exit 7");
+        assert_eq!(fixture.command(KEY).status().unwrap().code(), Some(7));
+        fixture.scanner("exec /usr/bin/sleep 30");
+        let started = Instant::now();
+        assert!(!fixture.command(KEY).status().unwrap().success());
+        assert!(started.elapsed() < Duration::from_secs(6));
     }
 }

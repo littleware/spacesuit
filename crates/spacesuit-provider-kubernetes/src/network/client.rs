@@ -57,6 +57,14 @@ impl KubernetesClient {
         node: &str,
     ) -> Result<PodSelection, KubernetesError> {
         self.check_installation(deployment)?;
+        self.select_current_network_engine(deployment, node)
+    }
+
+    pub(crate) fn select_current_network_engine(
+        &self,
+        deployment: &Deployment,
+        node: &str,
+    ) -> Result<PodSelection, KubernetesError> {
         let namespace = &deployment.network_engine.namespace;
         let pods: Api<Pod> = Api::namespaced(self.api.clone(), namespace.name.as_str());
         let selector = format!(
@@ -97,25 +105,12 @@ impl KubernetesClient {
         if ready.next().is_some() {
             return Err(mismatch("node engine selection is ambiguous"));
         }
-        let uid = selected
-            .metadata
-            .uid
-            .ok_or_else(|| mismatch("engine UID is absent"))?;
-        let current = self.select_pod(
+        crate::transport::select(
             deployment,
             namespace,
-            &ObjectName::new(
-                selected
-                    .metadata
-                    .name
-                    .ok_or_else(|| mismatch("engine name is absent"))?,
-            )?,
+            selected,
             &ObjectName::new("network-engine")?,
-        )?;
-        if current.uid.as_str() != uid {
-            return Err(mismatch("node engine changed during selection"));
-        }
-        Ok(current)
+        )
     }
 
     /// The expected executable digest comes from qualification of the selected
@@ -178,7 +173,7 @@ impl KubernetesClient {
     }
 }
 
-fn frame_failure(error: std::io::Error, may_have_mutated: bool) -> KubernetesError {
+pub(crate) fn frame_failure(error: std::io::Error, may_have_mutated: bool) -> KubernetesError {
     let mut failure = match error.kind() {
         std::io::ErrorKind::InvalidData => mismatch("engine frame is invalid"),
         _ => unavailable(may_have_mutated),
@@ -187,7 +182,7 @@ fn frame_failure(error: std::io::Error, may_have_mutated: bool) -> KubernetesErr
     failure
 }
 
-fn validate_hello(
+pub(crate) fn validate_hello(
     hello: &NetworkEngineHello,
     selected: &PodSelection,
     executable: &Digest,
@@ -209,7 +204,7 @@ fn validate_hello(
     Ok(())
 }
 
-fn unavailable(may_have_mutated: bool) -> KubernetesError {
+pub(crate) fn unavailable(may_have_mutated: bool) -> KubernetesError {
     KubernetesError {
         reason: KubernetesReason::ApiUnavailable,
         detail: "namespace engine exchange is unavailable",

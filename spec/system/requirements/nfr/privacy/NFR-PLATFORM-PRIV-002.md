@@ -3,12 +3,12 @@ id: NFR-PLATFORM-PRIV-002
 aliases: []
 type: nfr
 title: Disclose and minimize the Slack Radio data plane
-status: draft
+status: active
 category: privacy
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-16'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-006, HLR-PLATFORM-007]
 applies_to:
   modules: [configuration-policy, host-control, projections, environment, codex, radio]

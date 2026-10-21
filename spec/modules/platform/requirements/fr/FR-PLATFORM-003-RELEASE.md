@@ -3,13 +3,13 @@ id: FR-PLATFORM-003-RELEASE
 aliases: []
 type: fr
 title: Publish a standalone verified release contract
-status: draft
+status: active
 module: platform
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-27'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-006]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-003, NFR-PLATFORM-OPS-004, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-002]
@@ -99,6 +99,11 @@ And every unrelated current-user PATH entry is preserved
    for a restricted containment verdict.
 
 ## Observability evidence
+
+- Logs: `testcase_id` and `artifact_digest` in the required release qualification record, with command and outcome.
+- Metrics: `secret_scan_match_count` and `unsupported_claim_count` count findings in the candidate scans and claim-to-evidence comparison.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Release manifest and signatures, source/package/image digests, SBOM/license/notice/provenance/vulnerability inventories, zero-secret scans, clean-host network capture, documentation link/example/claim report, and immutable G9 verdict.
 

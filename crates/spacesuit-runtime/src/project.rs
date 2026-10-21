@@ -22,6 +22,9 @@ pub use spacesuit_core::runtime_control::MAX_PREPARED_PROJECT_BYTES;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreparedProject {
+    /// Opaque identity of this accepted capture in existing private storage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_input_reference: Option<Id>,
     pub runtime_id: Id,
     pub target_fingerprint: Digest,
     #[serde(
@@ -32,6 +35,8 @@ pub struct PreparedProject {
     pub plan_fingerprint: Digest,
     pub plan: ResolvedPlan,
     pub image: ContainerImage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_root_layout: Option<spacesuit_core::backend::ImageRootLayout>,
     /// Native capture distinguishes the standard floating image/project build
     /// from an explicit pin or custom image. Older registrations stay fixed.
     #[serde(default)]
@@ -58,6 +63,48 @@ impl std::fmt::Debug for PreparedProject {
 }
 
 impl PreparedProject {
+    pub fn new_input_reference() -> Result<Id, HostControlError> {
+        let mut random = [0_u8; 16];
+        getrandom::getrandom(&mut random)
+            .map_err(|_| HostControlError::invalid("prepared input identity is unavailable"))?;
+        Id::new(format!(
+            "inputs-{}",
+            &Digest::of_bytes(&random).as_str()[7..39]
+        ))
+    }
+
+    pub fn current_inputs(
+        &self,
+    ) -> Result<spacesuit_core::projections::CurrentProjectionInputs, HostControlError> {
+        spacesuit_core::projections::current_projection_inputs_from_prepared(
+            &self.configuration,
+            &self.projections,
+            self.authentication.as_ref(),
+        )
+        .map_err(|_| HostControlError::invalid("prepared input comparison is unavailable"))
+    }
+
+    pub fn inputs_match(&self, other: &Self) -> Result<bool, HostControlError> {
+        if self.runtime_id != other.runtime_id
+            || self.target_fingerprint != other.target_fingerprint
+            || self.dev_container_attach != other.dev_container_attach
+            || self.image != other.image
+            || self.image_root_layout != other.image_root_layout
+            || self.configuration.configuration_digest()
+                != other.configuration.configuration_digest()
+        {
+            return Ok(false);
+        }
+        Ok(
+            spacesuit_core::projections::prepared_projection_inputs_equal(
+                &self.projections,
+                self.authentication.as_ref(),
+                &other.projections,
+                other.authentication.as_ref(),
+            ),
+        )
+    }
+
     pub fn validate(
         &self,
         runtime_id: &Id,
@@ -75,6 +122,18 @@ impl PreparedProject {
         }
         Id::new(self.configuration.project_id())?;
         ContainerImage::new(self.image.as_str())?;
+        if target.provider() == spacesuit_core::backend::ProviderKind::Kubernetes
+            && !self.configuration.network_control_enabled()
+        {
+            self.image_root_layout
+                .as_ref()
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "normal Kubernetes image layout is missing; register the project again",
+                    )
+                })?
+                .validate_for(&self.image)?;
+        }
         self.project_quota.validate()?;
         validate_codex_egress(
             &self.configuration,
@@ -132,6 +191,7 @@ impl PreparedProject {
             codex_egress: self.codex_egress.clone(),
             environment_instance: instance.clone(),
             image: self.image.clone(),
+            image_root_layout: self.image_root_layout.clone(),
             workspace: self
                 .workspace
                 .clone()
@@ -357,7 +417,13 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     operation: &RuntimeEffect<'_>,
     input: RuntimeWorkspaceRequest<P::ResourceSet>,
     applied_inputs: Option<&crate::PreparedProject>,
-) -> Result<P::ResourceSet, HostControlError> {
+) -> Result<
+    (
+        P::ResourceSet,
+        Option<spacesuit_core::projections::materialize::LaunchInputs>,
+    ),
+    HostControlError,
+> {
     use crate::codex_update::backend_failure;
     use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
     use spacesuit_core::{
@@ -445,6 +511,19 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
         .flat_map(|applied| &applied.projections.files)
         .map(ProjectionFileRecord::from)
         .collect::<Vec<_>>();
+    if provider.supports_launch_input_batch(&resources) {
+        return Ok((
+            resources,
+            Some(spacesuit_core::projections::materialize::LaunchInputs {
+                previous: previous_files,
+                files: projections.files,
+                context: projections.context_injection,
+                requirements: projections.managed_codex_requirements,
+                authentication: None,
+                authentication_source_changed: false,
+            }),
+        ));
+    }
     materialize_projections(
         provider,
         &resources,
@@ -454,5 +533,5 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
         projections.managed_codex_requirements,
     )
     .map_err(|failure| at_step("materialize-project-inputs", effect_failure(failure)))?;
-    Ok(resources)
+    Ok((resources, None))
 }

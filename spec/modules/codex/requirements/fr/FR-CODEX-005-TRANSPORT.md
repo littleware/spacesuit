@@ -3,13 +3,13 @@ id: FR-CODEX-005-TRANSPORT
 aliases: []
 type: fr
 title: Protect transport reconnect and failure behavior
-status: draft
+status: active
 module: codex
 owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-20'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001]
@@ -153,6 +153,11 @@ And no app-server process or environment generation is replaced
    path-looking non-path values remain byte-for-byte unchanged.
 
 ## Observability evidence
+
+- Logs: `operation_id` and the typed transport/authentication result, with sanitized identity-agreement verdicts.
+- Metrics: `app_server_count` and `reconnect_latency_ms` are independent process-inventory and elapsed-time test measurements.
+  These are measurements derived by the existing tests and qualification
+  records; no production telemetry exporter is required.
 
 - Radio session authentication, identity/generation, private-scope, and
   operation-bound probes; WebSocket host-loopback publication and

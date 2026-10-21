@@ -2,6 +2,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::backend::RuntimeTarget;
@@ -61,6 +63,32 @@ impl OperationsStore {
                 "environment state is being changed by another operation",
             )?,
         })
+    }
+
+    /// Foreground operations wait for the current holder without taking over
+    /// its lock. SSH settings preparation and opportunistic workers use the
+    /// nonblocking acquisition above to avoid waiting on their own open files.
+    pub fn wait_for_environment_set(&self) -> Result<EnvironmentSetGuard, HostControlError> {
+        self.wait_for_environment_set_until(Instant::now() + Duration::from_secs(45))
+    }
+
+    fn wait_for_environment_set_until(
+        &self,
+        deadline: Instant,
+    ) -> Result<EnvironmentSetGuard, HostControlError> {
+        loop {
+            match self.lock_environment_set() {
+                Ok(guard) => return Ok(guard),
+                Err(error)
+                    if error.message
+                        == "environment state is being changed by another operation"
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub fn read_runtime<T: RuntimeTarget>(
@@ -1083,6 +1111,76 @@ mod tests {
         assert!(store.lock_environment_set().is_err());
         drop(first);
         assert!(store.lock_environment_set().is_ok());
+    }
+
+    #[test]
+    fn environment_set_wait_serializes_after_the_current_holder() {
+        use std::sync::mpsc;
+
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let holder = store.lock_environment_set().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                started_tx.send(()).unwrap();
+                result_tx.send(store.wait_for_environment_set()).unwrap();
+            });
+            started_rx
+                .recv_timeout(super::Duration::from_secs(5))
+                .unwrap();
+            assert!(matches!(
+                result_rx.recv_timeout(super::Duration::from_millis(150)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            drop(holder);
+            let next = result_rx
+                .recv_timeout(super::Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            assert!(store.lock_environment_set().is_err());
+            drop(next);
+        });
+        assert!(store.lock_environment_set().is_ok());
+    }
+
+    #[test]
+    fn environment_set_wait_is_bounded_and_preserves_the_holder() {
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let holder = store.lock_environment_set().unwrap();
+        assert!(
+            store
+                .wait_for_environment_set_until(
+                    super::Instant::now() + super::Duration::from_millis(75),
+                )
+                .is_err()
+        );
+        assert!(store.lock_environment_set().is_err());
+        drop(holder);
+        assert!(
+            store
+                .wait_for_environment_set_until(super::Instant::now())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn environment_set_wait_returns_non_contention_errors_without_waiting() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let lock = root.join("environment-set.lock");
+        fs::create_dir_all(&lock).unwrap();
+        let store = OperationsStore::open(root).unwrap();
+        let started = super::Instant::now();
+        assert!(
+            store
+                .wait_for_environment_set_until(started + super::Duration::from_secs(5))
+                .is_err()
+        );
+        assert!(started.elapsed() < super::Duration::from_secs(2));
+        assert!(lock.is_dir());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use k8s_openapi::api::{apps::v1::StatefulSet, core::v1::Pod};
 use kube::Api;
 use std::time::{Duration, Instant};
 
-fn maintenance(workload: &StatefulSet) -> bool {
+pub(super) fn maintenance(workload: &StatefulSet) -> bool {
     workload
         .spec
         .as_ref()
@@ -18,6 +18,27 @@ fn maintenance(workload: &StatefulSet) -> bool {
         .and_then(|pod| pod.containers.first())
         .and_then(|container| container.command.as_deref())
         .is_some_and(|command| command == MAINTENANCE_COMMAND)
+}
+
+pub(super) fn require_controller_workload(
+    deployment: &Deployment,
+    workload: &StatefulSet,
+) -> Result<(), KubernetesError> {
+    objects::require_owned(&workload.metadata, deployment, &deployment.system_namespace)?;
+    let spec = workload.spec.as_ref().ok_or_else(unavailable)?;
+    let pod = spec.template.spec.as_ref().ok_or_else(unavailable)?;
+    if !(0..=1).contains(&spec.replicas.unwrap_or(1))
+        || pod.containers.len() != 1
+        || pod.containers[0].name != CONTROLLER
+        || pod.containers[0].image.as_deref() != Some(deployment.images.controller.as_str())
+        || pod.containers[0]
+            .command
+            .as_deref()
+            .is_none_or(|command| command != CONTROLLER_COMMAND && command != MAINTENANCE_COMMAND)
+    {
+        return Err(unavailable());
+    }
+    Ok(())
 }
 
 impl KubernetesClient {
@@ -56,19 +77,7 @@ impl KubernetesClient {
         let api: Api<StatefulSet> =
             Api::namespaced(self.api.clone(), deployment.system_namespace.name.as_str());
         let workload = self.call("read removal Controller", false, api.get(CONTROLLER))?;
-        objects::require_owned(&workload.metadata, deployment, &deployment.system_namespace)?;
-        let spec = workload.spec.as_ref().ok_or_else(unavailable)?;
-        let pod = spec.template.spec.as_ref().ok_or_else(unavailable)?;
-        if !(0..=1).contains(&spec.replicas.unwrap_or(1))
-            || pod.containers.len() != 1
-            || pod.containers[0].name != CONTROLLER
-            || pod.containers[0].image.as_deref() != Some(deployment.images.controller.as_str())
-            || pod.containers[0].command.as_deref().is_none_or(|command| {
-                command != CONTROLLER_COMMAND && command != MAINTENANCE_COMMAND
-            })
-        {
-            return Err(unavailable());
-        }
+        require_controller_workload(deployment, &workload)?;
         self.check_installation(deployment)?;
         Ok(workload)
     }

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-09'
+updated: '2026-10-18'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -27,7 +27,7 @@ Hub access, not lifecycle ownership or healthy client attachment.
 
 ## Public interfaces
 
-Provide IFC-HOST-CONTROL-RUNTIME-002 v7 through each provider's private
+Provide IFC-HOST-CONTROL-RUNTIME-002 v10 through each provider's private
 authenticated transport. Consume IFC-BACKEND-DOCKER-PROVIDER-001 for Docker;
 WP-026 binds the Kubernetes provider below. The Hub never receives the engine
 socket or private administration authority. CLI supplies prepared local inputs
@@ -67,12 +67,26 @@ in freshly inspected, owned, running default-allow compute. Preserve host keys,
 workspace/history and healthy processes; one restored successor advances only
 the existing process generation. Explicit compute stops remain stopped.
 
-The existing serialized loop checks at most one environment after five seconds
-without queued administration/control work. Queued owner requests take priority;
-health/quota reads remain independent. This quiet interval reduces idle Docker
-traffic and avoids inserting recovery between the usual prepared-launch calls.
-It is not a readiness cache: requested launch and connection paths still perform
-their current ownership and service checks, and recovery retains its full checks.
+After five seconds without queued administration/control work, select at most
+one environment for one in-flight read-only worker using the existing provider
+fork. Queued owner requests take priority and remain serviceable while the survey
+is blocked. The worker holds no state-store or journal handle and returns one
+bounded result through an in-process channel; health/quota reads remain independent.
+
+Capture the selected profile, capability, resources, readiness and verified
+runtime identity. Before accepting the result, the owner compares those values
+with current state and checks pending work, drain, physical and storage state.
+Discard stale results without effects or readiness changes. Accept a current
+coherent observation through existing logical validation, without another provider
+survey; healthy acceptance performs no provider I/O. Failed service inspection
+cannot erase a successful protection observation or become known process absence.
+This transient handoff adds no durable revision, readiness cache or recovery store.
+
+Recovery actions remain serialized under the existing owner/journal, with current
+target, package and authority checks at each effect. A survey cannot authorize an
+action after its binding changes. Known pending effects retain their existing
+reconciliation. Requested execution and connection still prove current state at
+their consuming boundary; an observation result is never an execution capability.
 
 Use the existing service-recovery operation identity and journal to preserve
 service-only intent across interruption. Recovery never starts/stops compute,

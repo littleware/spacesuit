@@ -1722,23 +1722,22 @@ pub fn register_remote_project<P: spacesuit_core::backend::RuntimeProvider + ?Si
     process: &crate::AppServerProcess,
     label: &str,
 ) -> Result<(), spacesuit_core::host_control::HostControlError> {
-    spacesuit_core::codex::ensure_workspace_project(
-        resources.environment_id(),
-        label,
-        |method, params| {
-            crate::app_server_requests(provider, resources, process, &[(method, params)])
-                .map_err(|error| spacesuit_core::host_control::HostControlError {
-                    message: error.message().to_owned(),
-                    ..spacesuit_core::host_control::HostControlError::backend_failure(
-                        error.retryable,
-                    )
-                })?
-                .pop()
-                .ok_or_else(
-                    spacesuit_core::host_control::HostControlError::provider_contract_mismatch,
-                )
-        },
-    )
+    let failure = |error: CodexError| spacesuit_core::host_control::HostControlError {
+        message: error.message().to_owned(),
+        ..spacesuit_core::host_control::HostControlError::backend_failure(error.retryable)
+    };
+    with_app_server_socket(provider, resources, process, MAX_FRAME_BYTES, |socket| {
+        let mut id = 0;
+        Ok(spacesuit_core::codex::ensure_workspace_project(
+            resources.environment_id(),
+            label,
+            |method, params| {
+                id += 1;
+                request_response(socket, id, method, &params).map_err(&failure)
+            },
+        ))
+    })
+    .map_err(failure)?
 }
 
 #[cfg(test)]
