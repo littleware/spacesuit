@@ -292,6 +292,12 @@ edit/test from each required client. Exercise reconnect and interruption without
 creating another environment, replaying an uncertain turn or sharing a different
 environment's history. A protocol substitute cannot prove the client journey.
 
+Owner amendment (2026-10-21): phone Remote interruption is deferred and does not
+gate K09. Preserve its observed outcome for later investigation without assuming
+an upstream cause. Native/Desktop interruption, each client's useful edit/test,
+same-thread reconnect and identity preservation remain required. K08 retains the
+actual Slack interruption requirement.
+
 <a id="k10"></a>
 
 ## K10 — Edit and test through VS Code SSH

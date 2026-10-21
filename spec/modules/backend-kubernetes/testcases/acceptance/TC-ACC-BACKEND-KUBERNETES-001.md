@@ -31,6 +31,10 @@ No user work or real credentials belong in fixtures or reports.
 
 Use actual CLI, Desktop, Slack, phone and VS Code clients to perform useful work
 in the same environment and upstream thread.
+Apply the owner-approved phone-interruption deferral in
+[K09](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k09).
+Retain the observed phone outcome; useful work, same-thread reconnect and the
+other clients' interruption requirements are unchanged.
 Verify default sudo, Codex work with forced bypass inside Spacesuit's container,
 persistent installed tools, saved runtime selection and independent Hub control.
 Qualify explicitly selected nested Codex sandbox use separately. A second
@@ -261,10 +265,17 @@ installation report; source presence alone does not qualify K28.
 ### Qualification status
 
 Available Windows automatic assertions have passing local evidence under the
-qualification rules. Actual Desktop and paired-phone work on the selected
-Kubernetes candidate and the required macOS cell remain pending. Owner-confirmed
-client work on a Docker environment does not establish the Kubernetes journey.
+qualification rules. On 2026-10-21 the owner exercised Desktop 26.1013.40934 and
+ChatGPT for iOS 1.2026.279 on the selected Kubernetes candidate after actual
+native 0.163.0 continuation. Independent checks passed for useful edits and the
+unchanged tests, Desktop interruption, one upstream task with eight preserved
+turns, and unchanged environment, app-server and storage identities.
+Phone reconnect reached that task, but the interrupted phone command finished;
+its conditional post-reconnect edit was not executed. Apply the owner-approved
+K09 deferral and retain that outcome without assigning an upstream cause.
 The Hub-admission repair has passing affected-path Default and Strong results.
 Detailed commands, artifact identities, failures and cleanup receipts remain
-local under the package's evidence-storage rule. No complete K09 or G12 PASS is
-claimed, and no additional offline or second-physical-Windows procedure is required.
+local under the package's evidence-storage rule. The K09 fixture is retained for
+inspection; exact cleanup, the required macOS cell and G12 acceptance remain
+pending. No complete K09 or G12 PASS is claimed, and no additional offline or
+second-physical-Windows procedure is required.
