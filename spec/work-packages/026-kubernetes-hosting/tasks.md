@@ -111,7 +111,7 @@ requirements. K08 continues to qualify interruption through actual Slack.
   1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Complete actual CLI, Desktop, VS Code, Slack and phone verification through the execution modes named in acceptance.
 - Definition of done:
   - K08-K10/K29 and the Slack assertions in K06 prove useful same-environment and same-thread work through the required real clients. Missing required automation or owner-manual evidence is BLOCKED.
-- Status: in progress. Available Windows automatic client assertions have passing local evidence. Owner-run K09 Desktop/phone work on the selected Kubernetes candidate and independent identity, test and Desktop-interruption checks passed under the phone-interruption deferral; the observed phone limitation is retained. Exact K09 fixture cleanup and the required macOS cell remain pending. No offline or second-physical-Windows campaign remains. Detailed records and original failures stay local.
+- Status: in progress. Available Windows automatic client assertions have passing local evidence. Owner-run K09 Desktop/phone work on the selected Kubernetes candidate and independent identity, test and Desktop-interruption checks passed under the phone-interruption deferral; the observed phone limitation is retained. Public cleanup restored the exact cluster baseline and removed node profiles and native registrations. Owner removal of the reused Desktop entry and the required macOS cell remain pending. No offline or second-physical-Windows campaign remains. Detailed records and original failures stay local.
 
 ### T006 - Complete strong-mode admission and policy services
 - Depends on: [T005]
@@ -282,6 +282,6 @@ The repair is implemented and affected-path qualification is retained locally.
      Report the combined safety/performance result and its identities, plus measured
      physical requests and phase durations alongside supported timing distributions;
      preserve partial-window qualifications and remove temporary instrumentation.
-- Status: in progress. Machine-automatable Windows work is complete under the evidence-reuse rules. K09 Desktop/phone observations and independent checks passed under the owner-approved deferral; exact fixture cleanup, the required macOS cell and the owner's final bounded G12 verdict remain pending. Detailed checks, artifact identities, historical limitations and cleanup receipts stay local. No complete frozen-cell PASS or G12 acceptance is recorded.
+- Status: in progress. Machine-automatable Windows work is complete under the evidence-reuse rules. K09 Desktop/phone observations, independent checks and public runtime cleanup passed under the owner-approved deferral. Owner removal of the reused Desktop entry, the required macOS cell and the owner's final bounded G12 verdict remain pending. Detailed checks, artifact identities, historical limitations and cleanup receipts stay local. No complete frozen-cell PASS or G12 acceptance is recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.

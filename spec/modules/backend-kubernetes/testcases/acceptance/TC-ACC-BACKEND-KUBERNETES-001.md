@@ -275,7 +275,9 @@ its conditional post-reconnect edit was not executed. Apply the owner-approved
 K09 deferral and retain that outcome without assigning an upstream cause.
 The Hub-admission repair has passing affected-path Default and Strong results.
 Detailed commands, artifact identities, failures and cleanup receipts remain
-local under the package's evidence-storage rule. The K09 fixture is retained for
-inspection; exact cleanup, the required macOS cell and G12 acceptance remain
-pending. No complete K09 or G12 PASS is claimed, and no additional offline or
-second-physical-Windows procedure is required.
+local under the package's evidence-storage rule. Public K09 removal restored the
+exact cluster baseline and removed node profiles and native registrations.
+The reused Desktop connection remains for owner removal through the actual app;
+its importer has no automatic removal operation. That housekeeping item, the
+required macOS cell and G12 acceptance remain pending. No complete K09 or G12 PASS
+is claimed, and no additional offline or second-physical-Windows procedure is required.

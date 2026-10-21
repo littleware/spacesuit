@@ -113,7 +113,10 @@ qualification rules, including the required K25 measurements, candidate artifact
 checks, complete workspace checks and trusted specification validation. Historical
 results retain their own identities and applicability review; latency target
 misses and earlier unexplained failures remain disclosed in the local record.
-K09 Desktop/paired-phone work on the selected Kubernetes candidate, the required
-macOS cell and the owner's final bounded G12 verdict remain pending. K32 and full
-T008 are not complete. Public distribution and signatures remain deferred under
-the private-candidate rules. Detailed qualification evidence stays local.
+K09 Desktop/phone observations and independent checks now pass under the owner's
+phone-interruption deferral. Public cleanup restored the exact cluster baseline
+and removed node profiles and native registrations. Owner removal of the reused
+Desktop entry, the required macOS cell and the owner's final bounded G12 verdict
+remain pending. K32 and full T008 are not complete. Public distribution and
+signatures remain deferred under the private-candidate rules. Detailed
+qualification evidence stays local.
