@@ -45,12 +45,23 @@ pub enum DiagnosticRecordKind {
     LogSummary,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct EncodedRecord {
     id: Id,
     kind: DiagnosticRecordKind,
-    bytes: Vec<u8>,
+    bytes: String,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PendingSnapshot {
+    schema: String,
+    selection: Digest,
+    records: BTreeMap<Id, EncodedRecord>,
+}
+
+const PENDING_SNAPSHOT_SCHEMA: &str = "spacesuit.pending-diagnostics/v1";
 
 /// A diagnostic snapshot accepts only already typed, metadata-only records.
 /// It has no directory scanner or arbitrary file/byte source API.
@@ -63,6 +74,47 @@ impl DiagnosticSnapshot {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn into_pending_bytes(
+        self,
+        selection: &Digest,
+    ) -> Result<Vec<u8>, HostControlError> {
+        let bytes = serde_json::to_vec(&PendingSnapshot {
+            schema: PENDING_SNAPSHOT_SCHEMA.into(),
+            selection: selection.clone(),
+            records: self.records,
+        })
+        .map_err(|_| HostControlError::invalid("diagnostic snapshot could not be serialized"))?;
+        if bytes.len() as u64 > MAX_DIAGNOSTIC_BYTES {
+            return Err(HostControlError::invalid(
+                "pending diagnostic snapshot exceeds its 64 MiB bound",
+            ));
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn from_pending_bytes(
+        bytes: &[u8],
+        selection: &Digest,
+    ) -> Result<Self, HostControlError> {
+        let pending: PendingSnapshot = serde_json::from_slice(bytes)
+            .map_err(|_| HostControlError::invalid("pending diagnostic snapshot is corrupt"))?;
+        if pending.schema != PENDING_SNAPSHOT_SCHEMA || &pending.selection != selection {
+            return Err(HostControlError::destructive_refused());
+        }
+        for (id, record) in &pending.records {
+            // Persisted identities become archive paths; serde alone does not validate Id.
+            Id::new(id.as_str())?;
+            if id != &record.id {
+                return Err(HostControlError::invalid(
+                    "pending diagnostic record identity differs from its key",
+                ));
+            }
+        }
+        Ok(Self {
+            records: pending.records,
+        })
     }
 
     pub fn add_version(&mut self, value: &VersionReport) -> Result<(), HostControlError> {
@@ -123,9 +175,9 @@ impl DiagnosticSnapshot {
         kind: DiagnosticRecordKind,
         value: &impl Serialize,
     ) -> Result<(), HostControlError> {
-        let mut bytes = serde_json::to_vec(value)
+        let mut bytes = serde_json::to_string(value)
             .map_err(|_| HostControlError::invalid("diagnostic record could not be serialized"))?;
-        bytes.push(b'\n');
+        bytes.push('\n');
         if bytes.len() > usize::try_from(MAX_DIAGNOSTIC_BYTES).unwrap_or(usize::MAX) {
             return Err(HostControlError::invalid(
                 "one diagnostic record exceeds the bundle bound",
@@ -195,6 +247,7 @@ impl DiagnosticPreview {
     pub fn create(
         snapshot: &DiagnosticSnapshot,
         destination: &DiagnosticDestination,
+        selection: &Digest,
     ) -> Result<Self, HostControlError> {
         let mut entries = Vec::with_capacity(snapshot.records.len());
         let mut total_uncompressed_bytes = 0_u64;
@@ -209,7 +262,7 @@ impl DiagnosticPreview {
                 record_id: record.id.clone(),
                 record_kind: record.kind,
                 byte_length,
-                content_digest: Digest::of_bytes(&record.bytes),
+                content_digest: Digest::of_bytes(record.bytes.as_bytes()),
             });
         }
         if total_uncompressed_bytes > MAX_DIAGNOSTIC_BYTES {
@@ -226,9 +279,14 @@ impl DiagnosticPreview {
             "totalUncompressedBytes": total_uncompressed_bytes,
         }))
         .map_err(|_| HostControlError::invalid("diagnostic manifest could not be canonicalized"))?;
+        let consent_digest = Digest::of_json(&json!({
+            "manifestDigest": &manifest_digest,
+            "selection": selection,
+        }))
+        .map_err(|_| HostControlError::invalid("diagnostic consent could not be canonicalized"))?;
         let consent_id = Id::new(format!(
             "diagnostic-consent:{}",
-            &manifest_digest.as_str()[7..]
+            &consent_digest.as_str()[7..]
         ))?;
         Ok(Self {
             schema: DIAGNOSTIC_PREVIEW_SCHEMA.to_owned(),
@@ -245,9 +303,10 @@ impl DiagnosticPreview {
         &self,
         snapshot: &DiagnosticSnapshot,
         destination: &DiagnosticDestination,
+        selection: &Digest,
         consent_id: &Id,
     ) -> Result<DiagnosticBundleResult, HostControlError> {
-        let current = Self::create(snapshot, destination)?;
+        let current = Self::create(snapshot, destination, selection)?;
         if self != &current || &self.consent_id != consent_id {
             return Err(HostControlError::destructive_refused());
         }
@@ -288,7 +347,7 @@ impl DiagnosticPreview {
             append_archive_entry(
                 &mut archive,
                 &format!("records/{}.json", record.id),
-                &record.bytes,
+                record.bytes.as_bytes(),
             )?;
         }
         let encoder = archive
@@ -443,9 +502,10 @@ mod tests {
             DiagnosticDestination::new(directory.path().join("bundle.tar.gz")).unwrap();
         let mut snapshot = DiagnosticSnapshot::new();
         snapshot.add_version(&version_report()).unwrap();
-        let preview = DiagnosticPreview::create(&snapshot, &destination).unwrap();
+        let selection = crate::configuration::Digest::of_bytes(b"selection");
+        let preview = DiagnosticPreview::create(&snapshot, &destination, &selection).unwrap();
         preview
-            .write_bundle(&snapshot, &destination, &preview.consent_id)
+            .write_bundle(&snapshot, &destination, &selection, &preview.consent_id)
             .unwrap();
 
         let decoder = GzDecoder::new(File::open(directory.path().join("bundle.tar.gz")).unwrap());
@@ -472,11 +532,12 @@ mod tests {
         let destination = DiagnosticDestination::new(&path).unwrap();
         let mut original = DiagnosticSnapshot::new();
         original.add_version(&version_report()).unwrap();
-        let preview = DiagnosticPreview::create(&original, &destination).unwrap();
+        let selection = crate::configuration::Digest::of_bytes(b"selection");
+        let preview = DiagnosticPreview::create(&original, &destination, &selection).unwrap();
         let wrong = crate::host_control::Id::new("different-consent").unwrap();
         assert!(
             preview
-                .write_bundle(&original, &destination, &wrong)
+                .write_bundle(&original, &destination, &selection, &wrong)
                 .is_err()
         );
         assert!(!path.exists());

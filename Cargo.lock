@@ -2524,6 +2524,7 @@ dependencies = [
  "ctrlc",
  "dialoguer",
  "dirs",
+ "flate2",
  "getrandom 0.2.17",
  "jiff",
  "serde",
@@ -2536,6 +2537,7 @@ dependencies = [
  "spacesuit-provider-kubernetes",
  "spacesuit-radio",
  "spacesuit-runtime",
+ "tar",
  "winreg",
  "zeroize",
 ]

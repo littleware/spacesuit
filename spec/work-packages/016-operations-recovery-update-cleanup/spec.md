@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-21'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -51,6 +51,24 @@ owned by the platform distribution channel.
 It may start only after every hard work-package dependency and entry gate listed below is complete or accepted. The gates it contributes to are outputs, not start conditions. A failed or unavailable prerequisite blocks the package; it does not authorize reduced scope, silent fallback, or a weaker realization.
 
 ## Goals and non-goals
+
+### Diagnostic preview consent correction (2026-10-21)
+
+The owner renewed the request to fix the observed diagnostic preview/create
+failure simply and robustly after PR #198 documented it. T017 retains the
+previewed typed metadata in one bounded pending slot in the existing operations
+store, then creates the archive from those exact bytes. A new preview replaces
+that slot; successful creation removes it. Later observations do not change the
+approved snapshot. Exact contents, selectors and destination remain bound to
+consent; changed records or inputs fail before publication.
+
+Preserve the source allowlist, 64 MiB uncompressed record bound, local-only
+output and no-overwrite behavior. The encoded pending file is also capped at
+64 MiB; interrupted replacement uses the existing bounded staging/backup path.
+No diagnostic archive exists before consent. The correction uses accepted
+package dependencies and G1, owns the existing core diagnostics/store and CLI
+operations code, direct regression tests, affected documentation and concise
+WP-016 evidence. It changes no release gate or installed runtime.
 
 ### Known issue: saved Desktop entry cleanup (2026-09-25)
 
