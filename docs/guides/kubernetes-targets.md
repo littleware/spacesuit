@@ -1,7 +1,7 @@
 # Kubernetes development from Spacesuit
 
-Spacesuit does not create, manage, or govern Kubernetes clusters or resources.
-The agent uses ordinary development tools and instructions inside its project
+Spacesuit does not create, manage, or govern a project's Kubernetes development
+targets. The agent uses ordinary development tools and instructions inside its project
 environment, just as it would in any other development container.
 
 Spacesuit provides one narrow convenience: it can copy a selected host
@@ -11,6 +11,8 @@ the host.
 
 ## Configuration
 
+Add this fragment to a project file with `schema_version: "1"`:
+
 ```yaml
 kubeconfig:
   context: spacesuit-local
@@ -18,16 +20,12 @@ kubeconfig:
     enabled: true
     mode: config
     # Defaults shown below; omit them for the common case.
-    source:
-      base: host-home
-      path: .kube/config
-    target:
-      base: environment-home
-      path: .kube/config
-  rewriteLoopback:
+    source: ~/.kube/config
+    target: ~/.kube/config
+  rewrite_loopback:
     enabled: true
     host: host.docker.internal
-    tlsServerName: 127.0.0.1
+    tls_server_name: 127.0.0.1
 ```
 
 `mode: config` copies one file. `mode: dir` copies the configured directory,
@@ -38,7 +36,7 @@ inputs.
 When `context` is set, that context must already exist in the copied file and
 becomes `current-context`. Loopback rewriting changes only API-server hosts
 equal to `127.0.0.1`, `0.0.0.0`, `localhost`, or `[::1]`; remote endpoints are
-left unchanged. `tlsServerName` is optional and is added only to rewritten
+left unchanged. `tls_server_name` is optional and is added only to rewritten
 cluster entries.
 
 The resulting files are copied through the normal projection path with mode
@@ -48,8 +46,9 @@ The resulting files are copied through the normal projection path with mode
 
 The project image may include `kubectl`, `k3d`, Helm, or other tools, or the
 agent may download them when project instructions allow it. Spacesuit has no
-Kubernetes-specific CLI operations, controller, target registry, RBAC model,
-namespace lifecycle, or cleanup engine.
+target-cluster lifecycle or cleanup command: the agent operates those resources
+with the selected tools and credentials. This is separate from hosting Spacesuit
+itself on a Kubernetes runtime; see the [CLI reference](../reference/cli.md).
 
 For a host-local k3d workflow, the environment also needs access to the
 selected Docker engine and network egress to download any tools or images. The

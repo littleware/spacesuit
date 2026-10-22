@@ -145,15 +145,21 @@ Upstream may retain both connections or cleanly displace an earlier client; a
 displaced client can reconnect to the exact thread. Simultaneous presence is
 not guaranteed.
 
-Remote actions are closed to ordinary turns, bounded attachments, status,
+Conversation controls include ordinary turns, bounded attachments, status,
 steer, interrupt, named-job cancellation, required native inner approvals, and
 experimental `requestUserInput` only when the exact pinned operation passes its
 G1R fixtures. Server requests use signed controller-authored Slack actions or
-modals bound to the frozen plan. Ordinary text never approves anything. Radio
-cannot change configuration, grant capabilities, approve escalation, manage
-secrets, authorize lifecycle or destructive host action, select or mutate
-environments, or run arbitrary host commands. Slack sees plaintext Radio
-content and metadata; no E2EE guarantee is claimed.
+modals bound to the frozen plan. Ordinary text never approves anything, and
+inner approvals cannot broaden outer authority.
+
+Separately enabled environment controls may select authorized registered projects
+and environments and request operations currently supported by the Runtime
+Controller, including creation, Stop, and separately confirmed Delete. The
+Controller checks current capability, registration, ownership, mutation fences,
+and quota independently. Remote requests cannot change saved project
+configuration, grant capabilities, supply secret inputs or arbitrary engine
+parameters, or run arbitrary host commands. Slack sees plaintext Radio content
+and metadata; no E2EE guarantee is claimed.
 
 ## Explicit non-guarantees
 

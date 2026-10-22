@@ -168,8 +168,9 @@ Start with `spacesuit radio status`. Check, in order:
   watermark, retention gap, and last reconciliation where available.
 
 The required app-level scope set is exactly `connections:write`. The bot scope
-set is exactly `groups:history`, `app_mentions:read`, `chat:write`,
-`files:read`, and `files:write`; no user-token scope is requested. Missing,
+set is exactly `app_mentions:read`, `chat:write`, `files:read`, `files:write`,
+`groups:history`, `groups:read`, and `groups:write`; no user-token scope is
+requested. Missing,
 additional, or unprovable scopes make Radio unauthorized.
 
 For a missing or rejected Slack approval or question, inspect the pinned

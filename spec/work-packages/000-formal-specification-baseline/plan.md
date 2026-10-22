@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-13'
+updated: '2026-10-21'
 spec_ref: spec/work-packages/000-formal-specification-baseline/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -102,6 +102,29 @@ rollout_strategy: big-bang
 ---
 
 # Implementation plan: Spacesuit formal specification baseline
+
+## Focused documentation correction (2026-10-21)
+
+T015 completes PR #198 as a bounded follow-up to the issue-187 documentation
+work. Its existing pages are `docs/concepts/capabilities-and-authority.md`,
+`docs/concepts/radio.md`, `docs/guides/files-environment-and-skills.md`,
+`docs/guides/host-integration.md`, `docs/guides/kubernetes-targets.md`,
+`docs/guides/radio-and-slack.md`, `docs/operations/doctor-and-diagnostics.md`,
+`docs/operations/troubleshooting.md`, `docs/project/product-scope.md`,
+`docs/reference/cli.md`, `docs/security/authority-guarantees.md`, and
+`docs/security/model.md`. This correction does not transfer their ongoing
+manifest ownership or alter product contracts.
+
+Check the actual parser, implementation, and direct contract references; validate
+the corrected fragments and native command forms; inspect narrow/wide and
+light/dark rendering; recompute the existing content revision; and run trusted
+full specification validation. Keep one concise result under the existing
+WP-000 reports. Build caches and render outputs are disposable local files.
+Preserve merged PR #199's CLI behavior. Label the observed diagnostic
+preview/create defect as a known limitation, with no runtime fix or successful
+bundle workflow claimed by this documentation change.
+Full native provider journeys and release qualification retain their package
+ownership and pending gate status.
 
 ## Owner-directed storage amendment (2026-09-18)
 

@@ -93,6 +93,24 @@ cleanly displace an earlier client; a displaced client can reconnect to the
 same authoritative thread. Simultaneous client presence is not guaranteed, and
 continuation never copies a transcript or creates a second thread.
 
+## Environment management
+
+Environment management is separate from conversation turns and inner approvals.
+When remote lifecycle is enabled locally, signed Hub controls let the authorized
+owner select registered projects and environments and request supported Runtime
+Controller operations. **Fresh** creates an environment from a saved prepared
+project definition; **Reuse** selects an existing ready environment. **Stop**
+retains saved files and history. **Delete** requires a separate confirmation
+identifying the environment and the permanent removal of its workspace, Codex
+history, and contained tasks.
+
+The Controller independently validates current capability, registration,
+ownership, mutation fences, and quota. Remote requests cannot supply arbitrary
+configuration, mounts, images, network grants, privileges, secret inputs, or host
+commands. Unsupported operations remain unavailable; ordinary prose and inner
+approvals cannot grant lifecycle authority. See the
+[environment controls](../guides/radio-and-slack.md) in the Slack guide.
+
 ## Availability and privacy
 
 Slack provides the clients, a provider-retained transcript projection, threads,

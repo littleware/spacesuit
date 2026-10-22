@@ -619,10 +619,12 @@ Revoke or rotate both Slack tokens when credential exposure is suspected.
 
 Radio does not provide end-to-end encryption. Slack can process and retain the
 messages, files, responses, and metadata sent through it. A compromised
-authorized Slack account can submit the closed Radio action set and cause
-bounded work or denial of service; it cannot change the resolved plan, add a route or mount,
-approve escalation, select an environment, or obtain the host-only Slack
-tokens through the agent environment.
+authorized Slack account can submit the closed Radio action set, including
+enabled environment controls, and can therefore cause bounded work,
+interruption, or permanent loss of owned environment data. It cannot change the
+saved project configuration, broaden the resolved plan, add a route or mount,
+approve escalation, select unauthorized projects or environments, or obtain the
+host-only Slack tokens through the agent environment.
 
 Slack retention can delete the provider projection, and authorized Slack users
 or administrators may edit or delete provider content. Those operations do not

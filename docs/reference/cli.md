@@ -7,10 +7,9 @@ environment-side app-server. Docker strong/default-deny networking uses native
 host enforcement. Kubernetes uses its installed Controller and namespace engine.
 
 Commands are parsed as argument arrays without shell interpolation. Typed
-`launch` overrides are owner-authored authority for that
-invocation and are validated exactly like
-`.devcontainer/spacesuit.yaml`. Other commands, selectors, environment
-variables, and output options cannot add authority.
+project overrides accepted by `launch`, `codex`, and `exec` are owner-authored
+inputs and are validated exactly like `.devcontainer/spacesuit.yaml`.
+Selectors, environment variables, and output options cannot add authority.
 
 ## Front door
 
@@ -132,6 +131,60 @@ output format and supervision limits remain available.
 and capabilities in the accepted plan. Model-generated commands never enter a
 host runner.
 
+### Launch image rebuild
+
+`launch --rebuild` forces one Compose project-image build before launch. It
+requires a local checkout and `container.compose_build: true`; it cannot be
+combined with `--registered-project`. All sessions of the project share the
+stable project-derived image. Without `--rebuild`, an opted-in project builds
+only when that image is missing. Spacesuit performs no Dockerfile or build-context
+staleness check, and BuildKit still reuses its ordinary cache. Kubernetes does
+not build project images and rejects `--rebuild`; publish the selected image first.
+
+### Project overrides
+
+These flags are accepted by `launch`, `codex`, and `exec` with a checkout, but
+cannot be combined with `--registered-project`:
+
+| Flag | Effect |
+| --- | --- |
+| `--repo URL` | Replace the workspace repository URL and select remote workspace mode. |
+| `--ref KIND:VALUE` | Select a nonempty acquisition ref of kind `branch`, `tag`, `commit`, `remote-ref`, or `pull-request`. Requires a remote workspace or `--repo`. |
+| `--branch NAME` | Select `branch:NAME`; cannot be combined with `--ref`. |
+| `--config-overlay PATH` | Merge a partial YAML object. A relative path is resolved from the selected project root. |
+| `--set PATH=VALUE` | Apply a dot-field-path assignment with a YAML/JSON value. Repeat the flag for multiple assignments; later assignments win. `null` removes a field. Paths cannot traverse arrays or non-object values. |
+
+Precedence is direct repository/ref flags, then ordered `--set` assignments,
+then the overlay, then the project file, then defaults. All inputs pass the same
+public configuration schema and secret-handling rules. The flags do not edit
+`.devcontainer/spacesuit.yaml`. Ordinary launch still refreshes the saved project
+definition unless `project.registration.autoUpdate: false`, so an override can
+also affect later launches from that saved definition. Changing the repository
+or ref selects acquisition for a new checkout; it does not reset a surviving
+checkout.
+
+For an initialized project with a remote workspace:
+
+```text
+spacesuit launch --ref branch:main
+spacesuit launch --set container.resources.cpu_milli=3000
+```
+
+### Codex maintenance
+
+| Command | Effect |
+| --- | --- |
+| `spacesuit codex [--project PATH \| --registered-project PROJECT_ID] [--session NAME] update [--format human\|json\|jsonl]` | Request immediate background preparation of the latest verified official stable Codex release for the selected existing environment. Inspect status for activation or deferral. |
+| `spacesuit codex [--project PATH \| --registered-project PROJECT_ID] [--session NAME] status [--format human\|json\|jsonl]` | Show current and available releases, preparation/activation phase, next check, bounded reason, and independent image-preparation status without launching environment work. |
+
+`codex update` and `codex status` need no prompt source. Put project and session
+selectors before the subcommand; only `--format` is also accepted after it.
+Both commands target an existing environment. An accepted update request means
+background preparation was requested, not that activation has completed.
+Human output is the default. Both `json` and `jsonl` currently emit one JSON
+object followed by a newline, not the headless event stream. See
+[update and rollback](../operations/update-and-rollback.md) for activation policy.
+
 ## Direct phone Remote
 
 ```text
@@ -198,7 +251,7 @@ controller and never restart it or broaden its authority.
 | `spacesuit policy` | Render the redacted requested, effective, realized, verified, and residual authority view for a project or environment. |
 | `spacesuit logs` | Read a bounded number of controller and lifecycle records. |
 | `spacesuit auth status` | Report configured authentication-source and projection availability without values. |
-| `spacesuit doctor inspect` | Inspect local operations stores and selected recorded compatibility without mutation. |
+| `spacesuit doctor inspect` | Inspect local operations stores and selected runtime compatibility without launching or repairing workloads. |
 
 `list` reads the existing Controller inventory, including registered projects
 with no environments. `--format json` returns `spacesuit.list/v3`; each project
@@ -212,9 +265,35 @@ required facts remain null or unverified; stale receipts are never presented
 as current success.
 
 `policy` performs the fresh read-only Docker inspection needed for realized
-authority. `status` and `doctor inspect` report typed stored compatibility and
-leave unavailable facts `unverified`. Raw host-engine access is expanded
+authority. Ordinary `status` separates current compute/process observations
+from recorded lifecycle and historical verification. `status --deep` and
+`doctor inspect` use the selected runtime's compatibility inspection; missing
+facts remain `unverified` and inspection failures remain visible. Raw host-engine access is expanded
 authority and voids verified policy containment.
+
+## Diagnostic bundles
+
+**Known limitation:** the preview/create sequence currently fails with
+`OPS_DESTRUCTIVE_REFUSED` because creation recollects timestamped metadata.
+Kubernetes inspection also refreshes admission evidence. A new preview does
+not resolve the defect. The command syntax below is available, but archive
+creation is currently unusable. See the [diagnostic guide](../operations/doctor-and-diagnostics.md#diagnostic-bundles)
+for direct inspection commands and the unchanged consent boundary.
+
+| Command | Effect |
+| --- | --- |
+| `spacesuit doctor bundle-preview DESTINATION [--config PATH] [--project PROJECT_ID] [--environment ENVIRONMENT_ID]` | Preview the exact local diagnostic manifest, exclusions, uncompressed byte count, destination identity, digest, and consent ID. Emits JSON. |
+| `spacesuit doctor bundle-create DESTINATION --consent CONSENT_ID [--config PATH] [--project PROJECT_ID] [--environment ENVIRONMENT_ID]` | Require the unchanged preview and matching consent before creating a local gzip-compressed tar archive; currently blocked by the defect above. Never overwrites an existing destination or uploads a bundle. |
+
+Doctor bundle commands take a positional destination, not `--destination`, and
+have no `--format` or `--session` option. `--config` defaults to
+`.devcontainer/spacesuit.yaml`; `--project` selects a recorded project ID, not a
+checkout path. Select `--environment` explicitly when multiple registered
+environments are present. Consent binds the preview to its destination and
+selected records. Typed records are bounded to
+64 MiB uncompressed; arbitrary files, credentials, prompts, user content,
+process-environment blocks, and memory/crash artifacts are excluded. See
+[diagnostic bundles](../operations/doctor-and-diagnostics.md#diagnostic-bundles).
 
 ## Synchronization, state, and recovery
 
@@ -319,10 +398,12 @@ the agent runs `k3d`, `kubectl`, and any other cluster commands directly.
 The host controller has no self-update command. Update through the package
 manager that installed Spacesuit, or run `install` from a newer verified native
 package. Roll back by installing an older verified package through the same
-channel. Launch never updates the native installation. An opted-in
-`agents.codex.auto_update` policy checks for a newer verified official
-standalone Codex release inside the environment before a Spacesuit-managed
-connection; it does not refresh the selected image. See
+channel. Launch never updates the native installation. `agents.codex.auto_update`
+defaults to true and checks for newer verified official standalone Codex releases
+in the background, normally every 24 hours. Ordinary launch and connection do
+not perform release discovery or download. Use `codex update` to request an
+immediate background check and `codex status` to inspect progress. Image
+preparation is independent of the runtime package update. See
 [update and rollback](../operations/update-and-rollback.md).
 
 ## Radio
@@ -377,6 +458,25 @@ overlapping or stale Radio mutations but does not exclude official clients.
 Upstream may keep both connections or cleanly displace an earlier client, which
 can later reconnect to the exact thread. Simultaneous presence is not
 guaranteed.
+
+### Native Radio Fresh worker
+
+| Command | Effect |
+| --- | --- |
+| `spacesuit radio fresh register --project PATH --template-id ID [--max-environments N] [--max-running-environments N]` | Register a configured project/repository template with the native host worker. Defaults are eight total and four running environments per project; installation limits also apply. |
+| `spacesuit radio fresh enable` | Run the foreground native worker for registered Fresh and confirmed Delete requests until interrupted. |
+| `spacesuit radio fresh disable` | Revoke admission of new native Fresh/Delete operations without stopping existing environments. An already claimed operation may require reconciliation. |
+| `spacesuit radio fresh status` | Report the locally registered template count and generation, or that the host is unregistered. This is not proof that the worker is running. |
+
+This is the optional native Docker path retained for strong/default-deny
+networking, not another Hub daemon switch. Ordinary default-allow
+Controller-owned launching does not require it. It requires a remote repository,
+enabled Radio, and no private Docker engine. Enable remote lifecycle, register
+the template, and keep `radio fresh enable` running for native Fresh/Delete
+operations. Re-register after changing the project directory, template, or
+quota, then restart the worker. Quotas must be positive and the running limit
+cannot exceed the total. These four commands have no `--format` option. See
+[Fresh work in Slack](../guides/radio-and-slack.md).
 
 ## Destructive confirmation and authorization
 

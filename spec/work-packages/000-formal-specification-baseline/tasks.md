@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-21'
 plan_ref: spec/work-packages/000-formal-specification-baseline/plan.md
 ---
 
@@ -286,3 +286,17 @@ base-image build failure; neither full specification tooling nor release accepta
   3. Run `./bin/spec-tools validate` and the manifest schema, digest, and revision checks.
 - Definition of done:
   - The public brief and the manifest describe the symbol as a helmet that is also a carabiner, and no public page carries an open legal note.
+
+### T015 - Correct the focused configuration, CLI, and Slack references
+- Depends on: ["T011"]
+- Impacts:
+  - Requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-OPS-003", "FR-PLATFORM-003-RELEASE"]
+  - Specs: ["SPEC-PLATFORM-002-DOCUMENTATION"]
+  - Interfaces: ["IFC-PLATFORM-PUBLIC-CONTENT-001"]
+  - Tests: ["TC-ACC-PLATFORM-002", "TC-CON-PLATFORM-001"]
+- Steps:
+  1. Review the twelve PR-198 pages against the current schema, CLI parser, implementation, and authority contracts; preserve merged PR #199's CLI behavior and explicitly document the diagnostic bundle defect.
+  2. Validate corrected fragments, command forms, local links, punctuation, and rendered layouts. Recompute the manifest revision over all declared files and run trusted full validation.
+  3. Record concise evidence and limits without changing release or native-provider qualification claims.
+- Definition of done:
+  - The corrected pages describe current behavior, the content revision reproduces, and bounded documentation checks and full specification validation pass.
