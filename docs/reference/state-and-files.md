@@ -53,6 +53,12 @@ The host operations root retains bounded, digest-addressed typed provider
 records referenced by environment state. Lifecycle mutations reuse only those
 verified records; they never infer ownership from a resource name or label.
 
+Diagnostic preview retains one metadata-only snapshot in that same operations
+area, capped at 64 MiB on disk. A new successful preview replaces it; successful
+bundle creation removes it. An abandoned preview retains only that bounded slot.
+Standard locking and recoverable staging/backup protect replacement.
+No archive is created until the owner supplies the matching consent.
+
 ## Managed workspace boundary
 
 `/workspace` is either an independent clone of the configured HTTPS/SSH remote

@@ -273,17 +273,17 @@ authority and voids verified policy containment.
 
 ## Diagnostic bundles
 
-**Known limitation:** the preview/create sequence currently fails with
-`OPS_DESTRUCTIVE_REFUSED` because creation recollects timestamped metadata.
-Kubernetes inspection also refreshes admission evidence. A new preview does
-not resolve the defect. The command syntax below is available, but archive
-creation is currently unusable. See the [diagnostic guide](../operations/doctor-and-diagnostics.md#diagnostic-bundles)
-for direct inspection commands and the unchanged consent boundary.
+Preview freezes the diagnostic records in one bounded local pending snapshot.
+Creation writes those exact previewed bytes without collecting new observations.
+A new preview replaces the pending snapshot; successful creation removes it.
+Use the same config path, project/environment selectors and destination for both
+commands. Changed contents or inputs require a new preview and consent. See the
+[diagnostic guide](../operations/doctor-and-diagnostics.md#diagnostic-bundles).
 
 | Command | Effect |
 | --- | --- |
 | `spacesuit doctor bundle-preview DESTINATION [--config PATH] [--project PROJECT_ID] [--environment ENVIRONMENT_ID]` | Preview the exact local diagnostic manifest, exclusions, uncompressed byte count, destination identity, digest, and consent ID. Emits JSON. |
-| `spacesuit doctor bundle-create DESTINATION --consent CONSENT_ID [--config PATH] [--project PROJECT_ID] [--environment ENVIRONMENT_ID]` | Require the unchanged preview and matching consent before creating a local gzip-compressed tar archive; currently blocked by the defect above. Never overwrites an existing destination or uploads a bundle. |
+| `spacesuit doctor bundle-create DESTINATION --consent CONSENT_ID [--config PATH] [--project PROJECT_ID] [--environment ENVIRONMENT_ID]` | Require the unchanged preview and matching consent before creating a local gzip-compressed tar archive. Never overwrites an existing destination or uploads a bundle. |
 
 Doctor bundle commands take a positional destination, not `--destination`, and
 have no `--format` or `--session` option. `--config` defaults to

@@ -7,10 +7,13 @@ use std::{
 };
 
 use crate::backend::RuntimeTarget;
+use crate::configuration::Digest;
 use crate::host_control::{HostControlError, Id, Journal, JournalRecord};
 
+use super::diagnostics::MAX_DIAGNOSTIC_BYTES;
 use super::{
-    ContractRecordReference, EnvironmentStateRecord, LifecycleState, NamedRuntime,
+    ContractRecordReference, DiagnosticBundleResult, DiagnosticDestination, DiagnosticPreview,
+    DiagnosticSnapshot, EnvironmentStateRecord, LifecycleState, NamedRuntime,
     ProjectRuntimeBinding,
 };
 
@@ -53,6 +56,55 @@ impl OperationsStore {
         }
         inspect_optional_directory(&root)?;
         Ok(Self { root })
+    }
+
+    pub fn preview_diagnostics(
+        &self,
+        snapshot: DiagnosticSnapshot,
+        destination: &DiagnosticDestination,
+        selection: &Digest,
+    ) -> Result<DiagnosticPreview, HostControlError> {
+        let preview = DiagnosticPreview::create(&snapshot, destination, selection)?;
+        let bytes = snapshot.into_pending_bytes(selection)?;
+        let (_lock, path) = self.lock_diagnostic_snapshot()?;
+        replace_locked_record(&path, &bytes)?;
+        Ok(preview)
+    }
+
+    pub fn create_diagnostic_bundle(
+        &self,
+        destination: &DiagnosticDestination,
+        selection: &Digest,
+        consent: &Id,
+    ) -> Result<DiagnosticBundleResult, HostControlError> {
+        let (_lock, path) = self.lock_diagnostic_snapshot()?;
+        if !path.exists() {
+            return Err(HostControlError::destructive_refused());
+        }
+        let bytes =
+            read_bounded_file_limit(&path, "diagnostic snapshot read", MAX_DIAGNOSTIC_BYTES)?;
+        let snapshot = DiagnosticSnapshot::from_pending_bytes(&bytes, selection)?;
+        let preview = DiagnosticPreview::create(&snapshot, destination, selection)?;
+        let result = preview.write_bundle(&snapshot, destination, selection, consent)?;
+        fs::remove_file(&path).map_err(|error| {
+            HostControlError::io(
+                "diagnostic snapshot cleanup after archive publication",
+                &error,
+            )
+        })?;
+        sync_directory(&self.root);
+        Ok(result)
+    }
+
+    fn lock_diagnostic_snapshot(&self) -> Result<(File, PathBuf), HostControlError> {
+        ensure_directory(&self.root)?;
+        let lock = locked_file(
+            &self.root.join("diagnostic-preview.lock"),
+            "diagnostic preview is being used by another operation",
+        )?;
+        let path = self.root.join("diagnostic-preview.json");
+        recover_interrupted_replace(&path)?;
+        Ok((lock, path))
     }
 
     pub fn lock_environment_set(&self) -> Result<EnvironmentSetGuard, HostControlError> {
@@ -809,19 +861,25 @@ fn validate_contract_record(
 }
 
 fn read_bounded_file(path: &Path, operation: &'static str) -> Result<Vec<u8>, HostControlError> {
+    read_bounded_file_limit(path, operation, MAX_CONTRACT_RECORD_BYTES)
+}
+
+fn read_bounded_file_limit(
+    path: &Path,
+    operation: &'static str,
+    limit: u64,
+) -> Result<Vec<u8>, HostControlError> {
     let metadata =
         fs::symlink_metadata(path).map_err(|error| HostControlError::io(operation, &error))?;
-    if metadata.file_type().is_symlink()
-        || !metadata.is_file()
-        || metadata.len() > MAX_CONTRACT_RECORD_BYTES
-    {
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > limit {
         return Err(HostControlError::invalid(
             "contract record is not a bounded regular file",
         ));
     }
-    let mut file = File::open(path).map_err(|error| HostControlError::io(operation, &error))?;
+    let file = File::open(path).map_err(|error| HostControlError::io(operation, &error))?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.read_to_end(&mut bytes)
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| HostControlError::io(operation, &error))?;
     if bytes.len() as u64 != metadata.len() {
         return Err(HostControlError::invalid(
@@ -975,6 +1033,10 @@ fn sync_directory(path: &Path) {
         let _ = directory.sync_all();
     }
 }
+
+#[cfg(test)]
+#[path = "diagnostic_store_tests.rs"]
+mod diagnostic_tests;
 
 #[cfg(test)]
 mod tests {

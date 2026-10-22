@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-21'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -46,6 +46,39 @@ package update and rollback use the existing transactional platform setup,
 not a second host-controller subsystem.
 
 ## Architecture and design
+
+### Retain exactly the previewed diagnostic records (2026-10-21)
+
+Collect the existing typed metadata once, during preview. Retain one versioned
+pending snapshot in the existing local operations area, capped at 64 MiB on
+disk. Use the existing file-lock and recoverable atomic replacement helpers,
+with one empty lock file for this pending slot.
+A new preview replaces the previous one, and successful archive creation
+removes the pending snapshot. An abandoned preview occupies one bounded slot.
+Ordinary doctor/status still observe current state.
+
+Creation loads that snapshot without contacting providers. Bind consent to
+its full record manifest, destination and a digest of the invocation's config,
+project and environment selectors. Validate persisted record identities before
+constructing archive paths. Changed bytes, selectors, destination or consent
+fail before archive publication; an existing destination remains untouched.
+Preserve the typed source allowlist and never stage credentials, user content
+or a diagnostic archive before consent. Keep the public command and JSON shapes.
+
+Expected footprint: about 200-250 production Rust lines across existing core
+diagnostics/store and CLI operations files, focused core and separate-process
+CLI tests, this package bundle, direct testcase intent, three documentation
+pages and their manifest revision, and one concise report. There is no new
+service, dependency or provider operation. Reuse existing compression/archive
+libraries for tests and the existing task build cache.
+
+Validate the bounded amendment before implementation. Prove separate native
+preview/create commands and equality of previewed/archive records, including
+changing timestamps/observations. Cover replacement and cleanup, altered
+records/selectors/destination/consent, an existing destination, missing/corrupt
+pending state, interrupted replacement, lock exclusion and the storage bound.
+Run package acceptance and final trusted validation before submitting the
+focused runtime PR. Do not install binaries or alter active environments.
 
 ### Automatic registration retirement (2026-09-23)
 

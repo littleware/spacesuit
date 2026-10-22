@@ -13,12 +13,11 @@ use spacesuit_core::{
     host_control::{EnforcementState, HostControlError, Id, MachineEnvelope},
     operations::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
-        DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
-        DoctorInspection, DurabilityScope, EnvironmentCompatibilityReport, EnvironmentSetGuard,
-        EnvironmentStateRecord, EnvironmentStatusObservation, EnvironmentStatusReport,
-        ExportPreview, LifecycleState, OperationScope, OperationsStore, RecoveryInspection,
-        ResolvedSchemaVersions, ResourceActivity, ResourceObservation, VersionReport,
-        current_timestamp,
+        DiagnosticDestination, DiagnosticSnapshot, DoctorCheck, DoctorInspection, DurabilityScope,
+        EnvironmentCompatibilityReport, EnvironmentSetGuard, EnvironmentStateRecord,
+        EnvironmentStatusObservation, EnvironmentStatusReport, ExportPreview, LifecycleState,
+        OperationScope, OperationsStore, RecoveryInspection, ResolvedSchemaVersions,
+        ResourceActivity, ResourceObservation, VersionReport, current_timestamp,
     },
     runtime_control::DeleteClaim,
 };
@@ -327,7 +326,11 @@ impl DoctorCommand {
             } => {
                 let destination = DiagnosticDestination::new(absolute_path(destination)?)?;
                 let snapshot = diagnostic_snapshot(&selection)?;
-                let preview = DiagnosticPreview::create(&snapshot, &destination)?;
+                let preview = OperationsStore::for_current_user()?.preview_diagnostics(
+                    snapshot,
+                    &destination,
+                    &diagnostic_selection(&selection)?,
+                )?;
                 print_json!(preview);
                 Ok(())
             }
@@ -337,9 +340,11 @@ impl DoctorCommand {
                 selection,
             } => {
                 let destination = DiagnosticDestination::new(absolute_path(destination)?)?;
-                let snapshot = diagnostic_snapshot(&selection)?;
-                let preview = DiagnosticPreview::create(&snapshot, &destination)?;
-                let result = preview.write_bundle(&snapshot, &destination, &Id::new(consent)?)?;
+                let result = OperationsStore::for_current_user()?.create_diagnostic_bundle(
+                    &destination,
+                    &diagnostic_selection(&selection)?,
+                    &Id::new(consent)?,
+                )?;
                 print_json!(result);
                 Ok(())
             }
@@ -3041,6 +3046,16 @@ fn selected_doctor_observation(
             )
         })
         .transpose()
+}
+
+fn diagnostic_selection(selection: &OptionalSelection) -> Result<Digest, HostControlError> {
+    let config = absolute_path(selection.config.clone())?;
+    Digest::of_json(&serde_json::json!({
+        "config": config.as_os_str().as_encoded_bytes(),
+        "project": selection.project,
+        "environment": selection.environment,
+    }))
+    .map_err(|_| HostControlError::invalid("diagnostic selection could not be canonicalized"))
 }
 
 fn diagnostic_snapshot(selection: &OptionalSelection) -> Result<DiagnosticSnapshot, CommandError> {

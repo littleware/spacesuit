@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-10-21'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -274,3 +274,18 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   4. Prove manual/legacy preservation, stop/offline/replacement/target boundaries, retries and a real external deletion with retained volumes. Complete package checks and record saved Desktop cleanup as the owner-deferred known issue with its manual workaround.
 - Definition of done:
   - Native owned declarations retire automatically after proven external deletion without a separate remove command. Saved Desktop entry cleanup remains deferred under the same known issue as T015; the native result must not claim those saved entries were removed.
+
+### T017 - Preserve exact diagnostic preview consent across commands
+- Depends on: ["T005"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-006-OPERATIONS", "NFR-PLATFORM-OPS-001", "NFR-PLATFORM-PRIV-001"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001"]
+- Steps:
+  1. Record the owner-requested bounded correction, reconcile direct test intent and documentation, and validate against accepted package dependencies and G1 before implementation.
+  2. Retain and consume the exact previewed metadata through the existing local operations area, preserving full byte and destination matching and the approved storage/cleanup bounds.
+  3. Prove separate native commands and changing provider observations, exact archive equality, selection/content/destination/consent refusal, exclusions, replacement/cleanup, interruption and size boundaries.
+  4. Run package checks and final trusted validation, retain concise evidence, and submit the focused runtime fix after PR #198.
+- Definition of done:
+  - The bounded snapshot produces exactly the consented local archive across commands, with changed records/selectors/destination/consent refused and replacement/cleanup proven.

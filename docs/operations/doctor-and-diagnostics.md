@@ -111,15 +111,19 @@ spacesuit doctor bundle-preview ./spacesuit-diagnostics.tar.gz
 spacesuit doctor bundle-create ./spacesuit-diagnostics.tar.gz --consent CONSENT_ID
 ```
 
-**Known limitation:** bundle creation currently fails with
-`OPS_DESTRUCTIVE_REFUSED` even when the destination and selectors are unchanged.
-Creation collects new diagnostic records, whose evaluation timestamps change
-the manifest after preview. Kubernetes inspection also refreshes admission
-evidence. Repeating the preview does not resolve this defect; the two-command
-archive workflow is currently unavailable. Use `spacesuit doctor inspect
---format json` and `spacesuit status --deep --format json` to inspect the
-available diagnostic metadata directly. This limitation does not relax consent
-or permit overwriting an existing file.
+Preview collects and freezes the typed diagnostic records. Creation uses those
+exact bytes, including their original observation times, without inspecting the
+provider again. Later environment changes do not alter the previewed snapshot.
+To collect newer observations, run preview again and use its returned consent.
+
+Only the most recent preview is retained per local user. A new successful
+preview replaces it; successful creation removes it. The pending metadata is
+stored in the existing operations area and capped at 64 MiB on disk, in addition
+to the 64 MiB uncompressed-record bound. No archive is created before consent.
+Changed records, config/project/environment selectors, destination or consent
+are refused; an existing destination is never overwritten. A failed creation
+retains the pending snapshot for retry. Use the same config path and selectors
+for both commands; relative paths are resolved from the current directory.
 
 Bundle preview and creation emit JSON and do not accept `--format`. Preview returns the exact
 typed-record manifest, exclusions, uncompressed byte count, destination identity,

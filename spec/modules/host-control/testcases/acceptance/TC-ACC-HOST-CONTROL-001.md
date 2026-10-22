@@ -175,7 +175,13 @@ automated_by: []
    prove that missing required plan/backend/image/Codex facts force
    `unverified` while a null session alone does not change the aggregate.
    Generate doctor, bounded logs, a previewed diagnostic bundle, an export
-   receipt, and garbage-collection dry runs. Prove host-control launch performs
+   receipt, and garbage-collection dry runs. Run diagnostic preview and create
+   as separate native processes and prove the archive contains exactly the
+   previewed bytes despite later observation timestamps. Verify selector,
+   destination, record-content and consent changes are refused; new preview
+   replaces the one bounded pending snapshot, successful creation clears it,
+   and missing/corrupt/oversized pending state, interrupted replacement, lock
+   contention and existing destinations remain safe. Prove host-control launch performs
    no package-update lookup, download, installation, or migration.
 8. Exercise ADR-013 on Docker and Kubernetes. Observation loss preserves installed
    rules, useful agent work and real chat, steer, interrupt and authenticated same-boot
