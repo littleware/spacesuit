@@ -30,22 +30,21 @@ or modified destinations are preserved and reported; files use mode `0600`.
 ## Project instructions
 
 Repository files already under `/workspace` follow the official Codex
-instruction-discovery rules. `instructions.files` can additionally project
-selected project files and ensures the configured project instruction is
-referenced first from `AGENTS.md`:
+instruction-discovery rules. `spacesuit_context.injection.files` adds ordered
+context from selected project-relative regular files. Add this fragment to a
+project file with `schema_version: "1"`:
 
 ```yaml
-instructions:
-  files:
-    - source: .devcontainer/SPACESUIT_PROJECT.md
-      target: SPACESUIT_PROJECT.md
-      precedence: 0
-    - source: AGENTS.md
-      target: AGENTS.md
-      precedence: 1
+spacesuit_context:
+  injection:
+    enabled: true
+    files:
+      - .devcontainer/SPACESUIT_PROJECT.md
 ```
 
-Targets are normalized and collision-checked before publication.
+List each source once, in the order it should be injected. Spacesuit assigns
+collision-safe environment targets and `AGENTS.md` references; projects do not
+configure target names or numeric precedence for these files.
 
 ## Skills
 

@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-13'
+updated: '2026-10-21'
 modules_touched:
 - platform
 - configuration-policy
@@ -172,6 +172,26 @@ Acceptance for this amendment:
 - The badges are declared in the public content manifest and the provenance
   index, and `contentRevision` reproduces from the declared paths.
 
+
+## Focused documentation correction (2026-10-21)
+
+The owner requested review and merge of PR #198, the bounded configuration,
+CLI, and Slack-authority corrections from issue #187. T015 synchronizes its
+twelve existing pages with the current configuration schema, native command
+parser, and separately enabled Runtime Controller authority. It adds no runtime
+behavior, requirement, interface version, platform support, or gate verdict.
+The remaining issue-187 onboarding, terminology, cleanup, and Homebrew work stays
+separate. Reconcile the CLI text with merged PR #199 and explicitly document
+the observed diagnostic preview/create failure. This documentation correction
+does not implement or claim the separately proposed runtime snapshot fix.
+
+```gherkin
+Given the current configuration and CLI contracts and enabled lifecycle controls
+When a reader follows a corrected configuration fragment or command reference
+Then the keys and arguments match the shipped schema and parser
+And conversation approvals remain separate from signed environment controls
+And the public-content revision is reproducible from all declared files
+```
 
 ## Context and problem statement
 

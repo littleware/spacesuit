@@ -11,21 +11,26 @@ healthier.
 | --- | --- | --- |
 | `spacesuit --version` | Global | What product/build and contract-schema versions does this binary support? |
 | `spacesuit doctor inspect` | Global, project, or environment | Are the local operations stores usable, and what compatibility facts are recorded for the selected environment? |
-| `spacesuit status` | Environment | What product/backend/image/Codex/session compatibility is recorded for this environment? |
+| `spacesuit status` | Environment | What lifecycle is recorded, what compute/app-server state is observable now, and when was protection last verified? |
+| `spacesuit status --deep` | Environment | What product/backend/image/Codex/session compatibility and enforcement can the runtime inspect? |
 | `spacesuit policy` | Project or environment | What authority was requested, effective, realized, verified, suppressed, or left as residual risk? |
 | `spacesuit radio status` | Installation | Is the Hub absent, starting, unhealthy, or healthy; and, when healthy, is it enabled or panic-locked and how many bounded routes does it retain? |
 
 All views have typed human and machine renderings. `status --format json`
-returns one closed environment-compatibility report; unavailable facts remain
-null or unverified rather than guessed.
+returns `spacesuit.environment-status/v1`, separating current observations from
+recorded lifecycle and historical verification. Use `status --deep --format
+json` for the environment-compatibility report. Unavailable facts remain null
+or unverified rather than guessed.
 
 ## Doctor inspection
 
 With no selectors, Doctor uses `.devcontainer/spacesuit.yaml` when it exists
-and selects the recorded environment whose accepted configuration digest
-matches that file. Use `--project` and `--environment` to inspect another
-record explicitly. If no matching environment exists, environment-specific
-facts remain `unverified`; Doctor does not create or alter one.
+to identify the project, then selects its sole registered environment. Use
+`--project PROJECT_ID` to select a recorded project and `--environment
+ENVIRONMENT_ID` to select an exact environment; the latter is required when
+the project has more than one registered environment. Without a selected
+environment, environment-specific facts remain `unverified`. Doctor does not
+create an environment.
 
 Doctor reports:
 
@@ -35,15 +40,16 @@ Doctor reports:
 - recorded backend, image, Codex-pair, and aggregate compatibility for the
   selected environment, including available typed evidence references.
 
-Doctor does not contact Docker, Codex, a credential provider, Kubernetes, or
-Slack to turn missing facts into success. Use `spacesuit policy` for a fresh
-read-only Docker authority inspection, `spacesuit status` for the selected
-record, and the owning launch or Radio operation for its live preflight.
-Unavailable facts remain `unverified` rather than being guessed.
+For a selected environment, Doctor uses the owning runtime's inspection path,
+which can contact its Controller and Docker or Kubernetes. It does not launch
+or repair workloads to obtain a successful result. Inspection failures remain
+visible. Use `spacesuit policy` for the Docker authority view, `spacesuit
+status` for the bounded current observation, and `spacesuit status --deep` for
+full compatibility and enforcement inspection.
 
 ## Environment compatibility
 
-`spacesuit status --format json` identifies:
+`spacesuit status --deep --format json` identifies:
 
 - product version, build ID, build target, and resolved schema versions;
 - project and environment identities and nullable accepted-plan fingerprint;
@@ -98,21 +104,40 @@ durable product state is never deleted to satisfy a log limit.
 
 ## Diagnostic bundles
 
-Diagnostic collection is a two-step local operation:
+The diagnostic bundle interface has two local commands:
 
 ```text
-spacesuit doctor bundle-preview
-spacesuit doctor bundle-create
+spacesuit doctor bundle-preview ./spacesuit-diagnostics.tar.gz
+spacesuit doctor bundle-create ./spacesuit-diagnostics.tar.gz --consent CONSENT_ID
 ```
 
-Preview returns the exact component/file manifest, exclusions, estimated size,
-and destination. Creation requires consent bound to that unchanged manifest;
-if it changes, Spacesuit stops and requires a new preview. Nothing uploads
+**Known limitation:** bundle creation currently fails with
+`OPS_DESTRUCTIVE_REFUSED` even when the destination and selectors are unchanged.
+Creation collects new diagnostic records, whose evaluation timestamps change
+the manifest after preview. Kubernetes inspection also refreshes admission
+evidence. Repeating the preview does not resolve this defect; the two-command
+archive workflow is currently unavailable. Use `spacesuit doctor inspect
+--format json` and `spacesuit status --deep --format json` to inspect the
+available diagnostic metadata directly. This limitation does not relax consent
+or permit overwriting an existing file.
+
+Bundle preview and creation emit JSON and do not accept `--format`. Preview returns the exact
+typed-record manifest, exclusions, uncompressed byte count, destination identity,
+manifest digest, and `consentId`. `CONSENT_ID` denotes that returned value.
+Creation requires the same destination and selection and consent bound to the
+unchanged manifest. The archive format is gzip-compressed tar; nothing uploads
 automatically.
 
-A bundle may contain redacted configuration/policy metadata, compatibility
-facts, selected bounded logs, ownership receipts, safe health observations,
-and safe command outcomes. It excludes credentials, prompts, model output,
+Use the same optional `--config PATH`, `--project PROJECT_ID`, and
+`--environment ENVIRONMENT_ID` selectors for both steps. `--config` defaults to
+`.devcontainer/spacesuit.yaml`. `--project` is a recorded ID, not a checkout path;
+there is no `--session` selector. When multiple registered environments are
+present, select the exact environment explicitly. Typed records are bounded to
+64 MiB uncompressed.
+
+The source allowlist includes version and compatibility reports, doctor checks,
+enforcement state, ownership receipts, and bounded-log summaries. It excludes
+credentials, prompts, model output,
 Slack/user content, repository contents, attachment/result bytes, and files
 outside the reviewed manifest.
 

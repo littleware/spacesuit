@@ -122,19 +122,23 @@ and the request fails if it violates the contract.
 
 ## Container-engine access
 
-Host-engine access is an explicit `deny` or `raw` decision. Raw is bound to one endpoint. It is
+On Docker runtimes, host-engine access is an explicit `deny` or `raw` decision. Raw is bound to one endpoint. It is
 never inferred from a socket, named pipe, environment variable, Docker context,
 or installed client. Engine access can provide host-level container control;
 the plan reports that real residual authority.
 
 The generated initialization file explicitly selects raw access to the selected backend
-endpoint. For the strict boundary, author `host.access: deny`, provide no host
+endpoint. For the strict boundary, author `container.engine.host: deny`, provide no host
 endpoint, and require current negative probes from every applicable workload
 origin before opening the environment.
 
 An environment-private engine is a separate capability with its own resources,
 durability, storage, snapshotter, rootless or privileged mechanism, and
 ownership. See [Docker authority and private engines](docker-and-registry.md).
+
+Kubernetes runtimes provide no container-engine access. Normal mode reports
+configured engine requests as ineffective; it does not expose the cluster's
+container engine to the environment.
 
 ## Review checklist
 

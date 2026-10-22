@@ -198,9 +198,16 @@ operation passes its G1R fixtures; otherwise the turn fails visibly as
 unsupported. The trusted host controller authors and signs the Block Kit
 approval action or question modal and binds its single-use correlation to the
 exact owner, thread, turn, request, expiry, Radio mutation generation, and frozen
-outer plan. Ordinary text and model-authored markup cannot approve. No Slack
-action can change Spacesuit configuration, capabilities, lifecycle, host
-authority, or destructive authorization.
+outer plan. Ordinary text and model-authored markup cannot approve. These inner
+approvals cannot change Spacesuit configuration or capabilities, authorize
+environment lifecycle or destructive operations, or broaden host authority.
+
+Separately, locally enabled environment controls let the authorized owner select
+registered projects and environments and request supported Runtime Controller
+operations, including creation, Stop, and separately confirmed Delete. The
+Controller independently checks current capability, registration, ownership,
+mutation fences, and quota. These controls cannot supply arbitrary launch
+configuration, secret inputs, or engine parameters.
 
 The official app-server thread is canonical conversation state. The host Radio
 state and controller journal are canonical for accepted provider commands,

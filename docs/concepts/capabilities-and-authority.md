@@ -10,19 +10,22 @@ messages, and model output cannot grant anything beyond that accepted input.
 
 The project file keeps authority close to the feature that needs it:
 
-- `mounts`, `seed`, `environment`, `instructions`, and `skills` select
-  host inputs;
+- `mounts`, `seed`, `environment`, `spacesuit_context.injection`, and `skills`
+  select project or host inputs;
 - `authentication`, `git`, and token references select identity material;
 - `network` selects ordinary connectivity or an exact default-deny program;
-- `engine` selects raw, denied, and optional private-engine access;
-- `gpu` selects an explicit device grant;
+- `container.engine` selects raw, denied, and optional private-engine access;
+- `container.gpu` selects an explicit device grant;
 - `kubeconfig` selects one host-cluster projection; and
 - `radio` opts the project into the host-side Radio transport.
 
 Omitted optional sections add no authority except documented ordinary defaults:
 networking is `default-allow` and host-engine access is `raw`. Both defaults
 are visible in the resolved policy. A restricted project explicitly selects
-`network.mode: default-deny` and `engine.host: deny`.
+`network.mode: default-deny` and `container.engine.host: deny`.
+
+Host-engine access applies to Docker runtimes. Kubernetes provides no
+container-engine access and reports normal-mode engine requests as ineffective.
 
 The compiler expands these settings into the typed internal plan used by every
 runtime path. Users do not maintain a second capability tree or provider

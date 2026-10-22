@@ -118,8 +118,11 @@ turning Spacesuit into a replacement agent UI or hosted service.
   connect-at-any-time continuation on the same canonical app-server thread.
 - Slack as a provider projection and input surface, never canonical
   conversation, delivery, audit, backup, or recovery storage.
-- No remote configuration, grants, approval escalation, secret management,
-  arbitrary host commands, or environment selection/lifecycle authority.
+- Optional, locally enabled environment controls for authorized registered
+  projects and environments, including creation, Stop, and separately confirmed
+  Delete when the Runtime Controller advertises support. These controls use saved
+  policy; they cannot change project configuration, broaden grants, supply secret
+  inputs or arbitrary engine parameters, or run arbitrary host commands.
 
 ## Deliberately outside the first version
 
