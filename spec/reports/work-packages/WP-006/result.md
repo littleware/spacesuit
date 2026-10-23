@@ -260,7 +260,7 @@ the restored task completed once without Spacesuit rerunning it.
 
 Public `spacesuit remove --project <fixture> --yes --format json` returned
 `remainingResources: []`; the exact test container, network, volumes and SSH
-declaration were independently absent. Project B and installation services stayed
+declaration were independently absent. The unrelated project and installation services stayed
 running. Automatic approval review rejected temporary local fixture/client-file
 and generated-key cleanup as `blocked by policy`; those ignored local files
 remain, and deletion was not retried through another mechanism. No credentials
