@@ -199,7 +199,7 @@ its ID. Exact policy substitution, missing policy and unconfined substitution
 were rejected in adjacent unit tests. Default-deny direct creation passed the
 same inner sandbox probe, allow/deny routes, Radio SSH reconnect, and service-loss
 and active-link-change shutdown. Owned disposable containers, volumes and
-networks were removed; no temporary seccomp files remained. The existing Project B
+networks were removed; no temporary seccomp files remained. The existing unrelated-project
 container and installation services were preserved during these tests.
 
 Physical Apple Silicon/OrbStack replay remains unproven on this Windows host.
