@@ -96,7 +96,7 @@ inspection in the existing Docker provider. Preserve direct active-package
 checks and the existing updater's verified download, quiescence and atomic
 installation. Add adjacent tests for the image package, newer managed
 packages and inconsistent runtime metadata. Rebuild the native executable
-and retry the owner's retained Project B container without replacing compute
+and retry the owner's retained unrelated-project container without replacing compute
 or workspace. Record the actual reconnect outcome and any later failure
 separately. This is a deletion of unnecessary work, with no replacement
 scanner, new store, dependency or interface. Rollback uses the previous
