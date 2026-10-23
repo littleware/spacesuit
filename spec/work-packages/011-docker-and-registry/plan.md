@@ -5,7 +5,7 @@ title: Docker authority private engine and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-23'
 spec_ref: spec/work-packages/011-docker-and-registry/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -26,6 +26,13 @@ rollout_strategy: staged
 ---
 
 # Implementation plan: Docker authority private engine and cleanup
+
+## Editorial disclosure correction (2026-10-23)
+
+The owner requested replacing the unrelated project's name with a neutral label
+in `spec/reports/work-packages/WP-011/result.md`. Preserve the report's actual
+run evidence, dates, outcomes, limitations, and accepted package and gate scope.
+This correction changes no runtime behavior or acceptance requirements.
 
 ## Approach
 
