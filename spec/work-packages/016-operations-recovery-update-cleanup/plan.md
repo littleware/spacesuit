@@ -119,7 +119,7 @@ amendment before implementation. Test ownership, stopped/replaced/offline and
 different-target cases, concurrency and retry; use one disposable local Docker
 project to prove automatic cleanup after external deletion and retained volume
 survival. Complete package Rust checks and committed trusted validation,
-review, then merge the authorized PR. Preserve Project B throughout.
+review, then merge the authorized PR. Preserve the unrelated project throughout.
 
 ### Desktop registration cleanup (2026-09-23)
 

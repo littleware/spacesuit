@@ -37,7 +37,7 @@ Validation in this checkout:
   mutation, stopped/renamed/replaced containers, failed/malformed observations
   and target mismatch. Existing concurrency, retry and unsafe-file tests pass.
 - No fixture containers, volumes or networks remain. The native Desktop config
-  and Project B SSH registration stayed byte-identical across the live checks.
+  and the unrelated project's SSH registration stayed byte-identical across the live checks.
   The fixture never imports a project into Desktop or sends a model request.
 
 Saved Desktop app entries remain an upstream gap: the installed importer is
@@ -291,7 +291,7 @@ Validation:
   workspace and Codex-home sentinel bytes, cleared known recovery actions,
   public stop, a second failed replacement, and complete public removal.
 - Exact fixture-owner queries returned no remaining container, volume or network.
-  Live Project B, Controller and Hub IDs/start times were unchanged.
+  Live unrelated-project, Controller and Hub IDs/start times were unchanged.
 
 The isolated test uses a synthetic authentication file and makes no model call
 or Desktop registration. Installed-executable qualification is consolidated
