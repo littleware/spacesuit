@@ -151,12 +151,12 @@ container-local storage. Read-only preflight confirmed their current
 configuration digests equal their saved digests and no storage transfer is
 pending. Both original containers were started in place and then launched
 through the merged native client. Spacesuit returned Radio and Remote lifecycle
-ready; Project B returned Radio disabled and Remote lifecycle ready. Both retained
+ready; the unrelated project returned Radio disabled and Remote lifecycle ready. Both retained
 their original images and immutable container IDs and now use `unless-stopped`.
 
 Authenticated SSH through each normal generated alias passed. Direct strict SSH
 plus the official app-server proxy could list and read the retained tasks with
-full turns: one Spacesuit task with ten turns, and one Project B task with eight
+full turns: one Spacesuit task with ten turns, and one unrelated-project task with eight
 turns. Read-only checks before and after restoration matched Git HEAD, the
 tracked work-diff hash, the untracked path-catalog hash, and the history file
 count and total byte count. No original work container was removed, replaced,
