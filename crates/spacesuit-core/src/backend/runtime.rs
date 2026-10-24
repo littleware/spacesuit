@@ -228,8 +228,64 @@ impl CloneProgress {
     }
 }
 
+/// Closed descriptions of existing launch work; never provider text or authority.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaunchStage {
+    ReadingConfiguration,
+    PreparingClient,
+    CheckingRuntime,
+    ComparingInputs,
+    PreparingImage,
+    PreparingInputs,
+    RegisteringProject,
+    CheckingHub,
+    PreparingWorkspace,
+    CloningRepository,
+    CheckingOutWorkspace,
+    StartingEnvironment,
+    CheckingCodex,
+    UpdatingCodex,
+    PreparingAuthentication,
+    StartingCodex,
+    RegisteringRemoteProject,
+    StartingSsh,
+    ConfiguringCollaboration,
+    RegisteringClients,
+    WaitingForServices,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
+pub enum LaunchProgressEvent {
+    Stage(LaunchStage),
+    Clone(CloneProgress),
+}
+
+impl LaunchProgressEvent {
+    pub const fn is_valid(self) -> bool {
+        match self {
+            Self::Stage(_) => true,
+            Self::Clone(progress) => progress.is_valid(),
+        }
+    }
+}
+
+impl LaunchStage {
+    pub fn report(self, observer: Option<&LaunchProgressObserver>) {
+        if let Some(observer) = observer {
+            observer(Some(LaunchProgressEvent::Stage(self)));
+        }
+    }
+}
+
 /// Lossy display observations only. `None` clears a completed clone phase.
-pub type CloneProgressObserver = std::sync::Arc<dyn Fn(Option<CloneProgress>) + Send + Sync>;
+pub type LaunchProgressObserver = std::sync::Arc<dyn Fn(Option<LaunchProgressEvent>) + Send + Sync>;
 
 /// Synchronous physical effects. The shared lifecycle owner selects and
 /// sequences these calls; each adapter validates its full provider envelopes
@@ -299,7 +355,7 @@ pub trait RuntimeProvider: Send {
     ) -> bool;
 
     fn fork(&self) -> Box<dyn RuntimeProvider<ResourceSet = Self::ResourceSet>>;
-    fn set_clone_progress_observer(&mut self, _observer: Option<CloneProgressObserver>) {}
+    fn set_launch_progress_observer(&mut self, _observer: Option<LaunchProgressObserver>) {}
     fn set_progress_recorder(
         &mut self,
         _recorder: Option<RuntimeProgressRecorder<Self::ResourceSet>>,

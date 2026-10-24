@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use spacesuit_core::backend::{CloneProgress, CloneProgressObserver};
+use spacesuit_core::backend::{LaunchProgressEvent, LaunchProgressObserver};
 use spacesuit_core::runtime_control::{
     FreshOutcome, FreshReceipt, FreshWaitLease, RuntimeControllerCapabilitySnapshot,
     RuntimeControllerOutcome, private_tls::ControlTlsAcceptor,
@@ -58,16 +58,16 @@ struct Published<R: RuntimeResources = spacesuit_provider_docker::DockerResource
     lease: Weak<FreshWaitLease>,
     native_environments: std::collections::BTreeSet<Id>,
     launch: Option<spacesuit_core::runtime_control::FreshReceipt>,
-    clone_progress: Option<CloneProgress>,
-    clone_progress_active: Arc<AtomicBool>,
+    launch_progress: Option<LaunchProgressEvent>,
+    launch_progress_active: Arc<AtomicBool>,
     workspace: Option<(spacesuit_runtime::WorkspaceReady<R>, bool)>,
     statuses: Result<Vec<ControllerAdminResponse<R>>, RuntimeControllerControlFailure>,
 }
 
 impl<R: RuntimeResources> Published<R> {
-    fn clone_progress(&self) -> Option<CloneProgress> {
-        self.clone_progress
-            .filter(|_| self.clone_progress_active.load(Ordering::Acquire))
+    fn launch_progress(&self) -> Option<LaunchProgressEvent> {
+        self.launch_progress
+            .filter(|_| self.launch_progress_active.load(Ordering::Acquire))
     }
 
     fn environment_status(
@@ -222,8 +222,8 @@ impl<R: RuntimeResources> Owner<R> {
                 .as_ref()
                 .is_some_and(|pending| pending.idempotency_key == receipt.idempotency_key)
         {
-            view.clone_progress = None;
-            view.clone_progress_active.store(false, Ordering::Release);
+            view.launch_progress = None;
+            view.launch_progress_active.store(false, Ordering::Release);
         }
         self.prune_launch_waiters();
         while let Some(index) = self
@@ -261,8 +261,8 @@ impl<R: RuntimeResources> Owner<R> {
             lease: self.lease.clone(),
             native_environments: self.service.native_environment_ids(),
             launch: self.service.pending_launch_receipt(),
-            clone_progress: None,
-            clone_progress_active: Arc::new(AtomicBool::new(false)),
+            launch_progress: None,
+            launch_progress_active: Arc::new(AtomicBool::new(false)),
             workspace: None,
             statuses,
         };
@@ -411,9 +411,9 @@ impl<R: RuntimeResources> Drop for Owner<R> {
             published.capability = Err(RuntimeControllerControlFailure::Unavailable);
             published.statuses = Err(RuntimeControllerControlFailure::Unavailable);
             published.workspace = None;
-            published.clone_progress = None;
+            published.launch_progress = None;
             published
-                .clone_progress_active
+                .launch_progress_active
                 .store(false, Ordering::Release);
         }
     }
@@ -440,8 +440,8 @@ pub(super) fn serve<R: RuntimeResources>(
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
         launch: service.pending_launch_receipt(),
-        clone_progress: None,
-        clone_progress_active: Arc::new(AtomicBool::new(false)),
+        launch_progress: None,
+        launch_progress_active: Arc::new(AtomicBool::new(false)),
         workspace: None,
         statuses: Ok(service.environment_statuses()?),
     }));
@@ -537,8 +537,8 @@ pub(super) fn serve<R: RuntimeResources>(
         // Admission replies/published snapshots precede long provider effects.
         // A persisted pending creation is also picked up after Controller restart.
         let published = Arc::clone(&owner.published);
-        let clone_progress = owner.service.pending_launch_receipt().map(|receipt| {
-            clone_progress_observer(Arc::clone(&published), receipt.idempotency_key)
+        let launch_progress = owner.service.pending_launch_receipt().map(|receipt| {
+            launch_progress_observer(Arc::clone(&published), receipt.idempotency_key)
         });
         let waiters = &mut owner.launch_waiters;
         if let Some((receipt, connection)) =
@@ -546,7 +546,7 @@ pub(super) fn serve<R: RuntimeResources>(
                 &mut |workspace, saved_inputs| {
                     publish_workspace(&published, waiters, workspace, saved_inputs);
                 },
-                clone_progress,
+                launch_progress,
             )?
         {
             owner.publish()?;
@@ -823,7 +823,7 @@ impl<R: RuntimeResources> Connections<R> {
                             if *observe_progress {
                                 ControllerAdminResponse::<R>::LaunchProgress {
                                     receipt,
-                                    progress: snapshot.clone_progress(),
+                                    progress: snapshot.launch_progress(),
                                 }
                             } else {
                                 ControllerAdminResponse::Launch {
@@ -956,10 +956,10 @@ fn wait_for_launch<R: RuntimeResources>(
     write_runtime_controller_frame(stream, &response)
 }
 
-fn clone_progress_observer<R: RuntimeResources>(
+fn launch_progress_observer<R: RuntimeResources>(
     published: Arc<RwLock<Published<R>>>,
     key: Id,
-) -> CloneProgressObserver {
+) -> LaunchProgressObserver {
     let active = published
         .read()
         .ok()
@@ -968,7 +968,7 @@ fn clone_progress_observer<R: RuntimeResources>(
                 .as_ref()
                 .is_some_and(|receipt| receipt.idempotency_key == key)
         })
-        .map(|view| Arc::clone(&view.clone_progress_active));
+        .map(|view| Arc::clone(&view.launch_progress_active));
     Arc::new(move |progress| {
         let Some(active) = &active else { return };
         // Clone completion must clear even if a display holds a snapshot lock.
@@ -982,9 +982,9 @@ fn clone_progress_observer<R: RuntimeResources>(
                 .launch
                 .as_ref()
                 .is_some_and(|receipt| receipt.idempotency_key == key)
-            && Arc::ptr_eq(active, &view.clone_progress_active)
+            && Arc::ptr_eq(active, &view.launch_progress_active)
         {
-            view.clone_progress = progress;
+            view.launch_progress = progress;
             if progress.is_some() {
                 active.store(true, Ordering::Release);
             }
@@ -994,17 +994,21 @@ fn clone_progress_observer<R: RuntimeResources>(
 
 #[derive(Default)]
 struct ProgressThrottle {
-    last: Option<CloneProgress>,
+    last: Option<LaunchProgressEvent>,
     emitted: Option<Instant>,
 }
 
 impl ProgressThrottle {
-    fn take(&mut self, sample: Option<CloneProgress>, now: Instant) -> bool {
+    fn take(&mut self, sample: Option<LaunchProgressEvent>, now: Instant) -> bool {
         if sample == self.last {
             return false;
         }
-        let changed_phase =
-            sample.map(|sample| sample.phase) != self.last.map(|sample| sample.phase);
+        let changed_phase = match (sample, self.last) {
+            (Some(LaunchProgressEvent::Clone(next)), Some(LaunchProgressEvent::Clone(last))) => {
+                next.phase != last.phase
+            }
+            (next, last) => next != last,
+        };
         if changed_phase
             || self
                 .emitted
@@ -1046,7 +1050,7 @@ fn receive_launch_completion<R: RuntimeResources>(
             view.launch
                 .as_ref()
                 .filter(|receipt| receipt.idempotency_key == pending.idempotency_key)
-                .map(|_| view.clone_progress())
+                .map(|_| view.launch_progress())
         });
         if let Some(sample) = sample
             && throttle.take(sample, Instant::now())

@@ -63,23 +63,17 @@ And ordinary retry or removal remains available
 
 ## Observability evidence
 
-Native human-output launch with terminal stdout and stderr SHALL display an
-activity indicator and elapsed time during preparation and launch waits,
-including workspace cloning. It SHALL stop before interactive prompts, client
-attachment, final output or command failure, without hiding diagnostics. JSON
-and redirected output SHALL contain no terminal animation. The display SHALL
-NOT claim a measured percentage, remaining-time estimate or provider phase that
-has not been observed. With no measured progress available, show remaining time
-as unknown rather than counting down a timeout as an estimate.
-
-For runtime-owned default-allow Docker remote workspace cloning, display measured receiving/resolving counts
-and a best-effort remaining-time estimate for that clone phase when advancing
-samples permit one. Label the estimate as approximate and clone-specific; it
-does not estimate fetch, checkout or later service setup. Reset the estimate on
-phase or total changes and show unknown until the rate is usable. Observe the
-existing clone execution without extra provider calls, processes, probes,
-durable writes or estimate-related sleeps. Missing progress never fails or delays
-launch. Native Strong, other providers and unmeasured launch steps retain the activity display.
+Native human-output launch with terminal stdout and stderr SHALL describe the
+current step before blocking work and show advancing elapsed time/activity during
+preparation, workspace and service setup, and client registration. It SHALL stop
+before prompts, client attachment, final output or failure, preserving diagnostics.
+JSON/nonterminal output SHALL remain free of animation. Runtime-owned Docker SHALL
+convey closed nonsecret stage observations and optional measured Git receiving/
+resolving counters through the existing private exchange. Descriptions SHALL stay
+useful without counters. The owner's installed feedback supersedes ETA: no estimate
+or unknown-time placeholder remains. Observation SHALL add no probes, requests,
+waits, durable state or lifecycle authority. Missing progress never fails launch.
+Native Strong and other providers retain explicit native-operation descriptions.
 
 Use existing operation status and safe error codes to report the failed step.
 Record concise commands, outcomes and owned resource identities. No new metrics

@@ -354,11 +354,11 @@ impl RuntimeProvider for DockerFoundationProvider {
     fn fork(&self) -> Box<dyn RuntimeProvider<ResourceSet = DockerResourceSet>> {
         Box::new(self.fork_for_effects())
     }
-    fn set_clone_progress_observer(
+    fn set_launch_progress_observer(
         &mut self,
-        observer: Option<spacesuit_core::backend::CloneProgressObserver>,
+        observer: Option<spacesuit_core::backend::LaunchProgressObserver>,
     ) {
-        self.clone_progress_observer = observer;
+        self.launch_progress_observer = observer;
     }
     fn realize(
         &mut self,

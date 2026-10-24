@@ -56,8 +56,8 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
         launch: service.pending_launch_receipt(),
-        clone_progress: None,
-        clone_progress_active: Arc::new(AtomicBool::new(false)),
+        launch_progress: None,
+        launch_progress_active: Arc::new(AtomicBool::new(false)),
         workspace: None,
         statuses: Ok(service.environment_statuses().unwrap()),
     }));
@@ -830,12 +830,12 @@ fn disconnected_launch_socket_releases_its_waiter_without_owner_progress() {
     assert_eq!(owner.launch_waiters.len(), 1);
 }
 
-fn clone_sample(completed: u64) -> CloneProgress {
-    CloneProgress {
+fn clone_sample(completed: u64) -> LaunchProgressEvent {
+    LaunchProgressEvent::Clone(spacesuit_core::backend::CloneProgress {
         phase: spacesuit_core::backend::ClonePhase::Receiving,
         completed,
         total: 100,
-    }
+    })
 }
 
 #[test]
@@ -848,14 +848,22 @@ fn clone_progress_coalesces_counts_but_publishes_phase_changes_and_clear() {
     assert!(!throttle.take(Some(clone_sample(20)), start + Duration::from_millis(999)));
     assert!(throttle.take(Some(clone_sample(30)), start + Duration::from_secs(1)));
     assert!(throttle.take(
-        Some(CloneProgress {
-            phase: spacesuit_core::backend::ClonePhase::Resolving,
-            completed: 1,
-            total: 5,
-        }),
+        Some(LaunchProgressEvent::Clone(
+            spacesuit_core::backend::CloneProgress {
+                phase: spacesuit_core::backend::ClonePhase::Resolving,
+                completed: 1,
+                total: 5,
+            }
+        )),
         start + Duration::from_millis(1001)
     ));
     assert!(throttle.take(None, start + Duration::from_millis(1002)));
+    assert!(throttle.take(
+        Some(LaunchProgressEvent::Stage(
+            spacesuit_core::backend::LaunchStage::StartingCodex
+        )),
+        start + Duration::from_millis(1003)
+    ));
 }
 
 #[test]
@@ -866,7 +874,7 @@ fn clone_progress_query_uses_exact_pending_operation_without_owner_work() {
     admin_response(&mut owner.service, registered_launch_request());
     owner.publish().unwrap();
     let pending = owner.service.pending_launch_receipt().unwrap();
-    let observer = clone_progress_observer(
+    let observer = launch_progress_observer(
         Arc::clone(&owner.published),
         pending.idempotency_key.clone(),
     );
@@ -874,12 +882,12 @@ fn clone_progress_query_uses_exact_pending_operation_without_owner_work() {
     // Contended displays may drop observations; they cannot block the provider.
     let held = owner.published.read().unwrap();
     observer(Some(clone_sample(20)));
-    assert_eq!(held.clone_progress, Some(clone_sample(10)));
+    assert_eq!(held.launch_progress, Some(clone_sample(10)));
     observer(None);
-    assert_eq!(held.clone_progress(), None);
+    assert_eq!(held.launch_progress(), None);
     drop(held);
     observer(Some(clone_sample(10)));
-    let stale = clone_progress_observer(Arc::clone(&owner.published), id("another-launch"));
+    let stale = launch_progress_observer(Arc::clone(&owner.published), id("another-launch"));
     stale(Some(clone_sample(30)));
     for observe_progress in [false, true] {
         let mut client = connection(&connections, true, &Arc::new(AtomicUsize::new(0)));
@@ -907,14 +915,14 @@ fn clone_progress_query_uses_exact_pending_operation_without_owner_work() {
         Err(mpsc::TryRecvError::Empty)
     ));
     owner.complete_launch(launch_response(pending));
-    assert!(owner.published.read().unwrap().clone_progress.is_none());
+    assert!(owner.published.read().unwrap().launch_progress.is_none());
     drop(owner);
     assert!(
         connections
             .published
             .read()
             .unwrap()
-            .clone_progress
+            .launch_progress
             .is_none()
     );
 }
@@ -938,16 +946,22 @@ fn clone_progress_stream_keeps_terminal_separate_and_stops_after_completion() {
             .handle(requests.recv_timeout(Duration::from_secs(2)).unwrap())
             .unwrap();
         let pending = owner.service.pending_launch_receipt().unwrap();
-        let observer = clone_progress_observer(
+        let observer = launch_progress_observer(
             Arc::clone(&owner.published),
             pending.idempotency_key.clone(),
         );
-        observer(Some(clone_sample(10)));
-        assert!(
-            matches!(read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap(),
-                ControllerAdminResponse::LaunchProgress { receipt, progress: Some(progress) }
-                if receipt == pending && progress == clone_sample(10))
-        );
+        for sample in [
+            LaunchProgressEvent::Stage(spacesuit_core::backend::LaunchStage::CloningRepository),
+            clone_sample(10),
+            LaunchProgressEvent::Stage(spacesuit_core::backend::LaunchStage::StartingCodex),
+        ] {
+            observer(Some(sample));
+            assert!(
+                matches!(read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap(),
+                    ControllerAdminResponse::LaunchProgress { receipt, progress: Some(progress) }
+                    if receipt == pending && progress == sample)
+            );
+        }
         let mut terminal = pending;
         if terminal_failed {
             terminal.outcome = FreshOutcome::Uncertain;
@@ -974,8 +988,8 @@ fn clone_progress_ready_terminal_has_priority_over_refresh() {
     {
         let mut view = owner.published.write().unwrap();
         view.launch = Some(pending.clone());
-        view.clone_progress = Some(clone_sample(10));
-        view.clone_progress_active.store(true, Ordering::Release);
+        view.launch_progress = Some(clone_sample(10));
+        view.launch_progress_active.store(true, Ordering::Release);
     }
     let admission = owner.launch_reply(launch_response(pending.clone()), true);
     let (reply, receiver) = mpsc::sync_channel(1);
@@ -1007,7 +1021,7 @@ fn clone_progress_slow_socket_abandons_observation_without_lifecycle_effect() {
     admin_response(&mut owner.service, registered_launch_request());
     owner.publish().unwrap();
     let pending = owner.service.pending_launch_receipt().unwrap();
-    let observer = clone_progress_observer(
+    let observer = launch_progress_observer(
         Arc::clone(&owner.published),
         pending.idempotency_key.clone(),
     );
@@ -1050,7 +1064,13 @@ fn clone_progress_helper_forwards_only_numeric_samples_and_one_terminal_response
     admin_response(&mut owner.service, request.clone());
     let pending = owner.service.pending_launch_receipt().unwrap();
     let mut bytes = Vec::new();
-    for progress in [Some(clone_sample(10)), None] {
+    for progress in [
+        Some(LaunchProgressEvent::Stage(
+            spacesuit_core::backend::LaunchStage::CloningRepository,
+        )),
+        Some(clone_sample(10)),
+        None,
+    ] {
         write_runtime_controller_frame(
             &mut bytes,
             &ControllerAdminResponse::LaunchProgress {
@@ -1079,7 +1099,7 @@ fn clone_progress_helper_forwards_only_numeric_samples_and_one_terminal_response
     assert_eq!(input.position(), terminal_end);
     assert_eq!(
         String::from_utf8(stderr).unwrap(),
-        "spacesuit-clone-progress {\"phase\":\"receiving\",\"completed\":10,\"total\":100}\nspacesuit-clone-progress null\n"
+        "spacesuit-launch-progress {\"kind\":\"stage\",\"value\":\"cloning-repository\"}\nspacesuit-launch-progress {\"kind\":\"clone\",\"value\":{\"phase\":\"receiving\",\"completed\":10,\"total\":100}}\nspacesuit-launch-progress null\n"
     );
     let mut invalid = pending;
     invalid.idempotency_key = id("different-launch");

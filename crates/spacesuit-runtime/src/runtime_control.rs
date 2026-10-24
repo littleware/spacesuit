@@ -720,18 +720,19 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         crate::codex_update::OfficialCodexRelease,
         impl FnOnce(&crate::codex_update::OfficialCodexRelease) -> Option<Vec<u8>>,
     )>,
-    clone_progress: Option<spacesuit_core::backend::CloneProgressObserver>,
+    launch_progress: Option<spacesuit_core::backend::LaunchProgressObserver>,
     workspace_ready: &mut dyn FnMut(u64, &P::ResourceSet),
 ) -> Result<(LaunchedEnvironment<P::ResourceSet>, Option<String>), HostControlError> {
     use crate::project::prepare_runtime_workspace;
-    use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
+    use spacesuit_core::backend::{LaunchStage, RuntimePhaseTiming, at_step, effect_failure};
     let _launch_timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.launch");
     // Workspace credentials and source resolution belong to this launch,
     // never to the next project handled by the long-lived Controller.
     let mut provider = owner.fork();
-    provider.set_clone_progress_observer(clone_progress);
+    provider.set_launch_progress_observer(launch_progress.clone());
     let target = provider.target();
     if project.configuration.radio_enabled() {
+        LaunchStage::CheckingHub.report(launch_progress.as_ref());
         let _timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.hub-readiness");
         let status = provider
             .hub_request(
@@ -750,8 +751,13 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             ));
         }
     }
-    let (mut resources, pending_inputs) =
-        prepare_runtime_workspace(provider.as_mut(), operation, input, applied_inputs)?;
+    let (mut resources, pending_inputs) = prepare_runtime_workspace(
+        provider.as_mut(),
+        operation,
+        input,
+        applied_inputs,
+        launch_progress.as_ref(),
+    )?;
     let mut timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.retained-identity");
     let environment_generation = match prior {
         None => 1,
@@ -776,6 +782,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     };
     let environment_id = resources.environment_id();
     let key = if project.configuration.radio_enabled() {
+        LaunchStage::CheckingHub.report(launch_progress.as_ref());
         timing.next("runtime.hub-identity");
         let credential_ref =
             format!("environment-{environment_id}-generation-{environment_generation}");
@@ -806,6 +813,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         None
     };
 
+    LaunchStage::CheckingCodex.report(launch_progress.as_ref());
     timing.next("runtime.app-server-inspection");
     let instance = Id::new(format!("app-server-{}", resources.environment_id()))?;
     let (mut runtime, mut existing_process) = provider
@@ -830,6 +838,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
                 .map_err(effect_failure)?
         {
             if let Some(archive) = load_archive(&release) {
+                LaunchStage::UpdatingCodex.report(launch_progress.as_ref());
                 let prepared = crate::codex_update::PreparedCodexUpdate::Package {
                     current: runtime.clone(),
                     release,
@@ -859,6 +868,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     }
     let authentication_batched = pending_inputs.is_some() && existing_process.is_none();
     if let Some(mut inputs) = pending_inputs {
+        LaunchStage::PreparingInputs.report(launch_progress.as_ref());
         timing.next("runtime.input-auth-publication");
         if authentication_batched {
             inputs.authentication_source_changed =
@@ -884,6 +894,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
             .map_err(|failure| at_step("materialize-project-inputs", effect_failure(failure)))?;
         }
     }
+    LaunchStage::PreparingAuthentication.report(launch_progress.as_ref());
     timing.next("runtime.authentication-check");
     let next_process_generation = existing_process
         .as_ref()
@@ -953,6 +964,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     let process = match existing_process {
         Some(process) => process,
         None => {
+            LaunchStage::StartingCodex.report(launch_progress.as_ref());
             timing.next("runtime.app-server-start");
             let request = spacesuit_core::backend::AppServerRequest::new(
                 resources.clone(),
@@ -987,6 +999,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     if !project.configuration.network_control_enabled() {
         workspace_ready(environment_generation, &resources);
     }
+    LaunchStage::RegisteringRemoteProject.report(launch_progress.as_ref());
     timing.next("runtime.remote-project-session");
     let label = if resources.environment_instance_id().is_default() {
         resources.project_id().to_string()
@@ -999,6 +1012,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     };
     crate::register_remote_project(provider.as_mut(), &resources, &process, &label)
         .map_err(|error| at_step("register-remote-project", error))?;
+    LaunchStage::StartingSsh.report(launch_progress.as_ref());
     timing.next("runtime.ssh-readiness");
     let ssh = provider
         .start_environment_ssh(
@@ -6856,7 +6870,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
     pub fn execute_pending_runtime_launch_with_progress(
         &mut self,
         workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
-        clone_progress: Option<spacesuit_core::backend::CloneProgressObserver>,
+        launch_progress: Option<spacesuit_core::backend::LaunchProgressObserver>,
     ) -> Result<Option<CompletedRuntimeLaunch<R>>, HostControlError> {
         use spacesuit_core::backend::RuntimePhaseTiming;
         let Some((request, instance, input_digest)) = self.controller.pending_runtime_launch()?
@@ -6877,7 +6891,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             &instance,
             &environment_id,
             input_digest.as_ref(),
-            clone_progress,
+            launch_progress,
             workspace_ready,
         );
         let mut timing =
@@ -6954,10 +6968,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         instance: &spacesuit_core::environment::EnvironmentInstanceId,
         environment_id: &Id,
         input_digest: Option<&Digest>,
-        clone_progress: Option<spacesuit_core::backend::CloneProgressObserver>,
+        launch_progress: Option<spacesuit_core::backend::LaunchProgressObserver>,
         workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
     ) -> Result<(FreshReceipt, LaunchedEnvironment<R>), HostControlError> {
         use spacesuit_core::backend::RuntimePhaseTiming;
+        spacesuit_core::backend::LaunchStage::PreparingInputs.report(launch_progress.as_ref());
         let mut timing =
             RuntimePhaseTiming::new(&request.idempotency_key, "runtime.launch-input-selection");
         let inputs = self.backend.store.root.join("environment-inputs");
@@ -7210,7 +7225,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 applied.as_ref().map(|applied| &applied.project),
                 launch.cleanup.as_ref(),
                 cached,
-                clone_progress,
+                launch_progress,
                 &mut |environment_generation, resources| {
                     workspace_ready(
                         WorkspaceReady {
@@ -8290,7 +8305,7 @@ pub enum ExecInputSelection {
 pub enum ControllerAdminResponse<R: RuntimeResources = DockerResourceSet> {
     LaunchProgress {
         receipt: FreshReceipt,
-        progress: Option<spacesuit_core::backend::CloneProgress>,
+        progress: Option<spacesuit_core::backend::LaunchProgressEvent>,
     },
     WorkspaceReady {
         workspace: Box<WorkspaceReady<R>>,
@@ -14205,14 +14220,51 @@ mod tests {
         );
         let pending = service.pending_launch_receipt().unwrap();
         let mut published = Vec::new();
+        let stages = Arc::new(Mutex::new(Vec::new()));
+        let observed_stages = stages.clone();
+        let observed_calls = fake.clone();
+        observed_calls.lock().unwrap().calls.clear();
+        let observer: spacesuit_core::backend::LaunchProgressObserver = Arc::new(move |event| {
+            if let Some(spacesuit_core::backend::LaunchProgressEvent::Stage(stage)) = event {
+                let calls = observed_calls.lock().unwrap();
+                use spacesuit_core::backend::LaunchStage;
+                match stage {
+                    LaunchStage::PreparingWorkspace => assert!(!calls.calls.contains(&"realize")),
+                    LaunchStage::CheckingCodex => assert!(!calls.calls.contains(&"inspect-app")),
+                    _ => {}
+                }
+                observed_stages.lock().unwrap().push(stage);
+            }
+        });
         let (receipt, connection) = service
-            .execute_pending_runtime_launch_with_workspace(&mut |workspace, _| {
-                assert_eq!(workspace.receipt, pending);
-                published.push(workspace);
-            })
+            .execute_pending_runtime_launch_with_progress(
+                &mut |workspace, _| {
+                    assert_eq!(workspace.receipt, pending);
+                    published.push(workspace);
+                },
+                Some(observer),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(published.len(), 1);
+        use spacesuit_core::backend::LaunchStage;
+        let observed = stages.lock().unwrap();
+        assert_eq!(observed.first(), Some(&LaunchStage::PreparingInputs));
+        let position = |stage| {
+            observed
+                .iter()
+                .position(|observed| *observed == stage)
+                .unwrap()
+        };
+        assert!(position(LaunchStage::PreparingWorkspace) < position(LaunchStage::CheckingCodex));
+        assert!(
+            position(LaunchStage::CheckingCodex) < position(LaunchStage::PreparingAuthentication)
+        );
+        assert!(
+            position(LaunchStage::PreparingAuthentication)
+                < position(LaunchStage::RegisteringRemoteProject)
+        );
+        drop(observed);
         assert!(connection.is_none());
         assert_eq!(
             receipt.outcome,

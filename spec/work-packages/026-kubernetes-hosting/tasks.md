@@ -20,20 +20,24 @@ Restore the first interactive pairing offer independently of service readiness,
 wait on the same operation only after acceptance, and treat `--pair` as acceptance
 without asking. Reconcile direct Radio wording and cover pending yes/no,
 retained offers, explicit selection and readiness failure before setup.
-Implement the owner-approved measured Docker clone observation and clone-only
-approximation through the existing process/launch connection, after validating
-the private IFC amendment. Cover safe bounded parsing, stream/final ordering,
-slow/absent display, existing query fallback and deterministic estimate resets.
-Add no probes, polling calls, timing store or waits to improve the estimate.
+Implement measured Docker clone observation and closed current-step descriptions
+through the existing process/launch connection, after validating the private IFC
+amendment. The installed owner feedback supersedes ETA: remove estimation and its
+unknown placeholder. Cover safe parsing, descriptive stages with and without clone
+counters, stream/final ordering, slow/absent display and the existing query fallback.
+Add no probes, polling calls, timing store or waits.
 Keep lifecycle ownership unchanged. This is a focused
 launch correction, not a new qualification campaign or G12 acceptance.
-Status: display, pairing and clone observation implemented locally. The six
-scoped canonical checks, 90 Windows and 11 Linux focused tests, affected-package
-Windows lint, formatting, whitespace validation and a Windows terminal display
-check passed; two live-environment tests were intentionally ignored. Commands,
-corrected initial failures and cleanup limits are recorded in the plan.
-Matched CLI/Controller installation, live clone latency and estimate accuracy,
-and relay pairing remain unverified; no broader qualification is claimed.
+Status: display, pairing, clone observation and the current-step correction are
+implemented. Fresh correction checks passed: 75 Windows and 11 Linux focused
+tests, affected-package Windows lint, formatting, whitespace validation and a
+Windows terminal preview; two live-environment tests were intentionally ignored.
+The six scoped canonical checks passed before implementation and again before
+review. Commands, historical initial results and cleanup limits are in the plan.
+The earlier matched CLI/Controller installation at b9982345 passed with the owner
+environment unchanged. The correction requires a new matched installation. Live
+launch latency and relay pairing remain owner-run checks; no broader qualification
+is claimed.
 
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.

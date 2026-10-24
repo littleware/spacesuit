@@ -180,8 +180,11 @@ is introduced. Early output exposes pending services and the ordinary full-ready
 wait, including when later reconciliation fails.
 
 Native human launch starts a terminal activity display before preparation and
-keeps it visible through blocking launch calls. It writes a compact indicator
-and elapsed time to stderr only when both output streams are terminals. JSON
+keeps it visible through blocking launch calls. It writes the current step in
+plain language with advancing elapsed time and an activity indicator to stderr
+only when both output streams are terminals. Emit each step before its blocking
+work, including native configuration, current-input comparison, image and input
+preparation, Controller workspace/services, and client connection registration. JSON
 and redirected output do not start the display. Use a command-scoped display
 worker and stop/join it before any pairing prompt, attached client or final
 result; errors also stop it before diagnostic rendering. Display failures do
@@ -199,15 +202,15 @@ the existing query fallback. Use existing workers/connections and no extra
 process, provider request or deliberate wait. Terminal completion keeps priority
 over lossy display updates. A missing sample leaves ordinary activity visible.
 
-The native display derives an approximate remaining time from two advancing
-samples in the same phase and total: remaining units divided by observed rate.
-It resets on phase/total changes and clears at clone completion. Label this as
-clone receiving/resolving progress; it does not predict later acquisition or
-service work. Initial, stalled or unusable samples show unknown. No launch
-history, timing database or automatic calibration is added. Owner-run launches
-can inform subsequent tuning. This measured slice covers runtime-owned Docker;
-native Strong and Kubernetes continue to show activity/elapsed time without an
-invented estimate.
+The owner's installed feedback replaces the ETA with descriptive stages. Carry
+closed launch-stage observations through the same stream as numeric clone samples;
+never forward provider text, paths, repository names or credentials. Show full
+receiving-object/resolving-delta descriptions and completed/total counters when
+available. Cloning has a description before the first counter; later stages replace
+clone counters immediately. Keep elapsed time/activity advancing while a step
+blocks. No ETA calculation, unknown-time placeholder or timing history remains.
+The detailed runtime observations cover default-allow Docker; native Strong and
+Kubernetes retain explicit native-operation descriptions and elapsed activity.
 
 All launch waits retain the existing transport bound. Reuse the original final
 observation rather than repeating full connection discovery. Timeout or disconnect

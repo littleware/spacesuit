@@ -43,13 +43,12 @@ connection. Use `--wait-ready` when a script needs full readiness; `--connect` a
 Already-ready environments return the usual ready result. Local launch also waits
 when it needs to publish an enabled collaboration configuration.
 
-Interactive human-output launch shows an activity indicator and elapsed time
-through preparation and waiting, including long clones. Runtime-owned
-default-allow Docker clones also show measured receiving/resolving progress and
-an approximate time remaining for that clone phase when enough samples are
-available. Later setup and unmeasured steps show remaining time as unknown.
-These estimates add no launch probes or waits. JSON and redirected output
-contain no terminal animation.
+Interactive human-output launch names the current step and shows elapsed time
+with an activity indicator, including during image preparation, workspace cloning,
+Codex startup and client registration. Runtime-owned default-allow Docker clones
+also show receiving-object/resolving-delta counters when Git supplies them. A step
+description remains visible without counters. Progress adds no launch probes or
+waits. JSON and redirected output contain no terminal animation.
 
 Use `--registered-project PROJECT_ID` with `launch`, `codex`, `exec`, or `remote`
 to select a saved project without a checkout. The saved runtime supplies the

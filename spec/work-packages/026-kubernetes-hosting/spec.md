@@ -49,16 +49,17 @@ and is not required for installation or execution.
 
 ## Required behavior
 
-The owner-directed 2026-10-23 launch-feedback amendment adds a live terminal
-status line with elapsed time throughout native launch preparation and waiting,
-including long workspace clones. This is a CLI presentation change using the
-existing operation and adds no service or persistent state. The owner subsequently
-authorized measured Docker clone progress and an approximate clone-only estimate
-without added launch waits or probes. Extend the existing private launch exchange
-with optional transient numeric observations; this is not lifecycle authority.
-Other steps/providers mark remaining time unknown where measured progress is
-unavailable, rather than inventing a percentage or countdown.
-Machine output and redirected output remain free of terminal animation.
+The owner-directed 2026-10-23 launch-feedback amendment requires a live terminal
+status line that describes the current launch step and shows advancing elapsed
+time or activity throughout preparation and waiting. The owner's installed test
+superseded the clone ETA: remove the estimate and its unknown placeholder. Report
+actual step transitions through the existing private observation channel, using
+closed nonsecret stage identifiers and optional measured Git clone counters.
+Cover native preparation, image/input preparation, Controller workspace and service
+setup, and client registration. Emit the step before blocking work; the status
+must remain descriptive before Git supplies any counters and after cloning ends.
+This adds no service, persistent state, probe or launch wait. Observation does not
+supply lifecycle authority. Machine and redirected output retain no animation.
 
 The same bounded follow-up restores the first interactive launch pairing offer.
 The owner clarified that asking and performing pairing are separate: ask before

@@ -1,19 +1,22 @@
 //! Bounded interpretation of local Git's clone counters. Raw output stays private.
 use spacesuit_core::{
-    backend::{ClonePhase, CloneProgress, CloneProgressObserver},
+    backend::{
+        ClonePhase, CloneProgress, LaunchProgressEvent, LaunchProgressObserver, LaunchStage,
+    },
     process::StderrObserver,
 };
 
 const MAX_LINE_BYTES: usize = 512;
 
-pub(super) struct Observation(CloneProgressObserver);
+pub(super) struct Observation(LaunchProgressObserver);
 
 impl Observation {
     pub(super) fn new(
         arguments: &mut Vec<String>,
-        observer: Option<&CloneProgressObserver>,
+        observer: Option<&LaunchProgressObserver>,
     ) -> Option<Self> {
         let observer = observer.filter(|_| arguments.first().is_some_and(|arg| arg == "clone"))?;
+        LaunchStage::CloningRepository.report(Some(observer));
         arguments.insert(1, "--progress".to_owned());
         Some(Self(observer.clone()))
     }
@@ -21,7 +24,11 @@ impl Observation {
     pub(super) fn stderr_observer(&self) -> StderrObserver {
         let observer = self.0.clone();
         let mut parser = Parser::default();
-        Box::new(move |bytes| parser.push(bytes, &mut |value| observer(Some(value))))
+        Box::new(move |bytes| {
+            parser.push(bytes, &mut |value| {
+                observer(Some(LaunchProgressEvent::Clone(value)))
+            })
+        })
     }
 }
 
@@ -96,7 +103,7 @@ mod tests {
     fn fragmented_counters_emit_only_numeric_progress_and_clear_at_clone_end() {
         let observed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let capture = observed.clone();
-        let observer: CloneProgressObserver = std::sync::Arc::new(move |value| {
+        let observer: LaunchProgressObserver = std::sync::Arc::new(move |value| {
             capture.lock().unwrap().push(value);
         });
         let mut arguments = vec!["clone".to_owned(), "private-repository".to_owned()];
@@ -111,16 +118,17 @@ mod tests {
         assert_eq!(
             *observed.lock().unwrap(),
             [
-                Some(CloneProgress {
+                Some(LaunchProgressEvent::Stage(LaunchStage::CloningRepository)),
+                Some(LaunchProgressEvent::Clone(CloneProgress {
                     phase: ClonePhase::Receiving,
                     completed: 2,
                     total: 8
-                }),
-                Some(CloneProgress {
+                })),
+                Some(LaunchProgressEvent::Clone(CloneProgress {
                     phase: ClonePhase::Resolving,
                     completed: 3,
                     total: 3
-                }),
+                })),
                 None,
             ]
         );

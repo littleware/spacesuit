@@ -34,7 +34,7 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
     backend::{
-        CloneProgressObserver, Provider, ProviderFailure, ProviderStatus,
+        LaunchProgressObserver, LaunchStage, Provider, ProviderFailure, ProviderStatus,
         RuntimeRecoveryObservation,
     },
     configuration::{Digest, StorageConfiguration, StorageMode},
@@ -737,7 +737,7 @@ pub struct DockerFoundationProvider {
     target: DockerTarget,
     execution_context: Id,
     runner: Box<dyn CommandRunner>,
-    pub(crate) clone_progress_observer: Option<CloneProgressObserver>,
+    pub(crate) launch_progress_observer: Option<LaunchProgressObserver>,
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
     workspace_ssh_credential: Option<WorkspaceSshCredential>,
@@ -1177,7 +1177,7 @@ impl DockerFoundationProvider {
             target,
             execution_context,
             runner: Box::new(NativeDockerRunner),
-            clone_progress_observer: None,
+            launch_progress_observer: None,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
@@ -1191,7 +1191,7 @@ impl DockerFoundationProvider {
     pub(crate) fn fork_for_effects(&self) -> Self {
         let mut provider = Self::new(self.target.clone());
         provider.execution_context = self.execution_context.clone();
-        provider.clone_progress_observer = self.clone_progress_observer.clone();
+        provider.launch_progress_observer = self.launch_progress_observer.clone();
         provider
     }
 
@@ -3461,7 +3461,7 @@ impl DockerFoundationProvider {
             target,
             execution_context,
             runner,
-            clone_progress_observer: None,
+            launch_progress_observer: None,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
@@ -4744,6 +4744,7 @@ impl DockerFoundationProvider {
         if predecessor.is_none() || expected.storage.codex_home == StorageMode::Volume {
             self.initialize_codex_session(&expected)?;
         }
+        LaunchStage::StartingEnvironment.report(self.launch_progress_observer.as_ref());
         self.create_primary_container(&expected)?;
         self.publish_container_storage(&expected, predecessor.as_ref())?;
         self.ensure_radio_hub_attachment(&expected)?;
@@ -8811,6 +8812,9 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         mut argv: Vec<String>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
+        if argv.first().is_none_or(|arg| arg != "clone") {
+            LaunchStage::CheckingOutWorkspace.report(self.launch_progress_observer.as_ref());
+        }
         if network != "none" && repository.canonical_remote().kind() == GitRemoteKind::Ssh {
             return self.ssh_remote_git(
                 expected.helper_name.as_str(),
@@ -8825,7 +8829,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             );
         }
         let observation =
-            clone_progress::Observation::new(&mut argv, self.clone_progress_observer.as_ref());
+            clone_progress::Observation::new(&mut argv, self.launch_progress_observer.as_ref());
         let mut arguments = strings([
             "container",
             "run",
@@ -9037,7 +9041,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                     .map_err(|_| provider_contract())?,
             )?;
             let observation =
-                clone_progress::Observation::new(&mut argv, self.clone_progress_observer.as_ref());
+                clone_progress::Observation::new(&mut argv, self.launch_progress_observer.as_ref());
             let mut arguments = strings([
                 "container",
                 "exec",
@@ -19264,7 +19268,7 @@ mod tests {
                             .unwrap();
                     }
                     if observe {
-                        provider.clone_progress_observer = Some(Arc::new(move |progress| {
+                        provider.launch_progress_observer = Some(Arc::new(move |progress| {
                             capture.lock().unwrap().push(progress)
                         }));
                     }
@@ -19328,11 +19332,16 @@ mod tests {
                         assert_eq!(
                             *seen.lock().unwrap(),
                             [
-                                Some(spacesuit_core::backend::CloneProgress {
-                                    phase: spacesuit_core::backend::ClonePhase::Receiving,
-                                    completed: 1,
-                                    total: 2
-                                }),
+                                Some(spacesuit_core::backend::LaunchProgressEvent::Stage(
+                                    spacesuit_core::backend::LaunchStage::CloningRepository
+                                )),
+                                Some(spacesuit_core::backend::LaunchProgressEvent::Clone(
+                                    spacesuit_core::backend::CloneProgress {
+                                        phase: spacesuit_core::backend::ClonePhase::Receiving,
+                                        completed: 1,
+                                        total: 2
+                                    }
+                                )),
                                 None,
                             ]
                         );

@@ -1,7 +1,7 @@
 //! Shared bounded administration protocol for runtime installations.
 use crate::{ControllerAdminRequest, ControllerAdminResponse};
 use spacesuit_core::{
-    backend::{CloneProgress, CloneProgressObserver, RuntimeResources},
+    backend::{LaunchProgressEvent, LaunchProgressObserver, RuntimeResources},
     host_control::HostControlError,
     process::{NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination},
     runtime_control::{
@@ -66,7 +66,7 @@ pub trait ControllerAdministration {
     fn controller_admin_with_progress(
         &self,
         request: &ControllerAdminRequest<Self::ResourceSet>,
-        _observer: CloneProgressObserver,
+        _observer: LaunchProgressObserver,
     ) -> Result<ControllerAdminResponse<Self::ResourceSet>, HostControlError> {
         self.controller_admin(request)
     }
@@ -97,9 +97,9 @@ impl ControllerAdministration for spacesuit_provider_docker::DockerRadioSystem {
     fn controller_admin_with_progress(
         &self,
         request: &ControllerAdminRequest<Self::ResourceSet>,
-        observer: CloneProgressObserver,
+        observer: LaunchProgressObserver,
     ) -> Result<ControllerAdminResponse<Self::ResourceSet>, HostControlError> {
-        let mut records = CloneProgressRecords::default();
+        let mut records = LaunchProgressRecords::default();
         decode_controller_admin_response(self.exchange_controller_admin_observed(
             encode_controller_admin(request)?,
             false,
@@ -108,25 +108,26 @@ impl ControllerAdministration for spacesuit_provider_docker::DockerRadioSystem {
     }
 }
 
-/// Only the helper's closed numeric display records cross this boundary.
+/// Only the helper's closed stage or numeric display records cross this boundary.
 /// Other stderr remains in the existing bounded process capture.
 #[derive(Default)]
-struct CloneProgressRecords {
+struct LaunchProgressRecords {
     line: Vec<u8>,
     oversized: bool,
 }
 
-impl CloneProgressRecords {
-    fn feed(&mut self, bytes: &[u8], observer: &CloneProgressObserver) {
+impl LaunchProgressRecords {
+    fn feed(&mut self, bytes: &[u8], observer: &LaunchProgressObserver) {
         const MAX_RECORD_BYTES: usize = 256;
         for byte in bytes {
             if *byte == b'\n' {
                 if !self.oversized
                     && let Some(json) = self.line.strip_prefix(
-                        spacesuit_provider_docker::radio_system::CONTROLLER_CLONE_PROGRESS_PREFIX,
+                        spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
                     )
-                    && let Ok(progress) = serde_json::from_slice::<Option<CloneProgress>>(json)
-                    && progress.is_none_or(CloneProgress::is_valid)
+                    && let Ok(progress) =
+                        serde_json::from_slice::<Option<LaunchProgressEvent>>(json)
+                    && progress.is_none_or(LaunchProgressEvent::is_valid)
                 {
                     observer(progress);
                 }
@@ -495,51 +496,61 @@ mod tests {
     use spacesuit_core::runtime_control::RuntimeControllerControlFailure;
 
     #[test]
-    fn clone_progress_records_are_typed_bounded_and_ignore_other_stderr() {
-        use spacesuit_core::backend::ClonePhase;
+    fn launch_progress_records_are_typed_bounded_and_ignore_other_stderr() {
+        use spacesuit_core::backend::{ClonePhase, CloneProgress, LaunchStage};
         use std::sync::{Arc, Mutex};
         let samples = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&samples);
-        let observer: CloneProgressObserver = Arc::new(move |sample| {
+        let observer: LaunchProgressObserver = Arc::new(move |sample| {
             observed.lock().unwrap().push(sample);
         });
-        let mut records = CloneProgressRecords::default();
+        let mut records = LaunchProgressRecords::default();
         records.feed(
-            b"secret-looking-url https://token@example.test/repository\nspacesuit-clone-pro",
+            b"secret-looking-url https://token@example.test/repository\nspacesuit-launch-pro",
             &observer,
         );
         records.feed(
-            b"gress {\"phase\":\"receiving\",\"completed\":2,\"total\":4}\r\n",
+            b"gress {\"kind\":\"stage\",\"value\":\"cloning-repository\"}\r\n",
             &observer,
         );
+        let clone = LaunchProgressEvent::Clone(CloneProgress {
+            phase: ClonePhase::Receiving,
+            completed: 2,
+            total: 4,
+        });
+        records.feed(
+            spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
+            &observer,
+        );
+        records.feed(&serde_json::to_vec(&clone).unwrap(), &observer);
+        records.feed(b"\n", &observer);
         for invalid in [
-            b"{\"phase\":\"receiving\",\"completed\":5,\"total\":4}".as_slice(),
-            b"{\"phase\":\"resolving\",\"completed\":0,\"total\":0}",
-            b"{\"phase\":\"other\",\"completed\":1,\"total\":2}",
-            b"{\"phase\":\"receiving\",\"completed\":1,\"total\":2,\"path\":\"private\"}",
+            serde_json::json!({"kind":"clone","value":{"phase":"receiving","completed":5,"total":4}}),
+            serde_json::json!({"kind":"clone","value":{"phase":"resolving","completed":0,"total":0}}),
+            serde_json::json!({"kind":"clone","value":{"phase":"other","completed":1,"total":2}}),
+            serde_json::json!({"kind":"clone","value":{"phase":"receiving","completed":1,"total":2,"path":"private"}}),
+            serde_json::json!({"kind":"stage","value":"private-url"}),
+            serde_json::json!({"kind":"stage","value":"starting-codex","path":"private"}),
         ] {
             records.feed(
-                spacesuit_provider_docker::radio_system::CONTROLLER_CLONE_PROGRESS_PREFIX,
+                spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
                 &observer,
             );
-            records.feed(invalid, &observer);
+            records.feed(&serde_json::to_vec(&invalid).unwrap(), &observer);
             records.feed(b"\n", &observer);
         }
         records.feed(&vec![b'x'; 4096], &observer);
         assert!(records.line.len() <= 256);
         records.feed(
-            b"spacesuit-clone-progress null\nspacesuit-clone-progress null\n",
+            b"spacesuit-launch-progress null\nspacesuit-launch-progress null\n",
             &observer,
         );
         assert_eq!(
             *samples.lock().unwrap(),
-            vec![
-                Some(CloneProgress {
-                    phase: ClonePhase::Receiving,
-                    completed: 2,
-                    total: 4
-                }),
-                None,
+            [
+                Some(LaunchProgressEvent::Stage(LaunchStage::CloningRepository)),
+                Some(clone),
+                None
             ]
         );
     }

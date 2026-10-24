@@ -19,8 +19,10 @@ automated_by: ['crates/spacesuit-cli/src/commands/foundation/launch_progress.rs'
 
 For terminal human-output launch, hold a synthetic preparation/launch operation
 long enough for display refresh and verify visible activity with advancing
-elapsed time before its first result, with remaining time explicitly unknown
-when measured progress is unavailable. Check success, workspace-ready return
+elapsed time and an accurate plain-language step before its first result.
+Transition from configuration/image/input preparation through workspace/clone,
+Codex/SSH setup and client registration; require descriptions before counters
+arrive and after they clear, without an ETA placeholder. Check success, workspace-ready return
 and error exits stop the display. Require no further display writes after the
 pairing prompt or client handoff, and preserve intervening diagnostic lines.
 Repeat with JSON and redirected output and require no animation or terminal
@@ -32,8 +34,9 @@ path, including split CR/LF records, malformed/oversized/unrecognized content an
 unrelated sensitive-looking text. Require only valid numeric observations to
 escape the parser and bounded memory on an unterminated record. Exercise Docker
 plain, HTTPS-credential and SSH clone command selection without another process
-or provider request. Use deterministic sample times for advancing counters,
-phase/total reset, no progress, completion and unknown estimates.
+or provider request. Check receiving/resolving counters, stage transitions,
+missing samples and clone completion. Reject unknown stages or arbitrary text
+at the existing private observation boundary.
 
 Through the existing private launch exchange, hold a synthetic clone while
 observing intermediate progress, then deliver success or failure. Require the
@@ -42,7 +45,7 @@ frames. Missing opt-in retains the current single response. Check the existing
 deadline/query fallback, dropped/coalesced progress, a slow or closed observer
 and completion priority. Progress observation adds no sleeps, probes or durable
 resource checkpoints. These local checks do not measure live Docker latency;
-the owner's launch tests supply later performance and estimation feedback.
+the owner's launch tests supply later performance and usability feedback.
 
 For a first interactive human launch, hold services pending after workspace
 readiness and verify the pairing offer is shown. Accept it and require a wait

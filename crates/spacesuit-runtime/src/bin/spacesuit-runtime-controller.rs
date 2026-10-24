@@ -1157,7 +1157,7 @@ fn read_admin_terminal_response<R: RuntimeResources>(
         // while terminal rendering runs separately.
         let _ = (|| -> io::Result<()> {
             stderr.write_all(
-                spacesuit_provider_docker::radio_system::CONTROLLER_CLONE_PROGRESS_PREFIX,
+                spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
             )?;
             serde_json::to_writer(&mut *stderr, progress)?;
             stderr.write_all(b"\n")?;
