@@ -328,6 +328,7 @@ pub(crate) fn launch(
             &instance,
             &public_key,
             wait_for_services,
+            None,
             |configuration| {
                 super::super::radio::ensure_project_for_kubernetes(&system, configuration)
             },
@@ -391,6 +392,7 @@ fn prepare_and_launch(
         rebuild,
         public_key,
         wait_for_services,
+        None,
         |configuration| super::super::radio::ensure_project_for_kubernetes(&system, configuration),
     )?;
     Ok((environment, provider(&system)?))

@@ -720,6 +720,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         crate::codex_update::OfficialCodexRelease,
         impl FnOnce(&crate::codex_update::OfficialCodexRelease) -> Option<Vec<u8>>,
     )>,
+    clone_progress: Option<spacesuit_core::backend::CloneProgressObserver>,
     workspace_ready: &mut dyn FnMut(u64, &P::ResourceSet),
 ) -> Result<(LaunchedEnvironment<P::ResourceSet>, Option<String>), HostControlError> {
     use crate::project::prepare_runtime_workspace;
@@ -728,6 +729,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
     // Workspace credentials and source resolution belong to this launch,
     // never to the next project handled by the long-lived Controller.
     let mut provider = owner.fork();
+    provider.set_clone_progress_observer(clone_progress);
     let target = provider.target();
     if project.configuration.radio_enabled() {
         let _timing = RuntimePhaseTiming::new(&operation.operation_id, "runtime.hub-readiness");
@@ -6848,6 +6850,14 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         &mut self,
         workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
     ) -> Result<Option<CompletedRuntimeLaunch<R>>, HostControlError> {
+        self.execute_pending_runtime_launch_with_progress(workspace_ready, None)
+    }
+
+    pub fn execute_pending_runtime_launch_with_progress(
+        &mut self,
+        workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
+        clone_progress: Option<spacesuit_core::backend::CloneProgressObserver>,
+    ) -> Result<Option<CompletedRuntimeLaunch<R>>, HostControlError> {
         use spacesuit_core::backend::RuntimePhaseTiming;
         let Some((request, instance, input_digest)) = self.controller.pending_runtime_launch()?
         else {
@@ -6867,6 +6877,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             &instance,
             &environment_id,
             input_digest.as_ref(),
+            clone_progress,
             workspace_ready,
         );
         let mut timing =
@@ -6943,6 +6954,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         instance: &spacesuit_core::environment::EnvironmentInstanceId,
         environment_id: &Id,
         input_digest: Option<&Digest>,
+        clone_progress: Option<spacesuit_core::backend::CloneProgressObserver>,
         workspace_ready: &mut dyn FnMut(WorkspaceReady<R>, bool),
     ) -> Result<(FreshReceipt, LaunchedEnvironment<R>), HostControlError> {
         use spacesuit_core::backend::RuntimePhaseTiming;
@@ -7198,6 +7210,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                 applied.as_ref().map(|applied| &applied.project),
                 launch.cleanup.as_ref(),
                 cached,
+                clone_progress,
                 &mut |environment_generation, resources| {
                     workspace_ready(
                         WorkspaceReady {
@@ -8049,6 +8062,8 @@ pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
         launch: Box<crate::PreparedLaunch>,
         #[serde(default = "wait_for_services", rename = "waitForServices")]
         wait_for_services: bool,
+        #[serde(default, rename = "observeProgress")]
+        observe_progress: bool,
     },
     #[serde(rename_all = "camelCase")]
     ComparePreparedInputs {
@@ -8074,6 +8089,8 @@ pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
     LaunchRegistered {
         #[serde(default = "wait_for_services", rename = "waitForServices")]
         wait_for_services: bool,
+        #[serde(default, rename = "observeProgress")]
+        observe_progress: bool,
         project_id: Id,
         environment_instance: EnvironmentInstanceId,
         idempotency_key: Id,
@@ -8083,6 +8100,8 @@ pub enum ControllerAdminRequest<R: RuntimeResources = DockerResourceSet> {
     },
     QueryLaunch {
         idempotency_key: Id,
+        #[serde(default, rename = "observeProgress")]
+        observe_progress: bool,
     },
     PendingWorkspace {
         project_id: Id,
@@ -8269,6 +8288,10 @@ pub enum ExecInputSelection {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[serde(bound = "")]
 pub enum ControllerAdminResponse<R: RuntimeResources = DockerResourceSet> {
+    LaunchProgress {
+        receipt: FreshReceipt,
+        progress: Option<spacesuit_core::backend::CloneProgress>,
+    },
     WorkspaceReady {
         workspace: Box<WorkspaceReady<R>>,
     },
@@ -13980,6 +14003,7 @@ mod tests {
                         crate::codex_preparation::read_archive(&cache, release).ok()
                     },
                 )),
+                None,
                 &mut |generation, resources| {
                     assert_eq!(generation, 1);
                     assert_eq!(resources.environment_id(), &environment);
@@ -14134,6 +14158,7 @@ mod tests {
                         crate::codex_preparation::read_archive(&cache, release).ok()
                     },
                 )),
+                None,
                 &mut |_, _| workspace_notifications += 1,
             );
             let error = result.err().unwrap();

@@ -5,11 +5,35 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-21'
+updated: '2026-10-23'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
 # Ordered implementation tasks
+
+Owner-directed bounded launch-feedback follow-up (2026-10-23): validate the
+direct FR-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
+and TC-ACC-HOST-CONTROL-002 amendment, then add native terminal activity and
+elapsed-time feedback through preparation and blocking launch. Cover delayed
+work, error cleanup, prompt/result handoff and machine/nonterminal suppression.
+Restore the first interactive pairing offer independently of service readiness,
+wait on the same operation only after acceptance, and treat `--pair` as acceptance
+without asking. Reconcile direct Radio wording and cover pending yes/no,
+retained offers, explicit selection and readiness failure before setup.
+Implement the owner-approved measured Docker clone observation and clone-only
+approximation through the existing process/launch connection, after validating
+the private IFC amendment. Cover safe bounded parsing, stream/final ordering,
+slow/absent display, existing query fallback and deterministic estimate resets.
+Add no probes, polling calls, timing store or waits to improve the estimate.
+Keep lifecycle ownership unchanged. This is a focused
+launch correction, not a new qualification campaign or G12 acceptance.
+Status: display, pairing and clone observation implemented locally. The six
+scoped canonical checks, 90 Windows and 11 Linux focused tests, affected-package
+Windows lint, formatting, whitespace validation and a Windows terminal display
+check passed; two live-environment tests were intentionally ignored. Commands,
+corrected initial failures and cleanup limits are recorded in the plan.
+Matched CLI/Controller installation, live clone latency and estimate accuracy,
+and relay pairing remain unverified; no broader qualification is claimed.
 
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.

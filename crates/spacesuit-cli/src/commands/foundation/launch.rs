@@ -17,6 +17,10 @@ use crate::commands::{CommandError, radio, remote, runtime};
 
 use super::{ProjectOverrideArguments, SessionArguments, controller, desktop_ssh, native_client};
 
+#[path = "launch_progress.rs"]
+mod progress;
+use progress::LaunchProgress;
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 pub struct LaunchCommand {
     /// Exact initialized project root; omission discovers the nearest ancestor.
@@ -44,7 +48,7 @@ pub struct LaunchCommand {
     #[arg(long)]
     wait_ready: bool,
 
-    /// Display a fresh Codex Remote pairing code after launch.
+    /// Set up Codex Remote after launch without asking; reuse existing pairing.
     #[arg(long, conflicts_with = "launch_format")]
     pair: bool,
 
@@ -285,8 +289,10 @@ impl LaunchCommand {
 
     pub fn run(self) -> Result<(), CommandError> {
         let request = self.normalize();
+        let mut progress =
+            LaunchProgress::start(request.output_format == LaunchOutputFormat::Human);
         if let Some(project) = &request.registered_project {
-            return run_registered_launch(project, &request);
+            return run_registered_launch(project, &request, &mut progress);
         }
         let project_root = resolve_project_root(request.project_root.as_deref())?;
         let overrides = request.overrides.resolve(&project_root);
@@ -321,6 +327,7 @@ impl LaunchCommand {
                 environment.resources().environment_id().clone(),
                 request.environment_instance.clone(),
             )?;
+            let mut pairing = request.pairing();
             let environment = match environment {
                 runtime::LaunchCompletion::Workspace(workspace) => {
                     desktop_ssh::declare_pending_kubernetes(
@@ -328,14 +335,27 @@ impl LaunchCommand {
                         &selector,
                         &workspace.resources,
                     )?;
-                    return finish_workspace_launch(&workspace, &identity, &request);
+                    let Some(environment) = finish_workspace_launch(
+                        workspace,
+                        &identity,
+                        &request,
+                        &mut progress,
+                        await_kubernetes_workspace,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    pairing = remote::LaunchPairing::Accepted;
+                    environment
                 }
                 runtime::LaunchCompletion::Ready(environment) => environment,
             };
             let launched = register_kubernetes_clients(environment, provider, identity, &selector)?;
+            progress.stop();
             return finish_runtime_launch(
                 launched,
                 &request,
+                pairing,
                 native_client.as_ref(),
                 host_workspace,
             );
@@ -352,6 +372,7 @@ impl LaunchCommand {
                 &request.environment_instance,
                 request.rebuild,
             )?;
+            progress.stop();
             if request.can_offer_pairing() {
                 let attempt = (|| {
                     if request.pair || !remote::pairing_was_offered(controller.resources())? {
@@ -360,7 +381,7 @@ impl LaunchCommand {
                             &mut provider,
                             controller.resources(),
                             controller.process(),
-                            request.pair,
+                            request.pairing(),
                             request.connect,
                         )? {
                             controller.record_remote_pairing_offer()?;
@@ -395,6 +416,7 @@ impl LaunchCommand {
             &request.environment_instance,
             request.rebuild,
             request.wait_for_services(),
+            progress.observer(),
         )?;
         let provider = spacesuit_provider_docker::DockerFoundationProvider::new(
             runtime::selected_docker_target()?,
@@ -405,6 +427,7 @@ impl LaunchCommand {
             environment.resources().environment_id().clone(),
             request.environment_instance.clone(),
         )?;
+        let mut pairing = request.pairing();
         let environment = match environment {
             runtime::LaunchCompletion::Workspace(workspace) => {
                 desktop_ssh::declare_pending_docker(
@@ -413,12 +436,30 @@ impl LaunchCommand {
                     provider.target(),
                     &workspace.resources,
                 )?;
-                return finish_workspace_launch(&workspace, &identity, &request);
+                let Some(environment) = finish_workspace_launch(
+                    workspace,
+                    &identity,
+                    &request,
+                    &mut progress,
+                    await_docker_workspace,
+                )?
+                else {
+                    return Ok(());
+                };
+                pairing = remote::LaunchPairing::Accepted;
+                environment
             }
             runtime::LaunchCompletion::Ready(environment) => environment,
         };
         let launched = register_docker_clients(environment, provider, identity, &selector)?;
-        finish_runtime_launch(launched, &request, native_client.as_ref(), host_workspace)
+        progress.stop();
+        finish_runtime_launch(
+            launched,
+            &request,
+            pairing,
+            native_client.as_ref(),
+            host_workspace,
+        )
     }
 }
 
@@ -426,6 +467,7 @@ pub(crate) fn launch_registered_environment(
     project: &Id,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
     wait_for_services: bool,
+    progress: Option<spacesuit_core::backend::CloneProgressObserver>,
 ) -> Result<(runtime::NativeEnvironment, desktop_ssh::DesktopSshIdentity), CommandError> {
     let mut timing =
         spacesuit_core::backend::RuntimePhaseTiming::new(project, "native.launch-identity");
@@ -444,12 +486,16 @@ pub(crate) fn launch_registered_environment(
         .to_owned();
     timing.next("native.launch-runtime");
     Ok((
-        runtime::launch_registered(project, instance, public_key, wait_for_services)?,
+        runtime::launch_registered(project, instance, public_key, wait_for_services, progress)?,
         identity,
     ))
 }
 
-fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), CommandError> {
+fn run_registered_launch(
+    project: &Id,
+    request: &LaunchRequest,
+    progress: &mut LaunchProgress,
+) -> Result<(), CommandError> {
     let mut timing = spacesuit_core::backend::RuntimePhaseTiming::new(
         project,
         "native.launch-local-preparation",
@@ -465,6 +511,7 @@ fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), Co
         project,
         &request.environment_instance,
         request.wait_for_services(),
+        progress.observer(),
     )?;
     timing.next("native.launch-client-publication");
     let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
@@ -482,6 +529,7 @@ fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), Co
                 environment,
                 provider,
             } = *launched;
+            let mut pairing = request.pairing();
             let environment = match environment {
                 runtime::LaunchCompletion::Workspace(workspace) => {
                     desktop_ssh::declare_pending_docker(
@@ -490,18 +538,37 @@ fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), Co
                         provider.target(),
                         &workspace.resources,
                     )?;
-                    return finish_workspace_launch(&workspace, &identity, request);
+                    let Some(environment) = finish_workspace_launch(
+                        workspace,
+                        &identity,
+                        request,
+                        progress,
+                        await_docker_workspace,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    pairing = remote::LaunchPairing::Accepted;
+                    environment
                 }
                 runtime::LaunchCompletion::Ready(environment) => environment,
             };
             let launched = register_docker_clients(environment, provider, identity, &selector)?;
-            finish_runtime_launch(launched, request, native_client.as_ref(), workspace)
+            progress.stop();
+            finish_runtime_launch(
+                launched,
+                request,
+                pairing,
+                native_client.as_ref(),
+                workspace,
+            )
         }
         runtime::NativeEnvironment::Kubernetes(launched) => {
             let runtime::NativeLaunch {
                 environment,
                 provider,
             } = *launched;
+            let mut pairing = request.pairing();
             let environment = match environment {
                 runtime::LaunchCompletion::Workspace(workspace) => {
                     desktop_ssh::declare_pending_kubernetes(
@@ -509,27 +576,70 @@ fn run_registered_launch(project: &Id, request: &LaunchRequest) -> Result<(), Co
                         &selector,
                         &workspace.resources,
                     )?;
-                    return finish_workspace_launch(&workspace, &identity, request);
+                    let Some(environment) = finish_workspace_launch(
+                        workspace,
+                        &identity,
+                        request,
+                        progress,
+                        await_kubernetes_workspace,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    pairing = remote::LaunchPairing::Accepted;
+                    environment
                 }
                 runtime::LaunchCompletion::Ready(environment) => environment,
             };
             let launched = register_kubernetes_clients(environment, provider, identity, &selector)?;
-            finish_runtime_launch(launched, request, native_client.as_ref(), workspace)
+            progress.stop();
+            finish_runtime_launch(
+                launched,
+                request,
+                pairing,
+                native_client.as_ref(),
+                workspace,
+            )
         }
     }
 }
 
 fn finish_workspace_launch<R: RuntimeResources>(
-    workspace: &spacesuit_runtime::WorkspaceReady<R>,
+    workspace: spacesuit_runtime::WorkspaceReady<R>,
     identity: &desktop_ssh::DesktopSshIdentity,
     request: &LaunchRequest,
-) -> Result<(), CommandError> {
-    register_clients(
+    progress: &mut LaunchProgress,
+    await_ready: impl FnOnce(
+        &spacesuit_runtime::WorkspaceReady<R>,
+    ) -> Result<spacesuit_runtime::LaunchedEnvironment<R>, CommandError>,
+) -> Result<Option<spacesuit_runtime::LaunchedEnvironment<R>>, CommandError> {
+    let mut clients = register_clients(
         identity,
         identity.host_alias(),
         workspace.resources.project_id().as_str(),
         &request.environment_instance,
     )?;
+    if let Some(environment) = complete_pending_launch(
+        request.can_offer_pairing() && !clients.pairing_offered,
+        progress,
+        || {
+            let offer = (|| -> Result<bool, CommandError> {
+                let accepted = remote::offer_pairing()?;
+                clients.pairing_offered = true;
+                identity.record_pairing_offered(&clients)?;
+                Ok(accepted)
+            })();
+            Ok(offer.unwrap_or_else(|error| {
+                eprintln!(
+                    "Remote pairing could not be offered: {error}. You can retry with spacesuit remote pair."
+                );
+                false
+            }))
+        },
+        || await_ready(&workspace),
+    )? {
+        return Ok(Some(environment));
+    }
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct WorkspaceResult<'a> {
@@ -564,7 +674,62 @@ fn finish_workspace_launch<R: RuntimeResources>(
             identity.host_alias(),
         ),
     }
-    Ok(())
+    Ok(None)
+}
+
+fn complete_pending_launch<T>(
+    offer_eligible: bool,
+    progress: &mut LaunchProgress,
+    offer: impl FnOnce() -> Result<bool, CommandError>,
+    await_ready: impl FnOnce() -> Result<T, CommandError>,
+) -> Result<Option<T>, CommandError> {
+    progress.stop();
+    if offer_eligible && offer()? {
+        progress.resume();
+        await_ready().map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn await_workspace_services<C: spacesuit_runtime::ControllerAdministration>(
+    system: &C,
+    workspace: &spacesuit_runtime::WorkspaceReady<C::ResourceSet>,
+) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
+    runtime::await_runtime_launch(
+        system,
+        workspace.receipt.idempotency_key.clone(),
+        workspace.resources.environment_id().clone(),
+        spacesuit_runtime::ControllerAdminResponse::Launch {
+            receipt: workspace.receipt.clone(),
+            connection: None,
+        },
+    )
+}
+
+fn await_docker_workspace(
+    workspace: &spacesuit_runtime::WorkspaceReady,
+) -> Result<spacesuit_runtime::LaunchedEnvironment, CommandError> {
+    await_workspace_services(
+        &runtime::system_for_project(workspace.resources.project_id())?,
+        workspace,
+    )
+}
+
+fn await_kubernetes_workspace(
+    workspace: &spacesuit_runtime::WorkspaceReady<
+        spacesuit_provider_kubernetes::KubernetesResourceSet,
+    >,
+) -> Result<
+    spacesuit_runtime::LaunchedEnvironment<spacesuit_provider_kubernetes::KubernetesResourceSet>,
+    CommandError,
+> {
+    let runtime = runtime::kubernetes::for_project(workspace.resources.project_id())?
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    await_workspace_services(
+        &spacesuit_runtime::KubernetesControllerAdministration::for_runtime(&runtime)?,
+        workspace,
+    )
 }
 
 fn register_clients(
@@ -595,17 +760,18 @@ fn register_clients(
 fn finish_runtime_launch<P: RuntimeProvider + 'static>(
     mut launched: RuntimeLaunchedProject<P>,
     request: &LaunchRequest,
+    pairing: remote::LaunchPairing,
     native_client: Option<&native_client::PreparedNativeClient>,
     host_workspace: PathBuf,
 ) -> Result<(), CommandError> {
     if request.can_offer_pairing() {
         let attempt = (|| {
-            if (request.pair || !launched.clients.pairing_offered)
+            if (pairing != remote::LaunchPairing::Offer || !launched.clients.pairing_offered)
                 && remote::pair_on_launch(
                     &mut launched.provider,
                     &launched.environment.resources,
                     &launched.environment.process,
-                    request.pair,
+                    pairing,
                     request.connect,
                 )?
             {
@@ -662,6 +828,7 @@ pub(crate) fn launch_runtime_environment(
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
     rebuild: bool,
     wait_for_services: bool,
+    progress: Option<spacesuit_core::backend::CloneProgressObserver>,
 ) -> Result<
     (
         runtime::LaunchCompletion<spacesuit_provider_docker::DockerResourceSet>,
@@ -689,6 +856,7 @@ pub(crate) fn launch_runtime_environment(
         rebuild,
         public_key,
         wait_for_services,
+        progress,
     )?;
     Ok((environment, identity))
 }
@@ -824,6 +992,14 @@ fn register_kubernetes_clients(
 }
 
 impl LaunchRequest {
+    fn pairing(&self) -> remote::LaunchPairing {
+        if self.pair {
+            remote::LaunchPairing::Explicit
+        } else {
+            remote::LaunchPairing::Offer
+        }
+    }
+
     fn wait_for_services(&self) -> bool {
         self.wait_ready || self.connect || self.pair
     }
@@ -1445,6 +1621,123 @@ mod tests {
                 .normalize();
             assert_eq!(request.wait_for_services(), waits);
         }
+    }
+
+    #[test]
+    fn pending_launch_waits_only_after_an_eligible_offer_is_accepted() {
+        use std::cell::RefCell;
+
+        for (eligible, answer, expected) in [
+            (true, true, vec!["offer", "ready"]),
+            (true, false, vec!["offer"]),
+            (false, true, Vec::new()),
+        ] {
+            let events = RefCell::new(Vec::new());
+            let mut progress = super::LaunchProgress::start(false);
+            let ready = super::complete_pending_launch(
+                eligible,
+                &mut progress,
+                || {
+                    events.borrow_mut().push("offer");
+                    Ok(answer)
+                },
+                || {
+                    events.borrow_mut().push("ready");
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(events.into_inner(), expected);
+            assert_eq!(ready.is_some(), eligible && answer);
+        }
+    }
+
+    #[test]
+    fn accepted_pending_launch_queries_original_operation_and_propagates_failure() {
+        use spacesuit_core::runtime_control::{
+            RuntimeControllerControlFailure, RuntimeControllerControlRequest,
+            RuntimeControllerControlResponse,
+        };
+        use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+        use std::cell::RefCell;
+
+        struct Administration(RefCell<Vec<ControllerAdminRequest>>);
+        impl spacesuit_runtime::ControllerAdministration for Administration {
+            type ResourceSet = spacesuit_provider_docker::DockerResourceSet;
+
+            fn controller_request(
+                &self,
+                _: &RuntimeControllerControlRequest,
+            ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+                unreachable!()
+            }
+
+            fn controller_request_once(
+                &self,
+                _: &RuntimeControllerControlRequest,
+            ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+                unreachable!()
+            }
+
+            fn exchange_administration(
+                &self,
+                _: zeroize::Zeroizing<Vec<u8>>,
+                _: bool,
+            ) -> Result<spacesuit_core::process::SupervisedProcessOutcome, HostControlError>
+            {
+                unreachable!()
+            }
+
+            fn controller_admin(
+                &self,
+                request: &ControllerAdminRequest,
+            ) -> Result<ControllerAdminResponse, HostControlError> {
+                self.0.borrow_mut().push(request.clone());
+                Ok(ControllerAdminResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Unavailable,
+                })
+            }
+        }
+
+        let key = Id::new("original-launch").unwrap();
+        let environment = Id::new("environment-1").unwrap();
+        let receipt = serde_json::from_value(json!({
+            "contractVersion": spacesuit_core::runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION,
+            "operation": "create-fresh-environment", "idempotencyKey": key,
+            "runtimeId": "runtime-1", "projectId": "project-1", "outcome": "pending",
+            "creationIdempotencyKey": key, "operationId": "operation-1",
+            "environmentId": environment,
+        }))
+        .unwrap();
+        let system = Administration(RefCell::new(Vec::new()));
+        let mut progress = super::LaunchProgress::start(false);
+        let result = super::complete_pending_launch(
+            true,
+            &mut progress,
+            || Ok(true),
+            || {
+                super::runtime::await_runtime_launch(
+                    &system,
+                    key.clone(),
+                    environment,
+                    ControllerAdminResponse::Launch {
+                        receipt,
+                        connection: None,
+                    },
+                )
+            },
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("failed-unavailable")
+        );
+        assert_eq!(system.0.borrow().len(), 1);
+        assert!(matches!(
+            &system.0.borrow()[0],
+            ControllerAdminRequest::QueryLaunch { idempotency_key, observe_progress: false } if idempotency_key == &key
+        ));
     }
 
     #[test]

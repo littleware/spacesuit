@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-20'
+updated: '2026-10-23'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -1000,6 +1000,98 @@ The follow-on is implemented. Its bounded runtime checks, earlier failed attempt
 and ownership-proven cleanup are recorded locally without a full G12 claim.
 
 ## Verification
+
+### Native launch feedback amendment (2026-10-23)
+
+Implement the owner's requested launch status line in the native CLI only,
+after validating the directly amended contract. Use existing terminal support
+and the standard library: one bounded display worker for the foreground command,
+stopped and joined before prompts, client attachment and final results. Display
+an activity indicator and elapsed time during blocking preparation and launch.
+Mark remaining time unknown outside measured clone phases. Do not infer a total
+launch percentage or treat request timeouts as countdowns. Preserve diagnostics,
+errors, noninteractive behavior and machine output. This changes no lifecycle
+ownership, dependency, process or durable storage.
+
+Restore the first interactive pairing offer independently of readiness. Separate
+the question from Remote setup in the existing launch/remote commands, retain
+the accepted answer for this invocation and reuse the original operation's
+existing ready wait. Persist the offer using the existing environment marker;
+decline keeps early completion, and `--pair` skips the question. Preserve
+already-paired reuse and explicit versus optional pairing error behavior.
+
+The expected implementation footprint is the existing launch and Remote commands,
+their existing runtime wait if needed, and one small private display helper with
+focused tests. No new state field, operation, dependency or background lifecycle
+worker is needed. Verify delayed work visibly
+updates, successful and failed operations stop the display, and prompts/results
+are not overwritten. Exercise output gating and the actual command completion
+paths without using the owner's running environment. Run formatting, affected
+CLI tests and lint, plus the scoped trusted canonical checks required below.
+Installed launch and relay pairing remain separate from these local checks. Pairing regressions cover
+pending services with yes/no, explicit acceptance, retained offer suppression,
+failed readiness and the same operation identity; no product environment is launched.
+
+The owner approved the additional Docker clone observation slice after reviewing
+its private-interface scope. Reuse the native process stderr reader, existing Git
+clone process, launch-owned Docker provider and original Controller connection.
+Add a closed numeric clone sample plus a transient observer, bounded Git parsing,
+opt-in private intermediate frames and helper forwarding; the existing terminal
+response and query fallback remain authoritative. Keep completion separate from
+lossy/coalesced progress, and never use the durable resource-progress recorder
+for display samples. Extend the CLI display with a phase-labelled approximation
+from advancing samples, resetting to unknown when the rate cannot be inferred.
+No new dependency, process, timing store, probe, polling request or estimate wait
+is authorized. Measure the runtime-owned default-allow Docker path being tested
+by the owner; native Strong and Kubernetes keep the activity-only display.
+
+The added footprint is confined to the existing core process/backend, Docker
+provider/administration, runtime administration/Controller helper and CLI launch
+display seams, plus a small progress/parser module and focused tests if extraction
+improves clarity. Verify current source boundaries and authored size before coding.
+Use synthetic process/transport fixtures and deterministic estimate samples;
+preserve all launch/credential/terminal semantics. Local checks establish wiring
+and absence of added calls/waits, not measured production latency or estimate
+accuracy. The owner retains live launch testing and later tuning decisions.
+
+Local validation of the final display, pairing and clone observation change used
+Rust 1.94.1 on the amended `409555e7` checkout. All commands below use
+`cargo test --offline --locked` followed by the listed arguments:
+
+| Platform | Arguments | Result |
+| --- | --- | --- |
+| Windows | `-p spacesuit-core --lib process::supervised::tests` | 12 passed |
+| Windows | `-p spacesuit-provider-docker --lib clone_progress` | 3 passed |
+| Windows | `-p spacesuit-provider-docker --lib ssh_acquisition_` | 2 passed |
+| Windows | `-p spacesuit-provider-docker --lib remote_acquisition_requires_an_explicit_network_before_any_docker_call` | 1 passed |
+| Windows | `-p spacesuit-runtime --lib clone_progress` | 2 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::foundation::launch` | 18 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::remote::tests` | 5 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::runtime::tests` | 47 passed, 2 live tests ignored |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::clone_progress` | 6 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::launch_` | 3 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::disconnected_launch_socket` | 1 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::workspace_completion` | 1 passed |
+
+Windows `cargo clippy --offline --locked -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-runtime -p spacesuit-cli --lib --bins --tests -- -D warnings`,
+`cargo fmt --all -- --check` and `git diff --check` passed. An initial test-only
+type-complexity lint and Linux socket reborrow compile error were corrected
+before these final passing runs. Independent source review found no remaining
+actionable issue. Schema, traces, interfaces and coverage passed with the
+unchanged verified enforcement root; readiness and tasks passed with WP-026
+explicitly selected.
+
+A Windows terminal preview compiled the production display helper with
+`rustc --edition 2024`. Synthetic advancing clone samples displayed percentage
+and approximate phase ETA, then cleared to unknown and a clean final line.
+Its temporary source, binary and symbols were removed. Linux tests used an
+isolated compilation container with two CPUs, 4 GiB memory, no network and
+read-only source. Its container and cache volume were removed; ignored host
+compilation scratch remains because recursive cleanup was policy-blocked.
+
+No installed binary or product environment was changed. Live clone latency,
+estimate accuracy, relay pairing and provider qualification remain unverified.
+The private progress extension requires matched CLI and Controller artifacts.
 
 Use scoped schema, trace, interface, work-package readiness and affected behavior
 checks under the ordinary feedback guidance before review or dependent
