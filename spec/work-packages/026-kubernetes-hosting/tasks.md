@@ -20,6 +20,12 @@ AMD64 deployment identities, add focused tests for both architectures and run
 native ARM64 checks on OrbStack. Record absent native evidence explicitly; no
 package or release gate becomes accepted through this correction alone.
 
+The architecture implementation and focused regression checks are complete.
+Native ARM64 direct-OrbStack and local-k3d normal/Strong checks, retained restart
+and exact cleanup passed. Current native AMD64 execution and the complete Mac
+client/qualification matrix remain pending. The plan records the broad test-run
+limitations; detailed evidence remains local. T008/G12/G2/G9 are not accepted.
+
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.
 Ordinary feedback follows the whole-batch

@@ -100,6 +100,28 @@ unit tests or emulation do not establish native AMD64 execution of changed code.
 Keep unperformed full qualification and actual-client assertions visible. This
 correction does not itself accept T008, G12, G2 or G9.
 
+The implementation entry gate passed at `9b187a40f15d40e2bf80e12af0c4c8028efd255b`
+against trusted base `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`, using
+that base's external bootstrap and unchanged enforcement root. Native testing
+also exercises the existing network inventory requirement with OrbStack's dormant
+IPv4/IPv6 tunnel links: retain every link in the binding, independently reject
+active, addressed, routed, duplicate or unsupported extra links, and preserve the
+same helper record and enforcement boundary. The private TLS acceptor must set
+accepted sockets to blocking mode before its existing bounded I/O, including
+sockets inherited from a nonblocking macOS listener. These are affected-path
+portability fixes; no protocol, service or authority is added. The existing Docker
+foundation and sandbox checks explicitly select OrbStack for the direct Mac cell.
+
+The correction is implemented at `f360f64f4203a7327d4f6d69261a42d4031c39c4`.
+Focused checks cover both architecture values; native ARM64 direct-OrbStack and
+local-k3d checks passed, including both Kubernetes network modes, retained restart
+and ownership-proven removal. Detailed commands, source-impact review, earlier
+failures and outcomes remain in the concise local record under the evidence
+storage rule. Native execution of changed code on AMD64, actual-client journeys,
+the complete matrix and final acceptance remain unproven. The broad workspace
+run also retains an unexplained killed payload-test executable and two parallel
+Radio timing failures; subsequent serial success does not erase those failures.
+
 The 2026-10-20 Hub-replacement repair is limited to the existing Kubernetes boot
 admission implementation, its focused contract cases and the existing local
 Slack/native qualification adapter. Fresh network-install/read-back evidence may
