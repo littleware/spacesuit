@@ -774,7 +774,7 @@ fn launch_wait_returns_pending_only_after_observed_admission_on_deadline_or_owne
             if admitted {
                 reply
                     .send(AdminReply::LaunchWaiting {
-                        pending: pending.clone(),
+                        pending: Box::new(pending.clone()),
                         completion: receiver,
                         live,
                     })

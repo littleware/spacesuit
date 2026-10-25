@@ -44,7 +44,7 @@ enum AdminReply<R: RuntimeResources = spacesuit_provider_docker::DockerResourceS
         completion: Receiver<ControllerAdminResponse<R>>,
     },
     LaunchWaiting {
-        pending: FreshReceipt,
+        pending: Box<FreshReceipt>,
         completion: Receiver<ControllerAdminResponse<R>>,
         live: Arc<()>,
     },
@@ -196,7 +196,7 @@ impl<R: RuntimeResources> Owner<R> {
                 completion,
             });
             return AdminReply::LaunchWaiting {
-                pending: receipt.clone(),
+                pending: Box::new(receipt.clone()),
                 completion: receiver,
                 live,
             };
@@ -653,10 +653,9 @@ fn listen_tls<R: RuntimeResources>(
                 let connections = connections.clone();
                 thread::Builder::new().name("controller-connection".into()).spawn(move || {
                     let _permit = permit;
-                    if let Ok(mut stream) = acceptor.accept(socket, IO_TIMEOUT) {
-                        if matches!(connections.control(&mut stream), Ok(true)) {
-                            let _ = stream.confirm_request();
-                        }
+                    if let Ok(mut stream) = acceptor.accept(socket, IO_TIMEOUT)
+                        && matches!(connections.control(&mut stream), Ok(true)) {
+                        let _ = stream.confirm_request();
                     }
                 })?;
             }
@@ -885,7 +884,7 @@ fn wait_for_launch<R: RuntimeResources>(
             let response = receive_while_connected(stream, completion, deadline);
             drop(live);
             response.unwrap_or(ControllerAdminResponse::Launch {
-                receipt: pending,
+                receipt: *pending,
                 connection: None,
             })
         }

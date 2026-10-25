@@ -66,10 +66,7 @@ fn cleanup_workload(
         value: Some(value),
         ..Default::default()
     };
-    pod.node_selector = Some(BTreeMap::from([
-        ("kubernetes.io/os".into(), "linux".into()),
-        ("kubernetes.io/arch".into(), "amd64".into()),
-    ]));
+    pod.node_selector = Some(deployment.node_selector());
     pod.containers = vec![Container {
         name: ENGINE.into(),
         image: Some(deployment.images.controller.as_str().into()),
@@ -147,14 +144,18 @@ impl KubernetesClient {
         Ok(current)
     }
 
-    fn removal_node_bindings(&self) -> Result<BTreeMap<ObjectName, ObjectUid>, KubernetesError> {
+    fn removal_node_bindings(
+        &self,
+        deployment: &Deployment,
+    ) -> Result<BTreeMap<ObjectName, ObjectUid>, KubernetesError> {
         let api: Api<Node> = Api::all(self.api.clone());
         let nodes = self.call(
             "read installation node identities",
             false,
-            api.list(
-                &ListParams::default().labels("kubernetes.io/os=linux,kubernetes.io/arch=amd64"),
-            ),
+            api.list(&ListParams::default().labels(&format!(
+                "kubernetes.io/os=linux,kubernetes.io/arch={}",
+                deployment.architecture().as_str()
+            ))),
         )?;
         nodes
             .items
@@ -178,7 +179,7 @@ impl KubernetesClient {
         let current = self.engine_for_removal(deployment)?;
         Ok(NodeRemovalTargets {
             engine_uid: ObjectUid::new(current.metadata.uid.ok_or_else(unavailable)?)?,
-            nodes: self.removal_node_bindings()?,
+            nodes: self.removal_node_bindings(deployment)?,
         })
     }
 
@@ -330,7 +331,7 @@ impl KubernetesClient {
         {
             return Err(pending());
         }
-        if targets.nodes.is_empty() || self.removal_node_bindings()? != targets.nodes {
+        if targets.nodes.is_empty() || self.removal_node_bindings(deployment)? != targets.nodes {
             return Err(pending());
         }
         let current = self.engine_for_removal(deployment)?;
@@ -425,7 +426,7 @@ impl KubernetesClient {
                 && completed.len() == targets.nodes.len()
                 && targets.nodes.keys().all(|node| completed.contains(node))
             {
-                if self.removal_node_bindings()? != targets.nodes {
+                if self.removal_node_bindings(deployment)? != targets.nodes {
                     return Err(pending());
                 }
                 return Ok(());
@@ -434,6 +435,35 @@ impl KubernetesClient {
                 return Err(pending());
             }
             std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spacesuit_core::operations::TargetArchitecture;
+
+    // TC-CON-BACKEND-KUBERNETES-001 / K27: maintenance keeps the selected
+    // native node pool while replacing the engine with owned cleanup work.
+    #[test]
+    fn cleanup_targets_the_frozen_native_nodes() {
+        for architecture in [TargetArchitecture::Arm64, TargetArchitecture::Amd64] {
+            let mut deployment: Deployment =
+                serde_json::from_value(crate::test_support::deployment()).unwrap();
+            deployment.architecture = Some(architecture);
+            let (profile, digest) = super::super::node::node_profile(architecture, "6.18").unwrap();
+            deployment.default_runtime.seccomp.profile_digest = digest;
+            let current = super::super::node::NodeInstallation::new(&deployment, profile)
+                .unwrap()
+                .engine;
+            let desired = cleanup_workload(&current, &deployment).unwrap();
+            let pod = desired.spec.unwrap().template.spec.unwrap();
+            assert_eq!(pod.node_selector, Some(deployment.node_selector()));
+            assert_eq!(
+                pod.containers[0].image.as_deref(),
+                Some(deployment.images.controller.as_str())
+            );
         }
     }
 }

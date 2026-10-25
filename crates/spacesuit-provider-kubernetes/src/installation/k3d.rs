@@ -35,6 +35,10 @@ fn docker(arguments: &[&str]) -> Result<Vec<u8>, KubernetesError> {
         "LOCALAPPDATA",
         "APPDATA",
         "DOCKER_CONFIG",
+        "DOCKER_CONTEXT",
+        "DOCKER_HOST",
+        "DOCKER_TLS_VERIFY",
+        "DOCKER_CERT_PATH",
     ] {
         if let Some(value) = std::env::var_os(key) {
             command = command.env(key, value);

@@ -124,6 +124,7 @@ impl PolicyObjects {
         let pod = decode(
             json!({"apiVersion":"v1","kind":"Pod","metadata":pod_meta,"spec":{
                 "hostUsers":false,"hostNetwork":false,"hostPID":false,"hostIPC":false,
+                "nodeSelector":deployment.node_selector(),
                 "automountServiceAccountToken":false,"serviceAccountName":deployment.workload_service_account_name,
                 "enableServiceLinks":false,"restartPolicy":"Always","terminationGracePeriodSeconds":30,
                 "securityContext":{"runAsUser":1000,"runAsGroup":1000,"runAsNonRoot":true,"fsGroup":1000,"seccompProfile":{"type":"RuntimeDefault"}},

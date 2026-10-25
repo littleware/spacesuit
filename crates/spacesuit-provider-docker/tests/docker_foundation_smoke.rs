@@ -64,6 +64,15 @@ use zeroize::Zeroizing;
 
 const TIMESTAMP: &str = "2026-08-22T12:00:00Z";
 
+fn selected_native_target(context: String) -> DockerTarget {
+    let product = match std::env::var("SPACESUIT_WP005_DOCKER_PRODUCT").as_deref() {
+        Ok("orbstack") => DockerProduct::OrbStack,
+        Ok("docker-desktop") | Err(std::env::VarError::NotPresent) => DockerProduct::DockerDesktop,
+        _ => panic!("select docker-desktop or orbstack explicitly"),
+    };
+    DockerTarget::new(product, context).unwrap()
+}
+
 #[test]
 #[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
@@ -856,7 +865,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     let owner = Id::new(format!("wp005-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = FoundationCleanup::new(context, owner.clone(), nonce.clone());
     let journal_directory = temporary_directory(serial);
     fs::create_dir(&journal_directory).unwrap();
@@ -871,16 +880,20 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         "discover-target",
         DockerFoundationRequest::Discover,
     );
-    match discovery.payload {
+    let machine = match discovery.payload {
         DockerFoundationResponse::Discovery(value) => {
             assert_eq!(value.target.fingerprint(), target.fingerprint());
             assert_eq!(value.runtime.target_fingerprint, *target.fingerprint());
             assert!(!value.runtime.version.is_empty());
             assert!(!value.runtime.engine_api.is_empty());
             assert!(!value.runtime.storage_driver.is_empty());
+            match value.runtime.host_architecture {
+                spacesuit_core::operations::TargetArchitecture::Arm64 => "aarch64",
+                spacesuit_core::operations::TargetArchitecture::Amd64 => "x86_64",
+            }
         }
         _ => panic!("provider did not return Docker discovery"),
-    }
+    };
     let first = invoke_operation(
         &mut provider,
         &mut journal,
@@ -937,7 +950,13 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         &mut journal,
         "exec-touch",
         started.clone(),
-        ["touch", "/workspace/wp005-persistence-sentinel"],
+        [
+            "sh",
+            "-ec",
+            &format!(
+                "test \"$(uname -m)\" = {machine}; codex --version; printf 'echo $((20 + 22))\\n' > /workspace/wp005-persistence-sentinel; test \"$(sh /workspace/wp005-persistence-sentinel)\" = 42"
+            ),
+        ],
     );
     assert_eq!(touched.exit_code, Some(0));
 
@@ -972,7 +991,11 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         &mut journal,
         "exec-persisted",
         restarted.clone(),
-        ["test", "-f", "/workspace/wp005-persistence-sentinel"],
+        [
+            "sh",
+            "-ec",
+            "test \"$(sh /workspace/wp005-persistence-sentinel)\" = 42",
+        ],
     );
     assert_eq!(persisted.exit_code, Some(0));
 
@@ -1716,9 +1739,7 @@ fn native_development_policy_supports_workspace_and_retained_docker_default() {
         };
         apply_initialization(&input, preview_initialization(&input).unwrap()).unwrap();
         let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-        let mut provider = DockerFoundationProvider::new(
-            DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap(),
-        );
+        let mut provider = DockerFoundationProvider::new(selected_native_target(context.clone()));
         let request = EnsureWorkspaceRequest::new(
             owner,
             Id::new("environment-1").unwrap(),

@@ -78,6 +78,7 @@ impl KubernetesClient {
             "apiVersion":"v1", "kind":"Pod",
             "spec": {
                 "hostUsers":false, "restartPolicy":"Never", "activeDeadlineSeconds":600,
+                "nodeSelector":deployment.node_selector(),
                 "automountServiceAccountToken":false, "serviceAccountName":deployment.workload_service_account_name,
                 "enableServiceLinks":false, "terminationGracePeriodSeconds":30,
                 "securityContext":{"runAsUser":1000,"runAsGroup":1000,"runAsNonRoot":true,

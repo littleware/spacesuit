@@ -11716,7 +11716,10 @@ mod tests {
             target: target(),
         };
         let quota = service.installation_quota();
-        let authentication = root.join("preparation-auth.json");
+        // macOS temporary paths may traverse /var; credentials deliberately reject symlink ancestors.
+        let authentication = fs::canonicalize(&root)
+            .unwrap()
+            .join("preparation-auth.json");
         fs::write(&authentication, br#"{"auth_mode":"apikey"}"#).unwrap();
         for (valid_endpoint, available) in [(false, true), (true, false), (true, true)] {
             fake.lock().unwrap().calls.clear();

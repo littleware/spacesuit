@@ -5,9 +5,14 @@ use spacesuit_core::{
     configuration::Digest,
     host_control::Id,
     network_control::{CidrNetwork, IpAddress},
+    operations::TargetArchitecture,
     runtime_control::RuntimeControllerQuota,
 };
-use std::{collections::BTreeSet, fmt, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    path::Path,
+};
 
 fn invalid(detail: &'static str) -> KubernetesError {
     KubernetesError::new(KubernetesReason::TargetMismatch, detail)
@@ -175,6 +180,12 @@ pub enum DeploymentVersion {
 pub struct Deployment {
     pub schema_version: DeploymentVersion,
     pub runtime_id: Id,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_architecture"
+    )]
+    pub architecture: Option<TargetArchitecture>,
     pub system_namespace: NamespaceBinding,
     pub workload_namespace: NamespaceBinding,
     pub radio_enabled: bool,
@@ -190,7 +201,30 @@ pub struct Deployment {
     pub workload_service_account_name: ObjectName,
 }
 
+fn present_architecture<'de, D>(deserializer: D) -> Result<Option<TargetArchitecture>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    TargetArchitecture::deserialize(deserializer).map(Some)
+}
+
 impl Deployment {
+    /// Records created before architecture selection admitted only AMD64. Keep
+    /// their absent field absent on serialization so their identity is stable.
+    pub fn architecture(&self) -> TargetArchitecture {
+        self.architecture.unwrap_or(TargetArchitecture::Amd64)
+    }
+
+    pub(crate) fn node_selector(&self) -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("kubernetes.io/os".into(), "linux".into()),
+            (
+                "kubernetes.io/arch".into(),
+                self.architecture().as_str().into(),
+            ),
+        ])
+    }
+
     pub fn backend_configuration(
         &self,
     ) -> Result<spacesuit_core::configuration::KubernetesBackendConfiguration, KubernetesError>

@@ -20,7 +20,11 @@ impl Registry {
         Ok(Self { directory })
     }
 
-    pub(super) fn resolve(&self, reference: &str) -> Result<ImagePin, HostControlError> {
+    pub(super) fn resolve(
+        &self,
+        reference: &str,
+        architecture: TargetArchitecture,
+    ) -> Result<ImagePin, HostControlError> {
         // This check also keeps invalid references and option syntax out of the
         // native command. The registry result supplies the immutable digest.
         if reference.is_empty()
@@ -31,7 +35,7 @@ impl Registry {
                     || matches!(byte, b'.' | b'_' | b':' | b'/' | b'-' | b'@')
             })
         {
-            return Err(unavailable(reference));
+            return Err(unavailable(reference, architecture));
         }
         let mut command = NativeCommand::new("docker")?
             .arg("--config")
@@ -48,13 +52,13 @@ impl Registry {
                 SupervisionLimits::new(4 * 1024 * 1024, 4 * 1024 * 1024, Duration::from_secs(60))?,
                 CancellationToken::default(),
             )
-            .map_err(|_| unavailable(reference))?;
+            .map_err(|_| unavailable(reference, architecture))?;
         if output.termination != SupervisedTermination::Natural
             || output.process != (NativeProcessTermination::Exit { exit_code: 0 })
         {
-            return Err(unavailable(reference));
+            return Err(unavailable(reference, architecture));
         }
-        resolve_manifest(reference, &output.stdout)
+        resolve_manifest(reference, architecture, &output.stdout)
     }
 }
 
@@ -66,32 +70,39 @@ impl Drop for Registry {
     }
 }
 
-fn unavailable(reference: &str) -> HostControlError {
+fn unavailable(reference: &str, architecture: TargetArchitecture) -> HostControlError {
     HostControlError::backend_rejected(format!(
-        "K8S_IMAGE_UNAVAILABLE: image {reference:?} is not anonymously available for linux/amd64"
+        "K8S_IMAGE_UNAVAILABLE: image {reference:?} is not anonymously available for linux/{}",
+        architecture.as_str()
     ))
 }
 
-fn resolve_manifest(reference: &str, bytes: &[u8]) -> Result<ImagePin, HostControlError> {
+fn resolve_manifest(
+    reference: &str,
+    architecture: TargetArchitecture,
+    bytes: &[u8],
+) -> Result<ImagePin, HostControlError> {
     let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| unavailable(reference))?;
+        serde_json::from_slice(bytes).map_err(|_| unavailable(reference, architecture))?;
     let entries = match &value {
         serde_json::Value::Array(entries) => entries.as_slice(),
         serde_json::Value::Object(_) => std::slice::from_ref(&value),
-        _ => return Err(unavailable(reference)),
+        _ => return Err(unavailable(reference, architecture)),
     };
     let mut matching = entries.iter().filter(|entry| {
         let platform = &entry["Descriptor"]["platform"];
-        platform["os"] == "linux" && platform["architecture"] == "amd64"
+        platform["os"] == "linux" && platform["architecture"] == architecture.as_str()
     });
-    let entry = matching.next().ok_or_else(|| unavailable(reference))?;
+    let entry = matching
+        .next()
+        .ok_or_else(|| unavailable(reference, architecture))?;
     if matching.next().is_some() {
-        return Err(unavailable(reference));
+        return Err(unavailable(reference, architecture));
     }
     let digest = entry["Descriptor"]["digest"]
         .as_str()
-        .ok_or_else(|| unavailable(reference))?;
-    Digest::try_from(digest.to_owned()).map_err(|_| unavailable(reference))?;
+        .ok_or_else(|| unavailable(reference, architecture))?;
+    Digest::try_from(digest.to_owned()).map_err(|_| unavailable(reference, architecture))?;
     let name = reference.split('@').next().unwrap();
     let name = match name.rsplit_once(':') {
         Some((name, tag)) if !tag.contains('/') => name,
@@ -111,26 +122,49 @@ mod tests {
     // before credentials or namespace effects; a tag is never a saved image.
     #[test]
     fn platform_selection_preserves_registry_ports_and_requires_one_match() {
-        let digest = Digest::of_text("amd64 manifest");
-        let manifest = json!({"Descriptor": {"digest": digest,
-            "platform": {"os": "linux", "architecture": "amd64"}}});
-        let arm = json!({"Descriptor": {"digest": Digest::of_text("arm manifest"),
-            "platform": {"os": "linux", "architecture": "arm64"}}});
-        let bytes = serde_json::to_vec(&json!([arm, manifest])).unwrap();
-        assert_eq!(
-            resolve_manifest("registry.example.test:5443/spacesuit/controller:v1", &bytes)
-                .unwrap()
-                .as_str(),
-            format!("registry.example.test:5443/spacesuit/controller@{digest}")
-        );
-        for value in [json!([]), json!([manifest, manifest]), json!({})] {
-            assert!(
-                resolve_manifest(
-                    "registry.example.test/controller",
-                    &serde_json::to_vec(&value).unwrap()
-                )
-                .is_err()
-            );
+        for architecture in [TargetArchitecture::Arm64, TargetArchitecture::Amd64] {
+            let digest = Digest::of_text(architecture.as_str());
+            let manifest = json!({"Descriptor": {"digest": digest,
+                "platform": {"os": "linux", "architecture": architecture}}});
+            let other_architecture = match architecture {
+                TargetArchitecture::Arm64 => TargetArchitecture::Amd64,
+                TargetArchitecture::Amd64 => TargetArchitecture::Arm64,
+            };
+            let other = json!({"Descriptor": {"digest": Digest::of_text("other"),
+                "platform": {"os": "linux", "architecture": other_architecture}}});
+            let wrong_os = json!({"Descriptor": {"digest": digest,
+                "platform": {"os": "windows", "architecture": architecture}}});
+            let bytes = serde_json::to_vec(&json!([other, manifest])).unwrap();
+            for reference in [
+                "registry.example.test:5443/spacesuit/controller:v1".into(),
+                format!(
+                    "registry.example.test:5443/spacesuit/controller@{}",
+                    Digest::of_text("index")
+                ),
+            ] {
+                assert_eq!(
+                    resolve_manifest(&reference, architecture, &bytes)
+                        .unwrap()
+                        .as_str(),
+                    format!("registry.example.test:5443/spacesuit/controller@{digest}")
+                );
+            }
+            for value in [
+                json!([]),
+                json!([other]),
+                json!([wrong_os]),
+                json!([manifest, manifest]),
+                json!({}),
+            ] {
+                assert!(
+                    resolve_manifest(
+                        "registry.example.test/controller",
+                        architecture,
+                        &serde_json::to_vec(&value).unwrap()
+                    )
+                    .is_err()
+                );
+            }
         }
     }
 }

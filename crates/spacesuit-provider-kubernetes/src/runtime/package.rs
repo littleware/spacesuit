@@ -9,6 +9,7 @@ use spacesuit_core::{
         CodexRuntimeIdentity, MAXIMUM_PACKAGE_BYTES, PreparedPackage, image::CodexRuntimeContract,
         package,
     },
+    operations::TargetArchitecture,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -33,6 +34,7 @@ fn metadata_parts(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
 
 fn parse_metadata(
     resources: &KubernetesResourceSet,
+    architecture: TargetArchitecture,
     exit_code: Option<i32>,
     stdout: &[u8],
     stderr: &[u8],
@@ -45,7 +47,7 @@ fn parse_metadata(
         return Err(invalid_image());
     }
     let files: ImageRuntimeFiles = serde_json::from_slice(image).map_err(|_| invalid_image())?;
-    let image = boot::parse_image_runtime(resources, files)?;
+    let image = boot::parse_image_runtime(resources, architecture, files)?;
     if exit_code != Some(0) || facts.len() > PACKAGE_METADATA_LIMIT || !facts_error.is_empty() {
         return Err(invalid_package());
     }
@@ -97,7 +99,13 @@ impl KubernetesRuntimeProvider {
         let metadata = observation.runtime_metadata(selected, resources.mode())?;
         let stdout = Zeroizing::new(metadata.stdout);
         let stderr = Zeroizing::new(metadata.stderr);
-        let runtime = parse_metadata(resources, metadata.exit_code, &stdout, &stderr)?;
+        let runtime = parse_metadata(
+            resources,
+            self.deployment.architecture(),
+            metadata.exit_code,
+            &stdout,
+            &stderr,
+        )?;
         drop((stdout, stderr));
         let mut user = observation.runtime_user_check_after_selection(selected)?;
         let valid = user.exit_code == Some(0)
@@ -276,22 +284,28 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn metadata_fixture(target_padding: usize) -> (Vec<u8>, Vec<u8>) {
+    fn metadata_fixture(
+        architecture: TargetArchitecture,
+        target_padding: usize,
+    ) -> (Vec<u8>, Vec<u8>) {
         let image = json!({
             "kind":"spacesuit-image-contract", "contractVersion":1,
-            "release":"0.153.2", "environmentPlatform":"linux", "architecture":"amd64",
+            "release":"0.153.2", "environmentPlatform":"linux", "architecture":architecture,
             "features":["app-server", "network-control", "radio-session", "ssh"]
         })
         .to_string();
         let runtime = |release| {
             json!({
             "kind":"spacesuit-codex-runtime", "contractVersion":1,
-            "release":release, "architecture":"amd64", "packageDigest":format!("sha256:{}", "a".repeat(64))
+            "release":release, "architecture":architecture, "packageDigest":format!("sha256:{}", "a".repeat(64))
         }).to_string()
         };
         let manifest = |release| {
             json!({
-            "layoutVersion":1, "version":release, "target":"x86_64-unknown-linux-musl",
+            "layoutVersion":1, "version":release, "target":match architecture {
+                TargetArchitecture::Arm64 => "aarch64-unknown-linux-musl",
+                TargetArchitecture::Amd64 => "x86_64-unknown-linux-musl",
+            },
             "variant":"codex", "entrypoint":"bin/codex", "resourcesDir":"codex-resources", "pathDir":"codex-path"
         }).to_string()
         };
@@ -319,11 +333,57 @@ mod tests {
         [image, b"\0", facts].concat()
     }
 
+    // TC-CON-BACKEND-KUBERNETES-001: immutable image metadata and an
+    // updated Codex package must both match the frozen backend architecture.
+    #[test]
+    fn native_image_and_updated_package_must_match_the_deployment() {
+        let resources = boot::admission_tests::admitted_resources();
+        for (architecture, other) in [
+            (TargetArchitecture::Arm64, TargetArchitecture::Amd64),
+            (TargetArchitecture::Amd64, TargetArchitecture::Arm64),
+        ] {
+            let (image, facts) = metadata_fixture(architecture, 0);
+            let parsed = parse_metadata(
+                &resources,
+                architecture,
+                Some(0),
+                &framed(&image, &facts),
+                b"\0",
+            )
+            .unwrap();
+            assert_eq!(parsed.architecture, architecture);
+            assert!(
+                parse_metadata(&resources, other, Some(0), &framed(&image, &facts), b"\0").is_err()
+            );
+            let (other_image, other_facts) = metadata_fixture(other, 0);
+            assert!(
+                parse_metadata(
+                    &resources,
+                    architecture,
+                    Some(0),
+                    &framed(&image, &other_facts),
+                    b"\0"
+                )
+                .is_err()
+            );
+            assert!(
+                parse_metadata(
+                    &resources,
+                    architecture,
+                    Some(0),
+                    &framed(&other_image, &facts),
+                    b"\0"
+                )
+                .is_err()
+            );
+        }
+    }
+
     // TC-ACC-BACKEND-KUBERNETES-002 / K25: each existing metadata allowance is retained.
     #[test]
     fn metadata_retains_independent_image_and_package_bounds() {
         let resources = boot::admission_tests::admitted_resources();
-        let (image, facts) = metadata_fixture(0);
+        let (image, facts) = metadata_fixture(TargetArchitecture::Amd64, 0);
         let base_facts_length = facts.len();
         for limit in [
             IMAGE_METADATA_LIMIT - 1,
@@ -332,7 +392,13 @@ mod tests {
         ] {
             let mut padded = image.clone();
             padded.resize(limit, b' ');
-            let parsed = parse_metadata(&resources, Some(0), &framed(&padded, &facts), b"\0");
+            let parsed = parse_metadata(
+                &resources,
+                TargetArchitecture::Amd64,
+                Some(0),
+                &framed(&padded, &facts),
+                b"\0",
+            );
             if limit <= IMAGE_METADATA_LIMIT {
                 assert_eq!(parsed.unwrap().release, "0.154.0");
             } else {
@@ -347,10 +413,17 @@ mod tests {
             PACKAGE_METADATA_LIMIT,
             PACKAGE_METADATA_LIMIT + 1,
         ] {
-            let (mut image, facts) = metadata_fixture(limit - base_facts_length);
+            let (mut image, facts) =
+                metadata_fixture(TargetArchitecture::Amd64, limit - base_facts_length);
             image.resize(IMAGE_METADATA_LIMIT, b' ');
             assert_eq!(facts.len(), limit);
-            let parsed = parse_metadata(&resources, Some(0), &framed(&image, &facts), b"\0");
+            let parsed = parse_metadata(
+                &resources,
+                TargetArchitecture::Amd64,
+                Some(0),
+                &framed(&image, &facts),
+                b"\0",
+            );
             if limit <= PACKAGE_METADATA_LIMIT {
                 assert_eq!(parsed.unwrap().release, "0.154.0");
             } else {
@@ -366,10 +439,10 @@ mod tests {
     #[test]
     fn metadata_rejects_failed_commands_and_broken_frames() {
         let resources = boot::admission_tests::admitted_resources();
-        let (image, facts) = metadata_fixture(0);
+        let (image, facts) = metadata_fixture(TargetArchitecture::Amd64, 0);
         let output = framed(&image, &facts);
         let rejected = |exit, stdout: &[u8], stderr: &[u8]| {
-            parse_metadata(&resources, exit, stdout, stderr)
+            parse_metadata(&resources, TargetArchitecture::Amd64, exit, stdout, stderr)
                 .unwrap_err()
                 .reason
         };
@@ -403,9 +476,15 @@ mod tests {
         snapshot.runtime = snapshot.runtime.replace("0.153.2", "9.9.9");
         let image = serde_json::to_vec(&snapshot).unwrap();
         assert_eq!(
-            parse_metadata(&resources, Some(0), &framed(&image, &facts), b"\0")
-                .unwrap_err()
-                .reason,
+            parse_metadata(
+                &resources,
+                TargetArchitecture::Amd64,
+                Some(0),
+                &framed(&image, &facts),
+                b"\0"
+            )
+            .unwrap_err()
+            .reason,
             KubernetesReason::AdmissionFailed,
         );
     }

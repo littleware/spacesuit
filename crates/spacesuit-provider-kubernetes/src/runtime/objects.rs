@@ -646,6 +646,7 @@ fn build(
         "spec":{"replicas":0,"serviceName":service_name,"selector":{"matchLabels":labels},"updateStrategy":{"type":"OnDelete"},
             "persistentVolumeClaimRetentionPolicy":{"whenDeleted":"Delete","whenScaled":"Retain"},
             "template":{"metadata":primary_meta,"spec":{"hostUsers":false,
+                "nodeSelector":deployment.node_selector(),
                 "serviceAccountName":deployment.workload_service_account_name,"automountServiceAccountToken":false,
                 "securityContext":{"runAsUser":1000,"runAsGroup":1000,"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch","seccompProfile":seccomp},
                 "terminationGracePeriodSeconds":30,"enableServiceLinks":false,"restartPolicy":"Always",
