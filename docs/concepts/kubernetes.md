@@ -6,6 +6,12 @@ automatically; run it again to update the installation or to connect another
 computer. Each cluster supports one Spacesuit installation. The Radio Hub is
 optional and can stop and start independently of your environments.
 
+Linux ARM64 and AMD64 are required hosting platforms. Spacesuit selects images,
+Codex packages and security profiles for the cluster's native architecture,
+independently of your computer's architecture. The original Windows/AMD64 test
+cell does not restrict ARM64 support. Native qualification is tracked separately
+for each architecture; the Mac cell uses OrbStack and k3d running on OrbStack.
+
 Your project file names a runtime. Registration resolves it through your machine's
 connection settings and checks that the selected image is available. Launch, exec,
 codex, status, stop and remove then use the registered runtime. You do not supply

@@ -7,12 +7,12 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-19'
-version: 4.0.0
+updated: '2026-10-25'
+version: 5.0.0
 provided_by:
   module: backend-kubernetes
   spec: SPEC-BACKEND-KUBERNETES-001-HOSTING
-breaking_change_from: '1.x'
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -309,6 +309,24 @@ so the record names no pull credentials. `storage.sourcesGiB`, when present, siz
 the installation's one shared source claim; its absence means the storage cannot be
 mounted by several nodes and shared live sources are refused.
 
+New Deployment v1 records explicitly carry `architecture: amd64 | arm64`, observed
+from ready Linux node status and matching standard node labels. Architecture is
+part of deployment identity, immutable for a retained installation and independent
+of the connecting client. Preserve the existing coherent-profile prerequisite:
+mixed/unsupported architectures or conflicting profiles fail before effects.
+All component and project image resolution selects exactly one matching Linux
+platform manifest. Discovery, Pod placement, node profile rendering, image-layout
+inspection, boot/runtime metadata, updates and node cleanup use this recorded
+architecture. An absent or ambiguous matching image is an error, never fallback.
+
+Compatibility from provider contract 4.x: previously admitted Deployment v1
+records without `architecture` mean AMD64 only. Preserve the absent field on
+reserialization so existing canonical digests and retained bindings do not change.
+New setup must write the discovered field and refuse a retained architecture
+change before effects. Upgrade the provider and native client together before
+creating ARM64 deployments; older readers reject that new field. No deployment
+rewrite, storage migration or implicit architecture conversion is introduced.
+
 Setup computes `qualificationDigest` once, over the facts its installation check
 verified: Kubernetes and container-runtime versions, the storage class with its
 checked properties, user-namespace support and the installed profile digest.
@@ -335,7 +353,8 @@ cluster belongs to a separate package.
 Normal-mode registration additionally saves `ImageRootLayout` with `image` and
 `roots` in the existing prepared project; the neutral `RuntimeWorkspaceRequest`
 carries the same optional typed value to realization. `image` is the exact
-linux/amd64 digest selected for that project. `roots` is a sorted unique list of
+Linux platform digest matching the installation architecture selected for that
+project. `roots` is a sorted unique list of
 1–32 top-level directory names, each 1–64 ASCII characters matching
 `[A-Za-z0-9][A-Za-z0-9_.-]*`. It includes `home`, `opt` and `workspace` and excludes
 `dev`, `proc`, `sys`, `tmp`, `run`, `spacesuit` and `seed`. Reject an invalid layout

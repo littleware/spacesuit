@@ -114,6 +114,7 @@
       ],
       "properties": {
         "schemaVersion": {"const": "spacesuit.kubernetes-deployment/v1"},
+        "architecture": {"type": "string", "enum": ["amd64", "arm64"]},
         "runtimeId": {"$ref": "#/$defs/Id"},
         "systemNamespace": {"$ref": "#/$defs/Namespace"},
         "workloadNamespace": {"$ref": "#/$defs/Namespace"},

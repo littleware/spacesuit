@@ -56,11 +56,17 @@ current OS packages under WP-017 T008. Recorded versions identify tested bytes;
 they are not a release allowlist or permission to hold Codex at a reviewed
 version. Managed updates retain FR-HOST-CONTROL-011-CODEX-UPDATES' asynchronous
 discovery and safe activation rules.
-The reference cell uses Linux amd64 workers and Windows native clients. Each
-additional advertised platform needs its own complete cell.
-The owner requests automated Windows qualification now and macOS qualification
-from the other laptop later. macOS remains required for a claim covering both
-client platforms; Windows observations do not qualify that additional cell.
+ARM64 and AMD64 hosting are both required. The original reference cell used Linux
+AMD64 workers and Windows native clients. The owner-directed Mac cell uses native
+ARM64 workers in k3d on OrbStack, plus direct OrbStack environments. Record backend
+and client architectures independently. Verify every component image, selected
+Codex package, installed sandbox profile and scheduled workload matches the
+backend's native architecture, including restart, update and exact node cleanup.
+Do not substitute an AMD64 cluster or emulation for the ARM64 cell. Both native
+cells require complete applicable qualification; Windows observations alone do
+not qualify ARM64 hosting or macOS clients. Evidence reuse remains assertion-level
+under the rules below, and a historical reference cell is never an architecture
+allowlist.
 
 Qualify one selected candidate and reference cell. Earlier passing assertions may
 be reused when retained evidence and a recorded impact review establish that the

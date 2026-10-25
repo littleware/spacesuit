@@ -5,7 +5,7 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-21'
+updated: '2026-10-25'
 modules_touched: [platform, host-control, configuration-policy, backend-docker, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
@@ -71,9 +71,15 @@ contract/security testcases define the exact observations and fixture limits.
 | Native cancellation | Foreground Ctrl+C stops the exact Kubernetes headless process and fails the run, with no interrupted-thread continuity guarantee; ordinary connection loss retains its existing unknown-completion behavior |
 | Latency | Non-blocking warm launch goal 2–3 seconds and p95 targets: start 15 s, Codex-client attachment 6 s, SSH-shell attachment 6 s, status 1 s; attachment series measured independently and target misses reported; first pull/provisioning/storage attach reported separately |
 
-The owner and cluster are trusted. The first reference cell is Kubernetes 1.36,
-Linux amd64 on local k3d with Windows native clients and qualified exclusive,
-idmapped, SQLite-safe storage. Additional cells require complete qualification.
+The owner and cluster are trusted. Linux ARM64 and AMD64 are both required hosting
+architectures. Installation discovers the backend's native architecture and uses
+matching images, Codex packages and sandbox profiles throughout its lifecycle;
+the client computer's architecture and the first available test machine do not
+select or restrict the backend architecture. No emulation fallback qualifies a
+native cell. The first reference cell was Kubernetes 1.36, Linux AMD64 on local
+k3d with Windows native clients. The required Mac cell uses native ARM64 k3d on
+OrbStack, alongside direct OrbStack environments. Both use qualified exclusive,
+idmapped, SQLite-safe storage. Qualification remains separate for each cell.
 Public project files contain no kubeconfig paths, namespace IDs, RBAC, workload
 YAML or scheduling fields. Shared live sources never expose a whole private home.
 
