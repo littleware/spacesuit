@@ -361,3 +361,9 @@ Final available disk space was approximately 169 GiB, matching the initial
 rounded reading. Only harness source and this concise report are retained for
 review; original applications, owner credentials and the original checkout
 were preserved.
+
+After the source was pushed, the app refused to archive the attached checkout:
+“The task's primary checkout cannot be removed.” That approximately 28 MiB source
+checkout remains, clean and pushed. It contains no ignored build output, client
+profiles, copied credentials or raw evidence. No workaround deleted the app's
+active checkout.
