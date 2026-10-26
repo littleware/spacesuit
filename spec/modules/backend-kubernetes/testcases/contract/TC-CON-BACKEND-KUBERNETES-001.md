@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-19'
+updated: '2026-10-25'
 level: contract
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-CODEX-004-HEADLESS, IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-RUNTIME-002]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
@@ -28,6 +28,19 @@ Use the frozen bounded fixture and client execution modes in the
 No user work or real credentials belong in fixtures or reports.
 
 ## Steps and expected results
+
+Run native-architecture contract cases for both ARM64 and AMD64. Discover ready
+node architecture independently of the client; reject unsupported values,
+status/label disagreement, conflicting node architectures/profiles and attempted
+retained architecture changes. Resolve exactly one matching Linux image manifest
+for every component and project, retaining digest and registry-port correctness;
+refuse missing, duplicate and wrong-platform matches. Verify image-layout
+inspection requests that architecture and retains exact cleanup on failure.
+Verify node seccomp architecture, all Pod selectors and removal node selection
+match deployment identity. Boot image/runtime metadata and prepared/active Codex
+packages of another architecture must fail admission. Check explicit ARM64 and
+AMD64 deployment round trips and unchanged digests for historical AMD64 records
+without the field. These deterministic tests do not prove native execution.
 
 For normal-mode registration, inspect an exact image with an additional eligible
 top-level directory and verify its bounded layout is saved and passed unchanged

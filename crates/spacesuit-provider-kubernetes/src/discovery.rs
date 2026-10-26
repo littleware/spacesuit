@@ -25,6 +25,7 @@ use spacesuit_core::{
 #[serde(rename_all = "camelCase")]
 pub struct KubernetesDiscovery {
     target: KubernetesTarget,
+    architecture: TargetArchitecture,
     deployment_digest: Digest,
     runtime_version: String,
     default_runtime: DefaultRuntimeQualification,
@@ -150,6 +151,7 @@ impl KubernetesClient {
         Ok(KubernetesDiscovery {
             // Machine-local kubeconfig paths never become capability evidence.
             target: KubernetesTarget::new(deployment, None)?,
+            architecture: deployment.architecture(),
             deployment_digest: deployment.backend_configuration()?.deployment_digest,
             runtime_version: version.git_version,
             default_runtime: deployment.default_runtime.clone(),
@@ -188,7 +190,7 @@ impl RuntimeDiscovery<KubernetesResourceSet> for KubernetesDiscovery {
         &self.target
     }
     fn architecture(&self) -> TargetArchitecture {
-        TargetArchitecture::Amd64
+        self.architecture
     }
 
     fn capabilities(
@@ -450,6 +452,18 @@ pub(crate) mod tests {
             KubernetesClient::with_test_api(runtime, Client::new(service, "unused")),
             requests,
         )
+    }
+
+    #[test]
+    fn installed_architecture_comes_from_the_deployment_not_the_api_server() {
+        for architecture in [TargetArchitecture::Arm64, TargetArchitecture::Amd64] {
+            let mut deployment: Deployment =
+                serde_json::from_value(crate::test_support::deployment()).unwrap();
+            deployment.architecture = Some(architecture);
+            let (client, _) = client(&deployment, Fault::None);
+            let discovery = client.discover_runtime(&deployment).unwrap();
+            assert_eq!(discovery.architecture(), architecture);
+        }
     }
 
     fn configuration() -> ConfigurationDocument {

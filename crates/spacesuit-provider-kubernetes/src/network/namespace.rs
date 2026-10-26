@@ -110,7 +110,19 @@ impl Namespace {
         target: &KubernetesNetworkTarget,
     ) -> Result<(), KubernetesError> {
         let value = json_command("/usr/bin/ip", &["-json", "address", "show"], None)?;
-        let facts = PrimaryNetworkFacts::from_kernel(self.device, self.inode, value, target)?;
+        let mut routes = Vec::new();
+        if value.as_array().is_some_and(|links| links.len() > 2) {
+            for family in ["-4", "-6"] {
+                let observed = json_command(
+                    "/usr/bin/ip",
+                    &["-json", family, "route", "show", "table", "all"],
+                    None,
+                )?;
+                routes.extend(observed.as_array().ok_or_else(unavailable)?.iter().cloned());
+            }
+        }
+        let facts =
+            PrimaryNetworkFacts::from_kernel(self.device, self.inode, value, &routes, target)?;
         let (namespace, interfaces) = facts.bind(&target.node_name, &target.pod_addresses)?;
         if namespace != target.network_namespace_identity_digest
             || interfaces != target.interface_inventory_digest

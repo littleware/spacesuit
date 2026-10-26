@@ -231,6 +231,7 @@ fn hub_serves_controller_handlers_and_retires_projected_trust_without_stopping_o
         config,
         worker: Some(thread::spawn(move || {
             spacesuit_radio::run_hub(worker_config)
+                .inspect_err(|error| eprintln!("Hub fixture exited: {error:?}"))
         })),
     };
     let old_material = old.controller_material().unwrap();

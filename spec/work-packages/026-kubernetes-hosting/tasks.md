@@ -5,11 +5,26 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-23'
+updated: '2026-10-25'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
 # Ordered implementation tasks
+
+Owner correction (2026-10-25): ARM64 and AMD64 are both required, selected from
+native backend facts. The Windows test cell never limits product architecture.
+The plan's native architecture correction reopens the directly affected T003/T004
+installation, discovery and execution paths plus T007 cleanup and T008 artifact
+verification. Validate the direct amendment before implementation, preserve old
+AMD64 deployment identities, add focused tests for both architectures and run
+native ARM64 checks on OrbStack. Record absent native evidence explicitly; no
+package or release gate becomes accepted through this correction alone.
+
+The architecture implementation and focused regression checks are complete.
+Native ARM64 direct-OrbStack and local-k3d normal/Strong checks, retained restart
+and exact cleanup passed. Current native AMD64 execution and the complete Mac
+client/qualification matrix remain pending. The plan records the broad test-run
+limitations; detailed evidence remains local. T008/G12/G2/G9 are not accepted.
 
 Owner-directed bounded launch-feedback follow-up (2026-10-23): validate the
 direct FR-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH

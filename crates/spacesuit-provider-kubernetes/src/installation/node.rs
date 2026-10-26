@@ -41,13 +41,12 @@ pub(crate) struct NodeInstallation {
     pub engine: DaemonSet,
 }
 
-pub(crate) fn node_profile(kernel_release: &str) -> Result<(String, Digest), KubernetesError> {
-    let profile = render_development_seccomp(
-        TargetArchitecture::Amd64,
-        kernel_release,
-        &DEFAULT_CAPABILITIES,
-    )
-    .map_err(|_| {
+pub(crate) fn node_profile(
+    architecture: TargetArchitecture,
+    kernel_release: &str,
+) -> Result<(String, Digest), KubernetesError> {
+    let profile = render_development_seccomp(architecture, kernel_release, &DEFAULT_CAPABILITIES)
+        .map_err(|_| {
         KubernetesError::new(
             KubernetesReason::UnsupportedCapability,
             "node kernel cannot realize the shared sandbox profile",
@@ -242,10 +241,7 @@ impl NodeInstallation {
                 fs_group: Some(1000),
                 ..Default::default()
             }),
-            node_selector: Some(BTreeMap::from([
-                ("kubernetes.io/os".into(), "linux".into()),
-                ("kubernetes.io/arch".into(), "amd64".into()),
-            ])),
+            node_selector: Some(deployment.node_selector()),
             // Preparation includes control-plane and newly added eligible nodes.
             tolerations: Some(vec![Toleration {
                 operator: Some("Exists".into()),
@@ -332,16 +328,24 @@ mod tests {
 
     #[test]
     fn node_preparation_separates_the_profile_writer_from_the_normal_engine() {
+        for architecture in [TargetArchitecture::Arm64, TargetArchitecture::Amd64] {
+            assert_native_node_preparation(architecture);
+        }
+    }
+
+    fn assert_native_node_preparation(architecture: TargetArchitecture) {
         // TC-SEC-BACKEND-KUBERNETES-001: the declared authority is also checked
         // against actual process capability sets by live installation acceptance.
         let mut deployment: Deployment =
             serde_json::from_value(crate::test_support::deployment()).unwrap();
-        let (profile, digest) = node_profile("6.18").unwrap();
+        deployment.architecture = Some(architecture);
+        let (profile, digest) = node_profile(deployment.architecture(), "6.18").unwrap();
         deployment.default_runtime.seccomp.profile_digest = digest;
         let objects = NodeInstallation::new(&deployment, profile).unwrap();
         assert_eq!(objects.account.automount_service_account_token, Some(false));
         assert_eq!(objects.profile.immutable, Some(true));
         let pod = objects.engine.spec.unwrap().template.spec.unwrap();
+        assert_eq!(pod.node_selector, Some(deployment.node_selector()));
         assert_eq!(pod.containers.len(), 1);
         assert_eq!(
             (pod.host_network, pod.host_pid, pod.host_ipc),

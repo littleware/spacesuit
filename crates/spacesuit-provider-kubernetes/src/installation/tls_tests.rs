@@ -413,11 +413,17 @@ fn retire_generation(role: ControlTlsRole) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server_acceptor = acceptor.clone();
+    let (accepted_tx, accepted_rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
     let (retired_tx, retired_rx) = mpsc::channel();
     let server = thread::spawn(move || {
+        let socket = listener.accept().unwrap().0;
+        // Model a socket accepted from a nonblocking macOS listener. Delay the
+        // client's first TLS bytes so an inherited WouldBlock cannot pass.
+        socket.set_nonblocking(true).unwrap();
+        accepted_tx.send(()).unwrap();
         let mut stream = server_acceptor
-            .accept(listener.accept().unwrap().0, Duration::from_secs(3))
+            .accept(socket, Duration::from_secs(3))
             .unwrap();
         assert_eq!(server_acceptor.confirmed_generation().unwrap(), None);
         let request: RuntimeControllerControlRequest =
@@ -430,6 +436,8 @@ fn retire_generation(role: ControlTlsRole) {
         assert!(stream.read(&mut [0_u8; 1]).is_err());
     });
     let socket = TcpStream::connect_timeout(&address, Duration::from_secs(3)).unwrap();
+    accepted_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    thread::sleep(Duration::from_millis(25));
     socket
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();

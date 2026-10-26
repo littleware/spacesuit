@@ -89,6 +89,9 @@ impl ControlTlsAcceptor {
 
     /// Call only after acquiring the service's existing bounded connection quota.
     pub fn accept(&self, socket: TcpStream, timeout: Duration) -> io::Result<ControlTlsStream> {
+        // Accepted sockets inherit nonblocking mode on macOS. This transport
+        // uses blocking I/O bounded by the existing read/write timeouts.
+        socket.set_nonblocking(false)?;
         socket.set_read_timeout(Some(timeout))?;
         socket.set_write_timeout(Some(timeout))?;
         let handle = Arc::new(socket.try_clone()?);

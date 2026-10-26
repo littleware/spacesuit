@@ -6,7 +6,7 @@ use spacesuit_core::{
     configuration::{ConfigurationDocument, ConfigurationError},
     environment::{compose_default_image_reference, compose_project_image_reference},
     host_control::HostControlError,
-    operations::NamedRuntime,
+    operations::{NamedRuntime, TargetArchitecture},
     projections::{ProjectionError, prepare_live_mounts},
     workspace::WorkspaceError,
 };
@@ -39,7 +39,7 @@ pub(crate) fn prepare_project_with_image_resolver<E>(
     configuration: ConfigurationDocument,
     runtime: &NamedRuntime<KubernetesTarget>,
     rebuild: bool,
-    resolve_image: impl FnOnce(&str) -> Result<ImagePin, HostControlError>,
+    resolve_image: impl FnOnce(&str, TargetArchitecture) -> Result<ImagePin, HostControlError>,
 ) -> Result<(PreparedProject, KubernetesControllerAdministration), E>
 where
     E: From<ConfigurationError>
@@ -96,9 +96,16 @@ where
         &mut provider,
         Some(&binding),
         |_| {
-            let image = ContainerImage::new(resolve_image(&reference)?.as_str())?;
+            let image = ContainerImage::new(
+                resolve_image(&reference, deployment.architecture())?.as_str(),
+            )?;
             let layout = normal
-                .then(|| crate::installation::inspect_image_root_layout(&image))
+                .then(|| {
+                    crate::installation::inspect_image_root_layout(
+                        &image,
+                        deployment.architecture(),
+                    )
+                })
                 .transpose()?;
             Ok::<_, E>((image, false, layout))
         },

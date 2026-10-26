@@ -2477,3 +2477,31 @@ fn startup_diagnosis_checks_each_selected_storage_claim() {
         assert_eq!(writes.load(Ordering::Relaxed), 0);
     }
 }
+
+// TC-CON-BACKEND-KUBERNETES-001: both runtime modes preserve native placement.
+#[test]
+fn environment_templates_select_the_frozen_native_architecture() {
+    use spacesuit_core::operations::TargetArchitecture;
+    for architecture in [TargetArchitecture::Arm64, TargetArchitecture::Amd64] {
+        for network in ["default-allow", "default-deny"] {
+            let (mut provider, _) = provider(None);
+            provider.deployment.architecture = Some(architecture);
+            let (plan, request) =
+                request_configuration(&provider.deployment, "container", "container", network);
+            let operation = Id::new("native-placement").unwrap();
+            let effect = RuntimeEffect::new(&operation, "launch", &plan).unwrap();
+            let objects = build(&provider, &effect, &request).unwrap();
+            assert_eq!(
+                objects
+                    .workload
+                    .spec
+                    .unwrap()
+                    .template
+                    .spec
+                    .unwrap()
+                    .node_selector,
+                Some(provider.deployment.node_selector())
+            );
+        }
+    }
+}

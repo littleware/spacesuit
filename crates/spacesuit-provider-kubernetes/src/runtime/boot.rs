@@ -442,11 +442,12 @@ fn parse_boot_facts(
 
 pub(super) fn parse_image_runtime(
     resources: &KubernetesResourceSet,
+    architecture: TargetArchitecture,
     files: ImageRuntimeFiles,
 ) -> Result<CodexRuntimeIdentity, KubernetesError> {
-    let image = ImageContract::parse(files.image.as_bytes(), TargetArchitecture::Amd64)
-        .map_err(|_| admission())?;
-    let runtime = CodexRuntimeContract::parse(files.runtime.as_bytes(), TargetArchitecture::Amd64)
+    let image =
+        ImageContract::parse(files.image.as_bytes(), architecture).map_err(|_| admission())?;
+    let runtime = CodexRuntimeContract::parse(files.runtime.as_bytes(), architecture)
         .map_err(|_| admission())?;
     let manifest: CodexPackageManifest =
         serde_json::from_str(&files.manifest).map_err(|_| admission())?;
@@ -1306,7 +1307,7 @@ impl KubernetesRuntimeProvider {
         let selected = self.selected(&resources)?;
         let (primary, image, facts) = self.boot_facts(&selected)?;
         let opens_boot = primary.state == AdmissionState::Closed;
-        let mut runtime = parse_image_runtime(&resources, image)?;
+        let mut runtime = parse_image_runtime(&resources, self.deployment.architecture(), image)?;
         if let Some(digest) = resources.runtime_artifact_digest() {
             runtime.runtime_digest = digest.clone();
         }

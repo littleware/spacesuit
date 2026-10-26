@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-23'
+updated: '2026-10-25'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -73,6 +73,68 @@ full K25, manual acceptance or G12. Actual safety and completion failures remain
 failures; incomplete diagnostic collection affects only the evidence it supplies.
 
 ## Footprint and ownership
+
+### Native architecture correction (owner direction, 2026-10-25)
+
+The Windows reference machine was evidence for AMD64, never authorization to
+exclude ARM64. Correct installation discovery, saved deployment identity, image
+resolution/layout inspection, placement, sandbox rendering, boot/package checks
+and owned node cleanup together. Both supported 64-bit architectures use native
+backend images; the native client architecture is independent. Preserve the
+existing requirement for one coherent node sandbox profile in an installation:
+conflicting node architectures/profiles are an explicit unsupported-capability
+result, never a guessed architecture or an emulation fallback. Reconciliation
+cannot silently change a retained installation's architecture.
+
+Add architecture to the existing closed deployment record, using the existing
+TargetArchitecture type. Historical records without that field describe the
+previously admitted AMD64 installations; decode and reserialize them unchanged
+so their identities and retained state remain valid. New installations explicitly
+record discovered architecture. This legacy decoding rule is not a default for
+discovery, image selection or new deployments. Version the existing provider
+interface and document the compatibility boundary before implementation.
+
+Expected changes are the directly affected canonical artifacts, existing Rust
+provider/runtime files and their focused tests, the network-engine release matrix,
+and Kubernetes documentation. Add no process, service, dependency, persistent
+store, public option, architecture override or migration framework. Use existing
+build caches and only task-owned temporary test resources. Correct release
+construction, verification and scanning for both native network-engine images;
+do not dispatch hosted Actions or publish artifacts as part of this repair.
+
+Run full trusted specification validation before implementation. Parameterize
+focused tests across ARM64 and AMD64, including target/client independence,
+unsupported or conflicting node facts, absent/ambiguous/wrong-platform images,
+architecture-specific seccomp, native scheduling, runtime/package mismatch and
+exact cleanup. Preserve old AMD64 record fingerprints. Then run appropriate
+crate and release checks and native ARM64 affected-path checks on OrbStack,
+including Kubernetes registration, useful work, retained restart and removal in
+both network modes. Reuse applicable AMD64 evidence only after impact review;
+unit tests or emulation do not establish native AMD64 execution of changed code.
+Keep unperformed full qualification and actual-client assertions visible. This
+correction does not itself accept T008, G12, G2 or G9.
+
+The implementation entry gate passed at `9b187a40f15d40e2bf80e12af0c4c8028efd255b`
+against trusted base `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`, using
+that base's external bootstrap and unchanged enforcement root. Native testing
+also exercises the existing network inventory requirement with OrbStack's dormant
+IPv4/IPv6 tunnel links: retain every link in the binding, independently reject
+active, addressed, routed, duplicate or unsupported extra links, and preserve the
+same helper record and enforcement boundary. The private TLS acceptor must set
+accepted sockets to blocking mode before its existing bounded I/O, including
+sockets inherited from a nonblocking macOS listener. These are affected-path
+portability fixes; no protocol, service or authority is added. The existing Docker
+foundation and sandbox checks explicitly select OrbStack for the direct Mac cell.
+
+The correction is implemented at `f360f64f4203a7327d4f6d69261a42d4031c39c4`.
+Focused checks cover both architecture values; native ARM64 direct-OrbStack and
+local-k3d checks passed, including both Kubernetes network modes, retained restart
+and ownership-proven removal. Detailed commands, source-impact review, earlier
+failures and outcomes remain in the concise local record under the evidence
+storage rule. Native execution of changed code on AMD64, actual-client journeys,
+the complete matrix and final acceptance remain unproven. The broad workspace
+run also retains an unexplained killed payload-test executable and two parallel
+Radio timing failures; subsequent serial success does not erase those failures.
 
 The 2026-10-20 Hub-replacement repair is limited to the existing Kubernetes boot
 admission implementation, its focused contract cases and the existing local
