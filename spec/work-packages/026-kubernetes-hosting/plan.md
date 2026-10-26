@@ -40,6 +40,20 @@ owner-manual requirements are met. The merge expands no support or qualification
 claim. Disclose unexplained earlier failures in the local qualification record
 and pull request; a later passing run alone does not establish their root cause.
 
+## Current-step feedback correction
+
+The owner's installed test replaces the ETA-first display with descriptive current
+steps and advancing elapsed activity. Extend the existing private observation type
+with closed stage identifiers and retain optional measured clone counters. Update
+the existing CLI renderer and native/Controller/provider call sites before blocking
+work. Remove the estimator and superseded estimate tests. This adds no dependency,
+process, store, probe or wait; no raw provider messages are displayed. The footprint
+is the existing progress channel and its directly affected source/tests/contracts.
+Validate the bounded canonical amendment, then test stage transitions, real parser
+and stream propagation, terminal cleanup and output suppression. Rebuild and update
+the same PR and local CLI/Controller; preserve the owner's environment and defer
+actual launch testing to the owner.
+
 ## Iteration and campaign boundaries
 
 The [ordinary development and profiling rules](acceptance.md#ordinary-development-and-profiling)
@@ -1062,6 +1076,130 @@ The follow-on is implemented. Its bounded runtime checks, earlier failed attempt
 and ownership-proven cleanup are recorded locally without a full G12 claim.
 
 ## Verification
+
+### Native launch feedback amendment (2026-10-23)
+
+Implement the owner's requested launch status line in the native CLI only,
+after validating the directly amended contract. Use existing terminal support
+and the standard library: one bounded display worker for the foreground command,
+stopped and joined before prompts, client attachment and final results. Display
+an activity indicator and elapsed time during blocking preparation and launch.
+Name the current operation before it blocks, with an activity indicator and
+advancing elapsed time. Do not infer a total launch percentage or ETA. Preserve diagnostics,
+errors, noninteractive behavior and machine output. This changes no lifecycle
+ownership, dependency, process or durable storage.
+
+Restore the first interactive pairing offer independently of readiness. Separate
+the question from Remote setup in the existing launch/remote commands, retain
+the accepted answer for this invocation and reuse the original operation's
+existing ready wait. Persist the offer using the existing environment marker;
+decline keeps early completion, and `--pair` skips the question. Preserve
+already-paired reuse and explicit versus optional pairing error behavior.
+
+The expected implementation footprint is the existing launch and Remote commands,
+their existing runtime wait if needed, and one small private display helper with
+focused tests. No new state field, operation, dependency or background lifecycle
+worker is needed. Verify delayed work visibly
+updates, successful and failed operations stop the display, and prompts/results
+are not overwritten. Exercise output gating and the actual command completion
+paths without using the owner's running environment. Run formatting, affected
+CLI tests and lint, plus the scoped trusted canonical checks required below.
+Installed launch and relay pairing remain separate from these local checks. Pairing regressions cover
+pending services with yes/no, explicit acceptance, retained offer suppression,
+failed readiness and the same operation identity; no product environment is launched.
+
+The owner approved the additional Docker clone observation slice after reviewing
+its private-interface scope. Reuse the native process stderr reader, existing Git
+clone process, launch-owned Docker provider and original Controller connection.
+Add a closed numeric clone sample plus a transient observer, bounded Git parsing,
+opt-in private intermediate frames and helper forwarding; the existing terminal
+response and query fallback remain authoritative. Keep completion separate from
+lossy/coalesced progress, and never use the durable resource-progress recorder
+for display samples. The installed owner feedback replaces the approximation
+with closed stage identifiers and plain-language current-step descriptions.
+No new dependency, process, timing store, probe, polling request or display wait
+is authorized. Observe the runtime-owned default-allow Docker path being tested
+by the owner; native Strong and Kubernetes retain native-operation descriptions.
+
+The added footprint is confined to the existing core process/backend, Docker
+provider/administration, runtime administration/Controller helper and CLI launch
+display seams, plus a small progress/parser module and focused tests if extraction
+improves clarity. Verify current source boundaries and authored size before coding.
+Use synthetic process/transport fixtures and descriptive stage/counter samples;
+preserve all launch/credential/terminal semantics. Local checks establish wiring
+and absence of added calls/waits, not measured production latency. The owner
+retains live launch testing and later tuning decisions.
+
+Historical validation of the initial display, pairing and clone observation
+change (committed as `b9982345`) used Rust 1.94.1 on the amended `409555e7` checkout. All commands below use
+`cargo test --offline --locked` followed by the listed arguments:
+
+| Platform | Arguments | Result |
+| --- | --- | --- |
+| Windows | `-p spacesuit-core --lib process::supervised::tests` | 12 passed |
+| Windows | `-p spacesuit-provider-docker --lib clone_progress` | 3 passed |
+| Windows | `-p spacesuit-provider-docker --lib ssh_acquisition_` | 2 passed |
+| Windows | `-p spacesuit-provider-docker --lib remote_acquisition_requires_an_explicit_network_before_any_docker_call` | 1 passed |
+| Windows | `-p spacesuit-runtime --lib clone_progress` | 2 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::foundation::launch` | 18 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::remote::tests` | 5 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::runtime::tests` | 47 passed, 2 live tests ignored |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::clone_progress` | 6 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::launch_` | 3 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::disconnected_launch_socket` | 1 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::workspace_completion` | 1 passed |
+
+Windows `cargo clippy --offline --locked -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-runtime -p spacesuit-cli --lib --bins --tests -- -D warnings`,
+`cargo fmt --all -- --check` and `git diff --check` passed. An initial test-only
+type-complexity lint and Linux socket reborrow compile error were corrected
+before these final passing runs. Independent source review found no remaining
+actionable issue. Schema, traces, interfaces and coverage passed with the
+unchanged verified enforcement root; readiness and tasks passed with WP-026
+explicitly selected.
+
+A Windows terminal preview compiled the production display helper with
+`rustc --edition 2024`. Synthetic advancing clone samples displayed percentage
+and approximate phase ETA, then cleared to unknown and a clean final line.
+Its temporary source, binary and symbols were removed. Linux tests used an
+isolated compilation container with two CPUs, 4 GiB memory, no network and
+read-only source. Its container and cache volume were removed; ignored host
+compilation scratch remains because recursive cleanup was policy-blocked.
+
+Those initial checks changed no installed binary or product environment. The
+subsequent b9982345 CLI/Controller installation was verified with the owner
+environment unchanged. Its installed display feedback triggered the current-step
+correction above. Live latency, relay pairing and provider qualification remain
+owner-run checks; ETA is no longer required.
+The private progress extension requires matched CLI and Controller artifacts.
+
+Fresh validation of the current-step correction used Rust 1.94.1 on amended
+`b9982345`, with `cargo test --offline --locked` and these arguments:
+
+| Platform | Arguments | Result |
+| --- | --- | --- |
+| Windows | `-p spacesuit-provider-docker --lib clone_progress` | 3 passed |
+| Windows | `-p spacesuit-runtime --lib administration::tests` | 8 passed |
+| Windows | `-p spacesuit-runtime --lib native_launch_persists_cache_deferral_after_later_failure` | 1 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::foundation::launch` | 16 passed |
+| Windows | `-p spacesuit-cli --bin spacesuit commands::runtime::tests` | 47 passed, 2 live tests ignored |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::clone_progress` | 6 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::launch_` | 3 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::disconnected_launch_socket` | 1 passed |
+| Linux | `-p spacesuit-runtime --bin spacesuit-runtime-controller server::tests::workspace_completion` | 1 passed |
+
+The affected-package Clippy command above, formatting and whitespace checks passed.
+An initial missing test import and one boolean-simplification lint were corrected
+before the passing checks. The actual lifecycle test verifies descriptions precede
+provider work; transport tests preserve stage/counter/terminal ordering and the
+same request counts. A Windows PTY preview compiled the production helper with
+`rustc --edition=2024` and showed image preparation, cloning before counters,
+receiving at 30%, Codex startup and client registration, with elapsed time and a
+moving spinner. The final line was clean. Preview files and the task-owned Linux
+container/cache volume were removed. The earlier ignored host scratch remains.
+Schema, traces, interfaces, coverage, explicit WP-026 readiness and task checks
+passed before implementation and again before review with the unchanged
+trusted enforcement root. This establishes focused wiring and terminal behavior;
+it does not exercise an installed environment launch or relay pairing.
 
 Use scoped schema, trace, interface, work-package readiness and affected behavior
 checks under the ordinary feedback guidance before review or dependent

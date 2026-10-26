@@ -417,6 +417,7 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     operation: &RuntimeEffect<'_>,
     input: RuntimeWorkspaceRequest<P::ResourceSet>,
     applied_inputs: Option<&crate::PreparedProject>,
+    progress: Option<&spacesuit_core::backend::LaunchProgressObserver>,
 ) -> Result<
     (
         P::ResourceSet,
@@ -425,7 +426,7 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     HostControlError,
 > {
     use crate::codex_update::backend_failure;
-    use spacesuit_core::backend::{RuntimePhaseTiming, at_step, effect_failure};
+    use spacesuit_core::backend::{LaunchStage, RuntimePhaseTiming, at_step, effect_failure};
     use spacesuit_core::{
         backend::{ProviderOperation, ProviderStatus, materialize_projections},
         projections::ProjectionFileRecord,
@@ -451,6 +452,7 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
     RuntimePhaseTiming::link(&operation.operation_id, &effect.operation_id);
     effect.staged_runtime = operation.staged_runtime;
     effect.process_generation = operation.process_generation;
+    LaunchStage::PreparingWorkspace.report(progress);
     timing.next("runtime.provider-realize");
     let response = provider
         .realize(&effect, input)
@@ -484,6 +486,7 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
         return Err(HostControlError::provider_contract_mismatch());
     }
     if !resources.running() {
+        LaunchStage::StartingEnvironment.report(progress);
         timing.next("runtime.provider-start");
         let mut effect =
             RuntimeEffect::new(&operation.operation_id, "start-workspace", operation.plan)?;
@@ -505,6 +508,7 @@ pub(crate) fn prepare_runtime_workspace<P: RuntimeProvider + ?Sized>(
             return Err(HostControlError::partial_state());
         }
     }
+    LaunchStage::PreparingInputs.report(progress);
     timing.next("runtime.input-publication");
     let previous_files = applied_inputs
         .into_iter()

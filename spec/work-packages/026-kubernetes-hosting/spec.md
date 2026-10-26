@@ -49,6 +49,25 @@ and is not required for installation or execution.
 
 ## Required behavior
 
+The owner-directed 2026-10-23 launch-feedback amendment requires a live terminal
+status line that describes the current launch step and shows advancing elapsed
+time or activity throughout preparation and waiting. The owner's installed test
+superseded the clone ETA: remove the estimate and its unknown placeholder. Report
+actual step transitions through the existing private observation channel, using
+closed nonsecret stage identifiers and optional measured Git clone counters.
+Cover native preparation, image/input preparation, Controller workspace and service
+setup, and client registration. Emit the step before blocking work; the status
+must remain descriptive before Git supplies any counters and after cloning ends.
+This adds no service, persistent state, probe or launch wait. Observation does not
+supply lifecycle authority. Machine and redirected output retain no animation.
+
+The same bounded follow-up restores the first interactive launch pairing offer.
+The owner clarified that asking and performing pairing are separate: ask before
+or after readiness, retain acceptance, and perform setup only after the existing
+operation is fully ready. `--pair` supplies acceptance without asking. Declining
+retains early completion and never enables Remote. Reconcile the directly
+affected host-control and Radio wording without a new lifecycle or protocol.
+
 The owner-authorized native handoff amendment measures the real CLI path before
 optimizing its observed bottlenecks. It preserves current security, ownership,
 uncertainty and persistent storage. Its bounded evidence is two before/two after

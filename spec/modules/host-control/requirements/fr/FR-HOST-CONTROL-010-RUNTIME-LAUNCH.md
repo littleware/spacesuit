@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-09-26'
-updated: '2026-10-19'
+updated: '2026-10-23'
 derived_from: [HLR-PLATFORM-010, HLR-PLATFORM-008]
 depends_on: [FR-HOST-CONTROL-003-OWNERSHIP, FR-HOST-CONTROL-004-DURABILITY]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -62,6 +62,18 @@ And ordinary retry or removal remains available
 ```
 
 ## Observability evidence
+
+Native human-output launch with terminal stdout and stderr SHALL describe the
+current step before blocking work and show advancing elapsed time/activity during
+preparation, workspace and service setup, and client registration. It SHALL stop
+before prompts, client attachment, final output or failure, preserving diagnostics.
+JSON/nonterminal output SHALL remain free of animation. Runtime-owned Docker SHALL
+convey closed nonsecret stage observations and optional measured Git receiving/
+resolving counters through the existing private exchange. Descriptions SHALL stay
+useful without counters. The owner's installed feedback supersedes ETA: no estimate
+or unknown-time placeholder remains. Observation SHALL add no probes, requests,
+waits, durable state or lifecycle authority. Missing progress never fails launch.
+Native Strong and other providers retain explicit native-operation descriptions.
 
 Use existing operation status and safe error codes to report the failed step.
 Record concise commands, outcomes and owned resource identities. No new metrics

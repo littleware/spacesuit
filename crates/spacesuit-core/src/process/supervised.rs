@@ -13,6 +13,7 @@ use std::{
 use serde::Serialize;
 use zeroize::Zeroizing;
 
+use super::StderrObserver;
 use crate::host_control::HostControlError;
 
 const READ_CHUNK_BYTES: usize = 8 * 1024;
@@ -182,7 +183,13 @@ pub fn supervise_process(
     limits: SupervisionLimits,
     cancellation: CancellationToken,
 ) -> Result<SupervisedProcessOutcome, HostControlError> {
-    supervise_io(process, stdin.map(Zeroizing::new), limits, cancellation)
+    supervise_io(
+        process,
+        stdin.map(Zeroizing::new),
+        limits,
+        cancellation,
+        None,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -212,7 +219,7 @@ pub fn supervise_child(
     limits: SupervisionLimits,
     cancellation: CancellationToken,
 ) -> Result<SupervisedProcessOutcome, HostControlError> {
-    supervise_child_zeroizing(child, stdin.map(Zeroizing::new), limits, cancellation)
+    supervise_child_zeroizing(child, stdin.map(Zeroizing::new), limits, cancellation, None)
 }
 
 pub(crate) fn supervise_child_zeroizing(
@@ -220,8 +227,9 @@ pub(crate) fn supervise_child_zeroizing(
     stdin: Option<Zeroizing<Vec<u8>>>,
     limits: SupervisionLimits,
     cancellation: CancellationToken,
+    observer: Option<StderrObserver>,
 ) -> Result<SupervisedProcessOutcome, HostControlError> {
-    supervise_io(child, stdin, limits, cancellation)
+    supervise_io(child, stdin, limits, cancellation, observer)
 }
 
 fn supervise_io(
@@ -229,6 +237,7 @@ fn supervise_io(
     stdin: Option<Zeroizing<Vec<u8>>>,
     limits: SupervisionLimits,
     cancellation: CancellationToken,
+    observer: Option<StderrObserver>,
 ) -> Result<SupervisedProcessOutcome, HostControlError> {
     let (capacity, capacity_reason) = limits.effective_capacity();
     let capture = Arc::new(Mutex::new(Capture {
@@ -265,6 +274,7 @@ fn supervise_io(
         events_tx.clone(),
         capacity,
         capacity_reason,
+        None,
     );
     let stderr_reader = spawn_reader(
         stderr,
@@ -273,6 +283,7 @@ fn supervise_io(
         events_tx.clone(),
         capacity,
         capacity_reason,
+        observer,
     );
 
     let stdin_writer = thread::spawn(move || -> io::Result<()> {
@@ -407,6 +418,7 @@ fn spawn_reader<R: Read + Send + 'static>(
     events: mpsc::Sender<WorkerEvent>,
     capacity: usize,
     capacity_reason: OutputCapacityReason,
+    mut observer: Option<StderrObserver>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut chunk = [0_u8; READ_CHUNK_BYTES];
@@ -419,6 +431,9 @@ fn spawn_reader<R: Read + Send + 'static>(
                     return;
                 }
             };
+            if let Some(observer) = &mut observer {
+                observer(&chunk[..count]);
+            }
             let mut captured = match capture.lock() {
                 Ok(captured) => captured,
                 Err(_) => {
@@ -516,6 +531,10 @@ mod tests {
                 std::io::stderr().write_all(b"fixture-stderr").unwrap();
             }
             "sleep" => thread::sleep(Duration::from_secs(10)),
+            "observe" => {
+                std::io::stderr().write_all(b"fixture-progress\n").unwrap();
+                thread::sleep(Duration::from_secs(10));
+            }
             "output" => std::io::stdout().write_all(&vec![b'x'; 64 * 1024]).unwrap(),
             other => panic!("unknown fixture mode {other}"),
         }
@@ -770,6 +789,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outcome.termination, SupervisedTermination::TimedOut);
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-002: progress arrives while the command is still running.
+    fn stderr_observer_is_live_and_preserves_captured_output() {
+        let cancellation = CancellationToken::default();
+        let stop = cancellation.clone();
+        let outcome = fixture("observe")
+            .stderr_observer(Box::new(move |bytes| {
+                if bytes
+                    .windows(b"fixture-progress".len())
+                    .any(|part| part == b"fixture-progress")
+                {
+                    stop.cancel();
+                }
+            }))
+            .run_supervised(
+                None,
+                limits(64 * 1024, Duration::from_secs(5)),
+                cancellation,
+            )
+            .unwrap();
+        assert_eq!(outcome.termination, SupervisedTermination::Cancelled);
+        assert!(
+            outcome
+                .stderr
+                .windows(b"fixture-progress".len())
+                .any(|part| part == b"fixture-progress")
+        );
+    }
+
+    #[test]
+    fn stderr_observer_preserves_plain_and_secret_stdin_execution() {
+        for secret_input in [false, true] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let capture = seen.clone();
+            let command = fixture("echo").stderr_observer(Box::new(move |bytes| {
+                capture.lock().unwrap().extend_from_slice(bytes);
+            }));
+            let stderr = if secret_input {
+                let outcome = command
+                    .run_supervised_secret(
+                        zeroize::Zeroizing::new(b"input-fixture".to_vec()),
+                        limits(64 * 1024, Duration::from_secs(5)),
+                        CancellationToken::default(),
+                    )
+                    .unwrap();
+                assert_eq!(outcome.termination, SupervisedTermination::Natural);
+                assert!(
+                    outcome
+                        .stdout
+                        .windows(b"input-fixture".len())
+                        .any(|part| part == b"input-fixture")
+                );
+                outcome.stderr
+            } else {
+                let outcome = command.run().unwrap();
+                assert_eq!(outcome.exit_code, Some(0));
+                outcome.stderr
+            };
+            assert_eq!(stderr, b"fixture-stderr");
+            assert_eq!(*seen.lock().unwrap(), stderr);
+        }
     }
 
     #[test]
