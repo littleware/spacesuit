@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-26'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -1230,6 +1230,95 @@ The follow-on is implemented. Its bounded runtime checks, earlier failed attempt
 and ownership-proven cleanup are recorded locally without a full G12 claim.
 
 ## Verification
+
+### Mac verification repairs (2026-10-26)
+
+The owner requested separate harness and production PRs after the deferred Mac
+run exposed native ARM64 source-publication failure and StatefulSet status races.
+Keep production fixes based on main and rerun the affected recovered harness
+cases against the same candidate. Use the existing workspace libc dependency for
+Linux open flags. Keep status-conflict handling inside the existing journaled
+compute effect, with the exact bounded reread rules in the hosting contract.
+Repair the existing native request fixtures and worker-start synchronization so
+the current Mac test suite compiles and tests the intended request deadlines.
+
+The expected footprint is the existing materializer, compute-effect helper and
+seed-template call, their focused tests, the two current test fixtures, and
+concise canonical evidence. Add no service, persistent state, protocol or general
+retry facility. Run focused boundaries, native Mac workspace checks, trusted
+canonical validation, and the failed source/public-removal harness cases with
+rebuilt native images. Preserve incomplete qualification claims and remove only
+the task's tooling, fixtures and build caches after recording concise results.
+
+The production candidate is `024cdedcf428eed3d84244d0892c6680b6b771f8`, based on
+main `2841d8dd65c37fd1715a36b03af30472d9ad7f64`. Production PR #210 and harness
+PR #209 remain separate; the latter targets the recovered harness branch.
+The approved ignored tooling was restored from the owner's specification tooling repository
+and this repository's exact approved tool patches. Trusted full validation
+passed for the baseline, amended contract before implementation, and candidate
+under unchanged enforcement root
+`sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`.
+
+On the native Mac/ARM64 cell, `cargo test --locked --workspace --all-features
+--no-fail-fast -j 2 -- --test-threads=2` passed 1,655 tests with 32 ignored.
+The first invocation exceeded Mac's Unix-socket path limit; the complete repeat
+used a short private temporary directory. `cargo check -p spacesuit-runtime
+-p spacesuit-radio --tests`, workspace/all-target/all-feature Clippy with
+warnings denied, formatting and diff checks passed. The native Linux ARM64
+directory/no-symlink regression passed through `cargo test --locked --release
+-p spacesuit-core --lib
+projections::materialize::live::linux::source_directories_require_native_directory_and_nofollow_flags
+-- --exact`; direct source-helper inspection also passed. Root Python discovery
+passed four tests and failed the pre-existing public-content digest check,
+unchanged from the base. No native AMD64 result is implied.
+
+The rebuilt candidate passed
+`installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall`
+(574.40 s), selected through `cargo test --locked -j 2 -p spacesuit-runtime --lib
+'<case>' -- --ignored --exact --nocapture --test-threads=1`. It proved SSH Git
+acquisition/reuse, running export and stopped refusal, exact retained bindings,
+reinstall, unchanged running Pods on repeat setup, interrupted uninstall and
+complete public resumption, including storage and node-profile cleanup.
+The first attempt stopped on an exec HTTP 500 with a K3s backend EOF; public
+cleanup completed. The second reached stopped export but the harness rejected
+main's phase-timing lines before the correct error; the narrow harness assertion
+was corrected, preserving the exact error and no-side-effect checks. The full
+repeat passed without another production change.
+
+`network::live_tests::inputs::live_inputs_share_only_selected_objects_and_refresh_files_in_place`
+passed (507.61 s), selected by the same command with
+`-p spacesuit-provider-kubernetes`. It proved selected file/directory publication,
+read-only and writable sharing, private copies, in-place refresh, retained restart
+and exact cleanup. Its first fixed-candidate attempt passed the behavior checks
+but failed cleanup because the harness only stopped its two environments before
+installation removal. The harness now removes those exact environments through
+the existing provider preview/removal surfaces. That failed disposable cluster
+was removed before the full clean repeat; it is not counted as a passing run.
+
+`network::live_tests::inputs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers`
+also passed (527.34 s) with that provider command: interrupted upload, accepted
+upload followed by reply loss, partial directory refresh, preserved uncertainty,
+no ordinary-seed replay, unchanged unrelated source and exact helper/installation
+cleanup. No retry was added to the uncertain-publication path.
+
+`installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal`
+passed (412.22 s) with the runtime command: normal and Strong registration,
+useful work, workspace sandbox, retained restart and complete removal. Independent
+checks restored the original namespace UIDs, found no PVs, PVCs or installation
+cluster objects, and verified empty shared storage and absent node profiles on
+all three task-owned nodes. The new native images retain Codex 0.164.0; exact pins,
+cell facts and initial failures are in the separate harness PR's concise record.
+
+These results qualify the bounded ARM64 repairs. Earlier client observations
+retain their original candidate attribution. Current native AMD64 execution,
+remaining full client/update/performance matrices and the recorded direct-Docker
+raw-exec cancellation failure remain unproven or failed. T005–T008 and G12 are
+not completed by these results. All work ran locally without hosted Actions.
+Both disposable clusters, task images/volumes, builder/cache, node files and
+host runtime records were removed. Docker and SSH returned to their exact
+original baselines; the original checkout was unchanged. Private validation
+tools, generated views, copied credentials and build/raw-log scratch are removed
+after final PR checks, with concise evidence retained in the two PRs.
 
 ### Native launch feedback amendment (2026-10-23)
 
