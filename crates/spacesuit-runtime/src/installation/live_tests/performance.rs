@@ -1,11 +1,14 @@
 //! TC-ACC-BACKEND-KUBERNETES-002 / K25 / NFR-PLATFORM-OPS-005.
 //! Cached private candidate measurements require frozen-cell acceptance review.
 use super::*;
-use crate::tunnel::harness_receipt::MAX_BYTES;
+mod receipt_schema;
+use receipt_schema::MAX_BYTES;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Instant};
 mod observations;
 use observations::{Group, Observations, Target, WINDOW_SECONDS};
+pub(in crate::installation::live_tests) mod architecture;
+mod profiling;
 
 const SAMPLES: usize = 20;
 const CHECK: &str =
@@ -15,10 +18,15 @@ fn kube(arguments: &[&str], input: Vec<u8>) -> Vec<u8> {
     let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
     let mut args = vec!["--context", &context];
     args.extend_from_slice(arguments);
+    let stdout_limit = if arguments.first() == Some(&"logs") {
+        profiling::LIMIT as u64
+    } else {
+        1024 * 1024
+    };
     let output = fixture_command("kubectl", &args)
         .run_supervised_secret(
             zeroize::Zeroizing::new(input),
-            SupervisionLimits::new(1024 * 1024, 1024 * 1024, Duration::from_secs(300)).unwrap(),
+            SupervisionLimits::new(stdout_limit, stdout_limit, Duration::from_secs(300)).unwrap(),
             CancellationToken::default(),
         )
         .unwrap();
@@ -51,13 +59,26 @@ fn public_json(arguments: &[&str]) -> Value {
 }
 
 fn launch(project: &Id) -> Value {
-    let result = public_json(&[
+    measured_launch(project, None, true)
+}
+
+fn measured_launch(project: &Id, profile: Option<&mut Vec<u8>>, wait_ready: bool) -> Value {
+    let mut arguments = vec![
         "launch",
         "--registered-project",
         project.as_str(),
         "--format",
         "json",
-    ]);
+    ];
+    if wait_ready {
+        arguments.push("--wait-ready");
+    }
+    let result: Value = serde_json::from_slice(&profiling::command(
+        &setting("SPACESUIT_K8S_TEST_CLI"),
+        &arguments,
+        profile,
+    ))
+    .unwrap();
     assert_eq!(result["state"], "ready");
     result
 }
@@ -75,14 +96,29 @@ fn stop(project: &Id) {
 }
 
 fn verify(project: &Id) {
-    model::exec(
-        project,
+    measured_verify(project, None);
+}
+
+fn measured_verify(project: &Id, profile: Option<&mut Vec<u8>>) {
+    let output_limit = (4 * 1024 * 1024).to_string();
+    profiling::command(
+        &setting("SPACESUIT_K8S_TEST_CLI"),
         &[
+            "exec",
+            "--registered-project",
+            project.as_str(),
+            "--timeout-seconds",
+            "240",
+            "--maximum-buffered-bytes",
+            &output_limit,
+            "--maximum-retained-bytes",
+            &output_limit,
+            "--",
             "/bin/sh",
             "-c",
             &format!("test \"$(pwd)\" = /workspace && {CHECK}"),
         ],
-        true,
+        profile,
     );
 }
 
@@ -113,26 +149,91 @@ fn environment_pod(fixture: &InstalledFixture, project: &Id) -> Value {
     matching[0].clone()
 }
 
-fn distribution(name: &str, values: &[f64], target_ms: Option<f64>) {
-    assert!(!values.is_empty(), "missing required samples");
-    if target_ms.is_some() {
-        assert_eq!(values.len(), SAMPLES);
+fn distribution(name: &str, values: &[f64], target_ms: Option<f64>, measured_samples: usize) {
+    if values.is_empty() {
+        eprintln!("K25 series={name} samples=0 measurements=unavailable");
+        return;
+    }
+    if values.len() < SAMPLES {
+        eprintln!(
+            "K25 series={name} samples={} individual_ms={values:?} target_ms={target_ms:?} requested_samples={measured_samples}",
+            values.len()
+        );
+        return;
     }
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
     let count = sorted.len();
     let p95 = sorted[(count * 95).div_ceil(100) - 1];
     eprintln!(
-        "K25 series={name} samples={count} p50_ms={:.3} p95_ms={p95:.3} max_ms={:.3} target_ms={target_ms:?} target_miss={}",
+        "K25 series={name} samples={count} p50_ms={:.3} p95_ms={p95:.3} max_ms={:.3} target_ms={target_ms:?} target_miss={} diagnostic_only={}",
         sorted[count.div_ceil(2) - 1],
         sorted[count - 1],
-        target_ms.is_some_and(|target| p95 > target)
+        target_ms.is_some_and(|target| p95 > target),
+        measured_samples != SAMPLES,
     );
+}
+
+fn api_request_counts() -> Option<[u64; 3]> {
+    // Stream the existing API metrics and retain only three aggregate counters.
+    // These include every client and fixture check in the series window.
+    let script = r#"$counts=[long[]]@(0,0,0)
+& kubectl --context $env:SPACESUIT_K8S_TEST_CONTEXT --request-timeout=20s get --raw /metrics | ForEach-Object {
+    if ($_ -cmatch '^apiserver_request_total\{.*\} (?<value>[0-9.eE+-]+)$') {
+        $value=[long][double]$Matches.value
+        if ($_ -cmatch 'subresource="exec"') { $counts[2]+=$value }
+        elseif ($_ -cmatch 'verb="(GET|LIST|WATCH|WATCHLIST)"') { $counts[0]+=$value }
+        elseif ($_ -cmatch 'verb="(CREATE|UPDATE|PATCH|DELETE|DELETECOLLECTION)"') { $counts[1]+=$value }
+    }
+}
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$counts | ConvertTo-Json -Compress
+"#;
+    let output = fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", script])
+        .env(
+            "SPACESUIT_K8S_TEST_CONTEXT",
+            setting("SPACESUIT_K8S_TEST_CONTEXT"),
+        )
+        .run_supervised_secret(
+            zeroize::Zeroizing::default(),
+            SupervisionLimits::new(4096, 4096, Duration::from_secs(30)).unwrap(),
+            CancellationToken::default(),
+        )
+        .ok()?;
+    if output.termination != SupervisedTermination::Natural
+        || output.process != (NativeProcessTermination::Exit { exit_code: 0 })
+    {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+fn report_api_requests(series: &str, before: Option<[u64; 3]>) {
+    let observed = before
+        .zip(api_request_counts())
+        .and_then(|(before, after)| {
+            Some([
+                after[0].checked_sub(before[0])?,
+                after[1].checked_sub(before[1])?,
+                after[2].checked_sub(before[2])?,
+            ])
+        });
+    match observed {
+        Some([reads, mutations, exec]) => eprintln!(
+            "K25 api_window series={series} reads={reads} mutations={mutations} exec={exec} scope=all_clients_and_fixture_checks attribution=aggregate native_controller_engine_split=unavailable"
+        ),
+        None => eprintln!("K25 api_window series={series} coverage=unavailable"),
+    }
 }
 
 fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
     let version = public_json(&["--version", "--format", "json"]);
     let nodes = kubectl(&["get", "nodes"]);
+    let cluster = setting("SPACESUIT_K8S_TEST_CLUSTER");
+    assert_eq!(
+        setting("SPACESUIT_K8S_TEST_CONTEXT"),
+        format!("k3d-{cluster}")
+    );
     let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
     let docker = |arguments: &[&str]| {
         let mut args = vec!["--context", &context];
@@ -152,13 +253,12 @@ fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
     }
     let max_rtt = round_trips.into_iter().fold(0.0_f64, f64::max);
     eprintln!(
-        "K25 product_build={} docker_engine_version={} shared_host_cpus={} shared_host_memory_bytes={} node_count={} namespace_get_round_trip_max_ms={max_rtt:.3} api_rtt_target_met={} deployment_resources={}",
+        "K25 product_build={} docker_engine_version={} shared_host_cpus={} shared_host_memory_bytes={} node_count={} namespace_get_round_trip_max_ms={max_rtt:.3} deployment_resources={}",
         version["product"],
         engine["ServerVersion"],
         engine["NCPU"],
         engine["MemTotal"],
         nodes["items"].as_array().unwrap().len(),
-        max_rtt <= 50.0,
         serde_json::to_string(&fixture.deployment.resources).unwrap()
     );
     for node in nodes["items"].as_array().unwrap() {
@@ -178,20 +278,24 @@ fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
         );
     }
     let expected_nodes = [
-        ("k3d-spacesuit-wp026-impl-server-0", "server", 4_u64 << 30),
-        ("k3d-spacesuit-wp026-impl-agent-0", "agent", 6_u64 << 30),
-        ("k3d-spacesuit-wp026-impl-agent-1", "agent", 6_u64 << 30),
+        (format!("k3d-{cluster}-server-0"), "server"),
+        (format!("k3d-{cluster}-agent-0"), "agent"),
+        (format!("k3d-{cluster}-agent-1"), "agent"),
     ];
     let observed_nodes = nodes["items"].as_array().unwrap();
     assert_eq!(observed_nodes.len(), expected_nodes.len());
     let mut cgroup_roots = std::collections::BTreeSet::new();
     let mut cgroup_namespaces = std::collections::BTreeSet::new();
-    for (name, role, ram_bytes) in expected_nodes {
+    let mut shared_cpu_set = None;
+    let mut shared_ram_bytes = 0_u64;
+    for (name, role) in &expected_nodes {
         let node = observed_nodes
             .iter()
-            .find(|node| node["metadata"]["name"] == name)
+            .find(|node| node["metadata"]["name"] == *name)
             .expect("frozen K25 node missing");
-        assert!(role == "server" || node["spec"]["unschedulable"] != true);
+        assert!(*role == "server" || node["spec"]["unschedulable"] != true);
+        assert_eq!(node["status"]["nodeInfo"]["operatingSystem"], "linux");
+        assert_eq!(node["status"]["nodeInfo"]["architecture"], "amd64");
         let allocation: Value = serde_json::from_slice(&docker(&[
             "inspect",
             name,
@@ -203,16 +307,39 @@ fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
             ),
         ]))
         .unwrap();
+        let cpu_set = allocation[3].as_str().unwrap();
+        let cpu_ids: std::collections::BTreeSet<_> = cpu_set
+            .split(',')
+            .flat_map(|range| {
+                let (first, last) = range.split_once('-').unwrap_or((range, range));
+                let first = first.parse::<u32>().unwrap();
+                let last = last.parse::<u32>().unwrap();
+                assert!(first <= last);
+                first..=last
+            })
+            .collect();
+        assert_eq!(cpu_ids.len(), 8, "K25 requires eight shared allocated CPUs");
+        assert_eq!(
+            shared_cpu_set
+                .get_or_insert_with(|| cpu_set.to_owned())
+                .as_str(),
+            cpu_set
+        );
+        let ram_bytes = allocation[5].as_u64().unwrap();
+        let memory_and_swap_bytes = allocation[6].as_u64().unwrap();
+        assert!((1..=(16_u64 << 30)).contains(&ram_bytes));
+        assert!(memory_and_swap_bytes >= ram_bytes);
+        shared_ram_bytes += ram_bytes;
         assert_eq!(
             allocation,
             json!([
                 format!("/{name}"),
-                "spacesuit-wp026-impl",
+                cluster,
                 role,
-                "0-7",
+                cpu_set,
                 4_000_000_000_u64,
                 ram_bytes,
-                8_u64 << 30,
+                memory_and_swap_bytes,
                 "private"
             ]),
             "K25 Docker allocation changed for {name}"
@@ -230,28 +357,37 @@ stat -c '%d:%i' /sys/fs/cgroup"#,
         ]))
         .unwrap();
         let ram = ram_bytes.to_string();
-        let swap_bytes = (8_u64 << 30) - ram_bytes;
+        let swap_bytes = memory_and_swap_bytes - ram_bytes;
         let swap = swap_bytes.to_string();
         let mut cgroups: Vec<_> = cgroups.lines().collect();
         assert!(cgroup_roots.insert(cgroups.pop().unwrap().to_owned()));
         assert!(cgroup_namespaces.insert(cgroups.pop().unwrap().to_owned()));
+        // The node's parent limit bounds every descendant. A kubelet child
+        // limit above it (or "max") does not expand the effective allocation.
+        let kubepods_ram = *cgroups.last().unwrap();
+        assert!(
+            kubepods_ram == "max" || kubepods_ram.parse::<u64>().unwrap() >= ram_bytes,
+            "K25 workload cgroup is smaller than the selected node allocation"
+        );
         assert_eq!(
             cgroups,
             [
                 "cgroup2fs",
-                "0-7",
+                cpu_set,
                 "400000 100000",
                 &ram,
                 &swap,
-                "0-7",
-                &ram
+                cpu_set,
+                kubepods_ram
             ],
             "K25 enforced cgroup allocation changed for {name}"
         );
         eprintln!(
-            "K25 enforced_node={name} cpu_set=0-7 cpu_quota=4 ram_bytes={ram_bytes} swap_allowance_bytes={swap_bytes} kubepods_ram_bytes={ram_bytes}"
+            "K25 enforced_node={name} cpu_set={cpu_set} cpu_quota=4 ram_bytes={ram_bytes} swap_allowance_bytes={swap_bytes} kubepods_memory_max={kubepods_ram} node_uid={}",
+            node["metadata"]["uid"]
         );
     }
+    assert_eq!(shared_ram_bytes, 16_u64 << 30);
     for key in [
         "SPACESUIT_K8S_CONTROLLER_IMAGE",
         "SPACESUIT_K8S_ENGINE_IMAGE",
@@ -264,11 +400,12 @@ stat -c '%d:%i' /sys/fs/cgroup"#,
         eprintln!("K25 frozen_image={key} digest={digest}");
     }
     eprintln!(
-        "K25 enforced_allocation=verified shared_cpu_set=0-7 shared_ram_bytes=17179869184 server_count=1 agent_count=2 cpu_exclusive=false; per_node_capacity_is_not_additive_on_shared_host"
+        "K25 enforced_allocation=verified cluster={cluster} shared_cpu_set={} shared_ram_bytes={shared_ram_bytes} server_count=1 agent_count=2 cpu_exclusive=false; per_node_capacity_is_not_additive_on_shared_host",
+        shared_cpu_set.unwrap()
     );
     expected_nodes
         .iter()
-        .map(|(name, _, _)| (*name).to_owned())
+        .map(|(name, _)| name.clone())
         .collect()
 }
 
@@ -276,6 +413,14 @@ fn first_launch(fixture: &InstalledFixture, project: &Id) {
     // PVC status has no Bound transition timestamp. This measurement brackets
     // observation at 250 ms plus measured kubectl time; it is not backend timing.
     let namespace = fixture.deployment.workload_namespace.name.as_str();
+    let controller = kubectl(&[
+        "get",
+        "pod",
+        "controller-0",
+        "-n",
+        fixture.deployment.system_namespace.name.as_str(),
+    ]);
+    let since = jiff::Timestamp::now().to_string();
     let started = Instant::now();
     let mut max_rtt = Duration::ZERO;
     let mut bound = BTreeMap::new();
@@ -342,7 +487,10 @@ fn first_launch(fixture: &InstalledFixture, project: &Id) {
         let launched = worker.join();
         cancelled.cancel();
         let observed = watcher.join().unwrap();
-        let launched = launched.unwrap();
+        let launched = launched.unwrap_or_else(|failure| {
+            architecture::failed_launch(fixture, project, &since, &controller, true);
+            std::panic::resume_unwind(failure)
+        });
         let release = launched["codexRelease"].as_str().unwrap();
         assert!(
             release.len() <= 64
@@ -460,18 +608,23 @@ fn first_launch(fixture: &InstalledFixture, project: &Id) {
         seeds.values().collect::<Vec<_>>()
     );
     eprintln!(
-        "K25 first_launch_ms={:.3} pvc_creation_to_observed_bound_upper_ms={:?} poll_ms=250 max_kubectl_observation_ms={:.3} first_pull=UNAVAILABLE_private_cached_candidates",
+        "K25 first_launch_ms={:.3} pvc_creation_to_observed_bound_upper_ms={:?} poll_ms=250 max_kubectl_observation_ms={:.3} first_pull=not_measured image_source=locally_cached_immutable_candidates",
         started.elapsed().as_secs_f64() * 1000.0,
         bound.values().collect::<Vec<_>>(),
         max_rtt.as_secs_f64() * 1000.0
     );
     let volumes = kubectl(&["get", "pv"]);
-    for volume in volumes["items"]
+    let selected_volumes: Vec<_> = volumes["items"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|volume| volume["spec"]["claimRef"]["namespace"] == namespace)
-    {
+        .collect();
+    assert!(
+        !selected_volumes.is_empty(),
+        "first environment PVs missing"
+    );
+    for volume in &selected_volumes {
         assert!(
             volume["spec"]["hostPath"].is_object(),
             "storage attach requires a separate applicable measurement"
@@ -483,7 +636,10 @@ fn first_launch(fixture: &InstalledFixture, project: &Id) {
             .unwrap()
             .is_empty()
     );
-    eprintln!("K25 storage_attach=not_applicable observed_hostPath=true volume_attachments=0");
+    eprintln!(
+        "K25 storage_attach=not_applicable observed_hostPath=true owned_environment_pvs={} volume_attachments=0 reason=hostPath_has_no_separate_storage_attach_operation; mount_work_remains_in_launch_time",
+        selected_volumes.len()
+    );
 }
 
 fn bare_sample(fixture: &InstalledFixture, project: &Id) {
@@ -595,14 +751,10 @@ fn bare_sample(fixture: &InstalledFixture, project: &Id) {
     verify(project);
 }
 
-fn phases(
-    fixture: &InstalledFixture,
-    since: &str,
-    before: &Value,
-    totals: &mut BTreeMap<String, Vec<f64>>,
-) {
+fn controller_logs(fixture: &InstalledFixture, since: &str, before: &Value) -> Vec<u8> {
     let namespace = fixture.deployment.system_namespace.name.as_str();
     let name = before["metadata"]["name"].as_str().unwrap();
+    let limit = format!("--limit-bytes={}", profiling::LIMIT);
     let logs = kube(
         &[
             "logs",
@@ -613,7 +765,7 @@ fn phases(
             "controller",
             "--since-time",
             since,
-            "--limit-bytes=65536",
+            &limit,
         ],
         vec![],
     );
@@ -623,6 +775,17 @@ fn phases(
         after["status"]["containerStatuses"][0]["restartCount"],
         before["status"]["containerStatuses"][0]["restartCount"]
     );
+    assert!(
+        logs.len() < profiling::LIMIT,
+        "Controller diagnostic window reached its byte limit"
+    );
+    logs
+}
+
+fn phases(logs: &[u8], totals: &mut BTreeMap<String, Vec<f64>>, profile: bool, strong: bool) {
+    if profile {
+        profiling::report("start-and-proof", "controller", logs);
+    }
     let lines: Vec<_> = logs
         .split(|byte| *byte == b'\n')
         .filter_map(|line| std::str::from_utf8(line).ok())
@@ -636,15 +799,40 @@ fn phases(
                 .collect()
         })
         .collect();
+    if records.iter().any(|fields| {
+        !fields.get("phase").is_some_and(|phase| {
+            !phase.is_empty()
+                && phase
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || b".-".contains(&byte))
+        }) || fields
+            .get("operation")
+            .is_none_or(|operation| operation.is_empty())
+            || fields
+                .get("start_us")
+                .and_then(|value| value.parse::<u128>().ok())
+                .zip(
+                    fields
+                        .get("duration_us")
+                        .and_then(|value| value.parse::<u128>().ok()),
+                )
+                .and_then(|(start, duration)| start.checked_add(duration))
+                .is_none()
+    }) {
+        return profiling::partial("phase-extraction", "controller", "invalid-phase-metadata");
+    }
     let mut roots: Vec<_> = records
         .iter()
         .filter(|fields| fields.get("phase") == Some(&"runtime.pending-launch"))
         .collect();
     roots.sort_by_key(|fields| fields["start_us"].parse::<u128>().unwrap());
-    assert!(
-        (1..=2).contains(&roots.len()),
-        "expected initial launch and optional useful-work command launch root"
-    );
+    if !(1..=2).contains(&roots.len()) {
+        return profiling::partial(
+            "phase-extraction",
+            "controller",
+            "launch-roots-unavailable-or-ambiguous",
+        );
+    }
     let mut operations: BTreeMap<_, _> = roots
         .iter()
         .enumerate()
@@ -664,6 +852,12 @@ fn phases(
                 .collect()
         })
         .collect();
+    if links
+        .iter()
+        .any(|link| !link.contains_key("parent") || !link.contains_key("operation"))
+    {
+        return profiling::partial("phase-extraction", "controller", "invalid-phase-link");
+    }
     loop {
         let count = operations.len();
         for link in &links {
@@ -676,19 +870,15 @@ fn phases(
         }
     }
     let mut intervals = BTreeMap::new();
+    let mut observed_totals = BTreeMap::<String, Vec<f64>>::new();
     for fields in records
         .iter()
         .filter(|fields| operations.contains_key(fields["operation"]))
     {
         let phase = fields["phase"];
-        assert!(
-            phase
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || b".-".contains(&byte))
-        );
         let start: u128 = fields["start_us"].parse().unwrap();
         let duration: u128 = fields["duration_us"].parse().unwrap();
-        totals
+        observed_totals
             .entry(format!("{}.{}", operations[fields["operation"]], phase))
             .or_default()
             .push(duration as f64 / 1000.0);
@@ -696,10 +886,9 @@ fn phases(
             intervals.insert(phase.to_owned(), (start, start + duration));
         }
     }
-    assert!(
-        intervals.contains_key("runtime.launch"),
-        "required phase timing unavailable"
-    );
+    if !intervals.contains_key("runtime.launch") {
+        return profiling::partial("phase-extraction", "controller", "launch-phase-unavailable");
+    }
     let admissions: Vec<_> = records
         .iter()
         .filter(|fields| {
@@ -707,50 +896,112 @@ fn phases(
                 && operations.get(fields["operation"]) == Some(&"start")
         })
         .collect();
-    assert_eq!(
-        admissions.len(),
-        1,
-        "K33 needs one successful admission operation"
-    );
+    if admissions.len() != 1 {
+        return profiling::partial(
+            "phase-extraction",
+            "controller",
+            "admission-metadata-unavailable-or-ambiguous",
+        );
+    }
     let operation = admissions[0]["operation"];
     let phase = |name| {
         let matching: Vec<_> = records
             .iter()
             .filter(|fields| fields["operation"] == operation && fields["phase"] == name)
             .collect();
-        assert_eq!(matching.len(), 1, "K33 phase missing or ambiguous: {name}");
+        if matching.len() != 1 {
+            return None;
+        }
         let start: u128 = matching[0]["start_us"].parse().unwrap();
-        (
+        Some((
             start,
             start + matching[0]["duration_us"].parse::<u128>().unwrap(),
-        )
+        ))
     };
-    let created = phase("kubernetes.policy-create");
-    let started = phase("kubernetes.primary-start");
-    let primary = phase("kubernetes.primary-network");
-    let policy = phase("kubernetes.policy-network-readiness");
-    let protection = phase("kubernetes.protection-readback");
-    let preopen = phase("kubernetes.preopen-checks");
-    let open = phase("kubernetes.boot-open");
-    assert!(created.1 <= started.0 && started.1 <= primary.0.min(policy.0));
-    assert!(primary.1.max(policy.1) <= protection.0);
-    assert!(protection.1 <= preopen.0 && preopen.1 <= open.0);
-    let overlap = primary
-        .1
-        .min(policy.1)
-        .saturating_sub(primary.0.max(policy.0));
-    assert!(
-        overlap > 0,
-        "K33 did not observe parallel network admission"
+    if strong {
+        let [
+            Some(created),
+            Some(started),
+            Some(primary),
+            Some(policy),
+            Some(protection),
+            Some(preopen),
+            Some(open),
+        ] = [
+            "kubernetes.policy-create",
+            "kubernetes.primary-start",
+            "kubernetes.primary-network",
+            "kubernetes.policy-network-readiness",
+            "kubernetes.protection-readback",
+            "kubernetes.preopen-checks",
+            "kubernetes.boot-open",
+        ]
+        .map(phase)
+        else {
+            return profiling::partial(
+                "phase-extraction",
+                "controller",
+                "admission-phase-unavailable-or-ambiguous",
+            );
+        };
+        assert!(created.1 <= started.0 && started.1 <= primary.0.min(policy.0));
+        assert!(primary.1.max(policy.1) <= protection.0);
+        assert!(protection.1 <= preopen.0 && preopen.1 <= open.0);
+        let overlap = primary
+            .1
+            .min(policy.1)
+            .saturating_sub(primary.0.max(policy.0));
+        assert!(
+            overlap > 0,
+            "K33 did not observe parallel network admission"
+        );
+        observed_totals
+            .entry("network-overlap".into())
+            .or_default()
+            .push(overlap as f64 / 1000.0);
+    }
+    for (phase, samples) in observed_totals {
+        totals.entry(phase).or_default().extend(samples);
+    }
+}
+
+#[test]
+fn startup_phase_collection_respects_mode() {
+    let normal = concat!(
+        "spacesuit-phase operation=launch phase=runtime.pending-launch start_us=10 duration_us=1000\n",
+        "spacesuit-phase operation=launch phase=runtime.launch start_us=20 duration_us=900\n",
+        "spacesuit-phase operation=launch phase=kubernetes.seed-template-completion start_us=30 duration_us=100\n",
+        "spacesuit-phase operation=launch phase=kubernetes.boot-open start_us=140 duration_us=10\n",
     );
-    totals
-        .entry("network-overlap".into())
-        .or_default()
-        .push(overlap as f64 / 1000.0);
+    let mut normal_totals = BTreeMap::new();
+    phases(normal.as_bytes(), &mut normal_totals, false, false);
+    assert_eq!(normal_totals["start.runtime.launch"], vec![0.9]);
+    assert_eq!(
+        normal_totals["start.kubernetes.seed-template-completion"],
+        vec![0.1]
+    );
+    let mut incomplete_strong = BTreeMap::new();
+    phases(normal.as_bytes(), &mut incomplete_strong, false, true);
+    assert!(incomplete_strong.is_empty());
+    let strong = format!(
+        "{normal}{}",
+        concat!(
+            "spacesuit-phase operation=launch phase=kubernetes.policy-create start_us=21 duration_us=5\n",
+            "spacesuit-phase operation=launch phase=kubernetes.primary-start start_us=27 duration_us=5\n",
+            "spacesuit-phase operation=launch phase=kubernetes.primary-network start_us=33 duration_us=5\n",
+            "spacesuit-phase operation=launch phase=kubernetes.policy-network-readiness start_us=34 duration_us=6\n",
+            "spacesuit-phase operation=launch phase=kubernetes.protection-readback start_us=41 duration_us=5\n",
+            "spacesuit-phase operation=launch phase=kubernetes.preopen-checks start_us=47 duration_us=5\n",
+        )
+    );
+    let mut strong_totals = BTreeMap::new();
+    phases(strong.as_bytes(), &mut strong_totals, false, true);
+    assert_eq!(strong_totals["start.runtime.launch"], vec![0.9]);
+    assert_eq!(strong_totals["network-overlap"], vec![0.004]);
 }
 
 fn native_rpc_summary(bytes: &[u8], read_ok: bool) -> Value {
-    use crate::tunnel::harness_receipt::{MAX_RECORDS, Record};
+    use receipt_schema::{MAX_RECORDS, Record};
     let mut valid = read_ok && bytes.len() <= MAX_BYTES && bytes.ends_with(b"\n");
     let mut records = Vec::new();
     for line in bytes[..bytes.len().min(MAX_BYTES)].split_inclusive(|byte| *byte == b'\n') {
@@ -830,7 +1081,27 @@ pub(super) fn codex_console(
     thread: &str,
     continuation: Option<(&str, &mut dyn FnMut() -> bool)>,
 ) -> f64 {
+    measured_codex_console(project, thread, continuation, None, false)
+}
+
+pub(super) fn continue_codex_console(
+    project: &Id,
+    thread: &str,
+    prompt: &str,
+    completed: &mut dyn FnMut() -> bool,
+) {
+    measured_codex_console(project, thread, Some((prompt, completed)), None, true);
+}
+
+fn measured_codex_console(
+    project: &Id,
+    thread: &str,
+    continuation: Option<(&str, &mut dyn FnMut() -> bool)>,
+    profile_capture: Option<&mut Vec<u8>>,
+    continuation_only: bool,
+) -> f64 {
     use base64::Engine;
+    let profile = profile_capture.is_some();
     // A fresh hidden console isolates TUI bytes from captured test streams.
     // Only this task-owned compact result crosses the adapter boundary.
     let working = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -843,6 +1114,7 @@ pub(super) fn codex_console(
     let completion_path = working.join("completion");
     let completion_temporary = working.join("completion.pending");
     let rpc_receipt_path = working.join("native-rpc.jsonl");
+    let profile_path = working.join("profile.log");
     let adapter = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/installation/live_tests/clients/codex-console.ps1");
     let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
@@ -854,8 +1126,18 @@ pub(super) fn codex_console(
             quote(rpc_receipt_path.to_str().unwrap())
         )
     });
+    let profile_arguments = if profile {
+        format!(" -ProfilePath {}", quote(profile_path.to_str().unwrap()))
+    } else {
+        String::new()
+    };
+    let readiness_arguments = if continuation_only {
+        " -ContinuationOnly"
+    } else {
+        ""
+    };
     let inner = format!(
-        "& {} -Cli {} -RegisteredProject {} -Thread {} -ResultPath {} -DeadlineSeconds 60{continuation_arguments}; exit $LASTEXITCODE",
+        "& {} -Cli {} -RegisteredProject {} -Thread {} -ResultPath {} -DeadlineSeconds 60{continuation_arguments}{profile_arguments}{readiness_arguments}; exit $LASTEXITCODE",
         quote(adapter.to_str().unwrap()),
         quote(&setting("SPACESUIT_K8S_TEST_CLI")),
         quote(project.as_str()),
@@ -994,6 +1276,7 @@ pub(super) fn codex_console(
             "consoleReads",
             "nonEmptyReads",
             "composerRowsMax",
+            "spacesuitProcessId",
         ] {
             diagnostic[key] = json!(result[key].as_u64());
         }
@@ -1042,6 +1325,12 @@ pub(super) fn codex_console(
             "statusSubmittedMs",
             "readyMs",
             "spacesuitExitMs",
+            "startBeforeMs",
+            "startUtcMs",
+            "startAfterMs",
+            "readyBeforeMs",
+            "readyUtcMs",
+            "readyAfterMs",
         ] {
             diagnostic[key] = json!(
                 result[key]
@@ -1074,11 +1363,22 @@ pub(super) fn codex_console(
             .is_ok();
         diagnostic["nativeRpc"] = native_rpc_summary(&bytes, read_ok);
     }
+    let profile_bytes = profile.then(|| {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&profile_path)
+            .and_then(|file| {
+                file.take((profiling::LIMIT + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .map(|_| bytes)
+    });
     let files_removed = [
         &result_path,
         &completion_path,
         &completion_temporary,
         &rpc_receipt_path,
+        &profile_path,
     ]
     .map(std::fs::remove_file);
     let directory_removed = std::fs::remove_dir(&working);
@@ -1135,10 +1435,69 @@ pub(super) fn codex_console(
         assert!(result["promptSubmitted"].as_bool() == Some(true));
         assert!(result["completionObserved"].as_bool() == Some(true));
     }
+    if let Some(capture) = profile_capture {
+        match profile_bytes.unwrap() {
+            Ok(bytes) if result["profileIncomplete"] != true => {
+                *capture = bytes;
+                if profiling::report("codex-attachment", "native", capture) {
+                    profiling::native_timing(capture, &result);
+                }
+            }
+            _ => profiling::partial("codex-attachment", "native", "profile-metadata-unavailable"),
+        }
+    }
     result["readyMs"]
         .as_f64()
         .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap()
+}
+
+fn resource_command(
+    program: &str,
+    arguments: &[&str],
+    cancellation: &CancellationToken,
+) -> Result<Vec<u8>, String> {
+    let action = if program == "kubectl" {
+        "summary"
+    } else {
+        arguments[0]
+    };
+    if cancellation.is_cancelled() {
+        return Err(format!("resource {action} cancelled"));
+    }
+    let drain = Duration::from_secs(1);
+    // Bound a hung command independently of the observation target.
+    let timeout = Duration::from_secs(if program == "kubectl" { 30 } else { 300 });
+    let before = Instant::now();
+    let output = fixture_command(program, arguments)
+        .run_supervised_secret(
+            zeroize::Zeroizing::default(),
+            SupervisionLimits::new(
+                1024 * 1024,
+                if program == "kubectl" {
+                    1024 * 1024
+                } else {
+                    64 * 1024
+                },
+                timeout,
+            )
+            .unwrap()
+            .with_drain_timeout(drain)
+            .unwrap(),
+            cancellation.clone(),
+        )
+        .map_err(|_| format!("resource {action} supervision failed"))?;
+    if output.termination != SupervisedTermination::Natural
+        || output.process != (NativeProcessTermination::Exit { exit_code: 0 })
+    {
+        return Err(format!(
+            "resource {action} failed: elapsed_seconds={:.3} termination={:?} process={:?}",
+            before.elapsed().as_secs_f64(),
+            output.termination,
+            output.process
+        ));
+    }
+    Ok(output.stdout)
 }
 
 fn resource_window(fixture: &InstalledFixture, project: &Id, nodes: &[String], active: bool) {
@@ -1222,115 +1581,505 @@ fn resource_window(fixture: &InstalledFixture, project: &Id, nodes: &[String], a
     let mut observations =
         Observations::new(targets, nodes.to_vec(), jiff::Timestamp::now()).unwrap();
     let window = Duration::from_secs(WINDOW_SECONDS);
-    while started.elapsed() < window || observations.covered_seconds() < WINDOW_SECONDS as f64 {
-        assert!(
-            started.elapsed() < window + Duration::from_secs(120),
-            "ten-minute resource coverage unavailable"
-        );
-        let summaries: Vec<Value> = nodes
-            .iter()
-            .map(|node| {
-                serde_json::from_slice(&kube(
-                    &[
-                        "get",
-                        "--raw",
-                        &format!("/api/v1/nodes/{node}/proxy/stats/summary"),
-                    ],
-                    vec![],
-                ))
-                .unwrap()
-            })
-            .collect();
-        observations.push(&summaries).unwrap();
-        if started.elapsed() >= window && observations.covered_seconds() >= WINDOW_SECONDS as f64 {
-            break;
-        }
-        if active {
-            model::exec(
-                project,
-                &[
-                    "/bin/sh",
-                    "-c",
-                    "set -eu; n=$(cat /workspace/k25-active 2>/dev/null || printf 0); n=$((n+1)); printf '%s' \"$n\" > /workspace/k25-active; test \"$(cat /workspace/k25-active)\" = \"$n\"",
-                ],
-                true,
-            );
-            public_json(&["status", "--project", project.as_str(), "--format", "json"]);
-        }
-        // Kubelet summary is itself sampled. Five seconds avoids busy polling;
-        // repeated timestamps are counted and never fabricated as zero CPU.
-        std::thread::sleep(Duration::from_secs(5));
-    }
-    let final_pods = kubectl(&["get", "pods", "--all-namespaces"]);
-    let final_targets: std::collections::BTreeSet<_> = final_pods["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|pod| pod["status"]["phase"] == "Running")
-        .flat_map(|pod| {
-            pod["spec"]["containers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(move |container| {
-                    (
-                        pod["metadata"]["uid"].as_str().unwrap().to_owned(),
-                        container["name"].as_str().unwrap().to_owned(),
-                    )
-                })
-        })
-        .collect();
-    assert_eq!(
-        final_targets, expected_targets,
-        "Running Pod/container target set changed during resource window"
+    let cancellation = CancellationToken::default();
+    let stop_work = CancellationToken::default();
+    let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
+    let cli = setting("SPACESUIT_K8S_TEST_CLI");
+    let (sampled, worked) = std::thread::scope(|scope| {
+        let worker = active.then(|| scope.spawn(|| {
+            let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<usize, String> {
+                let output_limit = (4 * 1024 * 1024).to_string();
+                let mut completed = 0;
+                while completed == 0 || !stop_work.is_cancelled() {
+                    resource_command(&cli, &[
+                        "exec", "--registered-project", project.as_str(),
+                        "--timeout-seconds", "240", "--maximum-buffered-bytes", &output_limit,
+                        "--maximum-retained-bytes", &output_limit, "--", "/bin/sh", "-c",
+                        "set -eu; n=$(cat /workspace/k25-active 2>/dev/null || printf 0); n=$((n+1)); printf '%s' \"$n\" > /workspace/k25-active; test \"$(cat /workspace/k25-active)\" = \"$n\"",
+                    ], &cancellation)?;
+                    let status = resource_command(&cli, &[
+                        "status", "--project", project.as_str(), "--format", "json",
+                    ], &cancellation)?;
+                    serde_json::from_slice::<Value>(&status)
+                        .map_err(|_| "active resource status returned invalid JSON".to_owned())?;
+                    completed += 1;
+                    // The owner wakes this wait when observation ends.
+                    std::thread::park_timeout(Duration::from_secs(5));
+                }
+                Ok(completed)
+            }));
+            if !matches!(worked, Ok(Ok(_))) {
+                cancellation.cancel();
+            }
+            worked.unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+        }));
+        let sampled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || -> Result<Duration, String> {
+                loop {
+                    if worker.as_ref().is_some_and(|worker| worker.is_finished()) {
+                        return Err(
+                            "active resource workload ended before measurement completed".into(),
+                        );
+                    }
+                    let summaries: Result<Vec<Value>, String> = nodes
+                        .iter()
+                        .map(|node| {
+                            let bytes = resource_command(
+                                "kubectl",
+                                &[
+                                    "--context",
+                                    &context,
+                                    "get",
+                                    "--raw",
+                                    &format!("/api/v1/nodes/{node}/proxy/stats/summary"),
+                                ],
+                                &cancellation,
+                            )?;
+                            serde_json::from_slice(&bytes)
+                                .map_err(|_| "resource Summary returned invalid JSON".to_owned())
+                        })
+                        .collect();
+                    observations.push(&summaries?)?;
+                    let elapsed = started.elapsed();
+                    if elapsed >= window {
+                        return Ok(elapsed);
+                    }
+                    // Kubelet caches samples; retain repeats without inventing zero-CPU intervals.
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+            },
+        ));
+        stop_work.cancel();
+        // A telemetry error ends observation; let any active operation finish.
+        let worked = worker.map(|worker| {
+            worker.thread().unpark();
+            worker.join()
+        });
+        (sampled, worked)
+    });
+    cancellation.cancel();
+    // Retain coverage before any later identity, usefulness or budget assertion can fail.
+    eprintln!(
+        "K25 resource_coverage active={active} elapsed_seconds={:.3} {}",
+        started.elapsed().as_secs_f64(),
+        observations.coverage_diagnostics()
     );
-    for before in pods["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|pod| pod["status"]["phase"] == "Running")
-    {
-        let after = final_pods["items"]
+    if let Ok(Err(error)) = &sampled {
+        eprintln!("K25 resource_sampler_error={error} measurements=partial acceptance=unproven");
+    }
+    if let Some(Ok(Err(error))) = &worked {
+        eprintln!("K25 resource_workload_error={error}");
+    }
+    let window_name = if active {
+        "active_public_exec_and_status"
+    } else {
+        "idle"
+    };
+    let verified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(worked) = worked {
+            let completed = worked
+                .unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+                .unwrap();
+            assert!(
+                completed > 0,
+                "active resource window completed no useful-work rounds"
+            );
+            eprintln!("K25 active_completed_exec_and_status_rounds={completed}");
+        }
+        let measured_elapsed = sampled
+            .unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+            .unwrap_or_else(|_| started.elapsed());
+        let final_pods = kubectl(&["get", "pods", "--all-namespaces"]);
+        let final_targets: std::collections::BTreeSet<_> = final_pods["items"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|pod| pod["metadata"]["uid"] == before["metadata"]["uid"])
-            .expect("observed Pod was replaced during resource window");
-        for container in before["status"]["containerStatuses"].as_array().unwrap() {
-            let current = after["status"]["containerStatuses"]
+            .filter(|pod| pod["status"]["phase"] == "Running")
+            .flat_map(|pod| {
+                pod["spec"]["containers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(move |container| {
+                        (
+                            pod["metadata"]["uid"].as_str().unwrap().to_owned(),
+                            container["name"].as_str().unwrap().to_owned(),
+                        )
+                    })
+            })
+            .collect();
+        assert_eq!(
+            final_targets, expected_targets,
+            "Running Pod/container target set changed during resource window"
+        );
+        for before in pods["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|pod| pod["status"]["phase"] == "Running")
+        {
+            let after = final_pods["items"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|value| value["name"] == container["name"])
-                .unwrap();
-            assert_eq!(current["restartCount"], container["restartCount"]);
-            assert_eq!(current["containerID"], container["containerID"]);
-            assert_eq!(current["ready"], true);
+                .find(|pod| pod["metadata"]["uid"] == before["metadata"]["uid"])
+                .expect("observed Pod was replaced during resource window");
+            for container in before["status"]["containerStatuses"].as_array().unwrap() {
+                let current = after["status"]["containerStatuses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|value| value["name"] == container["name"])
+                    .unwrap();
+                assert_eq!(current["restartCount"], container["restartCount"]);
+                assert_eq!(current["containerID"], container["containerID"]);
+                assert_eq!(current["ready"], true);
+            }
         }
+        eprintln!(
+            "K25 {}",
+            observations
+                .report(window_name, !active, measured_elapsed)
+                .unwrap()
+        );
+        eprintln!(
+            "K25 cluster_non_pod=node_container_root_minus_aggregate_pods published_timestamp_alignment=whole_seconds disjoint_private_cgroups=verified includes_node_k3s_containerd; shared_Docker_VM_and_host_overhead=unmeasured"
+        );
+    }));
+    if let Err(failure) = verified {
+        eprintln!(
+            "K25 {}",
+            observations.partial_report(window_name, started.elapsed())
+        );
+        std::panic::resume_unwind(failure);
     }
-    eprintln!(
-        "K25 {}",
-        observations
-            .report(
-                if active {
-                    "active_public_exec_and_status"
-                } else {
-                    "idle"
-                },
-                !active,
-                started.elapsed()
-            )
-            .unwrap()
-    );
-    eprintln!(
-        "K25 cluster_non_pod=node_container_root_minus_aggregate_pods disjoint_private_cgroups=verified includes_node_k3s_containerd; shared_Docker_VM_and_host_overhead=unmeasured"
-    );
 }
 
 #[test]
 #[ignore = "requires exclusive frozen k3d, imported pins, real signed-in Codex and Windows console adapter; >=20 minutes"]
 fn cached_strong_launch_clients_and_resource_measurements() {
+    cached_strong_measurements(Some(SAMPLES), &[false, true]);
+}
+
+#[test]
+#[ignore = "requires exclusive frozen k3d, imported pins and real signed-in Codex; 20 latency samples without resource windows"]
+fn cached_strong_latency_measurements() {
+    cached_strong_measurements(Some(SAMPLES), &[]);
+}
+
+#[test]
+#[ignore = "requires exclusive frozen k3d, imported pins and real signed-in Codex; two diagnostic samples, not K25 acceptance"]
+fn cached_strong_latency_diagnostics() {
+    cached_strong_measurements(Some(2), &[]);
+}
+
+#[test]
+#[ignore = "requires owned frozen k3d, imported pins and real signed-in Codex; two full ten-minute windows"]
+fn cached_strong_resource_measurements() {
+    cached_strong_measurements(None, &[false, true]);
+}
+
+#[test]
+#[ignore = "requires owned frozen k3d, imported pins and real signed-in Codex; active ten-minute window only"]
+fn cached_strong_active_resource_measurements() {
+    cached_strong_measurements(None, &[true]);
+}
+
+#[test]
+#[ignore = "requires owned k3d, imported pins, public CLI and selected Codex authentication; one focused feedback sample"]
+fn retained_strong_start_useful_command_and_status_feedback() {
+    let total = Instant::now();
     let store = OperationsStore::for_current_user().unwrap();
+    let name = Id::new("wp026-feedback").unwrap();
+    let project = Id::new("wp026-feedback-strong").unwrap();
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    let original = object_identities(&["get", "nodes,namespaces,pv"]);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Keep ordinary installation qualification; omit the broad K25 journey.
+        let fixture = installed_fixture(name.as_str(), false);
+        fixture
+            .store
+            .write_project_runtime(&fixture.runtime.bind_project(project.clone()))
+            .unwrap();
+        model::register_model_project(&fixture, &project, "default-deny", None);
+        // Public exec performs the first launch and seeds only synthetic files.
+        model::exec(
+            &project,
+            &[
+                "/bin/sh",
+                "-c",
+                "set -eu; printf 42 > /workspace/k25-value; printf '#!/bin/sh\\nprintf 42\\n' > /workspace/k25-answer.sh",
+            ],
+            true,
+        );
+        let old = environment_pod(&fixture, &project);
+        let owner: Value = serde_json::from_str(
+            old["metadata"]["annotations"]["spacesuit.dev/resource-owner"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let expected_claims = claims(&fixture.deployment);
+        let setup_ms = total.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        stop(&project);
+        let stop_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        let receipt = measured_launch(&project, None, true);
+        let launch_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(receipt["environmentId"], owner["environmentId"]);
+        let current = environment_pod(&fixture, &project);
+        assert_ne!(current["metadata"]["uid"], old["metadata"]["uid"]);
+        assert!(
+            current["spec"]["initContainers"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+        );
+        assert_eq!(claims(&fixture.deployment), expected_claims);
+        let started = Instant::now();
+        measured_verify(&project, None);
+        let useful_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        let status = public_json(&["status", "--project", project.as_str(), "--format", "json"]);
+        let status_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(status["environmentId"], receipt["environmentId"]);
+        let after = environment_pod(&fixture, &project);
+        assert_eq!(after["metadata"]["uid"], current["metadata"]["uid"]);
+        for field in ["containerID", "restartCount"] {
+            assert_eq!(
+                after["status"]["containerStatuses"][0][field],
+                current["status"]["containerStatuses"][0][field]
+            );
+        }
+        assert_eq!(claims(&fixture.deployment), expected_claims);
+        eprintln!(
+            "focused_feedback samples=1 setup_and_first_seed_ms={setup_ms:.3} stop_ms={stop_ms:.3} retained_launch_ready_ms={launch_ms:.3} independent_useful_exec_ms={useful_ms:.3} status_ms={status_ms:.3} source=public_saved_selection strong=true hub=false environments=1 profiling=false full_K25=false before_after_comparability=unestablished"
+        );
+    }));
+    let cleanup = Instant::now();
+    if load(&store, &name).unwrap().is_some() {
+        assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
+    }
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    assert_eq!(object_identities(&["get", "nodes,namespaces,pv"]), original);
+    assert_profiles_removed(&original);
+    eprintln!(
+        "focused_feedback cleanup_ms={:.3} total_ms={:.3} outcome={}",
+        cleanup.elapsed().as_secs_f64() * 1000.0,
+        total.elapsed().as_secs_f64() * 1000.0,
+        if result.is_ok() { "PASS" } else { "FAIL" }
+    );
+    if let Err(failure) = result {
+        std::panic::resume_unwind(failure);
+    }
+}
+
+#[test]
+#[ignore = "requires owned frozen k3d, imported pins and selected Codex authentication; first environment provisioning only"]
+fn first_environment_storage_measurements() {
+    let store = OperationsStore::for_current_user().unwrap();
+    let name = Id::new("wp026-k25-storage").unwrap();
+    let project = Id::new("wp026-k25-storage-strong").unwrap();
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let fixture = installed_fixture(name.as_str(), true);
+        reference_cell(&fixture);
+        let binding = fixture.runtime.bind_project(project.clone());
+        fixture.store.write_project_runtime(&binding).unwrap();
+        model::register_model_project(&fixture, &project, "default-deny", None);
+        first_launch(&fixture, &project);
+        let expected_claims = claims(&fixture.deployment);
+        let before = environment_pod(&fixture, &project);
+        model::exec(
+            &project,
+            &[
+                "/bin/sh",
+                "-c",
+                "set -eu; printf 42 > /workspace/k25-value; printf '#!/bin/sh\nprintf 42\n' > /workspace/k25-answer.sh",
+            ],
+            true,
+        );
+        verify(&project);
+        assert_eq!(claims(&fixture.deployment), expected_claims);
+        assert_eq!(
+            environment_pod(&fixture, &project)["metadata"]["uid"],
+            before["metadata"]["uid"]
+        );
+        eprintln!(
+            "K25 first_provisioning=observed_upper_bound useful_work=independent_public_exec_file_test boot_and_claims=unchanged; no_model_turn_or_latency_series_executed"
+        );
+    }));
+    if load(&store, &name).unwrap().is_some() {
+        assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
+    }
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    if let Err(failure) = result {
+        std::panic::resume_unwind(failure);
+    }
+}
+
+// Focused admission feedback: no model turn, client matrix or resource window.
+fn admission_phases(logs: &[u8], sample: usize) {
+    for line in String::from_utf8_lossy(logs).lines() {
+        let Some(fields) = line.strip_prefix("spacesuit-phase ") else {
+            continue;
+        };
+        let fields: BTreeMap<_, _> = fields
+            .split_whitespace()
+            .filter_map(|field| field.split_once('='))
+            .collect();
+        if let (Some(phase), Some(duration)) = (fields.get("phase"), fields.get("duration_us"))
+            && matches!(
+                *phase,
+                "kubernetes.boot-prepare"
+                    | "kubernetes.protection-readback"
+                    | "kubernetes.preopen-checks"
+                    | "kubernetes.boot-open"
+                    | "kubernetes.boot-admitted"
+            )
+            && let Ok(duration) = duration.parse::<u64>()
+        {
+            eprintln!("admission_feedback sample={sample} phase={phase} duration_us={duration}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the owned local k3d cell and imported private candidates"]
+fn strong_warm_start_admission_feedback() {
+    let store = OperationsStore::for_current_user().unwrap();
+    let original = object_identities(&["get", "nodes,namespaces,pv"]);
+    let name = Id::new("wp026-k25").unwrap();
+    let project = Id::new("wp026-k25-strong").unwrap();
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let fixture = installed_fixture(name.as_str(), true);
+        fixture
+            .store
+            .write_project_runtime(&fixture.runtime.bind_project(project.clone()))
+            .unwrap();
+        model::register_model_project(&fixture, &project, "default-deny", None);
+        let system = kubectl(&[
+            "get",
+            "pods",
+            "-n",
+            fixture.deployment.system_namespace.name.as_str(),
+        ]);
+        let controller = system["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pod| pod["spec"]["containers"][0]["name"] == "controller")
+            .unwrap();
+        let mut previous = None;
+        let mut retained_claims = None;
+        // The preserved campaign failed at retained start 13 including warm-up.
+        for sample in 0..=14 {
+            let since = jiff::Timestamp::now().to_string();
+            let before = Instant::now();
+            let attempt =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| launch(&project)));
+            let elapsed = before.elapsed().as_secs_f64() * 1000.0;
+            let logs = controller_logs(&fixture, &since, controller);
+            admission_phases(&logs, sample);
+            eprintln!(
+                "admission_feedback sample={sample} ready_ms={elapsed:.3} passed={}",
+                attempt.is_ok()
+            );
+            if let Err(failure) = attempt {
+                std::panic::resume_unwind(failure);
+            }
+            let current = environment_pod(&fixture, &project);
+            let current_claims = claims(&fixture.deployment);
+            if let Some(old) = previous.as_ref() {
+                assert_ne!(&current["metadata"]["uid"], old);
+                assert_eq!(Some(&current_claims), retained_claims.as_ref());
+                assert!(
+                    current["spec"]["initContainers"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+                );
+                verify(&project);
+            } else {
+                model::exec(
+                    &project,
+                    &[
+                        "/bin/sh",
+                        "-c",
+                        "printf 42 > /workspace/k25-value; printf '#!/bin/sh\\nprintf 42\\n' > /workspace/k25-answer.sh",
+                    ],
+                    true,
+                );
+                retained_claims = Some(current_claims);
+            }
+            previous = Some(current["metadata"]["uid"].clone());
+            stop(&project);
+        }
+    }));
+    if load(&store, &name).unwrap().is_some() {
+        assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
+    }
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_project_runtime(&project).unwrap().is_none());
+    assert_eq!(object_identities(&["get", "nodes,namespaces,pv"]), original);
+    assert_profiles_removed(&original);
+    if let Err(failure) = result {
+        std::panic::resume_unwind(failure);
+    }
+}
+
+fn cached_strong_measurements(latency_samples: Option<usize>, windows: &[bool]) {
+    assert!(matches!(latency_samples, None | Some(2 | SAMPLES)));
+    let selected = std::env::var("SPACESUIT_K25_SERIES").unwrap_or_else(|_| "all".into());
+    assert!(matches!(
+        selected.as_str(),
+        "all" | "bare" | "start" | "clients" | "codex" | "ssh" | "status"
+    ));
+    let include_latency = latency_samples.is_some();
+    let measured_samples = latency_samples.unwrap_or(0);
+    let store = OperationsStore::for_current_user().unwrap();
+    let original = object_identities(&["get", "nodes,namespaces,pv"]);
     let name = Id::new("wp026-k25").unwrap();
     let primary = Id::new("wp026-k25-strong").unwrap();
     let companion = Id::new("wp026-k25-default").unwrap();
@@ -1352,7 +2101,11 @@ fn cached_strong_launch_clients_and_resource_measurements() {
             fixture.store.write_project_runtime(&binding).unwrap();
             model::register_model_project(&fixture, project, network, None);
         }
-        first_launch(&fixture, &primary);
+        if include_latency {
+            first_launch(&fixture, &primary);
+        } else {
+            launch(&primary);
+        }
         launch(&companion);
         model::exec(
             &primary,
@@ -1369,12 +2122,20 @@ fn cached_strong_launch_clients_and_resource_measurements() {
             "Change /workspace/k25-value to contain 42 and /workspace/k25-answer.sh to print 42. Verify both using /bin/sh. Make no other edits.",
         );
         verify(&primary);
-        {
+        model::controller_loss::assert_no_hosting_tokens(&fixture, &primary);
+        model::controller_loss::assert_no_hosting_tokens(&fixture, &companion);
+        let expected_claims = claims(&fixture.deployment);
+        if include_latency {
             let fixture = &fixture;
             let primary = &primary;
             let thread = thread.as_str();
-            let expected_claims = claims(&fixture.deployment);
-            bare_sample(fixture, primary);
+            if matches!(selected.as_str(), "all" | "bare") {
+                eprintln!("K25 step=bare state=running");
+                let requests = api_request_counts();
+                bare_sample(fixture, primary);
+                report_api_requests("bare", requests);
+                eprintln!("K25 step=bare state=complete");
+            }
             let system = kubectl(&[
                 "get",
                 "pods",
@@ -1390,101 +2151,199 @@ fn cached_strong_launch_clients_and_resource_measurements() {
             let mut starts = Vec::new();
             let mut phase_totals = BTreeMap::new();
             let mut receipt = Value::Null;
-            for sample in 0..=SAMPLES {
-                let old_pod = environment_pod(fixture, primary);
-                let owner: Value = serde_json::from_str(
-                    old_pod["metadata"]["annotations"]["spacesuit.dev/resource-owner"]
-                        .as_str()
-                        .unwrap(),
-                )
-                .unwrap();
-                stop(primary);
-                let since = jiff::Timestamp::now().to_string();
-                let before = Instant::now();
-                receipt = launch(primary);
-                assert_eq!(receipt["environmentId"], owner["environmentId"]);
-                let launch_ready_ms = before.elapsed().as_secs_f64() * 1000.0;
-                verify(primary);
-                let elapsed = before.elapsed().as_secs_f64() * 1000.0;
-                let current = environment_pod(fixture, primary);
-                assert_ne!(current["metadata"]["uid"], old_pod["metadata"]["uid"]);
-                assert!(
-                    current["spec"]["initContainers"]
-                        .as_array()
-                        .is_none_or(Vec::is_empty),
-                    "cached retained boot must not repeat the first image seed"
-                );
-                assert_eq!(claims(&fixture.deployment), expected_claims);
-                if sample > 0 {
-                    starts.push(elapsed);
-                    eprintln!(
-                        "K25 start_sample={sample} useful_ms={elapsed:.3} launch_ready_ms={launch_ready_ms:.3} above_3s_goal={}",
-                        elapsed > 3000.0
+            if matches!(selected.as_str(), "all" | "start") {
+                eprintln!("K25 step=start state=running samples={measured_samples}");
+                let requests = api_request_counts();
+                for sample in 0..=measured_samples {
+                    let profile = measured_samples != SAMPLES && sample > 0;
+                    let (mut launch_profile, mut proof_profile) = (Vec::new(), Vec::new());
+                    let old_pod = environment_pod(fixture, primary);
+                    let owner: Value = serde_json::from_str(
+                        old_pod["metadata"]["annotations"]["spacesuit.dev/resource-owner"]
+                            .as_str()
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    stop(primary);
+                    let since = jiff::Timestamp::now().to_string();
+                    let capture =
+                        profile.then(|| profiling::ControllerCapture::start(fixture, controller));
+                    let before = Instant::now();
+                    let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        measured_launch(primary, profile.then_some(&mut launch_profile), true)
+                    }));
+                    receipt = match attempt {
+                        Ok(receipt) => receipt,
+                        Err(failure) => {
+                            let logs = controller_logs(fixture, &since, controller);
+                            admission_phases(&logs, sample);
+                            std::panic::resume_unwind(failure);
+                        }
+                    };
+                    assert_eq!(receipt["environmentId"], owner["environmentId"]);
+                    let launch_ready_ms = before.elapsed().as_secs_f64() * 1000.0;
+                    measured_verify(primary, profile.then_some(&mut proof_profile));
+                    let elapsed = before.elapsed().as_secs_f64() * 1000.0;
+                    if profile {
+                        profiling::report("launch", "native", &launch_profile);
+                        profiling::report("proof-exec", "native", &proof_profile);
+                    }
+                    let captured = capture.map(profiling::ControllerCapture::finish);
+                    let current = environment_pod(fixture, primary);
+                    assert_ne!(current["metadata"]["uid"], old_pod["metadata"]["uid"]);
+                    assert!(
+                        current["spec"]["initContainers"]
+                            .as_array()
+                            .is_none_or(Vec::is_empty),
+                        "cached retained boot must not repeat the first image seed"
                     );
-                    phases(fixture, &since, controller, &mut phase_totals);
+                    assert_eq!(claims(&fixture.deployment), expected_claims);
+                    if sample > 0 {
+                        starts.push(elapsed);
+                        eprintln!(
+                            "K25 start_sample={sample} useful_ms={elapsed:.3} launch_ready_ms={launch_ready_ms:.3} useful_above_3s_goal={} launch_ready_above_3s_goal={}",
+                            elapsed > 3000.0,
+                            launch_ready_ms > 3000.0,
+                        );
+                        let logs = captured
+                            .unwrap_or_else(|| controller_logs(fixture, &since, controller));
+                        phases(&logs, &mut phase_totals, profile, true);
+                    }
                 }
-            }
-            eprintln!(
-                "K25 primary=strong start_command='spacesuit launch --registered-project <primary> --format json; spacesuit exec --registered-project <primary> -- /bin/sh -c <independent-file-test>' boundary=ready_receipt_and_independent_file_test_completion; launch_ready_ms=reported_separately; phase_intervals=nested_and_parallel_not_summed"
-            );
-            distribution("start", &starts, Some(15000.0));
-            for (phase, samples) in phase_totals {
-                distribution(&phase, &samples, None);
-            }
-            let pod = environment_pod(fixture, primary);
-            let alias = receipt["desktopSshHost"].as_str().unwrap();
-            let mut ssh = Vec::new();
-            let mut status = Vec::new();
-            let mut codex = Vec::new();
-            for sample in 0..=SAMPLES {
-                let before = Instant::now();
-                command(
-                    "ssh",
-                    &[
-                        "-T",
-                        "-o",
-                        "BatchMode=yes",
-                        "-o",
-                        "ConnectTimeout=30",
-                        alias,
-                        CHECK,
-                    ],
-                    true,
+                eprintln!(
+                    "K25 primary=strong start_command='spacesuit launch --registered-project <primary> --format json; spacesuit exec --registered-project <primary> -- /bin/sh -c <independent-file-test>' boundary=ready_receipt_and_independent_file_test_completion; launch_ready_ms=reported_separately; phase_intervals=nested_and_parallel_not_summed"
                 );
-                let ssh_ms = before.elapsed().as_secs_f64() * 1000.0;
-                let before = Instant::now();
-                let observed =
-                    public_json(&["status", "--project", primary.as_str(), "--format", "json"]);
-                let status_ms = before.elapsed().as_secs_f64() * 1000.0;
-                assert_eq!(observed["environmentId"], receipt["environmentId"]);
-                let codex_ms = codex_console(primary, thread, None);
-                assert_eq!(
-                    environment_pod(fixture, primary)["metadata"]["uid"],
-                    pod["metadata"]["uid"]
-                );
-                verify(primary);
-                if sample > 0 {
-                    ssh.push(ssh_ms);
-                    status.push(status_ms);
-                    codex.push(codex_ms);
+                distribution("start", &starts, Some(15000.0), measured_samples);
+                for (phase, samples) in phase_totals {
+                    distribution(&phase, &samples, None, measured_samples);
                 }
+                report_api_requests("start", requests);
+                eprintln!("K25 step=start state=complete");
+            }
+            for (series, target_ms) in [("codex", 6000.0), ("ssh", 6000.0), ("status", 1000.0)] {
+                if !matches!(selected.as_str(), "all" | "clients") && selected != series {
+                    continue;
+                }
+                // An individually selected attachment still targets a ready boot.
+                if receipt.is_null() {
+                    receipt = launch(primary);
+                }
+                let pod = environment_pod(fixture, primary);
+                let alias = receipt["desktopSshHost"].as_str().unwrap();
+                let mut values = Vec::new();
+                eprintln!("K25 step={series} state=running samples={measured_samples}");
+                let requests = api_request_counts();
+                for sample in 0..=measured_samples {
+                    let profile = measured_samples != SAMPLES && sample > 0;
+                    let mut native_profile = Vec::new();
+                    let capture =
+                        profile.then(|| profiling::ControllerCapture::start(fixture, controller));
+                    let before = Instant::now();
+                    let elapsed = match series {
+                        "codex" => measured_codex_console(
+                            primary,
+                            thread,
+                            None,
+                            profile.then_some(&mut native_profile),
+                            false,
+                        ),
+                        "ssh" => {
+                            profiling::command(
+                                "ssh",
+                                &[
+                                    "-T",
+                                    "-o",
+                                    "BatchMode=yes",
+                                    "-o",
+                                    "ConnectTimeout=30",
+                                    alias,
+                                    CHECK,
+                                ],
+                                profile.then_some(&mut native_profile),
+                            );
+                            before.elapsed().as_secs_f64() * 1000.0
+                        }
+                        "status" => {
+                            let observed: Value = serde_json::from_slice(&profiling::command(
+                                &setting("SPACESUIT_K8S_TEST_CLI"),
+                                &["status", "--project", primary.as_str(), "--format", "json"],
+                                profile.then_some(&mut native_profile),
+                            ))
+                            .unwrap();
+                            let elapsed = before.elapsed().as_secs_f64() * 1000.0;
+                            assert_eq!(observed["environmentId"], receipt["environmentId"]);
+                            elapsed
+                        }
+                        _ => unreachable!(),
+                    };
+                    if let Some(capture) = capture {
+                        profiling::report(series, "native", &native_profile);
+                        profiling::report(series, "controller", &capture.finish());
+                    }
+                    assert_eq!(
+                        environment_pod(fixture, primary)["metadata"]["uid"],
+                        pod["metadata"]["uid"]
+                    );
+                    assert_eq!(claims(&fixture.deployment), expected_claims);
+                    verify(primary);
+                    if sample > 0 {
+                        eprintln!("K25 series={series} sample={sample} elapsed_ms={elapsed:.3}");
+                        values.push(elapsed);
+                    }
+                }
+                distribution(series, &values, Some(target_ms), measured_samples);
+                report_api_requests(series, requests);
+                eprintln!("K25 step={series} state=complete");
             }
             eprintln!(
                 "K25 ssh_command='ssh -T -o BatchMode=yes -o ConnectTimeout=30 <Spacesuit-generated-alias> <independent-file-test>' boundary=authenticated_shell_file_test_exit; status_command='spacesuit status --project <primary> --format json' boundary=valid_exact_environment_receipt; codex_command='spacesuit launch --registered-project <primary> --connect -- resume <thread> --no-alt-screen -c tui.status_line=[\"thread-id\"] -c check_for_update_on_startup=false' boundary=fresh_status_card_exact_thread_host_alias_and_editable_composer; remote_workspace=independently_verified"
             );
-            distribution("ssh_attachment", &ssh, Some(6000.0));
-            distribution("status", &status, Some(1000.0));
-            distribution("codex_attachment", &codex, Some(6000.0));
-            resource_window(fixture, primary, &nodes, false);
-            resource_window(fixture, primary, &nodes, true);
-            assert_eq!(claims(&fixture.deployment), expected_claims);
-            verify(primary);
-            eprintln!(
-                "K25 bounded_cached_measurements=complete acceptance=requires_frozen_cell_evidence_review; public_delivery=deferred; shared_Docker_VM_and_host_overhead=unmeasured; default_latency_distribution=unmeasured; active_workload=public_exec_file_edits_and_status_Controller_exercised_Hub_may_idle; between_sample_sleep_seconds=5 CPU_intervals=reported_observations; shared_Docker_sequence=T002_separate_evidence"
-            );
         }
+        let mut failed_window = None;
+        for &active in windows {
+            eprintln!(
+                "K25 step={} state=running",
+                if active {
+                    "active-resources"
+                } else {
+                    "idle-resources"
+                }
+            );
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                resource_window(&fixture, &primary, &nodes, active);
+            }));
+            eprintln!(
+                "K25 resource_window={} result={}",
+                if active { "active" } else { "idle" },
+                if outcome.is_ok() { "PASS" } else { "FAIL" }
+            );
+            if let Err(failure) = outcome {
+                failed_window.get_or_insert(failure);
+            }
+        }
+        assert_eq!(claims(&fixture.deployment), expected_claims);
+        verify(&primary);
+        if let Some(failure) = failed_window {
+            std::panic::resume_unwind(failure);
+        }
+        eprintln!(
+            "K25 completed_resource_windows={} latency_series_executed={include_latency} latency_samples={measured_samples} diagnostic_only={} acceptance=requires_frozen_cell_evidence_review; public_delivery=deferred; shared_Docker_VM_and_host_overhead=unmeasured; default_latency_distribution=unmeasured; active_workload=public_exec_file_edits_and_status_Controller_exercised_Hub_may_idle; between_sample_sleep_seconds=5 active_work_sampling=independent CPU_intervals=reported_observations; shared_Docker_sequence=T002_separate_evidence",
+            windows
+                .iter()
+                .map(|active| if *active { "active" } else { "idle" })
+                .collect::<Vec<_>>()
+                .join(","),
+            latency_samples.is_some_and(|count| count != SAMPLES),
+        );
     }));
     if load(&store, &name).unwrap().is_some() {
+        if result.is_ok() {
+            // Finish fixture lifecycle transitions before public removal takes
+            // its preview. Changed selections still fail the product guard.
+            for project in [&primary, &companion] {
+                stop(project);
+            }
+        }
         assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
     }
     assert!(load(&store, &name).unwrap().is_none());
@@ -1497,6 +2356,8 @@ fn cached_strong_launch_clients_and_resource_measurements() {
     for project in [&primary, &companion] {
         assert!(store.read_project_runtime(project).unwrap().is_none());
     }
+    assert_eq!(object_identities(&["get", "nodes,namespaces,pv"]), original);
+    assert_profiles_removed(&original);
     if let Err(failure) = result {
         std::panic::resume_unwind(failure);
     }

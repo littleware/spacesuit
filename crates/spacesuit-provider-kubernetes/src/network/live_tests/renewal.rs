@@ -5,24 +5,354 @@ use super::control::{
 };
 use super::*;
 use crate::installation::tls::tests::{InvalidPeer, invalid_client};
+use crate::{KubernetesResourceSet, KubernetesRuntimeProvider, KubernetesStream};
 use k8s_openapi::api::{
     apps::v1::StatefulSet,
     core::v1::{PersistentVolume, PersistentVolumeClaim, Secret},
     rbac::v1::{PolicyRule, Role},
 };
 use kube::api::{Patch, PatchParams};
-use spacesuit_core::runtime_control::{
-    RuntimeControllerControlRequest, RuntimeControllerControlResponse, hub_control,
-    private_tls::ControlTlsRole, read_runtime_controller_frame, write_runtime_controller_frame,
+use spacesuit_core::{
+    backend::{
+        ContainerImage, DevContainerAttachIdentity, RuntimeEffect, RuntimeResources,
+        RuntimeWorkspaceRequest, removal_preview,
+    },
+    configuration::{ConfigurationDocument, ResolvedPlan},
+    network_control::{KubernetesProgramDisposition, KubernetesProgramState},
+    operations::{DestructiveOperation, DurabilityScope},
+    projections::PreparedProjectionSet,
+    runtime_control::{
+        RuntimeControllerControlRequest, RuntimeControllerControlResponse, hub_control,
+        private_tls::ControlTlsRole, read_runtime_controller_frame, write_runtime_controller_frame,
+    },
 };
 use std::io;
 use zeroize::Zeroizing;
+
+// Leave finite room for Controller readiness, primary admission and invalid
+// peers before the actual renewal deadline. All held transport bounds derive
+// from the same lead so they cannot expire first and mimic revocation.
+const RENEWAL_LEAD_SECONDS: u64 = 420;
+pub(super) const RENEWAL_WAIT: Duration = Duration::from_secs(RENEWAL_LEAD_SECONDS + 60);
 
 fn unavailable() -> crate::KubernetesError {
     crate::KubernetesError::new(
         crate::KubernetesReason::AdmissionFailed,
         "automatic control certificate renewal did not complete",
     )
+}
+
+// One admitted Default environment owns a finite, deterministic writer. The
+// outer installation test retains this owner even when a renewal assertion fails.
+pub(super) struct ProtectedWork {
+    provider: KubernetesRuntimeProvider,
+    plan: ResolvedPlan,
+    resources: KubernetesResourceSet,
+    stream: Option<KubernetesStream>,
+    progress: u64,
+}
+
+impl ProtectedWork {
+    fn create(
+        client: &KubernetesClient,
+        deployment: &Deployment,
+    ) -> Result<Self, crate::KubernetesError> {
+        let document = json!({"schema_version":"1","project":{"name":"renewal-work"},"runtime":"qualification","workspace":{"mode":"local-only"},"container":{"engine":{"host":"deny","private":{"enabled":false}}},"network":{"mode":"default-allow"}});
+        let configuration =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&document).unwrap())
+                .unwrap()
+                .with_kubernetes_backend(&deployment.backend_configuration()?)
+                .unwrap();
+        let sources = client.prepare_source_bindings(deployment, &[])?;
+        let discovery = client.discover_runtime(deployment)?;
+        let binding = discovery.plan_binding(deployment, &sources)?;
+        let plan = compile_environment_plan(&configuration, &discovery, &binding);
+        let request = RuntimeWorkspaceRequest {
+            image_root_layout: (!configuration.network_control_enabled()).then(|| {
+                fixture_image_layout(&std::env::var("SPACESUIT_K8S_NETWORK_TEST_IMAGE").unwrap())
+            }),
+            workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
+            configuration,
+            codex_egress: None,
+            environment_instance: Default::default(),
+            image: ContainerImage::new(std::env::var("SPACESUIT_K8S_NETWORK_TEST_IMAGE").unwrap())
+                .unwrap(),
+            dev_container_attach: DevContainerAttachIdentity::for_project_root(
+                &std::env::current_dir().unwrap(),
+            )
+            .unwrap(),
+            projections: PreparedProjectionSet {
+                mounts: Vec::new(),
+                environment: Vec::new(),
+                files: Vec::new(),
+                context_injection: Vec::new(),
+                forwarded_secrets: Vec::new(),
+                authentication: None,
+                managed_codex_requirements: None,
+            },
+            prior: None,
+            rebuild: false,
+            cleanup: None,
+        };
+        let provider = KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?;
+        let operation = Id::new("create-renewal-work").unwrap();
+        let response = provider
+            .realize_environment(
+                &RuntimeEffect::new(&operation, "realize", &plan).unwrap(),
+                &request,
+            )
+            .map_err(|error| crate::KubernetesError {
+                reason: crate::KubernetesReason::StateIncompatible,
+                detail: "renewal protected-work admission failed",
+                may_have_mutated: error.may_have_mutated,
+            })?;
+        response
+            .envelope
+            .validate_integrity(&response.extension)
+            .unwrap();
+        let resources = response.payload.ok_or_else(unavailable)?;
+        // This witness runs an API-exec shell, not a managed Codex child.
+        assert!(
+            resources
+                .physical()
+                .is_some_and(|physical| physical.supports_boot_admission()),
+            "renewal work was not admitted"
+        );
+        assert!(resources.admission_snapshot().is_some_and(|snapshot| {
+            snapshot.observation == spacesuit_core::host_control::AdmissionObservation::Healthy
+        }));
+        assert!(resources.mode() == crate::PrivilegeMode::Default);
+        Ok(Self {
+            provider,
+            plan,
+            resources,
+            stream: None,
+            progress: 0,
+        })
+    }
+
+    fn start(
+        &mut self,
+        client: &KubernetesClient,
+        deployment: &Deployment,
+    ) -> Result<(), crate::KubernetesError> {
+        let handle = self
+            .resources
+            .handles()
+            .iter()
+            .find(|handle| {
+                handle.kind == crate::ResourceKind::Pod
+                    && handle.scope == crate::ResourceScope::Compute
+            })
+            .ok_or_else(unavailable)?;
+        let selected = client.select_pod(
+            deployment,
+            &deployment.workload_namespace,
+            &handle.name,
+            &ObjectName::new("environment")?,
+        )?;
+        assert!(selected.uid == handle.uid, "renewal work Pod was replaced");
+        let mut stream = client.exec_stream(
+            deployment,
+            &selected,
+            &[
+                "/usr/bin/timeout",
+                "--kill-after=2s",
+                "900s",
+                "/bin/sh",
+                "-c",
+                r#"set -eu
+work=/workspace/.spacesuit-renewal-work
+test ! -e "$work" && test ! -L "$work"
+mkdir -m 700 "$work"
+printf '%s\n' "$$" > "$work/pid"
+i=0
+sum=0
+while test ! -e "$work/stop"; do
+  i=$((i+1))
+  sum=$((sum+i))
+  printf '%s %s\n' "$i" "$sum" > "$work/progress.tmp"
+  mv -f "$work/progress.tmp" "$work/progress"
+  sleep 1
+done
+test "$i" -gt 0
+"#,
+            ]
+            .map(String::from),
+            false,
+            false,
+        )?;
+        stream
+            .set_deadline(Instant::now() + Duration::from_secs(905))
+            .map_err(|_| unavailable())?;
+        self.stream = Some(stream);
+        Ok(())
+    }
+
+    fn check(
+        &mut self,
+        client: &KubernetesClient,
+        deployment: &Deployment,
+        stage: &'static str,
+    ) -> Result<(), crate::KubernetesError> {
+        assert!(
+            self.stream
+                .as_mut()
+                .unwrap()
+                .try_wait()
+                .map_err(|_| unavailable())?
+                .is_none(),
+            "renewal work ended before its stop request"
+        );
+        let observed = self.provider.observe_environment(&self.resources)?;
+        assert!(observed.admission_snapshot().is_some_and(|snapshot| {
+            snapshot.observation == spacesuit_core::host_control::AdmissionObservation::Healthy
+        }));
+        let original = self.resources.physical().ok_or_else(unavailable)?;
+        let current = observed.physical().ok_or_else(unavailable)?;
+        assert!(
+            current.supports_boot_admission(),
+            "renewal work lost admission"
+        );
+        assert!(
+            current.pod_uid == original.pod_uid
+                && current.container_id == original.container_id
+                && current.restart_count == original.restart_count
+                && current.primary.admission_nonce_digest
+                    == original.primary.admission_nonce_digest
+                && current.primary.supervisor_identity_digest
+                    == original.primary.supervisor_identity_digest,
+            "renewal changed the protected work boot"
+        );
+        assert!(
+            current.storage == original.storage,
+            "renewal changed work storage"
+        );
+        assert!(
+            current.security == original.security,
+            "renewal changed work protection"
+        );
+        assert!(
+            current.network.program_state == KubernetesProgramState::Matched
+                && current.network.program_disposition == KubernetesProgramDisposition::Installed
+                && current.network.program_digest == original.network.program_digest
+                && current.network.binding == original.network.binding,
+            "renewal changed installed work network protection"
+        );
+        let output = super::workspace::execute(
+            client,
+            deployment,
+            &self.resources,
+            &[
+                "/bin/sh",
+                "-c",
+                r#"set -eu
+work=/workspace/.spacesuit-renewal-work
+for attempt in 1 2 3 4 5; do
+  if test -f "$work/progress"; then
+    kill -0 "$(cat "$work/pid")"
+    cat "$work/progress"
+    exit 0
+  fi
+  sleep 1
+done
+exit 1
+"#,
+            ],
+            Zeroizing::default(),
+        )?;
+        let text = std::str::from_utf8(&output).map_err(|_| unavailable())?;
+        let fields = text
+            .split_whitespace()
+            .map(str::parse::<u64>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| unavailable())?;
+        assert!(
+            fields.len() == 2
+                && fields[0] > self.progress
+                && fields[0] <= 900
+                && fields[1] == fields[0] * (fields[0] + 1) / 2,
+            "protected deterministic work did not advance correctly"
+        );
+        self.progress = fields[0];
+        eprintln!(
+            "control check: {stage}: Default work advanced; boot/storage and installed protection unchanged"
+        );
+        Ok(())
+    }
+
+    pub(super) fn finish(
+        &mut self,
+        client: &KubernetesClient,
+        deployment: &Deployment,
+    ) -> Result<(), crate::KubernetesError> {
+        // Preserve a work-exit failure independently from resource removal.
+        let work_result = (|| {
+            if let Some(stream) = self.stream.as_mut() {
+                super::workspace::execute(
+                    client,
+                    deployment,
+                    &self.resources,
+                    &[
+                        "/bin/sh",
+                        "-c",
+                        "test -d /workspace/.spacesuit-renewal-work && : > /workspace/.spacesuit-renewal-work/stop",
+                    ],
+                    Zeroizing::default(),
+                )?;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    if let Some(exit) = stream.try_wait().map_err(|_| unavailable())? {
+                        if exit.exit_code != Some(0) {
+                            return Err(unavailable());
+                        }
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(unavailable());
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+            Ok(())
+        })();
+        if let Some(mut stream) = self.stream.take() {
+            stream.terminate();
+        }
+        work_result
+    }
+
+    pub(super) fn remove(&self) -> Result<(), crate::KubernetesError> {
+        let stop = Id::new("stop-renewal-work").unwrap();
+        let stopped = self.provider.stop_environment(
+            &RuntimeEffect::new(&stop, "stop", &self.plan).unwrap(),
+            &self.resources,
+        )?;
+        let preview = removal_preview(
+            DestructiveOperation::Remove,
+            &stopped,
+            self.plan.fingerprint(),
+            vec![
+                DurabilityScope::Compute,
+                DurabilityScope::Workspace,
+                DurabilityScope::CodexSession,
+                DurabilityScope::Engine,
+            ],
+        )
+        .map_err(|_| unavailable())?;
+        let operation = Id::new("remove-renewal-work").unwrap();
+        self.provider.remove_environment_resources(
+            &RuntimeEffect::new(&operation, "remove", &self.plan).unwrap(),
+            &stopped,
+            &preview,
+            operation.clone(),
+        )?;
+        if !self.provider.remaining_resources(&stopped)?.is_empty() {
+            return Err(unavailable());
+        }
+        eprintln!("control check: protected work and exact environment resources removed");
+        Ok(())
+    }
 }
 
 fn scale(
@@ -143,11 +473,47 @@ fn set_renewal_rules(
     )
 }
 
+struct RenewalPermission<'a> {
+    client: &'a KubernetesClient,
+    roles: &'a Api<Role>,
+    original: &'a Role,
+    changed: Option<Role>,
+}
+
+impl RenewalPermission<'_> {
+    fn restore(&mut self) -> Result<(), crate::KubernetesError> {
+        if let Some(changed) = &self.changed {
+            let restored = set_renewal_rules(
+                self.client,
+                self.roles,
+                changed,
+                self.original.rules.as_ref().ok_or_else(unavailable)?,
+            )?;
+            if restored.metadata.uid != self.original.metadata.uid
+                || restored.rules != self.original.rules
+            {
+                return Err(unavailable());
+            }
+            self.changed = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RenewalPermission<'_> {
+    fn drop(&mut self) {
+        if self.restore().is_err() {
+            eprintln!("control check: exact renewal permission restoration failed");
+        }
+    }
+}
+
 pub(super) fn check(
     client: &KubernetesClient,
     deployment: &Deployment,
     initial_controller: &PodSelection,
     hub: &PodSelection,
+    protected_work: &mut Option<ProtectedWork>,
 ) -> Result<(), crate::KubernetesError> {
     client.check_pod(deployment, initial_controller)?;
     client.check_pod(deployment, hub)?;
@@ -224,7 +590,10 @@ pub(super) fn check(
     let state_path = format!("{disk}/runtime-controller/kubernetes/kubernetes-runtime-state.json");
     let context = std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT").unwrap();
     let node = &initial_controller.node_name;
-    assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+    assert!(node.starts_with(&format!(
+        "k3d-{}-",
+        std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+    )));
 
     // Prepare a coherent, valid retained generation while no Controller writer
     // exists. Only this fixture preparation stops a service. From the following
@@ -277,7 +646,7 @@ pub(super) fn check(
         deployment,
         now - crate::installation::tls::LIFETIME
             + crate::installation::tls::RENEW_BEFORE
-            + Duration::from_secs(180),
+            + Duration::from_secs(RENEWAL_LEAD_SECONDS),
     )?;
     assert!(!old.renewal_due(now));
     state["controlCertificates"] = serde_json::to_value(&old).map_err(|_| unavailable())?;
@@ -322,6 +691,14 @@ pub(super) fn check(
         "fixture did not observe the valid generation before it became due"
     );
     eprintln!("control check: valid retained credentials are active before their renewal deadline");
+    *protected_work = Some(ProtectedWork::create(client, deployment)?);
+    let work = protected_work.as_mut().unwrap();
+    work.start(client, deployment)?;
+    work.check(client, deployment, "before renewal")?;
+    assert!(
+        !old.renewal_due(SystemTime::now()),
+        "protected work must be established before certificate renewal is due"
+    );
     let roles: Api<Role> = Api::namespaced(client.api.clone(), system);
     let original_role = client.call(
         "bind renewal fixture permission",
@@ -361,6 +738,12 @@ pub(super) fn check(
     // Interrupt only the second Secret publication. All authority belongs to
     // this disposable installation; no Secret bytes or service are edited.
     let denied_role = set_renewal_rules(client, &roles, &original_role, &denied_rules)?;
+    let mut permission = RenewalPermission {
+        client,
+        roles: &roles,
+        original: &original_role,
+        changed: Some(denied_role),
+    };
     assert!(!old.renewal_due(SystemTime::now()));
     check_invalid_peers(client, deployment, &controller, hub, &old)?;
     let secrets: Api<Secret> = Api::namespaced(client.api.clone(), system);
@@ -378,8 +761,9 @@ pub(super) fn check(
         old.hub_material()?,
         ControlTlsRole::Hub,
     )?;
+    eprintln!("control check: old Controller connection held until the actual renewal boundary");
 
-    let deadline = Instant::now() + Duration::from_secs(240);
+    let deadline = Instant::now() + RENEWAL_WAIT;
     let pending_generation = loop {
         let next = material(client, deployment, "controller-tls")?;
         assert_eq!(
@@ -395,6 +779,9 @@ pub(super) fn check(
         thread::sleep(Duration::from_millis(250));
     };
     assert!(old.renewal_due(SystemTime::now()));
+    eprintln!(
+        "control check: first renewal Secret changed while the Hub Secret retained its original generation"
+    );
     // Read the owner's atomically saved generation to test a valid new peer
     // while publication is incomplete. This witness never writes live state.
     client.check_pod(deployment, &controller)?;
@@ -409,11 +796,13 @@ pub(super) fn check(
     assert_eq!(pending.installation(), &deployment.target_fingerprint()?);
     assert_eq!(pending.generation(), pending_generation);
     assert!(old.renewal_due(held_controller.require_closed()?));
+    eprintln!("control check: old Controller connection retired after renewal became due");
     assert!(controller_health(client, deployment, &controller, &old_hub).is_err());
     assert!(controller_health(client, deployment, &controller, &pending.hub_material()?).is_err());
     let reply = client.exchange_controller_admin(
         deployment,
         Zeroizing::new(br#"{"kind":"query-installation-quota"}"#.to_vec()),
+        false,
         CancellationToken::default(),
     )?;
     assert_eq!(reply.exit_code, Some(0));
@@ -428,6 +817,7 @@ pub(super) fn check(
         client.check_hub_readiness(deployment).is_err(),
         "installation readiness accepted interrupted mutual authentication"
     );
+    work.check(client, deployment, "interrupted renewal publication")?;
     let held_hub = HeldControlConnection::open(
         client,
         deployment,
@@ -437,9 +827,7 @@ pub(super) fn check(
     )?;
     client.check_pod(deployment, &controller)?;
     client.check_installation(deployment)?;
-    let restored_role = set_renewal_rules(client, &roles, &denied_role, original_rules)?;
-    assert_eq!(restored_role.metadata.uid, original_role.metadata.uid);
-    assert_eq!(restored_role.rules, original_role.rules);
+    permission.restore()?;
     eprintln!(
         "control check: interrupted renewal closed old and new Controller peers while private administration remained available; original permission restored"
     );
@@ -479,6 +867,7 @@ pub(super) fn check(
     controller_health(client, deployment, &controller, &next_hub)?;
     hub_health(client, deployment, hub, &next_controller)?;
     client.check_hub_readiness(deployment)?;
+    work.check(client, deployment, "completed automatic renewal")?;
     assert_eq!(
         ready_system_pod(client, deployment, "controller")?,
         controller

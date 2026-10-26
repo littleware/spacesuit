@@ -1,12 +1,12 @@
 //! K31/K35 subset: real managed Codex control over a retained authenticated route
 //! during Controller/API/engine observation loss. Other clients remain open.
 use super::*;
-mod api;
+pub(super) mod api;
 mod drift;
 mod engine;
 mod oom;
 mod policy;
-mod worker;
+pub(in crate::installation::live_tests) mod worker;
 use spacesuit_core::{
     backend::{RuntimeProvider, RuntimeResources},
     configuration::Digest,
@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, net::TcpStream, time::Instant};
 use tungstenite::{Message, WebSocket, client::IntoClientRequest};
 
 type Connection = crate::LaunchedEnvironment<KubernetesResourceSet>;
-const TESTS: &str = "set -eu\ntest \"$(sh /workspace/total.sh 2 3)\" = 5\ntest \"$(sh /workspace/total.sh)\" = 0\ntest \"$(sh /workspace/total.sh -4 7 1)\" = 4\n";
+pub(super) const TESTS: &str = "set -eu\ntest \"$(sh /workspace/total.sh 2 3)\" = 5\ntest \"$(sh /workspace/total.sh)\" = 0\ntest \"$(sh /workspace/total.sh -4 7 1)\" = 4\n";
 
 fn held_input(program: &str, args: &[&str], deadline: Instant, input: Vec<u8>) -> Option<Vec<u8>> {
     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -100,7 +100,7 @@ pub(super) fn launch_retained(
     let nodes = node_observations(&[])["items"].as_array().unwrap().clone();
     assert_eq!(nodes.len(), 3);
     for suffix in ["server-0", "agent-0", "agent-1"] {
-        let name = format!("k3d-spacesuit-wp026-impl-{suffix}");
+        let name = format!("k3d-{}-{suffix}", setting("SPACESUIT_K8S_TEST_CLUSTER"));
         assert!(nodes.iter().any(|node| node["metadata"]["name"] == name));
     }
     let mut controller = policy::TaskStop::controller(fixture);
@@ -527,7 +527,11 @@ impl Client {
     }
 
     pub(super) fn finish(&mut self, turn: &str, expected: &str) {
-        let deadline = Instant::now() + Duration::from_secs(240);
+        self.finish_with_timeout(turn, expected, Duration::from_secs(240));
+    }
+
+    pub(super) fn finish_with_timeout(&mut self, turn: &str, expected: &str, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
         while !self.completed.contains_key(turn) {
             self.read(deadline);
         }
@@ -537,7 +541,7 @@ impl Client {
         );
     }
 
-    fn resume(&mut self, thread: &str) {
+    pub(super) fn resume(&mut self, thread: &str) {
         let response = self.request("thread/resume", json!({"threadId":thread,"cwd":"/workspace","approvalPolicy":"never","sandbox":"danger-full-access"}));
         assert!(
             response["thread"]["id"] == thread,
@@ -545,7 +549,7 @@ impl Client {
         );
     }
 
-    fn turns(&mut self, thread: &str) -> Vec<Value> {
+    pub(super) fn turns(&mut self, thread: &str) -> Vec<Value> {
         let response = self.request(
             "thread/read",
             json!({"threadId":thread,"includeTurns":true}),
@@ -594,7 +598,7 @@ pub(super) fn identity(provider: &mut KubernetesRuntimeProvider, current: &Conne
         "runtime":current.runtime,"generation":current.environment_generation})
 }
 
-fn witness(fixture: &InstalledFixture, current: &Connection, script: &str) -> Vec<u8> {
+pub(super) fn witness(fixture: &InstalledFixture, current: &Connection, script: &str) -> Vec<u8> {
     let pod = current
         .resources
         .handles()
@@ -636,6 +640,174 @@ fn witness(fixture: &InstalledFixture, current: &Connection, script: &str) -> Ve
     output.stdout
 }
 
+pub(in crate::installation::live_tests) fn assert_no_hosting_tokens(
+    fixture: &InstalledFixture,
+    project: &Id,
+) {
+    let environment = Id::new(
+        spacesuit_core::environment::derive_environment_id(project.as_str(), &Default::default())
+            .unwrap(),
+    )
+    .unwrap();
+    let administration =
+        crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+    let connection = update::connection(&administration, project, &environment);
+    let resources = &connection.resources;
+    let namespace = &fixture.deployment.workload_namespace;
+    assert_eq!(
+        resources
+            .handles()
+            .iter()
+            .filter(|handle| {
+                handle.kind == ResourceKind::Pod && handle.scope == ResourceScope::Compute
+            })
+            .count(),
+        1,
+        "K14 requires exactly one selected primary"
+    );
+    for handle in resources.handles().iter().filter(|handle| {
+        handle.kind == ResourceKind::Pod
+            && matches!(
+                handle.scope,
+                ResourceScope::Compute | ResourceScope::PolicyPod
+            )
+    }) {
+        assert_eq!(handle.namespace_uid, namespace.uid);
+        let container = if handle.scope == ResourceScope::PolicyPod {
+            "policy"
+        } else {
+            "environment"
+        };
+        let selected = fixture
+            .client
+            .select_pod(
+                &fixture.deployment,
+                namespace,
+                &handle.name,
+                &ObjectName::new(container).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(selected.uid, handle.uid, "K14 selected Pod changed");
+        let observed = held_kube(
+            &[
+                "get",
+                "pod",
+                handle.name.as_str(),
+                "-n",
+                namespace.name.as_str(),
+            ],
+            Some(Instant::now() + Duration::from_secs(10)),
+        );
+        assert_eq!(observed["metadata"]["uid"], handle.uid.as_str());
+        assert_eq!(observed["spec"]["automountServiceAccountToken"], false);
+        assert!(
+            !observed["spec"]["volumes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|volume| {
+                    volume["projected"]["sources"]
+                        .as_array()
+                        .is_some_and(|sources| {
+                            sources
+                                .iter()
+                                .any(|source| source.get("serviceAccountToken").is_some())
+                        })
+                }),
+            "K14 workload projected a hosting credential"
+        );
+        // Policy uses the distroless Controller image. Inspect its real mounted
+        // root through the exact containerd task without adding an executable.
+        let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
+        assert!(
+            selected
+                .node_name
+                .starts_with(&format!("k3d-{}-", setting("SPACESUIT_K8S_TEST_CLUSTER")))
+        );
+        let bounded = |arguments: &[&str]| {
+            let output = fixture_command("docker", arguments)
+                .run_supervised_secret(
+                    zeroize::Zeroizing::default(),
+                    SupervisionLimits::new(1024, 1024, Duration::from_secs(10)).unwrap(),
+                    CancellationToken::default(),
+                )
+                .unwrap();
+            assert!(
+                output.termination == SupervisedTermination::Natural
+                    && output.process == (NativeProcessTermination::Exit { exit_code: 0 })
+                    && output.stderr.is_empty(),
+                "K14 mounted token inspection failed"
+            );
+            output.stdout
+        };
+        let node = bounded(&[
+            "--context",
+            &context,
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            &selected.node_name,
+        ]);
+        let node = std::str::from_utf8(&node).unwrap().trim();
+        assert!(node.len() == 64 && node.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let output = bounded(&[
+            "--context",
+            &context,
+            "exec",
+            node,
+            "sh",
+            "-c",
+            r#"set -eu
+task() { ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io tasks list | awk -v id="$1" '$1 == id && $3 == "RUNNING" { print $2; found++ } END { if (found != 1) exit 1 }'; }
+pid=$(task "$1")
+start=$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')
+exec 9<"/proc/$pid/root"
+root=$(stat -Lc '%d:%i' /proc/self/fd/9)
+mountns=$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")
+test "$(task "$1")" = "$pid"
+test "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$start"
+test "$(stat -Lc '%d:%i' "/proc/$pid/root")" = "$root"
+awk '$5 == "/run/secrets/kubernetes.io/serviceaccount" || $5 == "/var/run/secrets/kubernetes.io/serviceaccount" { found=1 } END { exit found }' "/proc/$pid/mountinfo"
+absent() { path=$1; shift; for part in "$@"; do path="$path/$part"; test ! -L "$path" || return 1; if test ! -e "$path"; then return 0; fi; done; return 1; }
+base=/proc/self/fd/9
+test ! -L "$base/var"
+if test -L "$base/var/run"; then
+    case "$(readlink "$base/var/run")" in /run|../run) absent "$base" run secrets kubernetes.io serviceaccount token;; *) exit 1;; esac
+else
+    absent "$base" var run secrets kubernetes.io serviceaccount token
+fi
+if test "$2" = policy; then
+    test -d "$base/run" && test ! -L "$base/run"
+    test -d "$base/run/spacesuit" && test ! -L "$base/run/spacesuit"
+    test "$(stat -f -c %T "$base/run/spacesuit")" = tmpfs
+    blocks=$(stat -f -c %b "$base/run/spacesuit")
+    fragment=$(stat -f -c %S "$base/run/spacesuit")
+    test "$((blocks * fragment))" -eq 16777216
+    printf '%s\n' policy-scratch-tmpfs-bytes=16777216
+fi
+test "$(task "$1")" = "$pid"
+test "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$start"
+test "$(stat -Lc '%d:%i' "/proc/$pid/root")" = "$root"
+test "$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")" = "$mountns"
+"#,
+            "token-check",
+            selected.container_id.strip_prefix("containerd://").unwrap(),
+            container,
+        ]);
+        if container == "policy" {
+            assert_eq!(output, b"policy-scratch-tmpfs-bytes=16777216\n");
+            eprintln!("K20: exact policy scratch is tmpfs with 16 MiB actual capacity");
+        } else {
+            assert!(output.is_empty());
+        }
+        fixture
+            .client
+            .check_pod(&fixture.deployment, &selected)
+            .unwrap();
+        eprintln!("K14: exact {container} Pod has no hosting token projection or mounted token");
+    }
+}
+
 fn controller_absent(fixture: &InstalledFixture, uid: &Value) {
     let namespace = fixture.deployment.system_namespace.name.as_str();
     let controller = kubectl(&["get", "statefulset", "controller", "-n", namespace]);
@@ -649,10 +821,45 @@ fn controller_absent(fixture: &InstalledFixture, uid: &Value) {
     );
 }
 
+fn hub_absent(fixture: &InstalledFixture, uid: &Value) {
+    let namespace = fixture.deployment.system_namespace.name.as_str();
+    let workload = kubectl(&["get", "statefulset", "hub", "-n", namespace]);
+    assert!(workload["metadata"]["uid"] == *uid && workload["spec"]["replicas"] == 0);
+    assert!(
+        kubectl(&["get", "pod", "hub-0", "-n", namespace, "--ignore-not-found"]).is_null(),
+        "Hub writer is still present"
+    );
+    assert!(fixture.client.hub_ingress(&fixture.deployment).is_err());
+    assert!(
+        fixture
+            .client
+            .exchange_hub_admin(
+                &fixture.deployment,
+                "status",
+                zeroize::Zeroizing::default(),
+                CancellationToken::default(),
+            )
+            .is_err(),
+        "Radio administration remained available while the Hub was absent"
+    );
+}
+
 #[test]
 #[ignore = "requires idle local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
 fn registered_model_control_continues_during_controller_loss() {
     run_loss(Loss::Controller);
+}
+
+#[test]
+#[ignore = "requires idle local k3d, imported pins, public CLI and selected authentication; no model request"]
+fn registered_controller_absence_refuses_new_authority() {
+    run_loss(Loss::ControllerRefusal);
+}
+
+#[test]
+#[ignore = "requires idle local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
+fn registered_model_control_continues_during_hub_loss() {
+    run_loss(Loss::Hub);
 }
 
 #[test]
@@ -670,6 +877,8 @@ fn registered_model_control_continues_during_engine_observation_loss() {
 #[derive(Clone, Copy, PartialEq)]
 enum Loss {
     Controller,
+    ControllerRefusal,
+    Hub,
     Api,
     Engine,
 }
@@ -678,6 +887,8 @@ fn run_loss(loss: Loss) {
     let store = OperationsStore::for_current_user().unwrap();
     let name = Id::new(match loss {
         Loss::Controller => "wp026-controller-loss",
+        Loss::ControllerRefusal => "wp026-controller-refusal",
+        Loss::Hub => "wp026-hub-loss",
         Loss::Api => "wp026-api-loss",
         Loss::Engine => "wp026-engine-loss",
     })
@@ -697,28 +908,52 @@ fn run_loss(loss: Loss) {
     let mut partition = None;
     let mut engine_fault = None;
     let cause = match loss {
-        Loss::Controller => None,
+        Loss::Controller | Loss::ControllerRefusal | Loss::Hub => None,
         Loss::Api => Some(ObservationLoss::ApiUnavailable),
         Loss::Engine => Some(ObservationLoss::EngineUnavailable),
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        installed = Some(installed_fixture(name.as_str(), false));
+        installed = Some(installed_fixture(name.as_str(), loss == Loss::Hub));
         let fixture = installed.as_ref().unwrap();
         let binding = fixture.runtime.bind_project(project.clone());
         store.write_project_runtime(&binding).unwrap();
         let prepared = register_model_project(fixture, &project, "default-deny", None);
         let cli = setting("SPACESUIT_K8S_TEST_CLI");
-        command(
-            &cli,
-            &[
-                "launch",
-                "--registered-project",
-                project.as_str(),
-                "--format",
-                "json",
-            ],
-            true,
+        #[cfg(windows)]
+        let launch_observation = (
+            jiff::Timestamp::now().to_string(),
+            kubectl(&[
+                "get",
+                "pod",
+                "controller-0",
+                "-n",
+                fixture.deployment.system_namespace.name.as_str(),
+            ]),
         );
+        let launched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            command(
+                &cli,
+                &[
+                    "launch",
+                    "--registered-project",
+                    project.as_str(),
+                    "--format",
+                    "json",
+                ],
+                true,
+            );
+        }));
+        if let Err(failure) = launched {
+            #[cfg(windows)]
+            crate::installation::live_tests::performance::architecture::failed_launch(
+                fixture,
+                &project,
+                &launch_observation.0,
+                &launch_observation.1,
+                true,
+            );
+            std::panic::resume_unwind(failure);
+        }
         exec(
             &project,
             &[
@@ -737,11 +972,24 @@ fn run_loss(loss: Loss) {
         .into_bytes();
         assert!(exec(&project, &["sha256sum", "/workspace/test_total.sh"], true) == expected_tests);
         exec(&project, &["sh", "/workspace/test_total.sh"], false);
-        let thread = model_command(
-            &project,
-            None,
-            "Fix total.sh to print the sum of all integer arguments, or zero with no arguments. Keep it a minimal portable shell script. Do not edit test_total.sh. Run sh test_total.sh.",
-        );
+        let thread = if loss == Loss::ControllerRefusal {
+            exec(
+                &project,
+                &[
+                    "sh",
+                    "-c",
+                    "printf '%s\\n' 'sum=0; for n; do sum=$((sum + n)); done; printf \"%s\\n\" \"$sum\"' > /workspace/total.sh",
+                ],
+                true,
+            );
+            String::new()
+        } else {
+            model_command(
+                &project,
+                None,
+                "Fix total.sh to print the sum of all integer arguments, or zero with no arguments. Keep it a minimal portable shell script. Do not edit test_total.sh. Run sh test_total.sh.",
+            )
+        };
         exec(&project, &["sh", "/workspace/test_total.sh"], true);
         assert!(
             exec(&project, &["sha256sum", "/workspace/test_total.sh"], true) == expected_tests,
@@ -787,10 +1035,17 @@ fn run_loss(loss: Loss) {
             before
         });
         let authority = api::requests(fixture, &administration, &prepared, &project, &environment);
-        let absent_requests = (loss == Loss::Controller)
+        let absent_requests = matches!(loss, Loss::Controller | Loss::ControllerRefusal)
             .then(|| api::controller_absence_requests(fixture, &prepared, &authority));
-        let configuration_path = format!("/home/{}/.codex/config.toml", current.resources.runtime_user());
-        let configuration_before = witness(fixture, current, &format!("sha256sum '{configuration_path}'"));
+        let configuration_path = format!(
+            "/home/{}/.codex/config.toml",
+            current.resources.runtime_user()
+        );
+        let configuration_before = witness(
+            fixture,
+            current,
+            &format!("sha256sum '{configuration_path}'"),
+        );
         let authentication = || {
             let path = prepared.authentication.as_ref().unwrap().target_path();
             witness(
@@ -799,7 +1054,7 @@ fn run_loss(loss: Loss) {
                 &format!("sha256sum -- '{}'", path.replace('\'', "'\\''")),
             )
         };
-        let authentication_before = cause.as_ref().map(|_| authentication());
+        let authentication_before = Some(authentication());
         let claims_before = claims(&fixture.deployment);
         let objects_before = inventory(Some(fixture.deployment.workload_namespace.name.as_str()));
         let verify = |extra: &str| {
@@ -825,6 +1080,117 @@ fn run_loss(loss: Loss) {
             fixture.deployment.system_namespace.name.as_str(),
         ])["metadata"]["uid"]
             .clone();
+        if loss == Loss::ControllerRefusal {
+            // Close only the added authority-refusal delta; the model selector
+            // retains the separate real same-thread control proof.
+            witness(
+                fixture,
+                current,
+                r#"set -eu
+test ! -e /workspace/authority-progress
+test ! -e /workspace/authority-release
+test ! -e /workspace/authority-finished
+(set -eu; i=0; while test "$i" -lt 90 && test ! -e /workspace/authority-release; do
+    sh /workspace/test_total.sh
+    i=$((i + 1)); printf '%s\n' "$i" > /workspace/authority-progress
+    sleep 1
+done
+test -e /workspace/authority-release
+touch /workspace/authority-finished) </dev/null >/dev/null 2>&1 &
+"#,
+            );
+            let progress = witness(
+                fixture,
+                current,
+                "set -eu; for i in $(seq 1 50); do if test -s /workspace/authority-progress; then cat /workspace/authority-progress; exit 0; fi; sleep 0.1; done; exit 1",
+            );
+            let progress: u64 = std::str::from_utf8(&progress)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            fixture.client.stop_controller(&fixture.deployment).unwrap();
+            controller_absent(fixture, &controller_uid);
+            api::deny_without_controller(fixture, absent_requests.as_ref().unwrap());
+            witness(
+                fixture,
+                current,
+                &format!(
+                    "set -eu; for i in $(seq 1 50); do if test \"$(cat /workspace/authority-progress)\" -gt {progress}; then sh /workspace/test_total.sh; test ! -e /workspace/authority-finished; exit 0; fi; sleep 0.1; done; exit 1"
+                ),
+            );
+            controller_absent(fixture, &controller_uid);
+            assert!(
+                inventory(Some(fixture.deployment.workload_namespace.name.as_str()))
+                    == objects_before
+                    && claims(&fixture.deployment) == claims_before
+                    && identity(&mut provider, current) == before
+                    && authentication() == *authentication_before.as_ref().unwrap()
+                    && witness(
+                        fixture,
+                        current,
+                        &format!("sha256sum '{configuration_path}'")
+                    ) == configuration_before,
+                "absent Controller changed resources or admitted authority"
+            );
+            witness(
+                fixture,
+                current,
+                "set -eu; touch /workspace/authority-release; for i in $(seq 1 50); do test ! -e /workspace/authority-finished || exit 0; sleep 0.1; done; exit 1",
+            );
+            fixture
+                .client
+                .start_controller(&fixture.deployment)
+                .unwrap();
+            wait_ready(&fixture.client, &fixture.deployment).unwrap();
+            let restored = update::connection(&administration, &project, &environment);
+            assert!(
+                identity(&mut provider, &restored) == before
+                    && admitted() == admitted_before
+                    && claims(&fixture.deployment) == claims_before
+                    && inventory(Some(fixture.deployment.workload_namespace.name.as_str()))
+                        == objects_before
+                    && authentication() == *authentication_before.as_ref().unwrap()
+                    && witness(
+                        fixture,
+                        current,
+                        &format!("sha256sum '{configuration_path}'")
+                    ) == configuration_before,
+                "Controller restoration changed retained authority or resources"
+            );
+            assert_eq!(verify(":"), first);
+            assert_eq!(store.read_project_runtime(&project).unwrap(), Some(binding));
+            return;
+        }
+        let hub = (loss == Loss::Hub).then(|| {
+            let controller = fixture
+                .client
+                .select_pod(
+                    &fixture.deployment,
+                    &fixture.deployment.system_namespace,
+                    &ObjectName::new("controller-0").unwrap(),
+                    &ObjectName::new("controller").unwrap(),
+                )
+                .unwrap();
+            let selected = fixture
+                .client
+                .select_pod(
+                    &fixture.deployment,
+                    &fixture.deployment.system_namespace,
+                    &ObjectName::new("hub-0").unwrap(),
+                    &ObjectName::new("hub").unwrap(),
+                )
+                .unwrap();
+            let workload = kubectl(&[
+                "get",
+                "statefulset",
+                "hub",
+                "-n",
+                fixture.deployment.system_namespace.name.as_str(),
+            ]);
+            assert!(fixture.client.hub_ingress(&fixture.deployment).is_ok());
+            (controller, selected, workload["metadata"]["uid"].clone())
+        });
         let tunnel = crate::RemoteTunnel::start(
             provider.clone(),
             current.resources.clone(),
@@ -837,6 +1203,36 @@ fn run_loss(loss: Loss) {
         let mut expected_turns = client.turns(&thread);
         match loss {
             Loss::Controller => fixture.client.stop_controller(&fixture.deployment).unwrap(),
+            Loss::ControllerRefusal => unreachable!(),
+            Loss::Hub => {
+                fixture
+                    .client
+                    .set_hub_running(&fixture.deployment, false)
+                    .unwrap();
+                let deadline = Instant::now() + Duration::from_secs(90);
+                loop {
+                    let pod = held_kube(
+                        &[
+                            "get",
+                            "pod",
+                            "hub-0",
+                            "-n",
+                            fixture.deployment.system_namespace.name.as_str(),
+                            "--ignore-not-found",
+                        ],
+                        Some(deadline),
+                    );
+                    if pod.is_null() {
+                        break;
+                    }
+                    assert_eq!(pod["metadata"]["uid"], hub.as_ref().unwrap().1.uid.as_str());
+                    assert!(
+                        Instant::now() < deadline,
+                        "Hub stop did not confirm absence"
+                    );
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
             Loss::Api => {
                 partition = Some(api::Partition::prepare(fixture));
                 partition.as_ref().unwrap().block(fixture);
@@ -857,6 +1253,20 @@ fn run_loss(loss: Loss) {
         });
         let check_loss = || match loss {
             Loss::Controller => controller_absent(fixture, &controller_uid),
+            Loss::ControllerRefusal => unreachable!(),
+            Loss::Hub => {
+                let (controller, _, uid) = hub.as_ref().unwrap();
+                hub_absent(fixture, uid);
+                fixture
+                    .client
+                    .check_pod(&fixture.deployment, controller)
+                    .unwrap();
+                assert_eq!(
+                    admitted(),
+                    admitted_before,
+                    "Hub loss changed admitted authority"
+                );
+            }
             Loss::Api | Loss::Engine => {
                 api::degraded(
                     &administration,
@@ -879,8 +1289,8 @@ fn run_loss(loss: Loss) {
             }
         };
         check_loss();
-        let authority_attempt = cause
-            .map(|cause| api::deny_authority(&administration, &authority, cause));
+        let authority_attempt =
+            cause.map(|cause| api::deny_authority(&administration, &authority, cause));
         if cause.is_some() {
             check_loss();
             api::public_status(
@@ -916,10 +1326,15 @@ fn run_loss(loss: Loss) {
             api::deny_without_controller(fixture, requests);
             check_loss();
             assert!(
-                inventory(Some(fixture.deployment.workload_namespace.name.as_str())) == objects_before
+                inventory(Some(fixture.deployment.workload_namespace.name.as_str()))
+                    == objects_before
                     && claims(&fixture.deployment) == claims_before
                     && identity(&mut provider, current) == before
-                    && witness(fixture, current, &format!("sha256sum '{configuration_path}'")) == configuration_before,
+                    && witness(
+                        fixture,
+                        current,
+                        &format!("sha256sum '{configuration_path}'")
+                    ) == configuration_before,
                 "authority changed while the Controller was absent and work was active"
             );
         }
@@ -996,11 +1411,64 @@ fn run_loss(loss: Loss) {
         if let Some(fault) = &engine_fault {
             fault.restore(fixture);
         }
+        if loss == Loss::Hub {
+            fixture
+                .client
+                .set_hub_running(&fixture.deployment, true)
+                .unwrap();
+        }
         fixture
             .client
             .start_controller(&fixture.deployment)
             .unwrap();
         wait_ready(&fixture.client, &fixture.deployment).unwrap();
+        if let Some((controller, old_hub, uid)) = &hub {
+            fixture
+                .client
+                .check_pod(&fixture.deployment, controller)
+                .unwrap();
+            let next = fixture
+                .client
+                .select_pod(
+                    &fixture.deployment,
+                    &fixture.deployment.system_namespace,
+                    &ObjectName::new("hub-0").unwrap(),
+                    &ObjectName::new("hub").unwrap(),
+                )
+                .unwrap();
+            assert_ne!(next.uid, old_hub.uid);
+            assert_eq!(
+                kubectl(&[
+                    "get",
+                    "statefulset",
+                    "hub",
+                    "-n",
+                    fixture.deployment.system_namespace.name.as_str()
+                ])["metadata"]["uid"],
+                *uid
+            );
+            assert!(
+                fixture
+                    .client
+                    .hub_ingress(&fixture.deployment)
+                    .unwrap()
+                    .iter()
+                    .all(|route| route.provider_handle.as_str() == next.uid.as_str())
+            );
+            let reply = fixture
+                .client
+                .exchange_hub_admin(
+                    &fixture.deployment,
+                    "status",
+                    zeroize::Zeroizing::default(),
+                    CancellationToken::default(),
+                )
+                .unwrap();
+            assert_eq!(reply.exit_code, Some(0));
+            let status: spacesuit_radio::HubAdminResponse =
+                serde_json::from_slice(&reply.stdout).unwrap();
+            assert!(status.ok, "Radio administration did not recover");
+        }
         if let Some(anchor) = &loss_anchor {
             api::wait_for_observation(
                 &administration,
@@ -1056,8 +1524,13 @@ fn run_loss(loss: Loss) {
             identity(&mut provider, &restored) == before
                 && admitted() == admitted_before
                 && claims(&fixture.deployment) == claims_before
-                && inventory(Some(fixture.deployment.workload_namespace.name.as_str())) == objects_before
-                && witness(fixture, current, &format!("sha256sum '{configuration_path}'")) == configuration_before,
+                && inventory(Some(fixture.deployment.workload_namespace.name.as_str()))
+                    == objects_before
+                && witness(
+                    fixture,
+                    current,
+                    &format!("sha256sum '{configuration_path}'")
+                ) == configuration_before,
             "restoration changed admitted identity, authority or claims"
         );
         assert!(store.read_project_runtime(&project).unwrap() == Some(binding));
@@ -1076,7 +1549,7 @@ fn run_loss(loss: Loss) {
             witness(
                 fixture,
                 current,
-                "touch /workspace/control-release /workspace/interrupt-release",
+                "set -eu; touch /workspace/control-release /workspace/interrupt-release /workspace/authority-release; if test -e /workspace/authority-progress; then for i in $(seq 1 50); do test ! -e /workspace/authority-finished || exit 0; sleep 0.1; done; exit 1; fi",
             );
         }
     }));
@@ -1101,6 +1574,12 @@ fn run_loss(loss: Loss) {
     }
     let restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if let Some(fixture) = &installed {
+            if loss == Loss::Hub {
+                fixture
+                    .client
+                    .set_hub_running(&fixture.deployment, true)
+                    .unwrap();
+            }
             fixture
                 .client
                 .start_controller(&fixture.deployment)
@@ -1108,6 +1587,10 @@ fn run_loss(loss: Loss) {
             wait_ready(&fixture.client, &fixture.deployment).unwrap();
         }
     }));
+    assert!(
+        restored.is_ok(),
+        "Controller or Hub restoration failed; installation retained for recovery"
+    );
     let removed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if load(&store, &name).unwrap().is_some() {
             assert!(remove_command(&name, &["--yes"])["complete"] == true);
@@ -1133,7 +1616,13 @@ fn run_loss(loss: Loss) {
     if let Err(failure) = result {
         std::panic::resume_unwind(failure);
     }
-    eprintln!(
-        "{name}: real edits, steering, interrupt and retained authenticated reconnect preserved the admitted boot; immutable independent tests passed during loss; public uninstall and exact cleanup passed"
-    );
+    if loss == Loss::ControllerRefusal {
+        eprintln!(
+            "{name}: four Controller-absent authority requests refused while deterministic durable work continued; boot, config, authentication, inventory and claims preserved; restore and public uninstall passed"
+        );
+    } else {
+        eprintln!(
+            "{name}: real edits, steering, interrupt and retained authenticated reconnect preserved the admitted boot; immutable independent tests passed during loss; public uninstall and exact cleanup passed"
+        );
+    }
 }

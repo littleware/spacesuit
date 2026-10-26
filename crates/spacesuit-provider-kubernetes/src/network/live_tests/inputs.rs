@@ -42,10 +42,14 @@ fn interrupt_source_refresh(
     let helper = selected.clone();
     let cleanup = removed.clone();
     let api = client.api.clone();
+    let token_owner = client.clone();
+    let token_deployment = deployment.clone();
     let namespace = deployment.workload_namespace.name.as_str().to_owned();
     let prefix = format!("/api/v1/namespaces/{namespace}/pods/source-");
     let service = tower::service_fn(move |request: http::Request<Body>| {
         let archive = archive.clone();
+        let token_owner = token_owner.clone();
+        let token_deployment = token_deployment.clone();
         let (api, namespace, prefix, calls, helper, cleanup) = (
             api.clone(),
             namespace.clone(),
@@ -68,6 +72,21 @@ fn interrupt_source_refresh(
                 let pods: Api<Pod> = Api::namespaced(api.clone(), &namespace);
                 let name = path.rsplit('/').nth(1).unwrap();
                 let pod = pods.get(name).await?;
+                let token_selected = crate::transport::select(
+                    &token_deployment,
+                    &token_deployment.workload_namespace,
+                    pod.clone(),
+                    &ObjectName::new("source").unwrap(),
+                )
+                .unwrap();
+                // The transient helper is ready at this exact publication seam.
+                // Run the bounded synchronous capture outside the async driver.
+                tokio::task::spawn_blocking(move || {
+                    super::authority::no_token(&token_owner, &token_deployment, &token_selected)
+                })
+                .await
+                .expect("source credential inspection worker failed")
+                .expect("source helper credential inspection failed");
                 *helper.lock().unwrap() = Some((
                     path.trim_end_matches("/exec").into(),
                     pod.metadata.uid.unwrap(),
@@ -317,6 +336,7 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
             eprintln!("input check: selected file and directory seeded; source helpers removed");
             let provider = KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?;
             let mut request = RuntimeWorkspaceRequest {
+                image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
                 codex_egress: None,
                 workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan)
                     .unwrap(),
@@ -536,7 +556,10 @@ fn live_source_failures_preserve_uncertainty_and_clean_exact_helpers() {
             let path = format!("{root}/{}", source.relative_path);
             let nodes = client.node_removal_targets(&deployment)?;
             let node = nodes.nodes.keys().next().unwrap().as_str();
-            assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+            assert!(node.starts_with(&format!(
+                "k3d-{}-",
+                std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+            )));
             let context = std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT").unwrap();
             let observe = || {
                 private_command(

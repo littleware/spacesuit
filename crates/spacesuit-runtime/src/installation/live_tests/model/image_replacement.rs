@@ -1,8 +1,8 @@
 //! TC-ACC-BACKEND-KUBERNETES-001 K11 subset: interrupted offline replacement
 //! through the installed Controller, followed by discarded completion and replay.
 //! Imported image selection and default mode do not qualify all of K11.
+use super::super::capped_disk;
 use super::*;
-mod capped_disk;
 use spacesuit_core::{
     backend::RuntimeResources, configuration::Digest, runtime_control::FreshOutcome,
 };
@@ -241,10 +241,12 @@ sync -f /home/developer/.codex
         ));
         let key = Id::new("wp026-interrupted-image-replacement").unwrap();
         let launch = ControllerAdminRequest::LaunchRegistered {
+            wait_for_services: true,
             project_id: project.clone(),
             environment_instance: Default::default(),
             idempotency_key: key.clone(),
             desktop_public_key: Some(desktop_public_key),
+            prepared_input_reference: None,
         };
         let query = ControllerAdminRequest::QueryLaunch {
             idempotency_key: key.clone(),

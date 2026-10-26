@@ -1,10 +1,11 @@
-//! Exact Controller-only API partition; the native owner keeps API access.
+//! Exact Pod partitions; the native owner keeps independent API access.
 use super::*;
 use spacesuit_core::host_control::{AdmissionObservation, AdmissionSnapshot, ObservationLoss};
 use spacesuit_core::runtime_control::{FreshReceipt, RuntimeControllerReceipt};
 use spacesuit_provider_kubernetes::PodSelection;
+use zeroize::Zeroizing;
 
-pub(super) struct Partition {
+pub(in crate::installation::live_tests::model) struct Partition {
     controller: PodSelection,
     node: String,
     node_id: String,
@@ -13,6 +14,7 @@ pub(super) struct Partition {
     directory: String,
     table: String,
     endpoint: (std::net::Ipv4Addr, u16),
+    external_https: bool,
 }
 
 impl Partition {
@@ -26,8 +28,26 @@ impl Partition {
                 &ObjectName::new("controller").unwrap(),
             )
             .unwrap();
+        Self::prepare_selected(controller, false)
+    }
+
+    pub(in crate::installation::live_tests::model) fn external_https(
+        fixture: &InstalledFixture,
+        selected: PodSelection,
+    ) -> Self {
+        fixture
+            .client
+            .check_pod(&fixture.deployment, &selected)
+            .unwrap();
+        Self::prepare_selected(selected, true)
+    }
+
+    fn prepare_selected(controller: PodSelection, external_https: bool) -> Self {
         let node = controller.node_name.clone();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!(
+            "k3d-{}-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         let node_id = String::from_utf8(command(
             "docker",
             &[
@@ -50,6 +70,7 @@ impl Partition {
             directory: String::new(),
             table: String::new(),
             endpoint: (std::net::Ipv4Addr::UNSPECIFIED, 0),
+            external_https,
         };
         fault.controller_pid = fault.task_pid(&fault.controller.container_id);
         fault.namespace = String::from_utf8(fault.node(
@@ -64,28 +85,38 @@ impl Partition {
         .unwrap()
         .trim()
         .into();
-        let environment = String::from_utf8(fault.node(
-            &[
-                "sh",
-                "-c",
-                r#"tr '\000' '\n' < "$1" | awk '/^KUBERNETES_SERVICE_(HOST|PORT)=/ { print }'"#,
-                "fixture",
-                &format!("/proc/{}/environ", fault.controller_pid),
-            ],
-            &[],
-        ))
-        .unwrap();
-        let environment = environment
-            .lines()
-            .map(|line| line.split_once('=').unwrap())
-            .collect::<BTreeMap<_, _>>();
-        assert!(environment.len() == 2);
-        fault.endpoint = (
-            environment["KUBERNETES_SERVICE_HOST"].parse().unwrap(),
-            environment["KUBERNETES_SERVICE_PORT"].parse().unwrap(),
-        );
         let service = kubectl(&["get", "service", "kubernetes", "-n", "default"]);
-        assert!(service["spec"]["clusterIP"] == fault.endpoint.0.to_string());
+        fault.endpoint = (
+            service["spec"]["clusterIP"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            443,
+        );
+        if !external_https {
+            let environment = String::from_utf8(fault.node(
+                &[
+                    "sh",
+                    "-c",
+                    r#"tr '\000' '\n' < "$1" | awk '/^KUBERNETES_SERVICE_(HOST|PORT)=/ { print }'"#,
+                    "fixture",
+                    &format!("/proc/{}/environ", fault.controller_pid),
+                ],
+                &[],
+            ))
+            .unwrap();
+            let environment = environment
+                .lines()
+                .map(|line| line.split_once('=').unwrap())
+                .collect::<BTreeMap<_, _>>();
+            assert!(environment.len() == 2);
+            fault.endpoint = (
+                environment["KUBERNETES_SERVICE_HOST"].parse().unwrap(),
+                environment["KUBERNETES_SERVICE_PORT"].parse().unwrap(),
+            );
+            assert!(service["spec"]["clusterIP"] == fault.endpoint.0.to_string());
+        }
         assert!(
             service["spec"]["ports"]
                 .as_array()
@@ -190,7 +221,7 @@ exec nsenter "$namespace" /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-pat
         self.node(&argv, input)
     }
 
-    pub(super) fn block(&self, fixture: &InstalledFixture) {
+    pub(in crate::installation::live_tests::model) fn block(&self, fixture: &InstalledFixture) {
         // Open the original namespace before binding it; cleanup never targets
         // a replacement Pod or a recycled process identifier.
         self.node(&["sh", "-c", "set -eu; exec 9<\"/proc/$1/ns/net\"; test \"$(stat -Lc '%d:%i' /proc/self/fd/9)\" = \"$2\"; touch \"$3/net\"; mount --bind /proc/self/fd/9 \"$3/net\"", "fixture",
@@ -200,21 +231,43 @@ exec nsenter "$namespace" /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-pat
             self.task_pid(&self.controller.container_id) == self.controller_pid,
             "Controller task changed before API partition"
         );
-        let rules = format!(
-            "add table inet {0}\nadd chain inet {0} out {{ type filter hook output priority -150; policy accept; }}\nadd rule inet {0} out ip daddr {1} tcp dport {2} counter reject with tcp reset\n",
-            self.table, self.endpoint.0, self.endpoint.1
-        );
+        let rules = if self.external_https {
+            // This Pod is the sole fault boundary. The Controller keeps its API
+            // connection; the environment keeps its local managed-control route.
+            format!(
+                "add table inet {0}\nadd chain inet {0} out {{ type filter hook output priority -150; policy accept; }}\nadd rule inet {0} out ip daddr != {1} tcp dport 443 counter reject with tcp reset\nadd rule inet {0} out meta nfproto ipv6 tcp dport 443 counter reject with tcp reset\n",
+                self.table, self.endpoint.0
+            )
+        } else {
+            format!(
+                "add table inet {0}\nadd chain inet {0} out {{ type filter hook output priority -150; policy accept; }}\nadd rule inet {0} out ip daddr {1} tcp dport {2} counter reject with tcp reset\n",
+                self.table, self.endpoint.0, self.endpoint.1
+            )
+        };
         self.nft(fixture, &["-f", "-"], rules.as_bytes());
     }
 
-    pub(super) fn controller_unchanged(&self, fixture: &InstalledFixture) {
+    pub(in crate::installation::live_tests::model) fn controller_unchanged(
+        &self,
+        fixture: &InstalledFixture,
+    ) {
         fixture
             .client
             .check_pod(&fixture.deployment, &self.controller)
             .unwrap();
     }
 
-    pub(super) fn check(&self, fixture: &InstalledFixture) {
+    pub(in crate::installation::live_tests::model) fn check(&self, fixture: &InstalledFixture) {
+        assert!(
+            self.traffic_observed(fixture),
+            "API partition matched no traffic"
+        );
+    }
+
+    pub(in crate::installation::live_tests::model) fn traffic_observed(
+        &self,
+        fixture: &InstalledFixture,
+    ) -> bool {
         self.controller_unchanged(fixture);
         let observed: Value = serde_json::from_slice(&self.nft(
             fixture,
@@ -222,22 +275,21 @@ exec nsenter "$namespace" /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-pat
             &[],
         ))
         .unwrap();
-        assert!(
-            observed["nftables"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|entry| entry.pointer("/rule/expr").and_then(Value::as_array))
-                .flatten()
-                .any(|expression| expression
+        observed["nftables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.pointer("/rule/expr").and_then(Value::as_array))
+            .flatten()
+            .any(|expression| {
+                expression
                     .pointer("/counter/packets")
                     .and_then(Value::as_u64)
-                    .is_some_and(|packets| packets > 0)),
-            "API partition matched no traffic"
-        );
+                    .is_some_and(|packets| packets > 0)
+            })
     }
 
-    pub(super) fn restore(&self, fixture: &InstalledFixture) {
+    pub(in crate::installation::live_tests::model) fn restore(&self, fixture: &InstalledFixture) {
         let pin = format!("{}/net", self.directory);
         let mounted = self.node(&["sh", "-c", "if awk -v p=\"$1\" '$5 == p { found=1 } END { exit !found }' /proc/self/mountinfo; then printf mounted; fi", "fixture", &pin], &[]);
         if mounted == b"mounted" {
@@ -260,7 +312,7 @@ exec nsenter "$namespace" /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-pat
         self.node(&["sh", "-c", "set -eu; if test -d \"$1\"; then test ! -L \"$1/net\"; rm -f \"$1/net\"; rmdir \"$1\"; fi; test ! -e \"$1\"", "fixture", &self.directory], &[]);
     }
 
-    pub(super) fn report_cleanup_failure(&self) -> ! {
+    pub(in crate::installation::live_tests::model) fn report_cleanup_failure(&self) -> ! {
         panic!(
             "API partition restoration failed; owned installation retained for recovery: node {}, namespace pin {}/net, table {}",
             self.node_id, self.directory, self.table
@@ -268,7 +320,7 @@ exec nsenter "$namespace" /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-pat
     }
 }
 
-pub(super) fn inspect(
+pub(in crate::installation::live_tests::model) fn inspect(
     administration: &crate::KubernetesControllerAdministration,
     project: &Id,
     environment: &Id,
@@ -350,6 +402,7 @@ pub(super) fn public_status(
         &setting("SPACESUIT_K8S_TEST_CLI"),
         &[
             "status",
+            "--deep",
             "--project",
             project.as_str(),
             "--environment",
@@ -549,10 +602,12 @@ pub(super) fn requests(
     (
         authentication,
         Request::LaunchRegistered {
+            wait_for_services: true,
             project_id: project.clone(),
             environment_instance: launch.environment_instance,
             idempotency_key: launch.idempotency_key,
             desktop_public_key: launch.desktop_public_key,
+            prepared_input_reference: None,
         },
     )
 }
@@ -562,30 +617,38 @@ pub(super) fn controller_absence_requests(
     prepared: &crate::PreparedProject,
     authority: &(Request, Request),
 ) -> Vec<Request> {
-    let Request::LaunchRegistered { desktop_public_key, .. } = &authority.1 else {
+    let Request::LaunchRegistered {
+        desktop_public_key, ..
+    } = &authority.1
+    else {
         unreachable!()
     };
     let project = Id::new(prepared.configuration.project_id()).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
     let mut requests = vec![authority.0.clone(), authority.1.clone()];
     for (label, network, reasoning) in [
         ("plan", "default-allow", None),
         ("codex", "default-deny", Some("low")),
     ] {
-        let mut configuration = super::super::model_project_configuration(fixture, &project, network);
+        let mut configuration =
+            super::super::model_project_configuration(fixture, &project, network);
         if let Some(reasoning) = reasoning {
             configuration["agents"]["codex"]["reasoning_effort"] = json!(reasoning);
         }
-        let configuration = ConfigurationDocument::from_yaml_bytes(
-            &serde_json::to_vec(&configuration).unwrap(),
-        ).unwrap();
+        let configuration =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())
+                .unwrap();
         // Prepare while healthy without publishing sources or registering the
         // alternative. The request itself is the attempted authority change.
         let (changed, _) = crate::native_kubernetes::prepare_project_with_image_resolver::<
             Box<dyn std::error::Error>,
         >(root, configuration, &fixture.runtime, false, |_| {
             ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into)
-        }).unwrap();
+        })
+        .unwrap();
         assert_ne!(changed.plan_fingerprint, prepared.plan_fingerprint);
         let launch = crate::PreparedLaunch {
             project: changed,
@@ -596,8 +659,13 @@ pub(super) fn controller_absence_requests(
             source_ref: None,
             desktop_public_key: desktop_public_key.clone(),
         };
-        launch.validate(&fixture.runtime.runtime_id, &fixture.runtime.target).unwrap();
-        requests.push(Request::LaunchPrepared { launch: Box::new(launch) });
+        launch
+            .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
+            .unwrap();
+        requests.push(Request::LaunchPrepared {
+            wait_for_services: true,
+            launch: Box::new(launch),
+        });
     }
     requests
 }
@@ -607,9 +675,13 @@ pub(super) fn deny_without_controller(fixture: &InstalledFixture, requests: &[Re
         let body = Zeroizing::new(serde_json::to_vec(request).unwrap());
         // The normal owner adapter can start a Controller. Address its serving
         // endpoint directly so absence remains the fault under test.
-        assert!(fixture.client.exchange_controller_admin(
-            &fixture.deployment, body, Default::default(),
-        ).is_err(), "authority reached an absent Controller");
+        assert!(
+            fixture
+                .client
+                .exchange_controller_admin(&fixture.deployment, body, false, Default::default())
+                .is_err(),
+            "authority reached an absent Controller"
+        );
     }
 }
 

@@ -8,6 +8,7 @@ mod nodes;
 mod packages;
 mod renewal;
 mod reply_loss;
+mod resource_bounds;
 mod workspace;
 use super::*;
 use crate::{Deployment, ImagePin, KubernetesClient, NamespaceBinding, ObjectName, PodSelection};
@@ -127,6 +128,20 @@ fn command(arguments: &[&str]) -> String {
     .to_string()
 }
 
+fn fixture_image_layout(image: &str) -> spacesuit_core::backend::ImageRootLayout {
+    let output = command(&[
+        "--context", &std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT").unwrap(),
+        "run", "--rm", "--network=none", "--user=1000:1000", "--read-only",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/usr/bin/find",
+        image, "/", "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-printf", "%f\\0",
+    ]);
+    assert!(output.ends_with('\0'));
+    spacesuit_core::backend::ImageRootLayout::from_image_directories(
+        spacesuit_core::backend::ContainerImage::new(image).unwrap(),
+        output.trim_end_matches('\0').split('\0').map(String::from).collect(),
+    ).unwrap()
+}
+
 fn private_command(
     stage: &str,
     arguments: &[&str],
@@ -214,7 +229,10 @@ fn node_nft_input(
 ) -> String {
     let context = std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT")
         .expect("explicit engine qualification setting");
-    assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+    assert!(node.starts_with(&format!(
+        "k3d-{}-",
+        std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+    )));
     let container = engine.container_id.strip_prefix("containerd://").unwrap();
     let tasks = command(&[
         "--context",
@@ -546,6 +564,7 @@ fn environment_seeds_once_admits_and_preserves_disk_across_retained_restart() {
         };
         let plan = compile_plan(&configuration);
         let request = RuntimeWorkspaceRequest {
+            image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
             codex_egress: None,
             workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
             configuration,
@@ -925,6 +944,7 @@ test "$(cat "$probe_work")" = allowed && test "$(cat "$probe_home")" = protected
         let mut replacement = request.clone();
         replacement.prior = Some(stopped);
         replacement.image = ContainerImage::new(replacement_image.as_str()).unwrap();
+        replacement.image_root_layout = Some(fixture_image_layout(replacement_image.as_str()));
         let refresh_operation = Id::new("replace-environment-image-check").unwrap();
         let refresh_effect = RuntimeEffect::new(&refresh_operation, "realize", &plan).unwrap();
         let refreshed = provider
@@ -1664,6 +1684,7 @@ fn installation_qualifies_storage_sandbox_and_packet_protection_on_each_node() {
             let reply = client.exchange_controller_admin(
                 &deployment,
                 zeroize::Zeroizing::new(br#"{"kind":"query-installation-quota"}"#.to_vec()),
+                false,
                 CancellationToken::default(),
             );
             if let Ok(reply) = reply
@@ -1695,6 +1716,7 @@ fn installation_qualifies_storage_sandbox_and_packet_protection_on_each_node() {
         let projects = client.exchange_controller_admin(
             &deployment,
             zeroize::Zeroizing::new(br#"{"kind":"list-projects"}"#.to_vec()),
+            false,
             CancellationToken::default(),
         )?;
         assert_eq!(projects.exit_code, Some(0));

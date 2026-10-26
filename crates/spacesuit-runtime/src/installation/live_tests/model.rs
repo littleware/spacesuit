@@ -4,12 +4,19 @@
 //! K11 observes closed exact-Pod replacement despite persistent startup tampering.
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
-mod controller_loss;
+#[cfg(windows)]
+mod client_journeys;
+pub(super) mod controller_loss;
 mod external_kubernetes;
 mod image_replacement;
 mod live_inputs;
+#[cfg(windows)]
+mod manual_k09;
 mod native_cancel;
 mod network;
+mod outages;
+mod outages_slack;
+mod outages_token;
 mod pod_replacement;
 mod strong;
 mod strong_tamper;
@@ -482,6 +489,7 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[
                 "launch",
+                "--wait-ready",
                 "--registered-project",
                 project.project_id.as_str(),
                 "--format",
@@ -647,6 +655,7 @@ for index, root in enumerate(['/usr', '/etc', sys.argv[1], '/workspace', '/tmp',
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[
                 "launch",
+                "--wait-ready",
                 "--registered-project",
                 project.project_id.as_str(),
                 "--format",
@@ -800,6 +809,7 @@ assert total([2,3], start=7) == 12 and total([], start=4) == 4
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[
                 "launch",
+                "--wait-ready",
                 "--registered-project",
                 project.project_id.as_str(),
             ],

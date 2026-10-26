@@ -124,7 +124,7 @@ pub(super) fn replace(fixture: &InstalledFixture, project: &Id, environment: &Id
     );
     // Read only through node tools and captured claim paths; never execute code from the closed disk.
     let witness = |node: &str| {
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!("k3d-{}-", std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap())));
         let node_uid = node_observation(node)["metadata"]["uid"]
             .as_str()
             .unwrap()

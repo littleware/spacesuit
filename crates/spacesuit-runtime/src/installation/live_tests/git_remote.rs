@@ -140,6 +140,44 @@ impl GitRemote {
         )
     }
 
+    pub fn allow_authentication(&self, allowed: bool) {
+        // The immutable fixture container owns both names; rename keeps the
+        // original synthetic authorization bytes for exact restoration.
+        command(
+            "docker",
+            &[
+                "--context",
+                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                "exec",
+                &self.container,
+                "/bin/sh",
+                "-ec",
+                if allowed {
+                    "test ! -e /tmp/spacesuit-git-fixture/authorized_keys; mv /tmp/spacesuit-git-fixture/authorized_keys.held /tmp/spacesuit-git-fixture/authorized_keys"
+                } else {
+                    "test ! -e /tmp/spacesuit-git-fixture/authorized_keys.held; : > /tmp/spacesuit-git-fixture/sshd.log; mv /tmp/spacesuit-git-fixture/authorized_keys /tmp/spacesuit-git-fixture/authorized_keys.held"
+                },
+            ],
+            true,
+        );
+    }
+
+    pub fn assert_authentication_refused(&self) {
+        command(
+            "docker",
+            &[
+                "--context",
+                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                "exec",
+                &self.container,
+                "/bin/sh",
+                "-ec",
+                "test -f /tmp/spacesuit-git-fixture/authorized_keys.held; grep -q 'Failed publickey for developer' /tmp/spacesuit-git-fixture/sshd.log",
+            ],
+            true,
+        );
+    }
+
     pub fn stop(&mut self) {
         let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
         command(
@@ -203,6 +241,36 @@ impl Drop for GitRemote {
     }
 }
 
+#[test]
+#[ignore = "requires the explicit Docker context and local synthetic Git image"]
+fn synthetic_source_records_authentication_refusal() {
+    let mut remote = GitRemote::start();
+    let check = |success| {
+        command_with_input(
+            "docker",
+            &[
+                "--context",
+                &setting("SPACESUIT_K8S_DOCKER_CONTEXT"),
+                "exec",
+                "--interactive",
+                &remote.container,
+                "/bin/sh",
+                "-ec",
+                "key=$(mktemp /tmp/git-auth-check-XXXXXXXX); trap 'rm -f \"$key\"' EXIT; cat > \"$key\"; chmod 0600 \"$key\"; ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=5 -i \"$key\" -p 2223 developer@127.0.0.1 true",
+            ],
+            success,
+            Zeroizing::new(fs::read(remote.root.join("identity")).unwrap()),
+        );
+    };
+    check(true);
+    remote.allow_authentication(false);
+    check(false);
+    remote.assert_authentication_refused();
+    remote.allow_authentication(true);
+    check(true);
+    remote.stop();
+}
+
 const SETUP: &str = r#"
 set -euo pipefail
 root=/tmp/spacesuit-git-fixture
@@ -220,7 +288,7 @@ printf 'synthetic remote workspace\n' > "$root/source/tracked"
 git_fixture add .
 git_fixture commit -m synthetic >/dev/null
 git_fixture clone --bare "$root/source" "$root/repository.git" >/dev/null
-printf 'Port 2223\nListenAddress 0.0.0.0\nHostKey %s/host\nPidFile %s/pid\nAuthorizedKeysFile %s/authorized_keys\nAllowUsers developer\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nUsePAM no\nLogLevel QUIET\n' "$root" "$root" "$root" > "$root/sshd_config"
-/usr/sbin/sshd -f "$root/sshd_config" </dev/null >/dev/null 2>/dev/null
+printf 'Port 2223\nListenAddress 0.0.0.0\nHostKey %s/host\nPidFile %s/pid\nAuthorizedKeysFile %s/authorized_keys\nAllowUsers developer\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nUsePAM no\nLogLevel VERBOSE\n' "$root" "$root" "$root" > "$root/sshd_config"
+/usr/sbin/sshd -f "$root/sshd_config" -E "$root/sshd.log" </dev/null >/dev/null 2>/dev/null
 git_fixture rev-parse HEAD
 "#;

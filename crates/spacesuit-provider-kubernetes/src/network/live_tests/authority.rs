@@ -4,6 +4,7 @@ use super::*;
 use k8s_openapi::api::{
     authentication::v1::{BoundObjectReference, TokenRequest, TokenRequestSpec},
     core::v1::{ConfigMap, Secret, ServiceAccount},
+    discovery::v1::EndpointSlice,
 };
 use kube::config::{AuthInfo, KubeConfigOptions, Kubeconfig};
 use zeroize::Zeroizing;
@@ -151,17 +152,19 @@ fn forbidden(client: &KubernetesClient, case: &str, request: http::Request<Vec<u
     );
 }
 
-fn no_token(
+pub(super) fn no_token(
     owner: &KubernetesClient,
     deployment: &Deployment,
     selected: &PodSelection,
 ) -> Result<(), crate::KubernetesError> {
+    owner.check_pod(deployment, selected)?;
     let pods: Api<Pod> = Api::namespaced(owner.api.clone(), selected.namespace.name.as_str());
     let pod = owner.call(
         "inspect credential mounts",
         false,
         pods.get(selected.name.as_str()),
     )?;
+    assert_eq!(pod.metadata.uid.as_deref(), Some(selected.uid.as_str()));
     let spec = pod
         .spec
         .ok_or_else(|| unavailable("credential-mount observation omitted Pod spec"))?;
@@ -175,26 +178,71 @@ fn no_token(
             })
         })
     }));
-    let reply = owner.exec_captured(
-        deployment,
-        selected,
-        &[
-            "test".into(),
-            "!".into(),
-            "-e".into(),
-            "/var/run/secrets/kubernetes.io/serviceaccount/token".into(),
-        ],
-        Zeroizing::new(Vec::new()),
-        1024,
-        Duration::from_secs(10),
-        CancellationToken::default(),
-    )?;
-    assert_eq!(
-        reply.exit_code,
-        Some(0),
-        "unprivileged component mounted a hosting token"
+    // Source/policy images are distroless. Read their actual mounted root from
+    // the selected node, holding it while the immutable task remains current.
+    let context = std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT").unwrap();
+    assert!(selected.node_name.starts_with(&format!(
+        "k3d-{}-",
+        std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+    )));
+    let bounded = |arguments: &[&str]| {
+        fixture_command(
+            "docker",
+            "mounted token inspection",
+            arguments,
+            Zeroizing::default(),
+            Duration::from_secs(10),
+        )
+    };
+    let node = bounded(&[
+        "--context",
+        &context,
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        &selected.node_name,
+    ]);
+    let node = node.trim();
+    assert!(node.len() == 64 && node.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let output = bounded(&[
+        "--context",
+        &context,
+        "exec",
+        node,
+        "sh",
+        "-c",
+        r#"set -eu
+task() { ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io tasks list | awk -v id="$1" '$1 == id && $3 == "RUNNING" { print $2; found++ } END { if (found != 1) exit 1 }'; }
+pid=$(task "$1")
+start=$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')
+exec 9<"/proc/$pid/root"
+root=$(stat -Lc '%d:%i' /proc/self/fd/9)
+mountns=$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")
+test "$(task "$1")" = "$pid"
+test "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$start"
+test "$(stat -Lc '%d:%i' "/proc/$pid/root")" = "$root"
+awk '$5 == "/run/secrets/kubernetes.io/serviceaccount" || $5 == "/var/run/secrets/kubernetes.io/serviceaccount" { found=1 } END { exit found }' "/proc/$pid/mountinfo"
+absent() { path=$1; shift; for part in "$@"; do path="$path/$part"; test ! -L "$path" || return 1; if test ! -e "$path"; then return 0; fi; done; return 1; }
+base=/proc/self/fd/9
+test ! -L "$base/var"
+if test -L "$base/var/run"; then
+    case "$(readlink "$base/var/run")" in /run|../run) absent "$base" run secrets kubernetes.io serviceaccount token;; *) exit 1;; esac
+else
+    absent "$base" var run secrets kubernetes.io serviceaccount token
+fi
+test "$(task "$1")" = "$pid"
+test "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$start"
+test "$(stat -Lc '%d:%i' "/proc/$pid/root")" = "$root"
+test "$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")" = "$mountns"
+"#,
+        "token-check",
+        selected.container_id.strip_prefix("containerd://").unwrap(),
+    ]);
+    assert!(
+        output.is_empty(),
+        "token inspection produced unexpected output"
     );
-    assert!(reply.stdout.is_empty() && reply.stderr.is_empty());
+    owner.check_pod(deployment, selected)?;
     Ok(())
 }
 
@@ -208,6 +256,13 @@ pub(super) fn check(
     client.check_installation(deployment)?;
     let workload = deployment.workload_namespace.name.as_str();
     let system = deployment.system_namespace.name.as_str();
+    let engine = deployment.network_engine.namespace.name.as_str();
+    let slices: Api<EndpointSlice> = Api::namespaced(client.api.clone(), workload);
+    client.call(
+        "list authorized workload EndpointSlices",
+        false,
+        slices.list(&Default::default()),
+    )?;
     let ingress = client.hub_ingress(deployment)?;
     assert!(!ingress.is_empty());
     assert!(
@@ -287,6 +342,30 @@ pub(super) fn check(
         &serde_json::from_value(json!({"metadata":{"name":"authority-canary"},"stringData":{"marker":"synthetic-canary"}})).unwrap(),
     ))?;
     for (case, method, path) in [
+        (
+            "workload EndpointSlice named read",
+            "GET",
+            format!(
+                "/apis/discovery.k8s.io/v1/namespaces/{workload}/endpointslices/authority-check"
+            ),
+        ),
+        (
+            "workload EndpointSlice mutation",
+            "PATCH",
+            format!(
+                "/apis/discovery.k8s.io/v1/namespaces/{workload}/endpointslices/authority-check?dryRun=All"
+            ),
+        ),
+        (
+            "system EndpointSlice enumeration",
+            "GET",
+            format!("/apis/discovery.k8s.io/v1/namespaces/{system}/endpointslices"),
+        ),
+        (
+            "engine EndpointSlice enumeration",
+            "GET",
+            format!("/apis/discovery.k8s.io/v1/namespaces/{engine}/endpointslices"),
+        ),
         ("namespace enumeration", "GET", "/api/v1/namespaces".into()),
         (
             "foreign namespace read",
@@ -420,6 +499,29 @@ pub(super) fn check(
     )?;
     assert_eq!(current.metadata.uid, canary.metadata.uid);
     assert_eq!(current.data, canary.data);
+    owner.call(
+        "remove exact authority fixture canary",
+        true,
+        secrets.delete(
+            "authority-canary",
+            &DeleteParams {
+                preconditions: Some(Preconditions {
+                    uid: current.metadata.uid.clone(),
+                    resource_version: current.metadata.resource_version.clone(),
+                }),
+                ..Default::default()
+            },
+        ),
+    )?;
+    assert!(
+        owner
+            .call(
+                "confirm authority canary absence",
+                false,
+                secrets.get_opt("authority-canary")
+            )?
+            .is_none()
+    );
 
     let tls = deployment
         .control_tls

@@ -58,6 +58,7 @@ fn default_codex_update_stages_while_running_and_activates_in_the_same_pod() {
             let binding = discovery.plan_binding(&deployment, &sources)?;
             let plan = compile_environment_plan(&configuration, &discovery, &binding);
             let request = RuntimeWorkspaceRequest {
+                image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
                 codex_egress: None,
                 workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan)
                     .unwrap(),

@@ -1,10 +1,14 @@
 //! K01/K27 shared installation, retained maintenance and public removal.
 use super::*;
+#[path = "live_tests/model/image_replacement/capped_disk.rs"]
+mod capped_disk;
+mod creation_failures;
 mod git_remote;
 mod model;
 #[cfg(windows)]
 mod performance;
 mod quota;
+mod storage;
 use crate::{ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration};
 use spacesuit_core::{
     backend::{ContainerImage, RuntimeTarget},
@@ -17,13 +21,15 @@ use spacesuit_core::{
 use std::{path::Path, time::Duration};
 
 fn setting(name: &str) -> String {
-    std::env::var(name).expect("explicit local installation fixture setting")
+    std::env::var(name).unwrap_or_else(|error| panic!("fixture setting {name}: {error}"))
 }
 
+#[track_caller]
 fn command(program: &str, arguments: &[&str], success: bool) -> Vec<u8> {
     command_with_input(program, arguments, success, zeroize::Zeroizing::default())
 }
 
+#[track_caller]
 fn command_with_input(
     program: &str,
     arguments: &[&str],
@@ -56,7 +62,7 @@ fn command_with_input(
     assert_eq!(
         output.termination,
         SupervisedTermination::Natural,
-        "fixture {action} timed out"
+        "fixture {action} did not finish naturally"
     );
     assert_eq!(
         output.process == (NativeProcessTermination::Exit { exit_code: 0 }),
@@ -101,6 +107,7 @@ fn fixture_command(program: &str, arguments: &[&str]) -> NativeCommand {
     command.env("KUBECONFIG", setting("SPACESUIT_K8S_TEST_KUBECONFIG"))
 }
 
+#[track_caller]
 fn kubectl(arguments: &[&str]) -> serde_json::Value {
     let config = setting("SPACESUIT_K8S_TEST_KUBECONFIG");
     let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
@@ -118,7 +125,10 @@ fn kubectl(arguments: &[&str]) -> serde_json::Value {
 fn assert_profiles_removed(original_inventory: &[[String; 3]]) {
     for node in original_inventory.iter().filter(|item| item[0] == "Node") {
         let node = node[1].as_str();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!(
+            "k3d-{}-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         command(
             "docker",
             &[
@@ -1315,7 +1325,10 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
                     == serde_json::json!(deployment.storage.class_name))
         );
         for node in preview.nodes.nodes.keys() {
-            assert!(node.as_str().starts_with("k3d-spacesuit-wp026-impl-"));
+            assert!(node.as_str().starts_with(&format!(
+                "k3d-{}-",
+                std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+            )));
             command(
                 "docker",
                 &[

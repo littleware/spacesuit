@@ -150,7 +150,10 @@ impl TaskStop {
     }
 
     fn selected(policy: PodSelection) -> Self {
-        assert!(policy.node_name.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(policy.node_name.starts_with(&format!(
+            "k3d-{}-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         let pod = kubectl(&[
             "get",
             "pod",

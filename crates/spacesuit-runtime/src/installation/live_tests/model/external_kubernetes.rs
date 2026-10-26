@@ -97,7 +97,7 @@ impl ExternalTarget {
             .iter()
             .filter_map(|node| {
                 node["metadata"]["name"].as_str().filter(|name| {
-                    name.starts_with("k3d-spacesuit-wp026-impl-") && name.ends_with("-server-0")
+                    name.starts_with(&format!("k3d-{}-", std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap())) && name.ends_with("-server-0")
                 })
             })
             .collect();

@@ -292,6 +292,7 @@ fn check(
         ],
     );
     let mut request = RuntimeWorkspaceRequest {
+        image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
         codex_egress: None,
         workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan).unwrap(),
         configuration,

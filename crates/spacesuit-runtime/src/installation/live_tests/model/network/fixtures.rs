@@ -113,7 +113,7 @@ pub(super) struct Fixtures {
 impl Fixtures {
     pub(super) fn new(fixture: &InstalledFixture, env: &Environment) -> Self {
         let node = env.pod.node_name.clone();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!("k3d-{}-", std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap())));
         let name = unique_id("k15-control").unwrap().to_string();
         let node_id = Self::docker(&["inspect", "--format", "{{.Id}}", &node]);
         assert!(node_id.trim().len() == 64);

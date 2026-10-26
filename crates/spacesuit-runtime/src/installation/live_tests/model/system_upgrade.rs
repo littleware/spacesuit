@@ -505,7 +505,7 @@ fn run(component: Component) {
         };
         let path = format!("{disk}/{state_path}");
         let node = pod["spec"]["nodeName"].as_str().unwrap();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!("k3d-{}-", std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap())));
         let node_uid = kubectl(&["get", "node", node])["metadata"]["uid"].clone();
         let bindings = || {
             client.check_installation(deployment).unwrap();

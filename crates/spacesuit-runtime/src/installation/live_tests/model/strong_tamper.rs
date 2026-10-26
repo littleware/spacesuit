@@ -89,7 +89,7 @@ fn registered_strong_corrupted_package_is_refused_before_opening() {
         assert!(!subpath.split('/').any(|p| matches!(p, "" | "." | "..")));
         let root = format!("{path}/{subpath}");
         let node = text(&pod["spec"]["nodeName"]);
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!("k3d-{}-", std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap())));
         // Exact owned storage is read with node tools, never closed environment code.
         let witness = || {
             command(

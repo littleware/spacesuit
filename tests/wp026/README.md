@@ -1,6 +1,6 @@
 # WP-026 qualification harness transfer
 
-This branch carries the retained WP-026 harness for the remaining Mac validation.
+This branch carries the recovered WP-026 harness source for the remaining Mac validation.
 The owner requested this separate source branch on 2026-10-25. Keep it separate
 from product `main`.
 
@@ -8,13 +8,23 @@ from product `main`.
 
 - Product baseline: `2841d8dd65c37fd1715a36b03af30472d9ad7f64`, after PRs 206,
   207 and 208 were merged in that order.
-- Recovered source: the protected Windows WP-026 qualification checkout. Its
-  45 source/support files have a last-write date of 2026-10-17 and total
-  1,099,778 bytes before adaptation.
-- The later October 21 private qualification checkout is no longer present.
-  Its additional local harness changes have not been recovered. This transfer
-  therefore supplies the retained source baseline, not a claim to reproduce
-  every later Windows result.
+- The initial upload contained only the protected October 17 baseline: 45
+  source/support files, 1,099,778 bytes before line-ending normalization.
+- The corrected transfer reconstructs the October 21 completion-era source
+  from that baseline and the original successful file-change records: 283
+  source patches, four reviewed shell-based source transformations, and the
+  recorded formatting operations. Every patch applied with matching source
+  context. There are now 57 source/support files, 1,461,015 bytes with LF endings.
+- Recovered additions include storage, creation failures, resource bounds,
+  model outages, performance instrumentation, architecture observations,
+  client journeys, and the final manual K09 observer. The final K09 source
+  retains the owner's phone-interruption deferral; it does not establish a
+  phone-interruption pass.
+- The later checkout was removed by Codex archive cleanup on October 22 at
+  21:08 Pacific. Its saved Git snapshot omitted the ignored harness source.
+  The reconstruction is based on recorded edits, not a surviving final source
+  directory. No complete independent final-source hash manifest was recovered,
+  so byte-for-byte identity with the deleted directory is not certified.
 - The two existing test modules and runtime development dependencies are wired
   into this branch. Live tests remain explicitly ignored.
 - Credentials, kubeconfig contents, local settings, runtime state, raw receipts,
@@ -41,7 +51,7 @@ Run from the repository root. A compile check creates no live fixture:
 cargo check --locked -j 4 -p spacesuit-provider-kubernetes -p spacesuit-runtime --tests
 ```
 
-The recovered harness currently fails this check with the API drift listed below.
+The recovered runtime harness currently fails this check with the API drift listed below.
 Resolve those gaps before executing a qualification scenario.
 
 List the ignored scenarios without executing them:
@@ -95,9 +105,11 @@ the Mac. Compilation alone does not establish T005-T008 or G12 completion.
 
 Passed on the transfer branch:
 
-- All 45 recovered files match the protected originals after Git line-ending
-  normalization. Source inspection found no embedded credentials or private
-  workstation paths; `/home/developer` references are synthetic container paths.
+- The original 45-file transfer matched the protected baseline after Git
+  line-ending normalization. The correction replayed all 283 recorded source
+  patches without unresolved context mismatches and restored 12 added files.
+  Source inspection found no embedded credentials or private workstation paths;
+  `/home/developer` references are synthetic container paths.
 - Agent-profile schema, traces, code linkage, work-package readiness and
   work-package review-surface checks.
 - `git diff --check`.
@@ -112,15 +124,20 @@ recorded digest:
 This baseline issue is preserved for separate correction.
 
 `cargo check --offline --locked -j 4 -p spacesuit-runtime -p spacesuit-provider-kubernetes --tests`
-reached the harness and failed with nine provider test compilation errors:
+now checks the provider harness successfully; the nine errors from the older
+baseline are resolved by the recovered source. It fails with 22 runtime-test
+errors against the merged product baseline:
 
-- Four `RuntimeWorkspaceRequest` initializers need `image_root_layout`: the root
-  provider module and `inputs.rs`, `packages.rs`, and `workspace.rs`. Supply actual
-  candidate image-layout observations. `None` would compile but fail normal-mode
-  admission, so it has not been substituted to hide this gap.
-- Five `exchange_controller_admin` calls need an explicit `allow_start` decision:
-  two in the root provider module, two in `maintenance.rs`, and one in `renewal.rs`.
-  Preserve each scenario's intended Controller state when adapting them.
+- Eight harness image-resolver closures need the newly explicit architecture
+  argument.
+- Two harness image-layout inspection calls need the backend architecture.
+- Ten harness launch/query request initializers need `observe_progress`.
+- Two additional `observe_progress` omissions are in the existing
+  `native_architecture_tests.rs` on product `main`, at lines 107 and 142. This
+  transfer does not modify that file.
+
+These are current compilation limits, not failures of the historical Windows
+execution. The recovered source has not been rewritten to conceal API drift.
 
 Additional Mac adaptation identified by source inspection:
 
@@ -131,11 +148,8 @@ Additional Mac adaptation identified by source inspection:
 - Windows-only client/performance paths require Mac counterparts. Unix-only
   source has not been compiled by the Windows check and may have further drift.
 
-The first unconstrained parallel compilation attempt exited in the `crc32fast`
-build script without a diagnostic. The four-job attempt progressed beyond that
-dependency and produced the nine actionable harness errors above; its failure
-remains the transfer's compilation result.
-
-The source remains the recovered snapshot so the Mac work can review adaptations
-against it. No assertions were removed or weakened. No live qualification campaign
-or running-environment change was performed.
+The source remains the reconstructed historical harness so the Mac work can
+review adaptations against it. No assertions were removed or weakened during
+transfer. No live qualification campaign or running-environment change was
+performed. Current compilation, native ARM64 execution, Mac client adapters,
+and their acceptance evidence remain outstanding.

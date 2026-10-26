@@ -1,6 +1,9 @@
-//! K11-only capped filesystem; the original claim directory remains underneath.
-use super::*;
-use std::{cell::Cell, collections::BTreeSet};
+//! K11/K20 capped filesystem; the original claim directory remains underneath.
+use crate::installation::live_tests::{model::exec, *};
+use serde_json::{Value, json};
+use spacesuit_core::configuration::Digest;
+use spacesuit_provider_kubernetes::{KubernetesResourceSet, ResourceKind, ResourceScope};
+use std::{cell::Cell, collections::BTreeSet, time::Instant};
 
 pub(super) struct CappedDisk {
     node: String,
@@ -17,6 +20,7 @@ pub(super) struct CappedDisk {
     path: String,
     directory: String,
     filler: String,
+    filler_id: Option<String>,
     directory_id: Option<String>,
     image_id: Option<String>,
     loop_device: Option<String>,
@@ -52,9 +56,62 @@ impl CappedDisk {
         assert_eq!(pod["metadata"]["uid"], primary.uid.as_str());
         let pvc = kubectl(&["get", "pvc", claim.name.as_str(), "-n", ns]);
         assert_eq!(pvc["metadata"]["uid"], claim.uid.as_str());
+        let sts = kubectl(&["get", "statefulset", workload.name.as_str(), "-n", ns]);
+        assert_eq!(sts["metadata"]["uid"], workload.uid.as_str());
+        Self::selected(fixture, ns, &sts, &pvc, &pod)
+    }
+
+    pub(super) fn discover_system(fixture: &InstalledFixture, component: &str) -> Self {
+        assert!(matches!(component, "controller" | "hub"));
+        fixture
+            .client
+            .check_installation(&fixture.deployment)
+            .unwrap();
+        let namespace = &fixture.deployment.system_namespace;
+        let ns = namespace.name.as_str();
+        let sts = kubectl(&["get", "statefulset", component, "-n", ns]);
+        let pvc = kubectl(&["get", "pvc", &format!("{component}-state"), "-n", ns]);
+        for object in [&sts, &pvc] {
+            assert_eq!(
+                object["metadata"]["annotations"]["spacesuit.dev/runtime-id"],
+                fixture.runtime.runtime_id.as_str()
+            );
+            assert_eq!(
+                object["metadata"]["annotations"]["spacesuit.dev/namespace-uid"],
+                namespace.uid.as_str()
+            );
+        }
+        let pod = kubectl(&["get", "pod", &format!("{component}-0"), "-n", ns]);
+        Self::selected(fixture, ns, &sts, &pvc, &pod)
+    }
+
+    fn selected(
+        fixture: &InstalledFixture,
+        ns: &str,
+        sts: &Value,
+        pvc: &Value,
+        pod: &Value,
+    ) -> Self {
+        let workload = sts["metadata"]["name"].as_str().unwrap();
+        let claim = pvc["metadata"]["name"].as_str().unwrap();
+        assert_eq!(pod["metadata"]["name"], format!("{workload}-0"));
+        assert!(
+            pod["metadata"]["ownerReferences"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|owner| owner["uid"] == sts["metadata"]["uid"] && owner["controller"] == true)
+        );
+        assert!(
+            pod["spec"]["volumes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|volume| volume["persistentVolumeClaim"]["claimName"] == claim)
+        );
         let pv = kubectl(&["get", "pv", pvc["spec"]["volumeName"].as_str().unwrap()]);
         assert_eq!(pv["spec"]["claimRef"]["uid"], pvc["metadata"]["uid"]);
-        assert_eq!(pv["spec"]["claimRef"]["name"], claim.name.as_str());
+        assert_eq!(pv["spec"]["claimRef"]["name"], claim);
         assert_eq!(pv["spec"]["claimRef"]["namespace"], ns);
         let path = pv["spec"]["hostPath"]["path"].as_str().unwrap();
         assert!(path.starts_with(&format!(
@@ -63,7 +120,10 @@ impl CappedDisk {
         )));
         assert!(!path.split('/').any(|p| matches!(p, "." | "..")));
         let node = pod["spec"]["nodeName"].as_str().unwrap();
-        assert!(node.starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.starts_with(&format!(
+            "k3d-{}-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         let node_uid = node_observation(node)["metadata"]["uid"].clone();
         assert!(node_uid.as_str().is_some_and(|uid| !uid.is_empty()));
         let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
@@ -78,7 +138,7 @@ impl CappedDisk {
         assert_eq!(details["Config"]["Hostname"], node);
         assert_eq!(
             details["Config"]["Labels"]["k3d.cluster"],
-            "spacesuit-wp026-impl"
+            setting("SPACESUIT_K8S_TEST_CLUSTER")
         );
         assert_eq!(
             details["Mounts"]
@@ -113,10 +173,10 @@ impl CappedDisk {
             docker,
             mount_namespace,
             namespace: ns.into(),
-            workload: workload.name.as_str().into(),
-            workload_uid: json!(workload.uid.as_str()),
-            claim: claim.name.as_str().into(),
-            claim_uid: json!(claim.uid.as_str()),
+            workload: workload.into(),
+            workload_uid: sts["metadata"]["uid"].clone(),
+            claim: claim.into(),
+            claim_uid: pvc["metadata"]["uid"].clone(),
             volume: pv["metadata"]["name"].as_str().unwrap().into(),
             volume_uid: pv["metadata"]["uid"].clone(),
             path: path.into(),
@@ -125,6 +185,7 @@ impl CappedDisk {
                 unique_id("wp026-k11-cap").unwrap()
             ),
             filler: format!("{path}/.{}", unique_id("wp026-k11-fill").unwrap()),
+            filler_id: None,
             directory_id: None,
             image_id: None,
             loop_device: None,
@@ -227,7 +288,28 @@ impl CappedDisk {
     }
 
     pub(super) fn remember_tasks(&mut self) {
-        let ids = self.node("crictl ps -a --no-trunc --label \"io.kubernetes.pod.namespace=$1\" -q; crictl pods --no-trunc --namespace \"$1\" -q", &[&self.namespace]);
+        let pod_name = format!("{}-0", self.workload);
+        let pod = kubectl(&[
+            "get",
+            "pod",
+            &pod_name,
+            "-n",
+            &self.namespace,
+            "--ignore-not-found",
+        ]);
+        if !pod.is_null() {
+            assert!(
+                pod["metadata"]["ownerReferences"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|owner| owner["uid"] == self.workload_uid && owner["controller"] == true)
+            );
+            assert_eq!(pod["spec"]["nodeName"], self.node);
+        }
+        // The peer Controller/Hub may remain running in the same namespace.
+        // Keep every incarnation of this exact StatefulSet's sole Pod only.
+        let ids = self.node("crictl ps -a --no-trunc --label \"io.kubernetes.pod.namespace=$1\" --label \"io.kubernetes.pod.name=$2\" -q; crictl pods --no-trunc --namespace \"^$1$\" --name \"^$2$\" -q", &[&self.namespace, &pod_name]);
         for id in ids.lines() {
             assert!(id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
             self.tasks.insert(id.to_owned());
@@ -349,8 +431,64 @@ impl CappedDisk {
         self.binding();
         self.guard_loop();
         self.quiescent();
+        self.fill_mounted();
+    }
+
+    pub(super) fn verify_running(&mut self, fixture: &InstalledFixture, component: &str) {
+        self.binding();
+        self.guard_loop();
+        self.remember_tasks();
+        let namespace = if component == "environment" {
+            &fixture.deployment.workload_namespace
+        } else {
+            &fixture.deployment.system_namespace
+        };
+        let pod = fixture
+            .client
+            .select_pod(
+                &fixture.deployment,
+                namespace,
+                &spacesuit_provider_kubernetes::ObjectName::new(format!("{}-0", self.workload))
+                    .unwrap(),
+                &spacesuit_provider_kubernetes::ObjectName::new(component).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(pod.node_name, self.node);
+        let path = if component == "environment" {
+            "/workspace"
+        } else {
+            "/var/lib/spacesuit"
+        };
+        let checked = self.node(
+            r#"task() { ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io tasks list | awk -v id="$1" '$1==id && $3=="RUNNING" {print $2; n++} END {if(n!=1) exit 1}'; }
+pid=$(task "$1")
+exec 4<"/proc/$pid"
+start=$(sed 's/.*) //' /proc/self/fd/4/stat | awk '{print $20}')
+mountns=$(stat -Lc '%d:%i' /proc/self/fd/4/ns/mnt)
+awk -v d="$2" -v p="$3" '$5==p {if($3!=d) exit 1; n++} END {if(n!=1) exit 1}' /proc/self/fd/4/mountinfo
+test "$(task "$1")" = "$pid"
+test "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$start"
+test "$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")" = "$mountns""#,
+            &[
+                pod.container_id.strip_prefix("containerd://").unwrap(),
+                &self.device,
+                path,
+            ],
+        );
+        assert!(checked.is_empty());
+        fixture.client.check_pod(&fixture.deployment, &pod).unwrap();
+    }
+
+    pub(super) fn fill_running(&mut self, fixture: &InstalledFixture, component: &str) {
+        self.verify_running(fixture, component);
+        self.fill_mounted();
+        self.verify_running(fixture, component);
+    }
+
+    fn fill_mounted(&mut self) {
         assert_eq!(self.mounted.as_ref().unwrap().0, self.path);
-        self.node(
+        assert!(self.filler_id.is_none());
+        self.filler_id = Some(self.node(
             r#"test ! -e "$2"; test ! -L "$2"; (umask 077; set -C; : > "$2")
 if dd if=/dev/zero of="$2" bs=1048576 2>/dev/null; then exit 1; fi
 # A failed large write can leave free filesystem blocks. Append block-sized
@@ -359,9 +497,10 @@ if diagnostic=$(dd if=/dev/zero bs=4096 2>&1 >> "$2"); then exit 1; fi
 case "$diagnostic" in *"No space left on device"*) ;; *) exit 1;; esac
 sync -f "$1"
 test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" = 0
-test "$(df -Pk /var/lib/spacesuit-shared | awk 'NR==2 {print $4}')" -ge 1048576"#,
+test "$(df -Pk /var/lib/spacesuit-shared | awk 'NR==2 {print $4}')" -ge 1048576
+stat -c %d:%i "$2""#,
             &[&self.path, &self.filler],
-        );
+        ));
     }
 
     pub(super) fn free_filler(&mut self) {
@@ -369,9 +508,36 @@ test "$(df -Pk /var/lib/spacesuit-shared | awk 'NR==2 {print $4}')" -ge 1048576"
         self.guard_loop();
         self.remember_tasks();
         self.node(
-            "test \"$(df -Pk \"$1\" | awk 'NR==2 {print $4}')\" = 0; rm -- \"$2\"; sync -f \"$1\"",
-            &[&self.path, &self.filler],
+            "test \"$(df -Pk \"$1\" | awk 'NR==2 {print $4}')\" = 0",
+            &[&self.path],
         );
+        self.restore_space();
+    }
+
+    pub(super) fn restore_space(&mut self) {
+        self.assert_certain();
+        if let Some(identity) = &self.filler_id {
+            self.binding();
+            self.guard_loop();
+            self.node("test ! -L \"$2\"; test \"$(stat -c %d:%i \"$2\")\" = \"$3\"; rm -- \"$2\"; sync -f \"$1\"",
+                &[&self.path, &self.filler, identity]);
+            self.filler_id = None;
+        }
+    }
+
+    pub(super) fn digest(&self, relative: &str) -> String {
+        assert!(
+            !relative.starts_with('/')
+                && relative
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        );
+        self.binding();
+        self.guard_loop();
+        self.node(
+            "test -f \"$1/$2\"; test ! -L \"$1/$2\"; sha256sum \"$1/$2\" | cut -d' ' -f1",
+            &[&self.path, relative],
+        )
     }
 
     pub(super) fn detach(&mut self) {
@@ -408,7 +574,7 @@ test "$(df -Pk /var/lib/spacesuit-shared | awk 'NR==2 {print $4}')" -ge 1048576"
 
     pub(super) fn recovery(&self) {
         eprintln!(
-            "K11 cap preserved: {}",
+            "capped filesystem preserved: {}",
             json!({
                 "node":self.node,"nodeUid":self.node_uid,"docker":self.docker,"mountNamespace":self.mount_namespace,
                 "pvcUid":self.claim_uid,"pvUid":self.volume_uid,"directory":self.directory,

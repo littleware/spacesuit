@@ -113,6 +113,7 @@ pub(super) fn check(
             .exchange_controller_admin(
                 deployment,
                 Zeroizing::new(br#"{"kind":"list-projects"}"#.to_vec()),
+                false,
                 CancellationToken::default(),
             )
             .is_err()
@@ -182,6 +183,7 @@ pub(super) fn check(
     let restarted = client.exchange_controller_admin(
         deployment,
         Zeroizing::new(br#"{"kind":"list-projects"}"#.to_vec()),
+        false,
         CancellationToken::default(),
     )?;
     assert_eq!(restarted.exit_code, Some(0));
@@ -263,7 +265,10 @@ pub(super) fn remove(
     client.stop_node_engine(deployment, &nodes.engine_uid)?;
     let context = std::env::var("SPACESUIT_K8S_DOCKER_CONTEXT").unwrap();
     for node in nodes.nodes.keys() {
-        assert!(node.as_str().starts_with("k3d-spacesuit-wp026-impl-"));
+        assert!(node.as_str().starts_with(&format!(
+            "k3d-{}-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         command(&[
             "--context",
             &context,

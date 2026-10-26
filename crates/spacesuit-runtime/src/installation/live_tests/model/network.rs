@@ -76,6 +76,7 @@ impl Environment {
             &setting("SPACESUIT_K8S_TEST_CLI"),
             &[
                 "launch",
+                "--wait-ready",
                 "--registered-project",
                 project.as_str(),
                 "--format",
@@ -84,7 +85,7 @@ impl Environment {
             true,
         ))
         .unwrap();
-        assert!(receipt["state"] == "ready");
+        assert_eq!(receipt["state"], "ready");
         let environment = Id::new(
             spacesuit_core::environment::derive_environment_id(
                 project.as_str(),
@@ -509,7 +510,7 @@ fn register_radio_project(fixture: &InstalledFixture, project: &Id) {
     );
 }
 
-fn register_radio_configuration(
+pub(super) fn register_radio_configuration(
     fixture: &InstalledFixture,
     project: &Id,
     mut configuration: Value,

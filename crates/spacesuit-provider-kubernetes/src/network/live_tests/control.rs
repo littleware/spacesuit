@@ -140,10 +140,13 @@ pub(super) fn exchange_with<T>(
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
             let address = listener.local_addr()?;
             let relay = tokio::spawn(async move {
-                let _ = tokio::time::timeout(Duration::from_secs(300), async {
-                    let (mut local, _) = listener.accept().await?;
-                    tokio::io::copy_bidirectional(&mut local, &mut stream).await
-                })
+                let _ = tokio::time::timeout(
+                    super::renewal::RENEWAL_WAIT + Duration::from_secs(30),
+                    async {
+                        let (mut local, _) = listener.accept().await?;
+                        tokio::io::copy_bidirectional(&mut local, &mut stream).await
+                    },
+                )
                 .await;
             });
             Ok::<_, io::Error>((address, relay))
@@ -178,6 +181,12 @@ impl HeldControlConnection {
         material: ControlTlsMaterial,
         role: ControlTlsRole,
     ) -> Result<Self, crate::KubernetesError> {
+        let heartbeat_interval = hub_control::IO_TIMEOUT / 2;
+        assert!(
+            super::renewal::RENEWAL_WAIT.as_millis() / heartbeat_interval.as_millis() + 2
+                < hub_control::MAX_HEADER_BYTES as u128,
+            "held request must remain incomplete throughout renewal observation"
+        );
         let client = client.clone();
         let deployment = deployment.clone();
         let selected = selected.clone();
@@ -191,7 +200,7 @@ impl HeldControlConnection {
                 tls.flush()?;
                 tls.sock.set_read_timeout(Some(Duration::from_millis(50)))?;
                 started.send(()).map_err(io::Error::other)?;
-                let deadline = Instant::now() + Duration::from_secs(240);
+                let deadline = Instant::now() + super::renewal::RENEWAL_WAIT;
                 let mut heartbeat = Instant::now();
                 let mut sent = 1;
                 loop {
@@ -221,7 +230,7 @@ impl HeldControlConnection {
                             };
                         }
                         sent += 1;
-                        heartbeat = Instant::now() + Duration::from_millis(500);
+                        heartbeat = Instant::now() + heartbeat_interval;
                     }
                 }
             })
@@ -354,6 +363,8 @@ pub(super) fn hub_health(
 #[ignore = "requires the local k3d fixture and current Controller, Hub and environment image pins"]
 fn installed_private_control_survives_independent_hub_restart() {
     let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("control-check");
+    let mut protected_work = None;
+    deployment.storage.environment_gib = 8;
     deployment.radio_enabled = true;
     deployment.images.hub =
         Some(ImagePin::new(std::env::var("SPACESUIT_K8S_HUB_IMAGE").unwrap()).unwrap());
@@ -479,7 +490,10 @@ fn installed_private_control_survives_independent_hub_restart() {
             hub_control::HubControlAction::EnsureEnvironmentCredential,
             br#"{"credentialRef":"control-check-environment","retained":true}"#,
         )?;
-        assert_eq!(retained, credential);
+        assert!(
+            retained == credential,
+            "Hub restart changed the retained credential"
+        );
         assert_eq!(
             ready_system_pod(&client, &deployment, "controller")?,
             controller
@@ -502,10 +516,26 @@ fn installed_private_control_survives_independent_hub_restart() {
         eprintln!(
             "control check: Hub restart retained storage, credentials and the Controller process"
         );
-        super::renewal::check(&client, &deployment, &controller, &restarted)?;
+        super::renewal::check(
+            &client,
+            &deployment,
+            &controller,
+            &restarted,
+            &mut protected_work,
+        )?;
         Ok::<_, crate::KubernetesError>(())
     }));
+    let work_completion = protected_work
+        .as_mut()
+        .map(|work| work.finish(&client, &deployment))
+        .transpose();
+    if work_completion.is_err() {
+        eprintln!("control check: protected work did not finish normally; exact cleanup follows");
+    }
     let removed = (|| {
+        if let Some(work) = protected_work.as_ref() {
+            work.remove()?;
+        }
         let installation = client.installation_removal_targets(&deployment)?;
         let nodes = client.node_removal_targets(&deployment)?;
         client.set_installation_removing(&deployment, true)?;
@@ -523,5 +553,168 @@ fn installed_private_control_survives_independent_hub_restart() {
     match result {
         Ok(result) => result.expect("installed private control check failed"),
         Err(panic) => std::panic::resume_unwind(panic),
+    }
+    work_completion.expect("renewal protected work did not finish normally");
+}
+
+// Recovery only: a terminated test has no in-memory resource receipt or native
+// registration. Recover its source-known creation key through ordinary cleanup,
+// then remove the complete installation. First verify the owned cell and restore
+// the exact renewal fault; this selector does not produce acceptance evidence.
+#[test]
+#[ignore = "requires explicit interrupted control fixture identity and verified owned cell"]
+fn remove_interrupted_private_control_fixture() {
+    recover_private_control_fixture(false);
+}
+
+#[test]
+#[ignore = "requires exact retained control fixture identities and original candidate images"]
+fn resume_interrupted_private_control_renewal() {
+    recover_private_control_fixture(true);
+}
+
+fn recover_private_control_fixture(resume_renewal: bool) {
+    let setting = |key| std::env::var(key).expect("explicit control recovery binding");
+    let runtime = Id::new(setting("SPACESUIT_K8S_RECOVERY_RUNTIME_ID")).unwrap();
+    assert!(runtime.as_str().starts_with("control-check-"));
+    let connection = crate::RuntimeConnection::new(
+        runtime.clone(),
+        Path::new(&setting("SPACESUIT_K8S_TEST_KUBECONFIG")),
+        setting("SPACESUIT_K8S_TEST_CONTEXT"),
+    )
+    .unwrap();
+    let client = KubernetesClient::connect(&connection).unwrap();
+    let (discovered, system) = client.find_installation(&runtime).unwrap().unwrap();
+    assert_eq!(discovered, runtime);
+    assert_eq!(
+        system.uid.as_str(),
+        setting("SPACESUIT_K8S_RECOVERY_SYSTEM_UID")
+    );
+    let deployment = client.read_deployment(&system).unwrap();
+    assert_eq!(deployment.runtime_id, runtime);
+    for (binding, variable) in [
+        (
+            &deployment.workload_namespace,
+            "SPACESUIT_K8S_RECOVERY_WORKLOAD_UID",
+        ),
+        (
+            &deployment.network_engine.namespace,
+            "SPACESUIT_K8S_RECOVERY_ENGINE_NAMESPACE_UID",
+        ),
+    ] {
+        assert_eq!(binding.uid.as_str(), setting(variable));
+        client.check_namespace(binding).unwrap();
+    }
+    let nodes = client.node_removal_targets(&deployment).unwrap();
+    let installation = client.installation_removal_targets(&deployment).unwrap();
+    let provider =
+        crate::KubernetesRuntimeProvider::new(client.clone(), deployment.clone()).unwrap();
+    let project = Id::new("renewal-work").unwrap();
+    let instance = spacesuit_core::environment::EnvironmentInstanceId::default();
+    let effects = [spacesuit_core::backend::effect_identity(
+        &Id::new("create-renewal-work").unwrap(),
+        "realize",
+    )
+    .unwrap()];
+    let selected = provider
+        .preview_creation_resources(&project, &instance, &effects)
+        .unwrap();
+    eprintln!(
+        "control recovery: exact installation bound; {} creation resources selected",
+        selected.len()
+    );
+    let remove_work = || {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            match provider.remove_creation_resources(&project, &instance, &effects, None) {
+                Ok(()) => break,
+                Err(error)
+                    if error.reason == crate::KubernetesReason::FencingRequired
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(250));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        assert!(
+            provider
+                .preview_creation_resources(&project, &instance, &effects)?
+                .is_empty()
+        );
+        Ok::<_, crate::KubernetesError>(())
+    };
+    let mut renewal = None;
+    let mut work_completion = None;
+    let result = (|| {
+        if resume_renewal {
+            remove_work()?;
+            let mut protected_work = None;
+            renewal = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || {
+                    let controller = ready_system_pod(&client, &deployment, "controller")?;
+                    let hub = ready_system_pod(&client, &deployment, "hub")?;
+                    super::renewal::check(
+                        &client,
+                        &deployment,
+                        &controller,
+                        &hub,
+                        &mut protected_work,
+                    )
+                },
+            )));
+            work_completion = Some(
+                protected_work
+                    .as_mut()
+                    .map(|work| work.finish(&client, &deployment))
+                    .transpose(),
+            );
+        }
+        client.set_installation_removing(&deployment, true)?;
+        remove_work()?;
+        eprintln!("control recovery: exact environment compute and creation resources removed");
+        client.stop_hub(&deployment)?;
+        client.stop_controller(&deployment)?;
+        client.remove_installation_claims(&deployment, &installation)?;
+        // All writers are absent. Replacing/stopping this exact engine also
+        // releases namespace descriptors whose old receipt died with the test.
+        client.remove_node_files(&deployment, &nodes)?;
+        client.stop_node_engine(&deployment, &nodes.engine_uid)?;
+        client.remove_installation_namespaces(&deployment, &installation)?;
+        client.retire_storage_configuration(&deployment)?;
+        let namespaces: Api<Namespace> = Api::all(client.api.clone());
+        for binding in [
+            &deployment.system_namespace,
+            &deployment.workload_namespace,
+            &deployment.network_engine.namespace,
+        ] {
+            assert!(
+                client
+                    .call(
+                        "confirm recovered fixture namespace absence",
+                        false,
+                        namespaces.get_opt(binding.name.as_str()),
+                    )?
+                    .is_none()
+            );
+        }
+        Ok::<_, crate::KubernetesError>(())
+    })();
+    result.expect("interrupted control fixture cleanup incomplete; preserve recovery bindings");
+    if let Some(renewal) = renewal {
+        work_completion
+            .unwrap()
+            .expect("renewal work did not finish normally");
+        match renewal {
+            Ok(result) => result.expect("continued certificate renewal failed"),
+            Err(failure) => std::panic::resume_unwind(failure),
+        }
+        eprintln!(
+            "control recovery: continued renewal and protected work passed; complete owned cleanup confirmed"
+        );
+    } else {
+        eprintln!(
+            "control recovery: complete owned installation cleanup confirmed; interrupted acceptance remains unproven"
+        );
     }
 }

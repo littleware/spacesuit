@@ -13,7 +13,14 @@ mod native_loss;
 fn status(project: &Id, environment: &Id) -> Value {
     let output = fixture_command(
         &setting("SPACESUIT_K8S_TEST_CLI"),
-        &["status", "--project", project.as_str(), "--format", "json"],
+        &[
+            "status",
+            "--deep",
+            "--project",
+            project.as_str(),
+            "--format",
+            "json",
+        ],
     )
     .run_supervised_secret(
         zeroize::Zeroizing::default(),
@@ -90,7 +97,10 @@ fn tamper(fixture: &InstalledFixture, current: &Connection) {
         .network_engine_on_node(&fixture.deployment, &selected.node_name)
         .unwrap();
     let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
-    assert!(selected.node_name.starts_with("k3d-spacesuit-wp026-impl-"));
+    assert!(selected.node_name.starts_with(&format!(
+        "k3d-{}-",
+        std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+    )));
     let node = String::from_utf8(command(
         "docker",
         &[
@@ -417,20 +427,34 @@ fn run(network: &str) {
         .unwrap();
         let mut client = Client::connect(&tunnel, &thread);
         let controller_uid = kubectl(&[
-            "get", "statefulset", "controller", "-n",
+            "get",
+            "statefulset",
+            "controller",
+            "-n",
             fixture.deployment.system_namespace.name.as_str(),
-        ])["metadata"]["uid"].clone();
+        ])["metadata"]["uid"]
+            .clone();
         fixture.client.stop_controller(&fixture.deployment).unwrap();
         controller_absent(fixture, &controller_uid);
-        assert!(provider.open_transport(
-            &current.resources, &current.process, RuntimeTransportAccess::Retained,
-        ).is_err(), "stale admitted transport reached a replacement boot during Controller loss");
+        assert!(
+            provider
+                .open_transport(
+                    &current.resources,
+                    &current.process,
+                    RuntimeTransportAccess::Retained,
+                )
+                .is_err(),
+            "stale admitted transport reached a replacement boot during Controller loss"
+        );
         // This connection was authorized on the replacement boot before loss.
         // Its readable history is the positive control for rejecting the old one.
         assert!(!client.turns(&thread).is_empty());
         controller_absent(fixture, &controller_uid);
         assert_eq!(identity(&mut provider, &restored), after);
-        fixture.client.start_controller(&fixture.deployment).unwrap();
+        fixture
+            .client
+            .start_controller(&fixture.deployment)
+            .unwrap();
         wait_ready(&fixture.client, &fixture.deployment).unwrap();
         if network != "default-allow" {
             client.resume(&thread);

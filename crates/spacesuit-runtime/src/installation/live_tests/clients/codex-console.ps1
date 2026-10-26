@@ -13,9 +13,12 @@ param(
     [string]$Prompt,
     [string]$CompletionPath,
     [string]$RpcReceiptPath,
+    [string]$ProfilePath,
+    [switch]$ContinuationOnly,
     [ValidateRange(5, 180)][int]$DeadlineSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
+$script:profileIncomplete = $false
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -54,6 +57,8 @@ function Read-CodexConsole([IntPtr]$OutputHandle) {
     $read = [uint32]0
     if (-not [CodexConsoleProbe]::ReadConsoleOutputCharacterW($OutputHandle, $buffer, $width * $rows, $coord, [ref]$read)) { throw 'Console read failed' }
     $raw = $buffer.ToString()
+    # A sampled marker rejects capture; absence does not prove every write succeeded.
+    if ($ProfilePath -and ($raw.Contains('spacesuit-profile-unavailable') -or $raw.Contains('spacesuit-profile-truncated'))) { $script:profileIncomplete = $true }
     $lines = for ($row = 0; $row -lt $rows; $row++) { $raw.Substring($row * $width, $width).TrimEnd() }
     $cursorRow = [int]$info.Cursor.Y - $top
     $currentLine = if ($cursorRow -ge 0 -and $cursorRow -lt $rows) { $lines[$cursorRow] } else { '' }
@@ -199,6 +204,11 @@ function Wait-CodexReady($Child, $Clock, [IntPtr]$InputHandle, [IntPtr]$OutputHa
         $Progress['composerCurrent'] = $screen.Composer
         $Progress['footerWaitingCurrent'] = $screen.Footer -cmatch $waiting
         $Progress['footerErrorCurrent'] = $screen.Footer -cmatch $knownError
+        # Useful-work qualification verifies the resulting exact-thread edit
+        # independently. K25 retains its fresh status-card boundary below.
+        if ($ContinuationOnly -and $settled -and $footerMatches) {
+            return [Math]::Round($Clock.Elapsed.TotalMilliseconds, 3)
+        }
         if ($sent) {
             $Progress['settledAfterStatus'] = $Progress['settledAfterStatus'] -or $settled
             $Progress['freshStatusCardSeen'] = $Progress['freshStatusCardSeen'] -or [Regex]::Matches($screen.Text, $status).Count -gt $before
@@ -235,12 +245,18 @@ $result = [ordered]@{ client = 'codex'; passed = $false; stage = 'prepare'; read
 try {
     Assert-ContinuationNotAborted
     if (-not $IsWindows -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { throw 'A dedicated Windows console is required' }
+    if ($ContinuationOnly -and (-not $Prompt -or $ProfilePath)) { throw 'Continuation requires useful work and cannot measure readiness' }
     if (Test-Path -LiteralPath $ResultPath) { throw 'Result path already exists' }
     $cliPath = (Get-Item -LiteralPath $Cli).FullName
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $cliPath
     $start.UseShellExecute = $false
     if ($RpcReceiptPath) { $start.Environment['SPACESUIT_TEST_NATIVE_RPC_RECEIPT'] = $RpcReceiptPath }
+    if ($ProfilePath) {
+        if (Test-Path -LiteralPath $ProfilePath) { throw 'Profile result already exists' }
+        $start.Environment['SPACESUIT_PROFILE'] = '1'
+        $start.Environment['SPACESUIT_PROFILE_FILE'] = $ProfilePath
+    }
     $start.CreateNoWindow = $false # Inherit the hidden host; never request another console.
     $start.WorkingDirectory = (Get-Location).ProviderPath
     $arguments = @('launch', '--connect')
@@ -267,8 +283,19 @@ try {
     $result.stage = 'attach'
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Assert-ContinuationNotAborted
+    if ($ProfilePath) {
+        $result.startBeforeMs = $clock.Elapsed.TotalMilliseconds
+        $result.startUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $result.startAfterMs = $clock.Elapsed.TotalMilliseconds
+    }
     $child = [Diagnostics.Process]::Start($start)
+    if ($ProfilePath) { $result.spacesuitProcessId = $child.Id }
     $result.readyMs = Wait-CodexReady $child $clock $inputHandle $outputHandle $Thread $expectedDirectory $DeadlineSeconds $result
+    if ($ProfilePath) {
+        $result.readyBeforeMs = $clock.Elapsed.TotalMilliseconds
+        $result.readyUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $result.readyAfterMs = $clock.Elapsed.TotalMilliseconds
+    }
     if ($Prompt) {
         $result.stage = 'continue'
         Send-CodexCommand $child $clock $inputHandle $outputHandle $Prompt ($DeadlineSeconds + 10)
@@ -344,6 +371,7 @@ try {
         if ($handle -ne [IntPtr]::Zero -and $handle -ne [IntPtr](-1)) { [CodexConsoleProbe]::CloseHandle($handle) | Out-Null }
     }
 }
+$result.profileIncomplete = $script:profileIncomplete
 $json = [Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Compress))
 $file = [IO.File]::Open($ResultPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
 try { $file.Write($json) } finally { $file.Dispose() }

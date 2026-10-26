@@ -70,7 +70,7 @@ fn scheduling_restoration(original: &Value, current: &Value) -> Option<bool> {
     (comparable == *original || comparable == cordoned).then_some(false)
 }
 
-pub(super) fn schedulable_until(
+pub(in crate::installation::live_tests) fn schedulable_until(
     original: &Value,
     blocked: bool,
     deadline: Option<Instant>,
@@ -218,7 +218,10 @@ impl Worker {
     fn prepare(fixture: &InstalledFixture, current: &Connection) -> Self {
         let physical = current.resources.physical().unwrap();
         let name = physical.network.binding.target.node_name.clone();
-        assert!(name.starts_with("k3d-spacesuit-wp026-impl-agent-"));
+        assert!(name.starts_with(&format!(
+            "k3d-{}-agent-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         let inspected: Value = serde_json::from_slice(&docker(&["inspect", &name])).unwrap();
         let inspected = &inspected[0];
         let network = inspected["HostConfig"]["NetworkMode"].as_str().unwrap();
@@ -548,9 +551,10 @@ fn registered_model_recovers_after_fenced_worker_death() {
             )
             .unwrap();
         assert!(
-            controller
-                .node_name
-                .starts_with("k3d-spacesuit-wp026-impl-server-"),
+            controller.node_name.starts_with(&format!(
+                "k3d-{}-server-",
+                std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+            )),
             "system components must start on the fixture server"
         );
         let nodes = node_observations(&[]);
@@ -561,7 +565,10 @@ fn registered_model_recovers_after_fenced_worker_death() {
                 node["metadata"]["name"]
                     .as_str()
                     .unwrap()
-                    .starts_with("k3d-spacesuit-wp026-impl-agent-")
+                    .starts_with(&format!(
+                        "k3d-{}-agent-",
+                        std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+                    ))
             })
             .collect::<Vec<_>>();
         assert!(

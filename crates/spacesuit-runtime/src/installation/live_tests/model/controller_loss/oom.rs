@@ -194,11 +194,10 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
                 && selected.container_id == old.container_id
                 && u32::try_from(selected.restart_count).unwrap() == old.restart_count
         );
-        assert!(
-            selected
-                .node_name
-                .starts_with("k3d-spacesuit-wp026-impl-agent-")
-        );
+        assert!(selected.node_name.starts_with(&format!(
+            "k3d-{}-agent-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         let context = setting("SPACESUIT_K8S_DOCKER_CONTEXT");
         let node = String::from_utf8(command(
             "docker",
