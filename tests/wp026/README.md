@@ -41,6 +41,9 @@ Run from the repository root. A compile check creates no live fixture:
 cargo check --locked -j 4 -p spacesuit-provider-kubernetes -p spacesuit-runtime --tests
 ```
 
+The recovered harness currently fails this check with the API drift listed below.
+Resolve those gaps before executing a qualification scenario.
+
 List the ignored scenarios without executing them:
 
 ```sh
@@ -90,5 +93,49 @@ the Mac. Compilation alone does not establish T005-T008 or G12 completion.
 
 ## Transfer checks
 
-Validation results are recorded here before the branch is pushed. No live
-qualification campaign or running-environment change is part of this transfer.
+Passed on the transfer branch:
+
+- All 45 recovered files match the protected originals after Git line-ending
+  normalization. Source inspection found no embedded credentials or private
+  workstation paths; `/home/developer` references are synthetic container paths.
+- Agent-profile schema, traces, code linkage, work-package readiness and
+  work-package review-surface checks.
+- `git diff --check`.
+
+`tests/test_public_content.py` passed four checks and failed its content-revision
+digest check. The same mismatch was independently reproduced from the Git blobs
+at product baseline `2841d8dd`; none of this branch's changed files is part of
+that manifest. Actual digest:
+`sha256:eb9a3b1fe2c3491b29c876906b1066b495a4619667566fc29a3086c8c69064e7`;
+recorded digest:
+`sha256:a838250ff1e294135cf3b8b79b230255291acd75080fde36784a238803401208`.
+This baseline issue is preserved for separate correction.
+
+`cargo check --offline --locked -j 4 -p spacesuit-runtime -p spacesuit-provider-kubernetes --tests`
+reached the harness and failed with nine provider test compilation errors:
+
+- Four `RuntimeWorkspaceRequest` initializers need `image_root_layout`: the root
+  provider module and `inputs.rs`, `packages.rs`, and `workspace.rs`. Supply actual
+  candidate image-layout observations. `None` would compile but fail normal-mode
+  admission, so it has not been substituted to hide this gap.
+- Five `exchange_controller_admin` calls need an explicit `allow_start` decision:
+  two in the root provider module, two in `maintenance.rs`, and one in `renewal.rs`.
+  Preserve each scenario's intended Controller state when adapting them.
+
+Additional Mac adaptation identified by source inspection:
+
+- The provider fixture starts from the AMD64 unit-test deployment template; bind
+  its architecture to discovered backend facts before ARM64 execution.
+- The package-update scenario names the AMD64 Codex package; select and verify
+  the package for the actual backend architecture.
+- Windows-only client/performance paths require Mac counterparts. Unix-only
+  source has not been compiled by the Windows check and may have further drift.
+
+The first unconstrained parallel compilation attempt exited in the `crc32fast`
+build script without a diagnostic. The four-job attempt progressed beyond that
+dependency and produced the nine actionable harness errors above; its failure
+remains the transfer's compilation result.
+
+The source remains the recovered snapshot so the Mac work can review adaptations
+against it. No assertions were removed or weakened. No live qualification campaign
+or running-environment change was performed.
