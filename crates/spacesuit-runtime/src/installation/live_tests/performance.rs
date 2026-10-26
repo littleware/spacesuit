@@ -177,35 +177,62 @@ fn distribution(name: &str, values: &[f64], target_ms: Option<f64>, measured_sam
 fn api_request_counts() -> Option<[u64; 3]> {
     // Stream the existing API metrics and retain only three aggregate counters.
     // These include every client and fixture check in the series window.
-    let script = r#"$counts=[long[]]@(0,0,0)
-& kubectl --context $env:SPACESUIT_K8S_TEST_CONTEXT --request-timeout=20s get --raw /metrics | ForEach-Object {
-    if ($_ -cmatch '^apiserver_request_total\{.*\} (?<value>[0-9.eE+-]+)$') {
-        $value=[long][double]$Matches.value
-        if ($_ -cmatch 'subresource="exec"') { $counts[2]+=$value }
-        elseif ($_ -cmatch 'verb="(GET|LIST|WATCH|WATCHLIST)"') { $counts[0]+=$value }
-        elseif ($_ -cmatch 'verb="(CREATE|UPDATE|PATCH|DELETE|DELETECOLLECTION)"') { $counts[1]+=$value }
-    }
-}
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$counts | ConvertTo-Json -Compress
-"#;
-    let output = fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", script])
-        .env(
-            "SPACESUIT_K8S_TEST_CONTEXT",
-            setting("SPACESUIT_K8S_TEST_CONTEXT"),
-        )
-        .run_supervised_secret(
-            zeroize::Zeroizing::default(),
-            SupervisionLimits::new(4096, 4096, Duration::from_secs(30)).unwrap(),
-            CancellationToken::default(),
-        )
-        .ok()?;
+    let context = setting("SPACESUIT_K8S_TEST_CONTEXT");
+    let output = fixture_command(
+        "kubectl",
+        &[
+            "--context",
+            &context,
+            "--request-timeout=20s",
+            "get",
+            "--raw",
+            "/metrics",
+        ],
+    )
+    .run_supervised_secret(
+        zeroize::Zeroizing::default(),
+        SupervisionLimits::new(16 * 1024 * 1024, 4096, Duration::from_secs(30)).unwrap(),
+        CancellationToken::default(),
+    )
+    .ok()?;
     if output.termination != SupervisedTermination::Natural
         || output.process != (NativeProcessTermination::Exit { exit_code: 0 })
     {
         return None;
     }
-    serde_json::from_slice(&output.stdout).ok()
+    let mut counts = [0_u64; 3];
+    for line in std::str::from_utf8(&output.stdout).ok()?.lines() {
+        let Some(sample) = line.strip_prefix("apiserver_request_total{") else {
+            continue;
+        };
+        let (labels, value) = sample.split_once("} ")?;
+        let value = value.parse::<f64>().ok()?;
+        if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value >= u64::MAX as f64 {
+            return None;
+        }
+        let has = |name: &str, value: &str| {
+            labels
+                .split(',')
+                .any(|label| label == format!("{name}=\"{value}\""))
+        };
+        let index = if has("subresource", "exec") {
+            2
+        } else if ["GET", "LIST", "WATCH", "WATCHLIST"]
+            .iter()
+            .any(|v| has("verb", v))
+        {
+            0
+        } else if ["CREATE", "UPDATE", "PATCH", "DELETE", "DELETECOLLECTION"]
+            .iter()
+            .any(|v| has("verb", v))
+        {
+            1
+        } else {
+            continue;
+        };
+        counts[index] = counts[index].checked_add(value as u64)?;
+    }
+    Some(counts)
 }
 
 fn report_api_requests(series: &str, before: Option<[u64; 3]>) {
@@ -288,6 +315,9 @@ fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
     let mut cgroup_namespaces = std::collections::BTreeSet::new();
     let mut shared_cpu_set = None;
     let mut shared_ram_bytes = 0_u64;
+    // The owner-selected Mac cell keeps OrbStack's lower memory allocation.
+    // This verifies the frozen fixture, not a product minimum requirement.
+    let selected_ram_bytes = if cfg!(target_os = "macos") { 8 } else { 16 } << 30;
     for (name, role) in &expected_nodes {
         let node = observed_nodes
             .iter()
@@ -295,7 +325,10 @@ fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
             .expect("frozen K25 node missing");
         assert!(*role == "server" || node["spec"]["unschedulable"] != true);
         assert_eq!(node["status"]["nodeInfo"]["operatingSystem"], "linux");
-        assert_eq!(node["status"]["nodeInfo"]["architecture"], "amd64");
+        assert_eq!(
+            node["status"]["nodeInfo"]["architecture"],
+            fixture.deployment.architecture().as_str()
+        );
         let allocation: Value = serde_json::from_slice(&docker(&[
             "inspect",
             name,
@@ -327,7 +360,10 @@ fn reference_cell(fixture: &InstalledFixture) -> Vec<String> {
         );
         let ram_bytes = allocation[5].as_u64().unwrap();
         let memory_and_swap_bytes = allocation[6].as_u64().unwrap();
-        assert!((1..=(16_u64 << 30)).contains(&ram_bytes));
+        assert!((1..=selected_ram_bytes).contains(&ram_bytes));
+        if cfg!(target_os = "macos") {
+            assert_eq!(ram_bytes, (if *role == "server" { 2 } else { 3 }) << 30);
+        }
         assert!(memory_and_swap_bytes >= ram_bytes);
         shared_ram_bytes += ram_bytes;
         assert_eq!(
@@ -387,7 +423,7 @@ stat -c '%d:%i' /sys/fs/cgroup"#,
             node["metadata"]["uid"]
         );
     }
-    assert_eq!(shared_ram_bytes, 16_u64 << 30);
+    assert_eq!(shared_ram_bytes, selected_ram_bytes);
     for key in [
         "SPACESUIT_K8S_CONTROLLER_IMAGE",
         "SPACESUIT_K8S_ENGINE_IMAGE",
@@ -1076,6 +1112,7 @@ fn native_rpc_summary_keeps_only_validated_metadata_and_marks_partial_capture() 
     }
 }
 
+#[cfg(windows)]
 pub(super) fn codex_console(
     project: &Id,
     thread: &str,
@@ -1084,6 +1121,7 @@ pub(super) fn codex_console(
     measured_codex_console(project, thread, continuation, None, false)
 }
 
+#[cfg(windows)]
 pub(super) fn continue_codex_console(
     project: &Id,
     thread: &str,
@@ -1093,6 +1131,17 @@ pub(super) fn continue_codex_console(
     measured_codex_console(project, thread, Some((prompt, completed)), None, true);
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn continue_codex_console(
+    project: &Id,
+    thread: &str,
+    prompt: &str,
+    completed: &mut dyn FnMut() -> bool,
+) {
+    mac::codex_console(project, thread, Some((prompt, completed)));
+}
+
+#[cfg(windows)]
 fn measured_codex_console(
     project: &Id,
     thread: &str,
@@ -1452,6 +1501,24 @@ fn measured_codex_console(
         .unwrap()
 }
 
+#[cfg(target_os = "macos")]
+fn measured_codex_console(
+    project: &Id,
+    thread: &str,
+    continuation: Option<(&str, &mut dyn FnMut() -> bool)>,
+    profile_capture: Option<&mut Vec<u8>>,
+    _continuation_only: bool,
+) -> f64 {
+    if profile_capture.is_some() {
+        profiling::partial(
+            "codex-attachment",
+            "native",
+            "Mac-profile-capture-unavailable",
+        );
+    }
+    mac::codex_console(project, thread, continuation)
+}
+
 fn resource_command(
     program: &str,
     arguments: &[&str],
@@ -1756,7 +1823,7 @@ fn resource_window(fixture: &InstalledFixture, project: &Id, nodes: &[String], a
 }
 
 #[test]
-#[ignore = "requires exclusive frozen k3d, imported pins, real signed-in Codex and Windows console adapter; >=20 minutes"]
+#[ignore = "requires exclusive frozen k3d, imported pins, real signed-in Codex and native console adapter; >=20 minutes"]
 fn cached_strong_launch_clients_and_resource_measurements() {
     cached_strong_measurements(Some(SAMPLES), &[false, true]);
 }

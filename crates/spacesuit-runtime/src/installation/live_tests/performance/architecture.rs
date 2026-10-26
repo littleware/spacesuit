@@ -822,7 +822,8 @@ fn native_handoff(asynchronous: bool) {
             .unwrap()
             .is_none()
     );
-    let ssh = std::path::PathBuf::from(setting("USERPROFILE")).join(".ssh/spacesuit");
+    let ssh = std::path::PathBuf::from(setting(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
+        .join(".ssh/spacesuit");
     for project in &projects {
         assert!(store.read_project_runtime(project).unwrap().is_none());
         for suffix in ["key", "key.pub", "conf"] {

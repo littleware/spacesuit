@@ -887,6 +887,21 @@ fn network_journey(
 }
 
 #[test]
+#[ignore = "requires idle explicit k3d, imported pins, public CLI and selected Slack credentials"]
+fn registered_launch_refreshes_hub_after_retained_restart() {
+    network_journey(
+        register_radio_project,
+        |fixture, subject, peer, _, _, _, _| {
+            for environment in [subject, peer] {
+                actors::hub_ssh(fixture, environment, false);
+            }
+        },
+        |_, _, _, _| {},
+        false,
+    );
+}
+
+#[test]
 #[ignore = "requires idle explicit k3d, imported pins, public CLI and selected signed-in Codex authentication"]
 fn registered_default_network_boundaries_survive_peer_relocation() {
     let clients = clients::Clients::prepare();

@@ -183,11 +183,11 @@ def cancel_test(args, result):
 
 
 def console_test(args, result):
+    start = time.monotonic()
     terminal = Terminal([args.cli, "launch", "--connect", "--registered-project", args.project,
                          "--", "resume", args.thread, "--no-alt-screen", "-c",
                          'tui.status_line=["thread-id"]', "-c", "check_for_update_on_startup=false"], args.cwd)
     terminal.emulate()
-    start = time.monotonic()
     result.update(client="codex", stage="attach", promptSubmitted=False, completionObserved=False)
     mode = r"Plan mode(?: \(shift\+tab to cycle\))?(?: · IDE context)?|IDE context"
     right = r"(?:Vim: (?:Insert|Normal)(?: \| (?:" + mode + r"))?|" + mode + ")"
@@ -210,20 +210,36 @@ def console_test(args, result):
             terminal.send("\r")
 
         terminal.wait(ready, 60)
-        # Match the existing Windows ContinuationOnly boundary. The Rust
-        # observer proves the exact-thread edit independently. This adapter
-        # does not implement or claim K25's fresh /status-card readiness metric.
+        if not args.prompt:
+            # The initial footer permits input. A newly rendered /status card
+            # plus the current composer proves the measured attachment boundary.
+            # Mac keeps POSIX paths unchanged; the native Remote invocation
+            # selects /workspace. Only the Windows adapter maps a host alias.
+            directory = "/workspace"
+            status = re.compile(
+                r"(?m)^.*\bDirectory:\s+" + re.escape(directory)
+                + r"\s*[│┃║]?\s*$\n(?:(?![^\n]*\b(?:Directory|Session):)[^\n]*\n){0,16}"
+                + r"[^\n]*\bSession:\s+" + re.escape(args.thread) + r"\b"
+            )
+            previous = len(status.findall(terminal.snapshot()[0]))
+            submit("/status")
+            result["statusRequested"] = True
+            terminal.wait(lambda: ready() and len(status.findall(terminal.snapshot()[0])) > previous, 15)
+            result["freshStatusCardSeen"] = True
         result.update(readyMs=round((time.monotonic()-start)*1000, 3), stage="continue")
-        submit(args.prompt)
-        result["promptSubmitted"] = True
-        def completed():
-            path = Path(args.completion)
-            state = path.read_text() if path.exists() else ""
-            if state == "abort":
-                raise RuntimeError("continuation-aborted")
-            return state == "complete"
-        terminal.wait(completed, 240)
-        result.update(completionObserved=True, passed=True, stage="complete")
+        if args.prompt:
+            # Useful continuation is independently checked by the Rust observer.
+            submit(args.prompt)
+            result["promptSubmitted"] = True
+            def completed():
+                path = Path(args.completion)
+                state = path.read_text() if path.exists() else ""
+                if state == "abort":
+                    raise RuntimeError("continuation-aborted")
+                return state == "complete"
+            terminal.wait(completed, 240)
+            result["completionObserved"] = True
+        result.update(passed=True, stage="complete")
         terminal.send("\x03")
         time.sleep(0.2)
         terminal.send("\x03")

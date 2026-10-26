@@ -705,6 +705,11 @@ impl Clients {
             verify(fixture, subject, "editor2");
             let third = source(fixture, subject);
             assert!(third.len() > second.len() && third.starts_with(&second));
+            #[cfg(target_os = "macos")]
+            {
+                let ready_ms = mac::codex_console(&subject.project, &thread, None);
+                eprintln!("Native Mac reconnect fresh-status readiness_ms={ready_ms:.3}; samples=1; not_K25_distribution=true");
+            }
             if radio {
                 actors::default_off(fixture, subject, peer);
             }
