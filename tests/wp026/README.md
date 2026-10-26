@@ -89,6 +89,7 @@ local, untracked setup file. The common inputs are:
 | `SPACESUIT_K8S_CONTROLLER_IMAGE`, `SPACESUIT_K8S_ENGINE_IMAGE`, `SPACESUIT_K8S_HUB_IMAGE`, `SPACESUIT_K8S_NETWORK_TEST_IMAGE` | Imported candidate image pins |
 | `SPACESUIT_RUNTIME_CONTROLLER_IMAGE`, `SPACESUIT_NETWORK_ENGINE_IMAGE`, `SPACESUIT_RADIO_HUB_IMAGE`, `SPACESUIT_BASE_IMAGE` | Public CLI image-selection inputs used by setup cases |
 | `SPACESUIT_K8S_CODEX_AUTH_FILE` | Local owner-selected authentication file; never commit its contents |
+| `SPACESUIT_K8S_TEST_HOST_SERVICE_IPV4` | Optional explicit reachable host-interface address for Strong protocol listeners; required when the container engine's host alias falls in a protected range |
 
 Individual cases additionally require replacement/upgrade pins, the official
 Codex package and its digest, Git fixture images, actual client locations or
@@ -550,3 +551,75 @@ whitespace checks. Trusted specification validation passed on `32483f9` in
 provider/runtime unit tests, 16 performance-helper tests, test-target Clippy,
 Python syntax and trusted validation on `7994aa2`. Later execution and final
 cleanup results are recorded below when complete.
+
+The actual Slack web client in the owner-selected test workspace drove
+`installation::live_tests::model::client_journeys::online_slack_and_native_continuation`:
+**PASS, 919.71 s**, including public uninstall and exact cleanup. This duration
+includes browser interaction and is not a latency measurement. Actual top-level
+and threaded messages, the Steer modal, Interrupt button and file upload were
+used; no RPC replaced a user action. The independent observer verified:
+
+- Useful baseline work, native Codex continuation, a steer within the same active
+  turn, exact interruption without a later turn or sentinel write, and attachment
+  value 43 written correctly while the immutable sum tests kept their digest
+  `sha256:30c3d620bc68ee83c8ade255312d931d3195a1221e11ad2bd741d33f2c213354`.
+- A full browser reload retained the same Slack thread and history. Replacing the
+  Hub preserved the Controller, compute, workspace, claims and upstream thread.
+  Slack completed useful work before any native launch/exec could repair it;
+  observed admission was healthy with only the verified Hub binding changed.
+- Normal and applied-config native exec plus a further actual native continuation
+  passed after Hub recovery. The final seven-turn history contained six completed
+  turns and the one deliberately interrupted turn. Both native clients exited
+  without forced cleanup. Their continuation-ready observations were 1,408.170
+  and 1,480.228 ms, one sample each, not fresh-status/K25 distributions.
+
+The harness's final cleanup checks and an independent namespace/node/PV identity
+comparison both passed. The fixture was not retained for manual checks. Slack
+channel cleanup remains owner-managed under the existing exception; channel
+deletion is not claimed. Desktop and phone observations remain separate.
+
+The same actual Slack client drove
+`installation::live_tests::model::client_journeys::strong_slack_and_native_continue_after_hub_replacement`:
+**PASS, 1,067.04 s**, including public uninstall, node-profile cleanup and an
+independent exact node/namespace/PV baseline comparison. Slack completed useful
+work after Hub replacement before native repair was possible. Admission stayed
+healthy, only the Hub binding changed, and normal/applied-config native exec plus
+actual interactive continuation passed on the same original thread. Its three
+turns completed; the native continuation-ready observation was 1,559.579 ms,
+without forced cleanup (one observation, not a K25 distribution).
+
+The Slack App Home New task form selected the Strong project and Fresh
+environment, then created the requested session. After refreshing Home, Open task
+opened its separate Slack thread. One real message implemented and tested the
+sum script and wrote the Fresh proof. The independent observer reran the immutable
+sum cases, verified the exact proof bytes, a distinct environment and upstream
+thread with one completed turn, UID 1000, all five capability sets empty,
+`NoNewPrivs=1`, a nonzero user-namespace mapping and no sudo. Original work,
+admission identity and retained claims were preserved. No fixture was retained;
+the existing owner-managed Slack-channel exception still applies.
+
+The first
+`installation::live_tests::model::network::registered_strong_network_protocols_survive_rebinding_and_fresh_start`
+run **FAILED, 581.59 s**, with public uninstall and independent exact cleanup
+passing. The first user-origin matrix passed authority but falsely reported
+UDP/TCP DNS and normalized-name results before failing at the CNAME connection.
+The shell helper's failed nonempty check was masked inside command
+substitution, producing an invalid empty-address TCP attempt. The helper now
+propagates DNS failures and rejects empty/raw destination answers explicitly;
+a bounded follow-up DNS diagnostic does not retry or satisfy the assertion.
+The diagnostic repeat failed after 393.94 s at the first synthetic lookup; its
+listener cleanup also stopped on an uncertain process observation. Reinspection
+confirmed the earlier listener processes absent and fenced the remaining pair by
+PID, start time and network namespace before using the original stop procedure.
+The exact listener records, metadata address and UID-selected control Pod were
+then removed. A premature uninstall while that Pod was terminating correctly
+refused the foreign fixture; cleanup resumed after its absence was established.
+
+Independent upstream DNS inspection identified the fixture error: OrbStack's
+`host.docker.internal` resolved to `0.250.250.254`. The product rejects the entire
+reserved `0.0.0.0/8` range. No passing DNS evidence is claimed from either run.
+The harness now accepts an explicitly selected host-interface IPv4 address and
+rejects reserved host inputs before the matrix. A real echo roundtrip from the
+neutral Pod verified the selected Mac LAN interface. The product's destination
+protections are unchanged; complete Strong network qualification still requires
+a passing matrix and cleanup.

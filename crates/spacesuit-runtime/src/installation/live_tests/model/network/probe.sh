@@ -96,8 +96,12 @@ pass() { printf '%s:%s:pass\n' "$phase" "$1" >&4; }
 answer() { dig +time=1 +tries=1 +short ${2:-} @"$dns" "$1" A; }
 synthetic() {
   local value
-  value=$(answer "$1")
-  test -n "$value"; test "$value" != "$host"
+  value=$(answer "$1") || return
+  if test -z "$value" || test "$value" = "$host"; then
+    printf 'K34 synthetic address unavailable for %s\n' "$1" >&2
+    dig +time=1 +tries=1 +noall +comments +answer @"$dns" "$1" A >&2 || true
+    return 1
+  fi
   case "$value" in *$'\n'*) return 1;; esac
   printf '%s' "$value"
 }
@@ -110,9 +114,9 @@ plain_ip=$(synthetic "plain.$zone"); pass dns-udp
 test "$(answer "plain.$zone" +tcp)" = "$plain_ip"; pass dns-tcp
 test "$(answer "PlAiN.$zone")" = "$plain_ip"; pass normalized-name
 alias_ip=$(synthetic "alias.$zone"); tcp "$alias_ip" "$plain"; pass cname
-test -z "$(answer "known.$zone")"; pass undeclared-name
+undeclared=$(answer "known.$zone"); test -z "$undeclared"; pass undeclared-name
 tcp "$plain_ip" "$plain"; pass plain
-tcp "$(synthetic "first.$zone")" "$first" first; pass server-first
+first_ip=$(synthetic "first.$zone"); tcp "$first_ip" "$first" first; pass server-first
 udp_ip=$(synthetic "udp.$zone"); udp "$udp_ip" "$udpport"; pass udp
 denied tcp "$plain_ip" "$first" first; pass wrong-port
 denied tcp "$udp_ip" "$udpport"; pass wrong-protocol
@@ -140,7 +144,7 @@ for name in node cluster metadata rebind; do
     tcp "$address" "$plain"
   else
     settled "$(cat "$cache")" "$plain" '\026' 1
-    test -z "$(answer "$name.$zone")"
+    denied_answer=$(answer "$name.$zone"); test -z "$denied_answer"
   fi
   if test "$name" = rebind; then pass rebind-query; pass rebind-cached; else pass "$name-answer"; fi
 done
