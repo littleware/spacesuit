@@ -422,7 +422,7 @@ fn register_model_configuration(
             configuration,
             &fixture.runtime,
             false,
-            |_| ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into),
+            |_, _architecture| ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into),
         )
         .unwrap();
     if spacesuit_core::projections::configured_authentication_delivery(&prepared.configuration)
@@ -451,10 +451,20 @@ fn register_model_configuration(
 #[test]
 #[ignore = "requires idle local k3d, imported pins, public CLI and an explicitly selected signed-in Codex authentication file"]
 fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
+    model_work(true);
+}
+
+#[test]
+#[ignore = "current-release client/restart subcheck; does not qualify package update or complete K23"]
+fn registered_current_model_work_preserves_thread_through_restart() {
+    model_work(false);
+}
+
+fn model_work(include_update: bool) {
     use spacesuit_provider_kubernetes::{KubernetesRuntimeProvider, ResourceKind, ResourceScope};
 
-    if !cfg!(windows) {
-        panic!("K23 interactive proof requires the Windows reference host");
+    if !cfg!(any(windows, target_os = "macos")) {
+        panic!("K23 interactive proof requires a supported native console adapter");
     }
     let fixture = installed_fixture("wp026-model-command", false);
     let project = fixture
@@ -499,16 +509,14 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
         ))
         .unwrap();
         assert_eq!(launch["state"], "ready");
-        for format in ["human", "json"] {
+        for (deep, format) in [(false, "human"), (false, "json"), (true, "human"), (true, "json")] {
+            let mut arguments = vec![
+                "status", "--project", project.project_id.as_str(), "--format", format,
+            ];
+            if deep { arguments.push("--deep"); }
             let output = fixture_command(
                 &setting("SPACESUIT_K8S_TEST_CLI"),
-                &[
-                    "status",
-                    "--project",
-                    project.project_id.as_str(),
-                    "--format",
-                    format,
-                ],
+                &arguments,
             )
             .run_supervised_secret(
                 zeroize::Zeroizing::default(),
@@ -534,7 +542,16 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
                     .count(),
                 1
             );
-            if format == "json" {
+            if format == "json" && !deep {
+                use spacesuit_core::operations::EnvironmentStatusReport;
+                let report: EnvironmentStatusReport = serde_json::from_slice(&output.stdout)
+                    .unwrap_or_else(|_| panic!("invalid current status report; private output omitted"));
+                assert!(report.validate().is_ok()
+                    && report.project_id == project.project_id
+                    && report.environment_id.as_str() == launch["environmentId"].as_str().unwrap()
+                    && report.current.as_ref().is_some_and(|current|
+                        current.compute_running && current.app_server_running == Some(true)));
+            } else if format == "json" {
                 use spacesuit_core::operations::{EnvironmentCompatibilityReport, SchemaSupport};
                 let report: EnvironmentCompatibilityReport = serde_json::from_slice(&output.stdout)
                     .unwrap_or_else(|_| panic!("invalid status report; private output omitted"));
@@ -553,6 +570,8 @@ fn registered_model_work_preserves_thread_through_restart_and_idle_update() {
         }
         #[cfg(windows)]
         verify_terminal_resize(launch["desktopSshHost"].as_str().unwrap());
+        #[cfg(target_os = "macos")]
+        super::mac::resize(launch["desktopSshHost"].as_str().unwrap());
         exec(
             &project.project_id,
             &["sudo", "apk", "add", "--no-cache", "python3"],
@@ -960,12 +979,21 @@ assert not any(mount[4] in ['/spacesuit', '/spacesuit/admission-supervisor'] for
         eprintln!(
             "K07: separate workspace and Codex-home volumes retained exact claims, mounts, five fsynced markers, installed Python, tested edits and the original two-turn history"
         );
-        update::continue_after_idle_update(
-            &fixture,
-            &project.project_id,
-            &thread,
-            Duration::from_secs(prepared.configuration.codex_update_idle_seconds()),
-        );
+        if include_update {
+            update::continue_after_idle_update(
+                &fixture,
+                &project.project_id,
+                &thread,
+                Duration::from_secs(prepared.configuration.codex_update_idle_seconds()),
+            );
+        } else {
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                let current = update::connection(&administration, &project.project_id, &environment);
+                update::verify_native_continuation(&mut provider, &current, &project.project_id, &thread);
+            }
+            eprintln!("current-release client/restart subcheck; package update and complete K23 remain unproven");
+        }
     }));
     controller_loss::require_restored(&result);
     if result.is_ok() {

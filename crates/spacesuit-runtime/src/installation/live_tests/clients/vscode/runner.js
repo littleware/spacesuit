@@ -48,7 +48,7 @@ exports.run = async function () {
 
     stage = "host";
     const extension = vscode.extensions.getExtension("spacesuit.wp026-k10-probe");
-    check(process.platform === "win32");
+    check(process.platform === "win32" || process.platform === "darwin");
     check(extension?.extensionKind === vscode.ExtensionKind.UI);
     check(vscode.env.remoteName === "ssh-remote");
     check(vscode.workspace.isTrusted);

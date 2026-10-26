@@ -63,7 +63,7 @@ function Read-CodexConsole([IntPtr]$OutputHandle) {
     $cursorRow = [int]$info.Cursor.Y - $top
     $currentLine = if ($cursorRow -ge 0 -and $cursorRow -lt $rows) { $lines[$cursorRow] } else { '' }
     $text = $lines -join "`n"
-    $pairingPrompt = 'Pair a phone for Codex Remote now? [y/N] '
+    $pairingPrompt = 'Set up Codex Remote pairing when ready? [y/N] '
     [pscustomobject]@{
         Text = $text
         Viewport = $lines[([int]$info.Window.Top - $top)..([int]$info.Window.Bottom - $top)] -join "`n"

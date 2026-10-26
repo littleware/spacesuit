@@ -1858,7 +1858,7 @@ fn native_docker_realizes_and_inspects_exact_runtime_security() {
         .as_millis();
     let owner = Id::new(format!("wp011-runtime-security-{serial}")).unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let runtime_security = DockerRuntimeSecurityIntent {
         privileged: true,
         no_new_privileges: false,
@@ -1924,7 +1924,7 @@ fn native_docker_exposes_only_explicit_selected_backend_raw_engine() {
     let owner = Id::new(format!("wp011-raw-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let authority = DockerEngineAuthorityRequest::new(
         DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(&target)),
         DockerPrivateEngineRequest::deny(),
@@ -2613,7 +2613,7 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
     let owner = Id::new(format!("wp008-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp008-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();
@@ -2770,7 +2770,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     let owner = Id::new(format!("wp006-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp006-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();
@@ -5144,7 +5144,14 @@ impl FoundationCleanup {
             ),
             (ResourceKind::Network, resources.network_name.as_deref()),
             (ResourceKind::Volume, resources.volume_name.as_deref()),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            resources
+                .codex_session_volume_name
+                .as_deref()
+                .map(|name| (ResourceKind::Volume, Some(name))),
+        ) {
             let name = name.ok_or("foundation resource identity is missing")?;
             let observed = self.inspect(kind, name)?;
             let identity = self.identity(kind, &observed)?;

@@ -355,8 +355,8 @@ esac
 
 impl Clients {
     pub(super) fn prepare() -> Self {
-        if !cfg!(windows) {
-            panic!("K10 requires the Windows reference client");
+        if !cfg!(any(windows, target_os = "macos")) {
+            panic!("K10 requires a supported native client adapter");
         }
         let code = PathBuf::from(setting("SPACESUIT_K8S_TEST_VSCODE"))
             .canonicalize()
@@ -364,7 +364,12 @@ impl Clients {
         let cli = PathBuf::from(setting("SPACESUIT_K8S_TEST_VSCODE_CLI"))
             .canonicalize()
             .unwrap();
-        assert!(code.is_file() && cli.is_file() && cli.starts_with(code.parent().unwrap()));
+        let client_root = if cfg!(target_os = "macos") {
+            code.parent().unwrap().parent().unwrap()
+        } else {
+            code.parent().unwrap()
+        };
+        assert!(code.is_file() && cli.is_file() && cli.starts_with(client_root));
         let selected = setting("SPACESUIT_K8S_TEST_REMOTE_SSH");
         let version = selected
             .strip_prefix("ms-vscode-remote.remote-ssh@")
@@ -384,10 +389,21 @@ impl Clients {
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || byte == b'.')
         );
+        let nonce = unique_id("spacesuit-k10").unwrap();
+        // macOS binds Code's main IPC socket beneath the profile (103-byte limit).
+        let directory = if cfg!(target_os = "macos") {
+            format!("k10-{}", &nonce.as_str()[nonce.as_str().len() - 16..])
+        } else {
+            nonce.as_str().to_owned()
+        };
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(unique_id("spacesuit-k10").unwrap().as_str());
+            .join(directory);
+        if cfg!(target_os = "macos") {
+            assert!(root.join("profile").as_os_str().len() <= 80,
+                "K10 requires a shorter private TMPDIR for Code's IPC socket");
+        }
         fs::create_dir(&root).unwrap();
         let mut clients = Self {
             root,
@@ -395,6 +411,8 @@ impl Clients {
             cli,
             preserve: false,
         };
+        #[cfg(windows)]
+        {
         let acl = r#"$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[Security.AccessControl.DirectorySecurity]::new(); $acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false); $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')); Set-Acl -LiteralPath $env:SPACESUIT_K10_ROOT -AclObject $acl"#;
         let secured = fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", acl])
             .env("SPACESUIT_K10_ROOT", &clients.root)
@@ -408,6 +426,12 @@ impl Clients {
             secured.termination == SupervisedTermination::Natural
                 && secured.process == (NativeProcessTermination::Exit { exit_code: 0 })
         );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&clients.root, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         fs::create_dir_all(clients.root.join("profile/User")).unwrap();
         fs::write(
             clients.root.join("profile/User/settings.json"),
@@ -448,13 +472,23 @@ impl Clients {
             client_path(&self.root.join("profile")),
             "--extensions-dir".into(),
             client_path(&self.root.join("extensions")),
+            "--shared-data-dir".into(),
+            client_path(&self.root.join("shared")),
         ]
     }
 
     fn run_code(&mut self, arguments: Vec<String>, node: bool, alias: &str, phase: &str) {
         self.preserve = true;
         let started = SystemTime::now();
+        #[cfg(not(target_os = "macos"))]
         let mut command = fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", CODE]);
+        #[cfg(target_os = "macos")]
+        let mut command = {
+            let _ = CODE;
+            let adapter = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/installation/live_tests/clients/mac-vscode.py");
+            fixture_command(&setting("SPACESUIT_K8S_TEST_PYTHON"), &["-B", adapter.to_str().unwrap()])
+        };
         // Remote SSH uses both Program Files roots before searching PATH for SSH.
         for key in ["ProgramFiles", "ProgramFiles(x86)"] {
             if let Some(value) = std::env::var_os(key) {
@@ -610,6 +644,7 @@ impl Clients {
         subject: &Environment,
         peer: &Environment,
         retired: &Connection,
+        radio: bool,
     ) {
         let mut provider =
             KubernetesRuntimeProvider::new(fixture.client.clone(), fixture.deployment.clone())
@@ -661,7 +696,7 @@ impl Clients {
             assert!(first != initial);
             let retained = history(&mut provider, subject, &thread);
             assert!(retained.len() == 1);
-            self.ssh_security(fixture, subject, peer, retired, &provider);
+            self.ssh_security(fixture, subject, peer, retired, &provider, radio);
             self.editor(&subject.alias, "first");
             verify(fixture, subject, "editor1");
             let second = source(fixture, subject);
@@ -670,7 +705,9 @@ impl Clients {
             verify(fixture, subject, "editor2");
             let third = source(fixture, subject);
             assert!(third.len() > second.len() && third.starts_with(&second));
-            actors::default_off(fixture, subject, peer);
+            if radio {
+                actors::default_off(fixture, subject, peer);
+            }
             assert!(history(&mut provider, subject, &thread) == retained);
             let resumed = model_command(
                 &subject.project,
@@ -715,7 +752,11 @@ impl Clients {
             std::panic::panic_any(CleanupUncertain);
         }
         result.unwrap_or_else(|failure| std::panic::resume_unwind(failure));
-        eprintln!("Online K10 and default-off K29 assertions passed; shared cleanup pending");
+        if radio {
+            eprintln!("Online K10 and default-off K29 assertions passed; shared cleanup pending");
+        } else {
+            eprintln!("Native editor/SSH continuation subcheck passed; Hub SSH and K29 unproven, shared cleanup pending");
+        }
     }
 
     fn ssh_security(
@@ -725,6 +766,7 @@ impl Clients {
         peer: &Environment,
         retired: &Connection,
         provider: &KubernetesRuntimeProvider,
+        radio: bool,
     ) {
         let owner = |extra: &[&str]| ssh(subject, extra, Some("printf K10_OWNER"), None);
         assert!(owner(&[]) == b"K10_OWNER");
@@ -863,11 +905,15 @@ impl Clients {
             None,
             Some("remote port forwarding failed"),
         );
-        actors::hub_forward_denied(fixture, subject);
+        if radio {
+            actors::hub_forward_denied(fixture, subject);
+        }
         assert!(owner(&[]) == b"K10_OWNER");
-        eprintln!(
-            "K10 actual owner/Hub TCP boundaries passed; other forwarding restrictions verified in installed effective policy"
-        );
+        if radio {
+            eprintln!("K10 actual owner/Hub TCP boundaries passed; other forwarding restrictions verified in installed effective policy");
+        } else {
+            eprintln!("K10 actual owner TCP boundaries passed; installed policy inspected; Hub forwarding unproven");
+        }
     }
 }
 

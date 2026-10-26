@@ -702,7 +702,7 @@ fn network_journey(
                             configuration,
                             &fixture.runtime,
                             false,
-                            |_| {
+                            |_, _architecture| {
                                 ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE"))
                                     .map_err(Into::into)
                             },
@@ -894,9 +894,28 @@ fn registered_default_network_boundaries_survive_peer_relocation() {
         register_radio_project,
         full_checks,
         move |fixture, subject, peer, retired| {
-            clients.qualify(fixture, subject, peer, retired);
+            clients.qualify(fixture, subject, peer, retired, true);
         },
         false,
+    );
+}
+
+#[test]
+#[ignore = "requires idle explicit k3d, imported pins, native VS Code/Remote SSH, public CLI and selected Codex authentication"]
+fn registered_native_editor_continuation_subcheck() {
+    let clients = clients::Clients::prepare();
+    network_journey(
+        |fixture, project| {
+            register_model_project(fixture, project, "default-allow", None);
+        },
+        protected_egress_checks,
+        move |fixture, subject, peer, retired| {
+            clients.qualify(fixture, subject, peer, retired, false);
+        },
+        false,
+    );
+    eprintln!(
+        "Native editor/SSH continuation and protected-egress subcheck passed with exact cleanup; Hub SSH, K29, full K10 and full K15 remain unproven"
     );
 }
 

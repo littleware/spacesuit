@@ -640,6 +640,7 @@ pub(super) fn witness(fixture: &InstalledFixture, current: &Connection, script: 
     output.stdout
 }
 
+#[cfg(windows)]
 pub(in crate::installation::live_tests) fn assert_no_hosting_tokens(
     fixture: &InstalledFixture,
     project: &Id,

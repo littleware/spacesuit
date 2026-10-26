@@ -256,7 +256,7 @@ mod tests {
                 SEQUENCE.fetch_add(1, Ordering::Relaxed)
             ));
             fs::create_dir(&root).unwrap();
-            let mut script = String::from("#!/bin/sh\nprintf '");
+            let mut script = String::from("#!/bin/sh\n: > worker-ready\nprintf '");
             for byte in output {
                 write!(script, "\\{byte:03o}").unwrap();
             }
@@ -293,7 +293,16 @@ mod tests {
         }
 
         fn start(&self) -> Worker {
-            Worker::start(&self.root, &self.root, &self.descriptor).unwrap()
+            let worker = Worker::start(&self.root, &self.root, &self.descriptor).unwrap();
+            // These tests measure request/reply behavior, not native shell
+            // startup. Mac executable verification can exceed the 250 ms
+            // request deadline before the fixture has run its first line.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !self.root.join("worker-ready").is_file() {
+                assert!(Instant::now() < deadline, "worker fixture did not start");
+                thread::sleep(Duration::from_millis(5));
+            }
+            worker
         }
     }
     impl Drop for Fixture {

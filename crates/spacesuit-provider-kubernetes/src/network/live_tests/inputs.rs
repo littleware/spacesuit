@@ -266,7 +266,7 @@ impl Drop for Inputs {
 #[ignore = "requires explicit local k3d and current Controller, engine and environment image pins"]
 fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
     let inputs = Inputs::create();
-    let (client, facts, mut deployment, cleanup) = installed_engine_fixture("input-check");
+    let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("input-check");
     let image = ImagePin::new(std::env::var("SPACESUIT_K8S_NETWORK_TEST_IMAGE").unwrap()).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
         || -> Result<(), crate::KubernetesError> {
@@ -336,7 +336,8 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
             eprintln!("input check: selected file and directory seeded; source helpers removed");
             let provider = KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?;
             let mut request = RuntimeWorkspaceRequest {
-                image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
+                image_root_layout: (!configuration.network_control_enabled())
+                    .then(|| fixture_image_layout(image.as_str())),
                 codex_egress: None,
                 workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan)
                     .unwrap(),
@@ -464,8 +465,29 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
                 &retained,
                 "test \"$(cat /workspace/rw)\" = explicit-refresh && test \"$(cat /workspace/private)\" = private-work && test \"$(cat /workspace/copied)\" = private-copy",
             )?;
-            provider.stop_environment(&effect, &retained)?;
-            provider.stop_environment(&effect, second)?;
+            for (index, environment) in [&retained, second].into_iter().enumerate() {
+                let stopped = provider.stop_environment(&effect, environment)?;
+                let preview = spacesuit_core::backend::removal_preview(
+                    spacesuit_core::operations::DestructiveOperation::Remove,
+                    &stopped,
+                    plan.fingerprint(),
+                    vec![
+                        spacesuit_core::operations::DurabilityScope::Compute,
+                        spacesuit_core::operations::DurabilityScope::Workspace,
+                        spacesuit_core::operations::DurabilityScope::CodexSession,
+                        spacesuit_core::operations::DurabilityScope::Engine,
+                    ],
+                )
+                .unwrap();
+                let removal = Id::new(format!("remove-input-{index}")).unwrap();
+                provider.remove_environment_resources(
+                    &RuntimeEffect::new(&removal, "remove", &plan).unwrap(),
+                    &stopped,
+                    &preview,
+                    removal.clone(),
+                )?;
+                assert!(provider.remaining_resources(&stopped)?.is_empty());
+            }
             assert_eq!(fs::read(inputs.0.join("sibling")).unwrap(), b"unselected\n");
             assert!(
                 client
@@ -483,7 +505,19 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
             Ok(())
         },
     ));
-    cleanup.finish_with_storage(&deployment);
+    let removed = (|| -> Result<(), crate::KubernetesError> {
+        let targets = client.installation_removal_targets(&deployment)?;
+        let nodes = client.node_removal_targets(&deployment)?;
+        client.set_installation_removing(&deployment, true)?;
+        client.remove_installation_claims(&deployment, &targets)?;
+        client.remove_node_files(&deployment, &nodes)?;
+        client.stop_node_engine(&deployment, &nodes.engine_uid)?;
+        client.remove_installation_namespaces(&deployment, &targets)?;
+        client.retire_storage_configuration(&deployment)?;
+        Ok(())
+    })();
+    cleanup.namespaces.clear();
+    removed.expect("live-input installation cleanup incomplete; preserve exact resources");
     result
         .expect("live input fixture assertion failed")
         .expect("real shared inputs did not pass");

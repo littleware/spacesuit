@@ -55,7 +55,7 @@ fn register(
     // Every timed local-config command uses the unmodified public preparation path.
     let (prepared, administration) = crate::native_kubernetes::prepare_project_with_image_resolver::<Box<dyn std::error::Error>>(
         root, configuration, &fixture.runtime, false,
-        |_| ImagePin::new(image).map_err(Into::into),
+        |_, _architecture| ImagePin::new(image).map_err(Into::into),
     ).unwrap();
     let layout = prepared.image_root_layout.clone();
     assert!(
@@ -842,7 +842,7 @@ fn native_handoff(asynchronous: bool) {
         let fixture = installed_fixture(name.as_str(), false);
         let image = ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
         // Independent image/layout witness, outside registration and launch timings.
-        let layout = crate::installation::inspect_image_root_layout(&image).unwrap();
+        let layout = crate::installation::inspect_image_root_layout(&image, fixture.deployment.architecture()).unwrap();
         let system = kubectl(&[
             "get",
             "pods",

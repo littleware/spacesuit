@@ -20,13 +20,28 @@ use zeroize::Zeroizing;
 #[ignore = "requires explicit local k3d image pins and a verified newer official Codex package"]
 fn default_codex_update_stages_while_running_and_activates_in_the_same_pod() {
     let setting = |name| std::env::var(name).expect("explicit package qualification input");
+    let connection = crate::RuntimeConnection::new(
+        Id::new("package-architecture-check").unwrap(),
+        Path::new(&setting("SPACESUIT_K8S_TEST_KUBECONFIG")),
+        setting("SPACESUIT_K8S_TEST_CONTEXT"),
+    )
+    .unwrap();
+    let architecture = KubernetesClient::connect(&connection)
+        .unwrap()
+        .discover_cluster()
+        .unwrap()
+        .architecture;
+    let target = match architecture {
+        TargetArchitecture::Amd64 => "x86_64-unknown-linux-musl",
+        TargetArchitecture::Arm64 => "aarch64-unknown-linux-musl",
+    };
     let release = setting("SPACESUIT_K8S_CODEX_RELEASE");
     let release = OfficialCodexRelease {
         package_url: format!(
-            "https://github.com/openai/codex/releases/download/rust-v{release}/codex-package-x86_64-unknown-linux-musl.tar.gz"
+            "https://github.com/openai/codex/releases/download/rust-v{release}/codex-package-{target}.tar.gz"
         ),
         release,
-        architecture: TargetArchitecture::Amd64,
+        architecture,
         package_digest: Digest::try_from(setting("SPACESUIT_K8S_CODEX_PACKAGE_DIGEST")).unwrap(),
     };
     assert!(release.valid());
@@ -36,6 +51,7 @@ fn default_codex_update_stages_while_running_and_activates_in_the_same_pod() {
         release.package_digest
     );
     let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("package-check");
+    assert_eq!(facts.architecture, architecture);
     let image = ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
     let operation = Id::new("package-environment").unwrap();
     let mut owned = None;

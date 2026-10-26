@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-26'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -215,6 +215,20 @@ the recovered source provenance and any current-API adaptations in
 `tests/wp026/README.md`. Check compilation and source contents locally; do not
 launch a qualification fixture or claim Mac execution. Preserve the original
 local source and keep this transfer branch separate from product `main`.
+
+On 2026-10-26 the owner activated the deferred Mac campaign and requested two
+PRs: harness adaptations on this separate branch and production repairs based
+on main. That request supersedes the transfer-only execution restriction above
+for this campaign. Keep the recovered assertions, native Mac PTY/editor adapters,
+current API/diagnostic compatibility and exact fixture cleanup together in the
+harness PR. Use the existing provider removal surfaces for environments created
+by the source test and preserve the exact stopped-export error when excluding
+phase-timing lines. Add no production implementation or qualification waiver to
+this branch. Record candidate/image identities, commands, initial failures,
+bounded repair verification and cleanup in `tests/wp026/README.md`; remove
+temporary tools, credentials, images and bulk outputs after final checks.
+Unperformed native AMD64, full client/update/performance and owner-manual
+assertions remain unproven. T005–T008 and G12 status is unchanged.
 
 The [ordinary development and profiling rules](acceptance.md#ordinary-development-and-profiling)
 govern every same-change feedback batch, including test compilation and cleanup.

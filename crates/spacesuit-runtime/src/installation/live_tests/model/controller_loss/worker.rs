@@ -388,10 +388,12 @@ impl Worker {
             "sh",
             "-c",
             r#"set -eu
+case $(uname -m) in x86_64) SPACESUIT_FIXTURE_LOADER=ld-linux-x86-64.so.2;; aarch64) SPACESUIT_FIXTURE_LOADER=ld-linux-aarch64.so.1;; *) exit 1;; esac
+export SPACESUIT_FIXTURE_LOADER
 exec 8<"/proc/$1/root/usr"
 ctr --address /run/k3s/containerd/containerd.sock -n k8s.io tasks list | awk -v task="$2" -v pid="$1" '$1 == task && $2 == pid && $3 == "RUNNING" { found=1 } END { exit !found }'
 shift 2
-exec /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/nft "$@""#,
+exec /proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/nft "$@""#,
             "fixture",
             &pid,
             &self.engine,

@@ -180,7 +180,19 @@ pub(super) fn run(
             );
             let (ready, joined) = std::thread::scope(|scope| {
                 let native = scope.spawn(|| {
-                    fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", &wrapper])
+                    #[cfg(not(target_os = "macos"))]
+                    let command = fixture_command("pwsh", &["-NoLogo", "-NoProfile", "-Command", &wrapper]);
+                    #[cfg(target_os = "macos")]
+                    let command = {
+                        let _ = &wrapper;
+                        super::super::mac::terminal(&[
+                            "cancel", "--cli", &setting("SPACESUIT_K8S_TEST_CLI"),
+                            "--arguments", &serde_json::to_string(&argv).unwrap(),
+                            "--trigger", trigger.to_str().unwrap(), "--result", result_path.to_str().unwrap(),
+                            "--cwd", local.to_str().unwrap(),
+                        ])
+                    };
+                    command
                         .run_supervised_secret(
                             zeroize::Zeroizing::default(),
                             SupervisionLimits::new(65536, 65536, Duration::from_secs(230)).unwrap(),

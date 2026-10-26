@@ -14,6 +14,8 @@ use std::{
 };
 
 const COMMON: &str = r#"set -eu
+case $(uname -m) in x86_64) SPACESUIT_FIXTURE_LOADER=ld-linux-x86-64.so.2;; aarch64) SPACESUIT_FIXTURE_LOADER=ld-linux-aarch64.so.1;; *) exit 1;; esac
+export SPACESUIT_FIXTURE_LOADER
 tasks() { ctr --address /run/k3s/containerd/containerd.sock -n k8s.io tasks list; }
 start() { sed 's/^.*) //' "/proc/$1/stat" | awk '{print $20}'; }
 net() { stat -Lc '%d:%i' "/proc/$1/ns/net"; }
@@ -35,9 +37,9 @@ exec nsenter --net=/proc/self/fd/9 /bin/sh -c '
 set -eu; umask 077; set -C
 printf "%s %s %s\n" "$$" "$(sed "s/^.*) //" /proc/$$/stat | awk "{print \$20}")" "$(stat -Lc "%d:%i" /proc/$$/ns/net)" > "$1"
 exec 7<&- 9<&-
-ld=/proc/self/fd/8/lib/ld-linux-x86-64.so.2; lib=/proc/self/fd/8/lib
+ld=/proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?}; lib=/proc/self/fd/8/lib
 export OPENSSL_CONF=/dev/null OPENSSL_MODULES=/proc/self/fd/8/lib/ossl-modules
-exec /proc/self/fd/6/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/6/lib /proc/self/fd/6/bin/capsh \
+exec /proc/self/fd/6/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/6/lib /proc/self/fd/6/bin/capsh \
   --drop=all --groups= --gid=1000 --uid=1000 --caps= --noamb --no-new-privs --shell="$ld" \
   -- --library-path "$lib" /proc/self/fd/8/bin/timeout --kill-after=5 1800 \
   "$ld" --library-path "$lib" /proc/self/fd/8/bin/openssl s_server -accept "$2" -nocert -quiet -ign_eof -naccept 64
@@ -1005,7 +1007,7 @@ impl Strong {
             let body = r#"exec 6<"/proc/$1/root/usr"; exec 8<"/proc/$4/root/usr"; exec 9<"/proc/$7/ns/net"
 check "$1" "$2" "$3"; check "$4" "$5" "$6"; check "$7" "$8" "$9"
 test "$(stat -Lc '%d:%i' /proc/self/fd/9)" = "$9"
-exec nsenter --net=/proc/self/fd/9 /proc/self/fd/6/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/6/lib /proc/self/fd/6/bin/capsh --drop=all --groups= --gid=1000 --uid=1000 --caps= --noamb --no-new-privs --shell=/proc/self/fd/8/lib/ld-linux-x86-64.so.2 -- --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/bash -c 'set -eu; awk "/^Cap(Inh|Prm|Eff|Bnd|Amb):/ {if(\$2!=\"0000000000000000\")exit 1; n++} END {exit n!=5}" /proc/self/status; result=0; /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/timeout 3 /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/bash -c '\''exec 3<>/dev/tcp/$1/$2'\'' k34 "$1" "$2" || result=$?; test "$result" = 124' k34 "${10}" "${11}""#;
+exec nsenter --net=/proc/self/fd/9 /proc/self/fd/6/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/6/lib /proc/self/fd/6/bin/capsh --drop=all --groups= --gid=1000 --uid=1000 --caps= --noamb --no-new-privs --shell=/proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?} -- --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/bash -c 'set -eu; awk "/^Cap(Inh|Prm|Eff|Bnd|Amb):/ {if(\$2!=\"0000000000000000\")exit 1; n++} END {exit n!=5}" /proc/self/status; result=0; /proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/timeout 3 /proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/bash -c '\''exec 3<>/dev/tcp/$1/$2'\'' k34 "$1" "$2" || result=$?; test "$result" = 124' k34 "${10}" "${11}""#;
             controls.node(
                 body,
                 &[

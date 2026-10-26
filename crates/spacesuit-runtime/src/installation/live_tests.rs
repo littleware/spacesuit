@@ -4,6 +4,8 @@ use super::*;
 mod capped_disk;
 mod creation_failures;
 mod git_remote;
+#[cfg(target_os = "macos")]
+mod mac;
 mod model;
 #[cfg(windows)]
 mod performance;
@@ -90,6 +92,7 @@ fn fixture_command(program: &str, arguments: &[&str]) -> NativeCommand {
         "HOME",
         "TEMP",
         "TMP",
+        "TMPDIR",
         "LOCALAPPDATA",
         "APPDATA",
         "CODEX_HOME",
@@ -827,7 +830,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
                 qualification_image: setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE"),
             },
             |stage| eprintln!("installation setup: {stage:?}"),
-            |reference| ImagePin::new(reference).map_err(Into::into),
+            |reference, _architecture| ImagePin::new(reference).map_err(Into::into),
         )
         .unwrap()
     };
@@ -883,7 +886,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             configuration,
             &runtime,
             false,
-            |reference| ImagePin::new(reference).map_err(Into::into),
+            |reference, _architecture| ImagePin::new(reference).map_err(Into::into),
         )
         .unwrap();
     crate::native_kubernetes::publish_sources(&administration, &prepared, false).unwrap();
@@ -1151,8 +1154,12 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             matches!(refused.process, NativeProcessTermination::Exit { exit_code } if exit_code != 0)
         );
         assert!(
-            std::str::from_utf8(&refused.stderr).is_ok_and(|stderr| stderr.trim()
-                == "OPS_INVALID_REQUEST: Kubernetes workspace export requires a running environment"),
+            std::str::from_utf8(&refused.stderr).is_ok_and(|stderr| {
+                stderr
+                    .lines()
+                    .filter(|line| !line.starts_with("spacesuit-phase "))
+                    .eq(["OPS_INVALID_REQUEST: Kubernetes workspace export requires a running environment"])
+            }),
             "stopped export returned an unexpected diagnostic"
         );
         assert!(refused.stdout.is_empty() && !stopped_destination.exists());
