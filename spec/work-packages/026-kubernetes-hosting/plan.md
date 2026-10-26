@@ -49,6 +49,20 @@ missing binding uses the existing journalled launch reconciliation; ordinary
 connection queries keep their read-only behavior. This is a bounded readiness
 repair within T005, with no new interface, state store or process.
 
+The remaining Strong network journey completed its three protocol phases but
+public uninstall stopped after the peer's workload and claim disappeared, leaving
+owned Services and ConfigMaps. Its precise provider error was not retained. Source
+review exposes an independently reproducible deletion race: ordinary Kubernetes
+garbage collection can remove a selected object between its exact read and DELETE.
+Extend the existing adapter tests and handle only a definite DELETE 404/409 by one
+fresh authenticated exact read. Report absence only for GET 404 under unchanged
+Namespace bindings; a present object, changed UID/owner, failed read or lost reply
+still fails. Do not retry DELETE, force deletion, alter confirmation or add state.
+This bounded correction touches the existing resource adapter and its tests, plus
+this plan and direct contract testcase. Validate before code, then run the focused
+regression and installed cleanup through the remaining feedback cases. Preserve
+the original failed journey and do not attribute it to this race without evidence.
+
 ## Entry
 
 T001 is complete: the direct contract, diagrams, threat model and acceptance intent
