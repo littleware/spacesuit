@@ -109,8 +109,9 @@ the installed toolchain or trust policy. Document checks do not establish runtim
 conformance, measured overhead or a recovery-latency result. The narrower
 implementation was subsequently authorized as described above.
 
-Implementation record, 2026-10-25, based on
-`409555e7c30ec52845ec6beb59ac6e2e0c39f7e1` plus this branch's amendments:
+Implementation record, 2026-10-25: Rust implementation commit `01207de4`, based
+on `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`; the follow-up changes only this
+evidence and task status:
 
 - The Controller checks the captured binding before full validation and again
   before accepting it. Healthy hints make no full-recovery call. Failed service
@@ -136,16 +137,22 @@ Implementation record, 2026-10-25, based on
   correcting the test runner to support the existing supervised read API.
   Kubernetes retained-operation checks: 14 passed, two live seed fixtures ignored.
   Windows Clippy passed with warnings denied for all targets of the changed crates.
-- Linux Controller and physical shell-structure checks are pending completion.
-  They use the existing Rust 1.94.1 Alpine image in a task-owned disposable build
-  container, a read-only source mount and an ignored ordinary build cache. No
-  Docker socket, live environment, runtime credential or persistent test volume is
-  attached. No installed artifact, running environment or hosted CI was changed.
+- Linux Controller: 17 passed. The physical shell-structure fixture passed, and
+  all 10 selected Docker retained-operation tests passed. The first shell-fixture
+  attempt failed because Alpine BusyBox `stat` lacks the GNU `--dereference`
+  option used by the existing production inspection script. Adding GNU coreutils
+  in a disposable test container resolved that fixture mismatch; production
+  scripts were unchanged. Builds used the existing Rust 1.94.1 Alpine image,
+  a read-only source mount and an ignored ordinary build cache. Both task-owned
+  containers were removed. No Docker socket, live environment, runtime credential
+  or persistent test volume was attached. No installed artifact, running
+  environment or hosted CI was changed.
 - Current-head scoped agent-profile schema, traces, semantics, coverage,
   interfaces, code linkage, work-package readiness/sensitive-change/review-surface,
   trusted front-door and workflow-policy checks passed; traces were regenerated.
   The front-door/workflow guards used the same accepted enforcement root recorded
-  above. Full tooling self-tests are reused from the earlier full validation.
+  above. Commit-dependent gates were repeated successfully at `01207de4`.
+  Full tooling self-tests are reused from the earlier full validation.
   Live overhead, service-failure recovery, installation and qualification remain
   unmeasured/unperformed; this is no G12 or performance claim.
 
@@ -163,6 +170,20 @@ cargo clippy -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-runtime
 cargo fmt --all -- --check
 git diff --check
 ```
+
+Linux commands inside the disposable build container:
+
+```sh
+cargo test -p spacesuit-runtime --bin spacesuit-runtime-controller --no-fail-fast
+cargo test -p spacesuit-provider-docker --lib codex_runtime_facts_selects_only_a_complete_regular_auxiliary_path
+```
+
+The second command built the provider tests before exposing the BusyBox mismatch.
+The same compiled binary was then run in a disposable container after
+`apk add --no-cache coreutils`, using selectors
+`codex_runtime_facts_selects_only_a_complete_regular_auxiliary_path` and
+`retained_`. This reused the compiled tests without another dependency build.
+The coreutils installation existed only in that removed test container.
 
 Scoped specification commands use the same isolated Python and accepted pins as
 above: `bin/spec-tools validate <gate> --profile agent` for the gates listed, and

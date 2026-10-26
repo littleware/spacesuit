@@ -23,7 +23,10 @@ validation before code, then focused behavioral/provider checks and review; reco
 commands and results in the plan and open a new PR. Leave installed artifacts and
 running environments unchanged. Live measurements and G12 remain unproven.
 
-Status: implementation authorized; earlier full document validation passed.
+Status: implementation and scoped local validation complete, with commands and
+results in the plan. Earlier full document validation is reused. SSH-only repair,
+the pre-existing generation-contract gap, live measurements and G12 remain open.
+Installation and running-environment changes were not performed.
 
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.
