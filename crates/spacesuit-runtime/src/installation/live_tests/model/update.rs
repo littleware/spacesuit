@@ -270,7 +270,7 @@ pub(super) fn rpc(
     .expect("one official response")
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(super) fn observe_interactive_continuation(
     provider: &mut KubernetesRuntimeProvider,
     connection: &Connection,
@@ -316,7 +316,11 @@ pub(super) fn observe_interactive_continuation(
         added_turns: None,
         observed_status: "unobserved",
     };
-    super::super::performance::codex_console(
+    #[cfg(windows)]
+    use super::super::performance as console_adapter;
+    #[cfg(target_os = "macos")]
+    use super::super::mac as console_adapter;
+    console_adapter::codex_console(
         project,
         thread,
         Some((prompt, &mut || {
@@ -388,6 +392,53 @@ pub(super) fn observe_interactive_continuation(
             true
         })),
     );
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) fn verify_native_continuation(
+    provider: &mut KubernetesRuntimeProvider,
+    connection: &Connection,
+    project: &Id,
+    thread: &str,
+) {
+    let tests_digest = exec(project, &["sha256sum", "/workspace/test_total.py"], true);
+    let code_digest = exec(project, &["sha256sum", "/workspace/total.py"], true);
+    const PROMPT: &str = "Follow /workspace/update-continuation.md.";
+    exec(
+        project,
+        &[
+            "/bin/sh",
+            "-c",
+            "printf %s \"$1\" > /workspace/update-continuation.md",
+            "fixture-instruction",
+            "Extend total.py with an optional keyword-only factor argument defaulting to one. Return start plus factor times the sum of values. Keep the change minimal, preserve test_total.py, and run python3 -m unittest -v. Also verify total([2,3], start=7, factor=2) == 17.",
+        ],
+        true,
+    );
+    observe_interactive_continuation(provider, connection, project, thread, PROMPT, || {
+        exec(
+            project,
+            &[
+                "/bin/sh",
+                "-c",
+                r#"set -eu
+code_after=$(sha256sum /workspace/total.py)
+tests_after=$(sha256sum /workspace/test_total.py)
+test "$code_after" != "$1"
+test "$tests_after" = "$2"
+python3 -m unittest -v
+python3 -c 'from total import total; assert total([2,3], start=7, factor=2)==17; assert total([], start=4, factor=3)==4; assert total([2,3])==5'"#,
+                "verify-k23-continuation",
+                std::str::from_utf8(&code_digest)
+                    .unwrap()
+                    .trim_end_matches('\n'),
+                std::str::from_utf8(&tests_digest)
+                    .unwrap()
+                    .trim_end_matches('\n'),
+            ],
+            true,
+        );
+    });
 }
 
 pub(super) fn continue_after_idle_update(
@@ -776,47 +827,8 @@ pub(super) fn continue_after_idle_update(
         );
         std::thread::sleep(Duration::from_secs(2));
     }
-    #[cfg(windows)]
-    {
-        let tests_digest = exec(project, &["sha256sum", "/workspace/test_total.py"], true);
-        let code_digest = exec(project, &["sha256sum", "/workspace/total.py"], true);
-        const PROMPT: &str = "Follow /workspace/update-continuation.md.";
-        exec(
-            project,
-            &[
-                "/bin/sh",
-                "-c",
-                "printf %s \"$1\" > /workspace/update-continuation.md",
-                "fixture-instruction",
-                "Extend total.py with an optional keyword-only factor argument defaulting to one. Return start plus factor times the sum of values. Keep the change minimal, preserve test_total.py, and run python3 -m unittest -v. Also verify total([2,3], start=7, factor=2) == 17.",
-            ],
-            true,
-        );
-        observe_interactive_continuation(&mut provider, &after, project, thread, PROMPT, || {
-            exec(
-                project,
-                &[
-                    "/bin/sh",
-                    "-c",
-                    r#"set -eu
-code_after=$(sha256sum /workspace/total.py)
-tests_after=$(sha256sum /workspace/test_total.py)
-test "$code_after" != "$1"
-test "$tests_after" = "$2"
-python3 -m unittest -v
-python3 -c 'from total import total; assert total([2,3], start=7, factor=2)==17; assert total([], start=4, factor=3)==4; assert total([2,3])==5'"#,
-                    "verify-k23-continuation",
-                    std::str::from_utf8(&code_digest)
-                        .unwrap()
-                        .trim_end_matches('\n'),
-                    std::str::from_utf8(&tests_digest)
-                        .unwrap()
-                        .trim_end_matches('\n'),
-                ],
-                true,
-            );
-        });
-    }
+    #[cfg(any(windows, target_os = "macos"))]
+    verify_native_continuation(&mut provider, &after, project, thread);
     let digest_arguments = [
         "sha256sum",
         "/workspace/total.py",

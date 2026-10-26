@@ -117,6 +117,7 @@ fn controller_case(fixture: &InstalledFixture, project: &Id, cap: &mut CappedDis
     let prior = quota::receipt(
         &administration,
         &ControllerAdminRequest::QueryLaunch {
+            observe_progress: false,
             idempotency_key: Id::new("storage-initial").unwrap(),
         },
     );
@@ -169,6 +170,7 @@ fn controller_case(fixture: &InstalledFixture, project: &Id, cap: &mut CappedDis
         quota::receipt(
             &administration,
             &ControllerAdminRequest::QueryLaunch {
+                observe_progress: false,
                 idempotency_key: Id::new("storage-initial").unwrap(),
             }
         ),

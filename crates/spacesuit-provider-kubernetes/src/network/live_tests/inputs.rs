@@ -266,7 +266,7 @@ impl Drop for Inputs {
 #[ignore = "requires explicit local k3d and current Controller, engine and environment image pins"]
 fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
     let inputs = Inputs::create();
-    let (client, facts, mut deployment, cleanup) = installed_engine_fixture("input-check");
+    let (client, facts, mut deployment, mut cleanup) = installed_engine_fixture("input-check");
     let image = ImagePin::new(std::env::var("SPACESUIT_K8S_NETWORK_TEST_IMAGE").unwrap()).unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
         || -> Result<(), crate::KubernetesError> {
@@ -483,7 +483,19 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
             Ok(())
         },
     ));
-    cleanup.finish_with_storage(&deployment);
+    let removed = (|| -> Result<(), crate::KubernetesError> {
+        let targets = client.installation_removal_targets(&deployment)?;
+        let nodes = client.node_removal_targets(&deployment)?;
+        client.set_installation_removing(&deployment, true)?;
+        client.remove_installation_claims(&deployment, &targets)?;
+        client.remove_node_files(&deployment, &nodes)?;
+        client.stop_node_engine(&deployment, &nodes.engine_uid)?;
+        client.remove_installation_namespaces(&deployment, &targets)?;
+        client.retire_storage_configuration(&deployment)?;
+        Ok(())
+    })();
+    cleanup.namespaces.clear();
+    removed.expect("live-input installation cleanup incomplete; preserve exact resources");
     result
         .expect("live input fixture assertion failed")
         .expect("real shared inputs did not pass");

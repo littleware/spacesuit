@@ -5,6 +5,8 @@ mod capped_disk;
 mod creation_failures;
 mod git_remote;
 mod model;
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(windows)]
 mod performance;
 mod quota;
@@ -90,6 +92,7 @@ fn fixture_command(program: &str, arguments: &[&str]) -> NativeCommand {
         "HOME",
         "TEMP",
         "TMP",
+        "TMPDIR",
         "LOCALAPPDATA",
         "APPDATA",
         "CODEX_HOME",
@@ -827,7 +830,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
                 qualification_image: setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE"),
             },
             |stage| eprintln!("installation setup: {stage:?}"),
-            |reference| ImagePin::new(reference).map_err(Into::into),
+            |reference, _architecture| ImagePin::new(reference).map_err(Into::into),
         )
         .unwrap()
     };
@@ -883,7 +886,7 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             configuration,
             &runtime,
             false,
-            |reference| ImagePin::new(reference).map_err(Into::into),
+            |reference, _architecture| ImagePin::new(reference).map_err(Into::into),
         )
         .unwrap();
     crate::native_kubernetes::publish_sources(&administration, &prepared, false).unwrap();

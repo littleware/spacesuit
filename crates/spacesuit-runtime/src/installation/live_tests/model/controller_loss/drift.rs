@@ -135,6 +135,8 @@ fn tamper(fixture: &InstalledFixture, current: &Connection) {
             "sh",
             "-c",
             r#"set -eu
+case $(uname -m) in x86_64) SPACESUIT_FIXTURE_LOADER=ld-linux-x86-64.so.2;; aarch64) SPACESUIT_FIXTURE_LOADER=ld-linux-aarch64.so.1;; *) exit 1;; esac
+export SPACESUIT_FIXTURE_LOADER
 tasks() { ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io tasks list; }
 pid() { tasks | awk -v task="$1" '$1 == task && $3 == "RUNNING" { found++; pid=$2 } END { if (found != 1) exit 1; print pid }'; }
 primary=$(pid "$1")
@@ -144,7 +146,7 @@ exec 8<"/proc/$engine/root/usr"
 test "$(stat -Lc '%d:%i' /proc/self/fd/9)" = "$3"
 test "$(pid "$1")" = "$primary"
 test "$(pid "$2")" = "$engine"
-exec nsenter --net=/proc/self/fd/9 /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/nft delete table inet spacesuit"#,
+exec nsenter --net=/proc/self/fd/9 /proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/nft delete table inet spacesuit"#,
             "drift-fixture",
             selected.container_id.strip_prefix("containerd://").unwrap(),
             engine.container_id.strip_prefix("containerd://").unwrap(),

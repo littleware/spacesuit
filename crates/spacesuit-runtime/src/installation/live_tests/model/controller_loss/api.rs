@@ -207,11 +207,13 @@ impl Partition {
             "sh",
             "-c",
             r#"set -eu
+case $(uname -m) in x86_64) SPACESUIT_FIXTURE_LOADER=ld-linux-x86-64.so.2;; aarch64) SPACESUIT_FIXTURE_LOADER=ld-linux-aarch64.so.1;; *) exit 1;; esac
+export SPACESUIT_FIXTURE_LOADER
 exec 8<"/proc/$1/root/usr"
 ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io tasks list | awk -v task="$2" -v pid="$1" '$1 == task && $2 == pid && $3 == "RUNNING" { found=1 } END { exit !found }'
 namespace="$3"
 shift 3
-exec nsenter "$namespace" /proc/self/fd/8/lib/ld-linux-x86-64.so.2 --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/nft "$@""#,
+exec nsenter "$namespace" /proc/self/fd/8/lib/${SPACESUIT_FIXTURE_LOADER:?} --library-path /proc/self/fd/8/lib /proc/self/fd/8/bin/nft "$@""#,
             "fixture",
             &engine_pid,
             engine.container_id.strip_prefix("containerd://").unwrap(),
@@ -602,6 +604,7 @@ pub(super) fn requests(
     (
         authentication,
         Request::LaunchRegistered {
+            observe_progress: false,
             wait_for_services: true,
             project_id: project.clone(),
             environment_instance: launch.environment_instance,
@@ -645,7 +648,7 @@ pub(super) fn controller_absence_requests(
         // alternative. The request itself is the attempted authority change.
         let (changed, _) = crate::native_kubernetes::prepare_project_with_image_resolver::<
             Box<dyn std::error::Error>,
-        >(root, configuration, &fixture.runtime, false, |_| {
+        >(root, configuration, &fixture.runtime, false, |_, _architecture| {
             ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into)
         })
         .unwrap();
@@ -663,6 +666,7 @@ pub(super) fn controller_absence_requests(
             .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
             .unwrap();
         requests.push(Request::LaunchPrepared {
+            observe_progress: false,
             wait_for_services: true,
             launch: Box::new(launch),
         });
@@ -742,6 +746,7 @@ pub(super) fn deny_authority(
             connection,
         } = administration
             .controller_admin(&Request::QueryLaunch {
+                observe_progress: false,
                 idempotency_key: first.idempotency_key.clone(),
             })
             .unwrap()
@@ -797,6 +802,7 @@ pub(super) fn unchanged_attempt(
         connection,
     } = administration
         .controller_admin(&Request::QueryLaunch {
+            observe_progress: false,
             idempotency_key: before.idempotency_key.clone(),
         })
         .unwrap()

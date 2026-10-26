@@ -28,7 +28,7 @@ fn register(fixture: &InstalledFixture, root: &Path, value: Value, image: Option
     let (prepared, administration) =
         crate::native_kubernetes::prepare_project_with_image_resolver::<Box<dyn std::error::Error>>(
             root, document, &fixture.runtime, false,
-            |reference| ImagePin::new(image.unwrap_or(reference)).map_err(Into::into),
+            |reference, _architecture| ImagePin::new(image.unwrap_or(reference)).map_err(Into::into),
         ).unwrap();
     let project = Id::new(prepared.configuration.project_id()).unwrap();
     crate::native_kubernetes::publish_sources(&administration, &prepared, false).unwrap();

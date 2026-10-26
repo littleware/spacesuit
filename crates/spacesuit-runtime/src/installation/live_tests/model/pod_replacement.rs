@@ -430,7 +430,10 @@ pub(super) fn replace_boot(
             );
             break *connection;
         }
-        std::thread::sleep(Duration::from_secs(3));
+        // EnvironmentConnection is owner work and resets the canonical 60-second
+        // service-detection quiet period. Give the real Controller that interval
+        // between observations; frequent polling would prevent automatic repair.
+        std::thread::sleep(Duration::from_secs(65));
     };
     fixture
         .client

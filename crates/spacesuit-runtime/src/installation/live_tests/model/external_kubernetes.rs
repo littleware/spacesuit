@@ -179,6 +179,20 @@ impl ExternalTarget {
             &["kubeconfig", "get", &self.name],
             Zeroizing::default(),
         );
+        // OrbStack can leave k3d's random-port metadata at zero. Bind the
+        // private kubeconfig to the port published by this exact owned server.
+        let ports = server["NetworkSettings"]["Ports"]["6443/tcp"].as_array().unwrap();
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports[0]["HostIp"], "127.0.0.1");
+        let port = ports[0]["HostPort"].as_str().unwrap().parse::<u16>().unwrap();
+        assert_ne!(port, 0);
+        let endpoint = format!("https://127.0.0.1:{port}");
+        let mut parsed: Value = serde_yaml_ng::from_slice(&config).unwrap();
+        assert_eq!(parsed["clusters"].as_array().unwrap().len(), 1);
+        let returned = parsed["clusters"][0]["cluster"]["server"].as_str().unwrap();
+        assert!(returned == endpoint || returned == "https://127.0.0.1:0");
+        parsed["clusters"][0]["cluster"]["server"] = json!(endpoint);
+        let config = Zeroizing::new(serde_json::to_vec(&parsed).unwrap());
         crate::runtime_control::write_new_file(&self.root.join("admin.yaml"), &config).unwrap();
         self.kubectl(
             &[

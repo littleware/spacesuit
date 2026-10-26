@@ -169,6 +169,7 @@ fn fixture_command(
         "HOME",
         "TEMP",
         "TMP",
+        "TMPDIR",
         "LOCALAPPDATA",
         "APPDATA",
         "DOCKER_CONFIG",
@@ -289,7 +290,11 @@ fn node_nft_input(
         deployment.network_engine.namespace_directory
     )));
     let namespace = format!("--net={}", paths[0]);
-    let loader = format!("/proc/{pid}/root/usr/lib/ld-linux-x86-64.so.2");
+    let loader_name = match deployment.architecture() {
+        spacesuit_core::operations::TargetArchitecture::Amd64 => "ld-linux-x86-64.so.2",
+        spacesuit_core::operations::TargetArchitecture::Arm64 => "ld-linux-aarch64.so.1",
+    };
+    let loader = format!("/proc/{pid}/root/usr/lib/{loader_name}");
     let libraries = format!("/proc/{pid}/root/usr/lib");
     let nft = format!("/proc/{pid}/root/usr/bin/nft");
     let mut argv = vec![
@@ -459,6 +464,7 @@ fn installed_engine_fixture(
     };
     let mut deployment: Deployment =
         serde_json::from_value(crate::test_support::deployment()).unwrap();
+    deployment.architecture = Some(facts.architecture);
     deployment.runtime_id = runtime.clone();
     deployment.system_namespace = namespaces.system;
     deployment.workload_namespace = namespaces.workload;
@@ -1769,6 +1775,9 @@ fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
     let executable = Digest::try_from(setting("SPACESUIT_K8S_ENGINE_EXECUTABLE")).unwrap();
     let image = ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
     let (client, facts, deployment, mut cleanup) = installed_engine_fixture("engine-check");
+    // Preserve installation bindings on failure so exact node cleanup remains
+    // possible; namespace deletion alone leaves the installed node profile.
+    let namespaces = std::mem::take(&mut cleanup.namespaces);
     let runtime = deployment.runtime_id.clone();
     let node = &facts.nodes[0].name;
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -1899,21 +1908,8 @@ fn namespace_engine_installs_inspects_cuts_drift_and_removes_one_target() {
     plan.system_namespace_uid = deployment.system_namespace.uid.as_str().into();
     plan.engine_namespace_uid = deployment.network_engine.namespace.uid.as_str().into();
     plan.interface_inventory_digest = interface_digest;
-    plan.protected_addresses = deployment
-        .network
-        .api_endpoint_ips
-        .iter()
-        .chain(&deployment.network.metadata_ips)
-        .cloned()
-        .collect();
-    plan.protected_cidrs = deployment
-        .network
-        .pod_cidrs
-        .iter()
-        .chain(&deployment.network.service_cidrs)
-        .chain(&deployment.network.node_infrastructure_cidrs)
-        .cloned()
-        .collect();
+    plan.protected_addresses = deployment.network.protected_addresses();
+    plan.protected_cidrs = deployment.network.protected_cidrs();
     plan.selected_dns_addresses = deployment.network.dns_service_ips.clone();
     let target = desired.target.clone();
     let IpAddress::Ipv4 {
@@ -2213,5 +2209,6 @@ printf 'cutoff-confirmed\n'
         cleanup.namespaces.clear();
         panic!("packet fixture node cleanup is incomplete; installation retained: {error}");
     }
+    cleanup.namespaces = namespaces;
     cleanup.finish();
 }

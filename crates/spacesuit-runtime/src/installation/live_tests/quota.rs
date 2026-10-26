@@ -69,7 +69,7 @@ pub(super) fn register(fixture: &InstalledFixture, project: &Id, administration:
     let root = std::env::current_dir().unwrap();
     let image = ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
     let image_root_layout = (!configuration.network_control_enabled())
-        .then(|| crate::installation::inspect_image_root_layout(&image).unwrap());
+        .then(|| crate::installation::inspect_image_root_layout(&image, fixture.deployment.architecture()).unwrap());
     // Only synthetic inputs cross this boundary; no sign-in or checkout is read.
     let prepared = crate::PreparedProject {
         prepared_input_reference: Some(crate::PreparedProject::new_input_reference().unwrap()),
@@ -111,6 +111,7 @@ pub(super) fn request(
     key: &str,
 ) -> ControllerAdminRequest<spacesuit_provider_kubernetes::KubernetesResourceSet> {
     ControllerAdminRequest::LaunchRegistered {
+        observe_progress: false,
         wait_for_services: true,
         project_id: project.clone(),
         environment_instance: EnvironmentInstanceId::new(session).unwrap(),
@@ -140,6 +141,7 @@ pub(super) fn settled(administration: &Administration, mut current: FreshReceipt
         current = receipt(
             administration,
             &ControllerAdminRequest::QueryLaunch {
+                observe_progress: false,
                 idempotency_key: current.idempotency_key,
             },
         );

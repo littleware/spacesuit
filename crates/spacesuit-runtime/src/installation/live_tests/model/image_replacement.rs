@@ -241,6 +241,7 @@ sync -f /home/developer/.codex
         ));
         let key = Id::new("wp026-interrupted-image-replacement").unwrap();
         let launch = ControllerAdminRequest::LaunchRegistered {
+            observe_progress: false,
             wait_for_services: true,
             project_id: project.clone(),
             environment_instance: Default::default(),
@@ -249,6 +250,7 @@ sync -f /home/developer/.codex
             prepared_input_reference: None,
         };
         let query = ControllerAdminRequest::QueryLaunch {
+            observe_progress: false,
             idempotency_key: key.clone(),
         };
         let receipt = |request| match administration.controller_admin(request).unwrap() {
@@ -547,7 +549,7 @@ sync -f /home/developer/.codex
             let (selected, _) =
                 crate::native_kubernetes::prepare_project_with_image_resolver::<
                     Box<dyn std::error::Error>,
-                >(root, configuration.clone(), &fixture.runtime, false, |_| {
+                >(root, configuration.clone(), &fixture.runtime, false, |_, _architecture| {
                     ImagePin::new(image.as_str()).map_err(Into::into)
                 })
                 .unwrap();
