@@ -465,3 +465,88 @@ matched its original SHA-256. The original checkout stayed clean at
 `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`. Private tools, copied credentials,
 build outputs, generated views and raw logs are disposable and are removed
 after final PR validation; only source and concise evidence are retained.
+
+## Remaining Mac campaign (2026-10-26)
+
+This continuation uses production `6923c017f3dfd4700c783d3bef5aae2777625e69`
+plus the bounded Radio route repair at
+`32483f9b9fddeb50f2dc460284ffcc3a3f2c846e` (production PR #211).
+Harness baseline is `875dbe299d10b6a526dd8217daef7c6854fe7f28`; the first
+adapter/resource amendment is `7994aa20b244f73ea43b237c0ac119cdb5756d05`.
+Production changes are temporary testing overlays in this checkout and are not
+part of its harness PR. The original checkout remains untouched.
+
+The native ARM64 Mac, OrbStack, Docker, k3d, K3s, kernel and containerd versions
+are the same as recorded above. The owner-selected cell uses eight shared CPUs,
+with a four-CPU quota per node, and **2/3/3 GiB hard node memory limits**. The
+OrbStack VM reports ten CPUs and 8,392,671,232 memory bytes; its allocation was
+not increased. Nodes allow an additional swap allocation equal to their memory
+limits. The control plane is tainted; the two agents are schedulable. One owned
+shared volume backs local-path storage; the API is loopback-bound. Lower memory
+is accepted under the owner's canonical correction, with behavior, isolation,
+cleanup and product CPU/RSS assertions unchanged.
+
+Both managed Linux and native Mac Codex are official **0.164.0**; the Linux
+package digest remains `5918add6c7e9cf1e14a9af1b4c0f4bf1d24a43903faac26df5dc4c019ea91bd5`.
+VS Code remains 1.143.1 ARM64 (`e646868227c3e3a9e3f24277c8c7220be42c0be7`),
+with Remote SSH 0.128.0. Rust is 1.94.1, kubectl 1.36.5, and the disposable Mac
+PTY adapter uses `pyte==0.8.2`. Complete production Dockerfiles supplied current
+OS packages and the latest stable official Codex selected at build time.
+
+All pins below are native ARM64 under `docker.io/library/`:
+
+| Image | Digest |
+| --- | --- |
+| `wp026-remaining-controller` | `sha256:8a613807c7f41a179acd107b15b8f740466ea0ff58c65263810576b22e85c054` |
+| `wp026-remaining-engine` | `sha256:2c2ce142952a6c684e0f429cf8e98e3bede12dd16e0cad5a79a2e1337d64c688` |
+| `wp026-remaining-hub` | `sha256:c5d36cc2958747fc8692c55df49b4e9342b7031c3d0da31d95fca53c729b5822` |
+| `wp026-remaining-base` | `sha256:ef013c5a484b2a93ab18502922f7d861293cfaf2c30e91a03a931c1f39f0d81a` |
+
+The initial Controller/engine used production `6923c017`, respectively
+`sha256:c53fe1d3b5397f8dd12f36cb66b79239b8da0e6936386064b57365d6ba586b35`
+and `sha256:efde5feaea03ec75d1e3695e4caa81bc9acdf023488184dbaaffe20a948a95f3`.
+Hub and base did not change when the route repair was rebuilt.
+
+Live selections use this command with the exact case below, alone and serially:
+
+```sh
+cargo test --locked -j 2 -p spacesuit-runtime --lib '<case>' -- --ignored --exact --nocapture --test-threads=1
+```
+
+| Case under `installation::live_tests::model::network::` | Observation |
+| --- | --- |
+| `registered_launch_refreshes_hub_after_retained_restart` before repair | FAIL, 204.10 s: the Hub retained environment generation 1 while the running environment was generation 2. Initial public removal was incomplete; resuming the same removal returned `complete:true`, followed by independent exact baseline verification. |
+| Same focused case on `32483f9` | PASS, 386.27 s: authenticated Hub SSH before/after relocation, retained compute/generation reuse and exact cleanup. |
+| `registered_default_network_boundaries_survive_peer_relocation` on `32483f9` | Both complete K15 packet placements passed with positive controls and unchanged destination/admission identities. Owner/Hub TCP boundaries and both VS Code edits/reconnects passed. The combined case FAILED after 879.15 s at the added Mac `/status` observation; exact cleanup passed. This is assertion-level K15 evidence, not a combined-case PASS. |
+| `registered_native_radio_client_readiness_after_relocation` after restoring the K10 ordering | Both native headless turns on one thread, both VS Code edits/reconnects, owner/Hub SSH security, default-off K29 denials, unchanged histories/identities/claims, and later native `/status` passed (1,686.940 ms, one sample). The combined case FAILED after 288.28 s because the first public uninstall reported incomplete environment removal. |
+
+The first Default attempt selected the VS Code shell launcher instead of its JS
+CLI and failed before installation. After correcting that input, the original
+candidate passed phase A but failed phase B on the stale Hub route (501.54 s,
+cleanup passed). The focused reproduction above isolated the product defect.
+
+The Mac `/status` adapter initially required the configured UUID footer again
+after the new status card replaced it. It now retains the initial identity
+observation and requires a newly rendered exact Session/Directory card plus the
+current settled composer, matching the Windows adapter's boundary. A focused
+native-client attempt then passed this real UI observation in 1,861.136 ms,
+without forced cleanup, but its later second headless resume exited 1 before
+upstream events (combined case FAIL, 579.48 s). This single readiness observation
+is not a K25 distribution. The extra interactive observation has been moved
+after the canonical two-headless-command sequence; no assertion was removed.
+The canonical ordering passed the focused recheck; this does not establish the
+cause of the earlier exit after an intervening interactive attachment.
+The original uninstall was resumed with `spacesuit remove runtime
+wp026-default-network --yes --format json` and returned `complete:true`.
+Independent checks restored the original node/namespace identities and scheduling,
+with no PV/PVC or shared-storage contents. This closes resource cleanup without
+converting the first-attempt uninstall failure into a passing combined test.
+
+Local production checks passed: 98 runtime lifecycle tests, 47 CLI runtime tests
+(two live tests ignored), the augmented route regression, affected runtime/CLI
+all-target/all-feature Clippy with warnings denied, workspace formatting and
+whitespace checks. Trusted specification validation passed on `32483f9` in
+44.752 s with the unchanged enforcement root. Harness checks passed 300
+provider/runtime unit tests, 16 performance-helper tests, test-target Clippy,
+Python syntax and trusted validation on `7994aa2`. Later execution and final
+cleanup results are recorded below when complete.

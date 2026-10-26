@@ -902,6 +902,24 @@ fn registered_launch_refreshes_hub_after_retained_restart() {
 }
 
 #[test]
+#[ignore = "requires idle explicit k3d, imported pins, native clients and selected Slack/Codex credentials"]
+fn registered_native_radio_client_readiness_after_relocation() {
+    let clients = clients::Clients::prepare();
+    network_journey(
+        register_radio_project,
+        |fixture, subject, peer, _, _, _, _| {
+            for environment in [subject, peer] {
+                actors::hub_ssh(fixture, environment, false);
+            }
+        },
+        move |fixture, subject, peer, retired| {
+            clients.qualify(fixture, subject, peer, retired, true);
+        },
+        false,
+    );
+}
+
+#[test]
 #[ignore = "requires idle explicit k3d, imported pins, public CLI and selected signed-in Codex authentication"]
 fn registered_default_network_boundaries_survive_peer_relocation() {
     let clients = clients::Clients::prepare();

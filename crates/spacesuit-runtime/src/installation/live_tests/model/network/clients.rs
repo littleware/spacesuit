@@ -705,11 +705,6 @@ impl Clients {
             verify(fixture, subject, "editor2");
             let third = source(fixture, subject);
             assert!(third.len() > second.len() && third.starts_with(&second));
-            #[cfg(target_os = "macos")]
-            {
-                let ready_ms = mac::codex_console(&subject.project, &thread, None);
-                eprintln!("Native Mac reconnect fresh-status readiness_ms={ready_ms:.3}; samples=1; not_K25_distribution=true");
-            }
             if radio {
                 actors::default_off(fixture, subject, peer);
             }
@@ -729,6 +724,14 @@ impl Clients {
                     && turns.starts_with(&retained)
                     && turns[0] != turns[1]
             );
+            // Observe native UI readiness after the owning K10 headless pair;
+            // an interactive attachment must not intervene in that sequence.
+            #[cfg(target_os = "macos")]
+            {
+                let ready_ms = mac::codex_console(&subject.project, &thread, None);
+                eprintln!("Native Mac reconnect fresh-status readiness_ms={ready_ms:.3}; samples=1; not_K25_distribution=true");
+            }
+            assert_eq!(history(&mut provider, subject, &thread), turns);
             assert!(
                 [subject, peer].map(|env| controller_loss::identity(&mut provider, &env.current))
                     == identities

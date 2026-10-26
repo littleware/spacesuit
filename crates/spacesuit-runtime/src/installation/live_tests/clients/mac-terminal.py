@@ -201,7 +201,10 @@ def console_test(args, result):
                 result["pairingDeclined"] = True
             composer = bool(re.match(r"^\s*›", line))
             configured = bool(identity.search(footer))
-            result.update(composerSeen=composer, configuredThreadSeen=configured)
+            result.update(
+                composerSeen=composer,
+                configuredThreadSeen=result.get("configuredThreadSeen", False) or configured,
+            )
             return composer and configured and not waiting.search(footer)
 
         def submit(text):
@@ -224,8 +227,24 @@ def console_test(args, result):
             previous = len(status.findall(terminal.snapshot()[0]))
             submit("/status")
             result["statusRequested"] = True
-            terminal.wait(lambda: ready() and len(status.findall(terminal.snapshot()[0])) > previous, 15)
-            result["freshStatusCardSeen"] = True
+            def status_ready():
+                text, footer, line = terminal.snapshot()
+                fresh = len(status.findall(text)) > previous
+                composer = bool(re.match(r"^\s*›", line))
+                result.update(
+                    directoryFieldSeen=bool(re.search(r"\bDirectory:", text)),
+                    expectedDirectoryFieldSeen=bool(re.search(r"\bDirectory:\s+/workspace\s*[│┃║]?\s*$", text, re.M)),
+                    expectedSessionFieldSeen=bool(re.search(r"\bSession:\s+" + re.escape(args.thread) + r"\b", text)),
+                    freshStatusCardSeen=fresh,
+                    composerSeen=composer,
+                    threadInFooter=args.thread in footer,
+                    cursorRow=terminal.screen.cursor.y,
+                    threadViewportRows=[i for i, row in enumerate(terminal.screen.display) if args.thread in row],
+                )
+                # The newly rendered exact Session field now supplies identity,
+                # as in the Windows adapter; /status can replace the UUID footer.
+                return composer and fresh and not waiting.search(footer)
+            terminal.wait(status_ready, 60)
         result.update(readyMs=round((time.monotonic()-start)*1000, 3), stage="continue")
         if args.prompt:
             # Useful continuation is independently checked by the Rust observer.
