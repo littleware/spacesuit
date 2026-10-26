@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use spacesuit_core::{
     backend::{
-        Provider, ProviderFailure, ProviderStatus, RuntimeDiscovery, RuntimeResources,
-        RuntimeTarget,
+        LaunchProgressObserver, LaunchStage, Provider, ProviderFailure, ProviderStatus,
+        RuntimeDiscovery, RuntimeResources, RuntimeTarget,
     },
     configuration::{
         CapabilityPath, CapabilityRealization, CompilationInputs, ConfigurationDocument, Digest,
@@ -1721,11 +1721,13 @@ fn prepare_registered_project<T>(
     configuration: ConfigurationDocument,
     runtime: &NamedRuntime<DockerTarget>,
     rebuild: bool,
+    progress: Option<&LaunchProgressObserver>,
     connect: impl FnOnce() -> Result<
         (spacesuit_core::runtime_control::RuntimeControllerQuota, T),
         CommandError,
     >,
 ) -> Result<(spacesuit_runtime::PreparedProject, T), CommandError> {
+    LaunchStage::PreparingInputs.report(progress);
     validate_activation_configuration(&configuration, rebuild)?;
     let mut provider = DockerFoundationProvider::new(runtime.target.clone());
     let image_configuration = configuration.clone();
@@ -1736,6 +1738,7 @@ fn prepare_registered_project<T>(
         &mut provider,
         None,
         |architecture| {
+            LaunchStage::PreparingImage.report(progress);
             prepare_project_image(
                 project_root,
                 &image_configuration,
@@ -1745,7 +1748,10 @@ fn prepare_registered_project<T>(
             )
             .map(|(image, refresh)| (image, refresh, None))
         },
-        connect,
+        || {
+            LaunchStage::CheckingRuntime.report(progress);
+            connect()
+        },
     )
 }
 
@@ -1856,6 +1862,7 @@ pub(crate) fn register_prepared_project(
                 configuration.clone(),
                 &runtime,
                 rebuild,
+                None,
                 || {
                     let (system, capability) = registration_runtime(&runtime)?;
                     Ok((capability.installation_quota, system))
@@ -2032,7 +2039,9 @@ pub(crate) fn launch_through_runtime(
     rebuild: bool,
     desktop_public_key: String,
     wait_for_services: bool,
+    progress: Option<LaunchProgressObserver>,
 ) -> Result<LaunchCompletion<DockerResourceSet>, CommandError> {
+    LaunchStage::CheckingRuntime.report(progress.as_ref());
     let store = OperationsStore::for_current_user()?;
     let environment_set = store.lock_environment_set()?;
     let runtime = runtime_for_configuration(&store, &configuration)?;
@@ -2049,6 +2058,7 @@ pub(crate) fn launch_through_runtime(
             &environment_instance,
             &desktop_public_key,
             wait_for_services,
+            progress.as_ref(),
             |configuration| {
                 super::radio::ensure_project_for_launch(configuration, configuration.project_id())
             },
@@ -2057,11 +2067,17 @@ pub(crate) fn launch_through_runtime(
             return Ok(launched);
         }
     }
-    let (project, system) =
-        prepare_registered_project(project_root, configuration, &runtime, rebuild, || {
+    let (project, system) = prepare_registered_project(
+        project_root,
+        configuration,
+        &runtime,
+        rebuild,
+        progress.as_ref(),
+        || {
             let (system, capability) = registration_runtime(&runtime)?;
             Ok((capability.installation_quota, system))
-        })?;
+        },
+    )?;
     let launched = launch_prepared_project(
         &system,
         &store,
@@ -2072,6 +2088,7 @@ pub(crate) fn launch_through_runtime(
         rebuild,
         desktop_public_key,
         wait_for_services,
+        progress.as_ref(),
         |configuration| {
             super::radio::ensure_project_for_launch(configuration, configuration.project_id())
         },
@@ -2108,12 +2125,14 @@ fn launch_with_current_inputs<C: ControllerAdministration>(
     instance: &EnvironmentInstanceId,
     public_key: &str,
     wait_for_services: bool,
+    progress: Option<&LaunchProgressObserver>,
     enroll_radio: impl FnOnce(&ConfigurationDocument) -> Result<(), CommandError>,
 ) -> Result<Option<LaunchCompletion<C::ResourceSet>>, CommandError> {
     use spacesuit_core::host_control::HostControlErrorCode;
     use spacesuit_runtime::{
         ControllerAdminRequest, ControllerAdminResponse, PreparedInputComparisonOutcome,
     };
+    LaunchStage::ComparingInputs.report(progress);
     let inputs = capture_current_inputs(root, configuration)?;
     let project = Id::new(configuration.project_id())?;
     let response = match system.controller_admin(&ControllerAdminRequest::ComparePreparedInputs {
@@ -2175,6 +2194,7 @@ fn launch_with_current_inputs<C: ControllerAdministration>(
             return Err(HostControlError::provider_contract_mismatch().into());
         }
     }
+    LaunchStage::CheckingHub.report(progress);
     enroll_radio(configuration)?;
     let launched = if let Some(connection) = connection {
         LaunchCompletion::Ready(*connection)
@@ -2186,9 +2206,11 @@ fn launch_with_current_inputs<C: ControllerAdministration>(
             public_key.to_owned(),
             Some(reference),
             wait_for_services || configuration.collaboration().enabled,
+            progress,
         )?
     };
     if collaboration_configuration_required && matches!(launched, LaunchCompletion::Ready(_)) {
+        LaunchStage::ConfiguringCollaboration.report(progress);
         super::collaboration::configure(system, configuration)?;
     }
     Ok(Some(launched))
@@ -2296,9 +2318,11 @@ fn launch_prepared_project<C: ControllerAdministration>(
     rebuild: bool,
     desktop_public_key: String,
     wait_for_services: bool,
+    progress: Option<&LaunchProgressObserver>,
     enroll_radio: impl FnOnce(&ConfigurationDocument) -> Result<(), CommandError>,
 ) -> Result<LaunchCompletion<C::ResourceSet>, CommandError> {
     use spacesuit_runtime::{ControllerAdminRequest, PreparedLaunch};
+    LaunchStage::RegisteringProject.report(progress);
     let checked = system.controller_admin(&ControllerAdminRequest::CheckProjectName {
         project_id: Id::new(project.configuration.project_id())?,
         identity: project.dev_container_attach.clone(),
@@ -2312,6 +2336,7 @@ fn launch_prepared_project<C: ControllerAdministration>(
         )
         .into());
     }
+    LaunchStage::CheckingHub.report(progress);
     enroll_radio(&project.configuration)?;
     // A new collaboration payload still needs its existing native publication.
     let wait_for_services = wait_for_services || project.configuration.collaboration().enabled;
@@ -2326,6 +2351,7 @@ fn launch_prepared_project<C: ControllerAdministration>(
         &key,
         &ControllerAdminRequest::LaunchPrepared {
             wait_for_services,
+            observe_progress: progress.is_some(),
             launch: Box::new(PreparedLaunch {
                 project: project.clone(),
                 environment_instance,
@@ -2336,9 +2362,13 @@ fn launch_prepared_project<C: ControllerAdministration>(
                 source_ref: None,
             }),
         },
+        progress,
     )?;
     let receipt = match &response {
-        spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. } => Some(receipt),
+        spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. }
+        | spacesuit_runtime::ControllerAdminResponse::LaunchProgress { receipt, .. } => {
+            Some(receipt)
+        }
         spacesuit_runtime::ControllerAdminResponse::WorkspaceReady { workspace } => {
             Some(&workspace.receipt)
         }
@@ -2356,9 +2386,16 @@ fn launch_prepared_project<C: ControllerAdministration>(
         Id::new(project.configuration.project_id())?,
     )?;
     drop(environment_set);
-    let launched =
-        await_launch_completion(system, key, environment_id, response, wait_for_services)?;
+    let launched = await_launch_completion(
+        system,
+        key,
+        environment_id,
+        response,
+        wait_for_services,
+        progress,
+    )?;
     if matches!(launched, LaunchCompletion::Ready(_)) {
+        LaunchStage::ConfiguringCollaboration.report(progress);
         super::collaboration::configure(system, &project.configuration)?;
     }
     Ok(launched)
@@ -2368,10 +2405,16 @@ fn initial_runtime_launch_response<C: ControllerAdministration>(
     system: &C,
     key: &Id,
     request: &spacesuit_runtime::ControllerAdminRequest<C::ResourceSet>,
+    progress: Option<&LaunchProgressObserver>,
 ) -> Result<spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>, HostControlError> {
     use spacesuit_core::host_control::HostControlErrorCode;
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
-    match system.controller_admin(request) {
+    LaunchStage::PreparingWorkspace.report(progress);
+    let response = match progress {
+        Some(observer) => system.controller_admin_with_progress(request, observer.clone()),
+        None => system.controller_admin(request),
+    };
+    match response {
         Ok(response) => Ok(response),
         Err(error)
             if matches!(
@@ -2383,6 +2426,7 @@ fn initial_runtime_launch_response<C: ControllerAdministration>(
             // operation once without resending its admission request.
             match system.controller_admin(&ControllerAdminRequest::QueryLaunch {
                 idempotency_key: key.clone(),
+                observe_progress: progress.is_some(),
             }) {
                 Ok(ControllerAdminResponse::Launch {
                     receipt,
@@ -2394,6 +2438,18 @@ fn initial_runtime_launch_response<C: ControllerAdministration>(
                     Ok(ControllerAdminResponse::Launch {
                         receipt,
                         connection,
+                    })
+                }
+                Ok(ControllerAdminResponse::LaunchProgress {
+                    receipt,
+                    progress: sample,
+                }) if progress.is_some() => {
+                    if receipt.idempotency_key != *key {
+                        return Err(HostControlError::provider_contract_mismatch());
+                    }
+                    Ok(ControllerAdminResponse::LaunchProgress {
+                        receipt,
+                        progress: sample,
                     })
                 }
                 _ => Err(error),
@@ -2409,7 +2465,7 @@ pub(crate) fn await_runtime_launch<C: ControllerAdministration>(
     environment_id: Id,
     response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
 ) -> Result<spacesuit_runtime::LaunchedEnvironment<C::ResourceSet>, CommandError> {
-    await_launch_completion(system, key, environment_id, response, true)?.ready()
+    await_launch_completion(system, key, environment_id, response, true, None)?.ready()
 }
 
 pub(crate) enum LaunchCompletion<R: RuntimeResources> {
@@ -2433,12 +2489,13 @@ impl<R: RuntimeResources> LaunchCompletion<R> {
     }
 }
 
-fn await_launch_completion<C: ControllerAdministration>(
+pub(crate) fn await_launch_completion<C: ControllerAdministration>(
     system: &C,
     key: Id,
     environment_id: Id,
     mut response: spacesuit_runtime::ControllerAdminResponse<C::ResourceSet>,
     wait_for_services: bool,
+    progress: Option<&LaunchProgressObserver>,
 ) -> Result<LaunchCompletion<C::ResourceSet>, CommandError> {
     use spacesuit_core::runtime_control::{FreshOutcome, RuntimeControllerControlFailure};
     use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
@@ -2457,25 +2514,44 @@ fn await_launch_completion<C: ControllerAdministration>(
             {
                 return Err(HostControlError::provider_contract_mismatch().into());
             }
+            if let Some(observer) = progress {
+                observer(None);
+            }
             return Ok(LaunchCompletion::Workspace(*workspace));
         }
-        let ControllerAdminResponse::Launch {
-            receipt,
-            connection,
-        } = response
-        else {
-            let category = match response {
-                ControllerAdminResponse::Failed { failure } => match failure {
-                    RuntimeControllerControlFailure::Invalid => "failed-invalid",
-                    RuntimeControllerControlFailure::Unavailable => "failed-unavailable",
-                },
-                _ => "unexpected-response",
-            };
-            return Err(HostControlError::backend_rejected(format!(
-                "Controller launch status failed: response={category} request={}",
-                Digest::of_text(key.as_str()),
-            ))
-            .into());
+        let mut observed = None;
+        let (receipt, connection) = match response {
+            ControllerAdminResponse::Launch {
+                receipt,
+                connection,
+            } => (receipt, connection),
+            ControllerAdminResponse::LaunchProgress {
+                receipt,
+                progress: sample,
+            } => {
+                if progress.is_none()
+                    || receipt.outcome != FreshOutcome::Pending
+                    || sample.is_some_and(|sample| !sample.is_valid())
+                {
+                    return Err(HostControlError::provider_contract_mismatch().into());
+                }
+                observed = Some(sample);
+                (receipt, None)
+            }
+            response => {
+                let category = match response {
+                    ControllerAdminResponse::Failed { failure } => match failure {
+                        RuntimeControllerControlFailure::Invalid => "failed-invalid",
+                        RuntimeControllerControlFailure::Unavailable => "failed-unavailable",
+                    },
+                    _ => "unexpected-response",
+                };
+                return Err(HostControlError::backend_rejected(format!(
+                    "Controller launch status failed: response={category} request={}",
+                    Digest::of_text(key.as_str()),
+                ))
+                .into());
+            }
         };
         if receipt.idempotency_key != key
             || receipt
@@ -2485,11 +2561,17 @@ fn await_launch_completion<C: ControllerAdministration>(
         {
             return Err(HostControlError::provider_contract_mismatch().into());
         }
+        if let (Some(observer), Some(sample)) = (progress, observed) {
+            observer(sample);
+        }
         match receipt.outcome {
             FreshOutcome::Created => {
                 if let Some(connection) = connection {
                     if connection.resources.environment_id() != &environment_id {
                         return Err(HostControlError::provider_contract_mismatch().into());
+                    }
+                    if let Some(observer) = progress {
+                        observer(None);
                     }
                     return Ok(LaunchCompletion::Ready(*connection));
                 }
@@ -2505,6 +2587,7 @@ fn await_launch_completion<C: ControllerAdministration>(
         }
         response = system.controller_admin(&ControllerAdminRequest::QueryLaunch {
             idempotency_key: key.clone(),
+            observe_progress: progress.is_some(),
         })?;
     }
 }
@@ -2523,6 +2606,7 @@ fn launch_registered_with_reference<C: ControllerAdministration>(
         public_key,
         prepared_input_reference,
         true,
+        None,
     )?
     .ready()
 }
@@ -2534,6 +2618,7 @@ fn launch_registered_completion<C: ControllerAdministration>(
     public_key: String,
     prepared_input_reference: Option<Id>,
     wait_for_services: bool,
+    progress: Option<&LaunchProgressObserver>,
 ) -> Result<LaunchCompletion<C::ResourceSet>, CommandError> {
     let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
     let key = Id::new(format!("launch-{}", &invocation.as_str()[7..39]))?;
@@ -2543,12 +2628,14 @@ fn launch_registered_completion<C: ControllerAdministration>(
         &key,
         &spacesuit_runtime::ControllerAdminRequest::LaunchRegistered {
             wait_for_services,
+            observe_progress: progress.is_some(),
             project_id: project.clone(),
             environment_instance: instance.clone(),
             idempotency_key: key.clone(),
             desktop_public_key: Some(public_key),
             prepared_input_reference,
         },
+        progress,
     )?;
     if let spacesuit_runtime::ControllerAdminResponse::EnvironmentConnection { connection } =
         response
@@ -2561,7 +2648,10 @@ fn launch_registered_completion<C: ControllerAdministration>(
         return Ok(LaunchCompletion::Ready(*connection));
     }
     let receipt = match &response {
-        spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. } => Some(receipt),
+        spacesuit_runtime::ControllerAdminResponse::Launch { receipt, .. }
+        | spacesuit_runtime::ControllerAdminResponse::LaunchProgress { receipt, .. } => {
+            Some(receipt)
+        }
         spacesuit_runtime::ControllerAdminResponse::WorkspaceReady { workspace } => {
             Some(&workspace.receipt)
         }
@@ -2575,7 +2665,14 @@ fn launch_registered_completion<C: ControllerAdministration>(
         )
         .into());
     }
-    await_launch_completion(system, key, environment, response, wait_for_services)
+    await_launch_completion(
+        system,
+        key,
+        environment,
+        response,
+        wait_for_services,
+        progress,
+    )
 }
 
 pub(crate) struct NativeLaunch<P: spacesuit_core::backend::RuntimeProvider> {
@@ -2645,7 +2742,9 @@ pub(crate) fn launch_registered(
     instance: &EnvironmentInstanceId,
     public_key: String,
     wait_for_services: bool,
+    progress: Option<LaunchProgressObserver>,
 ) -> Result<NativeEnvironment, CommandError> {
+    LaunchStage::CheckingRuntime.report(progress.as_ref());
     let mut timing =
         spacesuit_core::backend::RuntimePhaseTiming::new(project, "native.saved-runtime-selection");
     if let Some(runtime) = kubernetes::for_project(project)? {
@@ -2659,6 +2758,7 @@ pub(crate) fn launch_registered(
             public_key,
             None,
             wait_for_services,
+            None,
         )?;
         timing.next("native.provider-construction");
         Ok(NativeEnvironment::Kubernetes(Box::new(NativeLaunch {
@@ -2676,6 +2776,7 @@ pub(crate) fn launch_registered(
                 public_key,
                 None,
                 wait_for_services,
+                progress.as_ref(),
             )?,
             provider: DockerFoundationProvider::new(runtime.target),
         })))
@@ -5168,12 +5269,13 @@ mod tests {
             };
             let actual = super::initial_runtime_launch_response(&system, &key, &Request::LaunchRegistered {
                 wait_for_services: true,
+                observe_progress: false,
                 project_id: Id::new("project-1").unwrap(),
                 environment_instance: spacesuit_core::environment::EnvironmentInstanceId::default(),
                 idempotency_key: key.clone(),
                 desktop_public_key: None,
                 prepared_input_reference: None,
-            }).map(|response| match response {
+            }, None).map(|response| match response {
                 Response::Launch { receipt, .. } => receipt.idempotency_key,
                 _ => panic!("unexpected launch response"),
             });
@@ -5182,8 +5284,84 @@ mod tests {
             assert_eq!(requests.len(), exchanges);
             assert!(matches!(&requests[0], Request::LaunchRegistered { idempotency_key, .. } if idempotency_key == &key));
             if exchanges == 2 {
-                assert!(matches!(&requests[1], Request::QueryLaunch { idempotency_key } if idempotency_key == &key));
+                assert!(matches!(&requests[1], Request::QueryLaunch { idempotency_key, observe_progress: false } if idempotency_key == &key));
             }
+        }
+    }
+
+    #[test]
+    fn clone_progress_query_reuses_the_admitted_operation_without_extra_exchanges() {
+        use spacesuit_core::backend::{
+            ClonePhase, CloneProgress, LaunchProgressEvent, LaunchProgressObserver, LaunchStage,
+        };
+        use std::sync::{Arc, Mutex};
+
+        let key = Id::new("launch-progress").unwrap();
+        let receipt = serde_json::from_value(json!({
+            "contractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
+            "operation": "create-fresh-environment", "idempotencyKey": key,
+            "runtimeId": "runtime-1", "projectId": "project-1", "outcome": "pending",
+            "creationIdempotencyKey": key, "operationId": "operation-1",
+            "environmentId": "environment-1",
+        }))
+        .unwrap();
+        let sample = LaunchProgressEvent::Clone(CloneProgress {
+            phase: ClonePhase::Receiving,
+            completed: 10,
+            total: 100,
+        });
+        let system = Administration {
+            replies: RefCell::new(VecDeque::from([
+                Err(HostControlError::backend_failure(false)),
+                Ok(Response::LaunchProgress { receipt, progress: Some(sample) }),
+                Ok(Response::Failed { failure: spacesuit_core::runtime_control::RuntimeControllerControlFailure::Unavailable }),
+            ])),
+            requests: RefCell::new(Vec::new()),
+        };
+        let observations = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&observations);
+        let observer: LaunchProgressObserver =
+            Arc::new(move |progress| captured.lock().unwrap().push(progress));
+        let response = super::initial_runtime_launch_response(
+            &system,
+            &key,
+            &Request::LaunchRegistered {
+                wait_for_services: true,
+                observe_progress: true,
+                project_id: Id::new("project-1").unwrap(),
+                environment_instance: spacesuit_core::environment::EnvironmentInstanceId::default(),
+                idempotency_key: key.clone(),
+                desktop_public_key: None,
+                prepared_input_reference: None,
+            },
+            Some(&observer),
+        )
+        .unwrap();
+        let result = super::await_launch_completion(
+            &system,
+            key.clone(),
+            Id::new("environment-1").unwrap(),
+            response,
+            true,
+            Some(&observer),
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            *observations.lock().unwrap(),
+            [
+                Some(LaunchProgressEvent::Stage(LaunchStage::PreparingWorkspace)),
+                Some(sample)
+            ]
+        );
+        let requests = system.requests.borrow();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            matches!(&requests[0], Request::LaunchRegistered { idempotency_key, observe_progress: true, .. } if idempotency_key == &key)
+        );
+        for request in &requests[1..] {
+            assert!(
+                matches!(request, Request::QueryLaunch { idempotency_key, observe_progress: true } if idempotency_key == &key)
+            );
         }
     }
 
@@ -5266,6 +5444,7 @@ mod tests {
                 &instance,
                 "desktop public key",
                 true,
+                None,
                 |_| {
                     enrolled.set(true);
                     Ok(())
@@ -5416,6 +5595,7 @@ mod tests {
                     workspace: Box::new(candidate.clone()),
                 },
                 case == "full-wait",
+                None,
             );
             assert_eq!(result.is_ok(), case == "normal", "{case}");
             assert!(system.requests.borrow().is_empty());
@@ -5683,6 +5863,7 @@ mod tests {
                         target: target.clone(),
                     },
                     false,
+                    None,
                     || {
                         Ok((
                             RuntimeControllerQuota {

@@ -1,7 +1,7 @@
 //! Shared bounded administration protocol for runtime installations.
 use crate::{ControllerAdminRequest, ControllerAdminResponse};
 use spacesuit_core::{
-    backend::RuntimeResources,
+    backend::{LaunchProgressEvent, LaunchProgressObserver, RuntimeResources},
     host_control::HostControlError,
     process::{NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination},
     runtime_control::{
@@ -62,6 +62,14 @@ pub trait ControllerAdministration {
             self.exchange_administration(encode_controller_admin(request)?, true)?,
         )
     }
+
+    fn controller_admin_with_progress(
+        &self,
+        request: &ControllerAdminRequest<Self::ResourceSet>,
+        _observer: LaunchProgressObserver,
+    ) -> Result<ControllerAdminResponse<Self::ResourceSet>, HostControlError> {
+        self.controller_admin(request)
+    }
 }
 
 impl ControllerAdministration for spacesuit_provider_docker::DockerRadioSystem {
@@ -84,6 +92,56 @@ impl ControllerAdministration for spacesuit_provider_docker::DockerRadioSystem {
         one_shot: bool,
     ) -> Result<SupervisedProcessOutcome, HostControlError> {
         self.exchange_controller_admin(body, one_shot)
+    }
+
+    fn controller_admin_with_progress(
+        &self,
+        request: &ControllerAdminRequest<Self::ResourceSet>,
+        observer: LaunchProgressObserver,
+    ) -> Result<ControllerAdminResponse<Self::ResourceSet>, HostControlError> {
+        let mut records = LaunchProgressRecords::default();
+        decode_controller_admin_response(self.exchange_controller_admin_observed(
+            encode_controller_admin(request)?,
+            false,
+            Some(Box::new(move |bytes| records.feed(bytes, &observer))),
+        )?)
+    }
+}
+
+/// Only the helper's closed stage or numeric display records cross this boundary.
+/// Other stderr remains in the existing bounded process capture.
+#[derive(Default)]
+struct LaunchProgressRecords {
+    line: Vec<u8>,
+    oversized: bool,
+}
+
+impl LaunchProgressRecords {
+    fn feed(&mut self, bytes: &[u8], observer: &LaunchProgressObserver) {
+        const MAX_RECORD_BYTES: usize = 256;
+        for byte in bytes {
+            if *byte == b'\n' {
+                if !self.oversized
+                    && let Some(json) = self.line.strip_prefix(
+                        spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
+                    )
+                    && let Ok(progress) =
+                        serde_json::from_slice::<Option<LaunchProgressEvent>>(json)
+                    && progress.is_none_or(LaunchProgressEvent::is_valid)
+                {
+                    observer(progress);
+                }
+                self.line.clear();
+                self.oversized = false;
+            } else if !self.oversized {
+                if self.line.len() < MAX_RECORD_BYTES {
+                    self.line.push(*byte);
+                } else {
+                    self.line.clear();
+                    self.oversized = true;
+                }
+            }
+        }
     }
 }
 
@@ -436,6 +494,105 @@ mod tests {
 
     use super::*;
     use spacesuit_core::runtime_control::RuntimeControllerControlFailure;
+
+    #[test]
+    fn launch_progress_records_are_typed_bounded_and_ignore_other_stderr() {
+        use spacesuit_core::backend::{ClonePhase, CloneProgress, LaunchStage};
+        use std::sync::{Arc, Mutex};
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&samples);
+        let observer: LaunchProgressObserver = Arc::new(move |sample| {
+            observed.lock().unwrap().push(sample);
+        });
+        let mut records = LaunchProgressRecords::default();
+        records.feed(
+            b"secret-looking-url https://token@example.test/repository\nspacesuit-launch-pro",
+            &observer,
+        );
+        records.feed(
+            b"gress {\"kind\":\"stage\",\"value\":\"cloning-repository\"}\r\n",
+            &observer,
+        );
+        let clone = LaunchProgressEvent::Clone(CloneProgress {
+            phase: ClonePhase::Receiving,
+            completed: 2,
+            total: 4,
+        });
+        records.feed(
+            spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
+            &observer,
+        );
+        records.feed(&serde_json::to_vec(&clone).unwrap(), &observer);
+        records.feed(b"\n", &observer);
+        for invalid in [
+            serde_json::json!({"kind":"clone","value":{"phase":"receiving","completed":5,"total":4}}),
+            serde_json::json!({"kind":"clone","value":{"phase":"resolving","completed":0,"total":0}}),
+            serde_json::json!({"kind":"clone","value":{"phase":"other","completed":1,"total":2}}),
+            serde_json::json!({"kind":"clone","value":{"phase":"receiving","completed":1,"total":2,"path":"private"}}),
+            serde_json::json!({"kind":"stage","value":"private-url"}),
+            serde_json::json!({"kind":"stage","value":"starting-codex","path":"private"}),
+        ] {
+            records.feed(
+                spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
+                &observer,
+            );
+            records.feed(&serde_json::to_vec(&invalid).unwrap(), &observer);
+            records.feed(b"\n", &observer);
+        }
+        records.feed(&vec![b'x'; 4096], &observer);
+        assert!(records.line.len() <= 256);
+        records.feed(
+            b"spacesuit-launch-progress null\nspacesuit-launch-progress null\n",
+            &observer,
+        );
+        assert_eq!(
+            *samples.lock().unwrap(),
+            [
+                Some(LaunchProgressEvent::Stage(LaunchStage::CloningRepository)),
+                Some(clone),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn clone_progress_opt_in_defaults_to_legacy_for_launch_and_query() {
+        let registered: ControllerAdminRequest = serde_json::from_value(serde_json::json!({
+            "kind": "launch-registered", "project_id": "project-1",
+            "environment_instance": "default", "idempotency_key": "launch-1",
+            "desktop_public_key": null,
+        }))
+        .unwrap();
+        assert!(matches!(
+            registered,
+            ControllerAdminRequest::LaunchRegistered {
+                observe_progress: false,
+                wait_for_services: true,
+                ..
+            }
+        ));
+        for observe in [false, true] {
+            let query: ControllerAdminRequest = serde_json::from_value(serde_json::json!({
+                "kind": "query-launch", "idempotency_key": "launch-1", "observeProgress": observe,
+            }))
+            .unwrap();
+            assert!(
+                matches!(query, ControllerAdminRequest::QueryLaunch { observe_progress, .. } if observe_progress == observe)
+            );
+        }
+        let query: ControllerAdminRequest = serde_json::from_value(serde_json::json!({
+            "kind": "query-launch", "idempotency_key": "launch-1",
+        }))
+        .unwrap();
+        assert!(matches!(
+            query,
+            ControllerAdminRequest::QueryLaunch {
+                observe_progress: false,
+                ..
+            }
+        ));
+    }
+
     fn process_outcome(
         termination: SupervisedTermination,
         exit_code: u32,

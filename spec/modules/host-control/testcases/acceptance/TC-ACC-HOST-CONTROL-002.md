@@ -8,14 +8,55 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-19'
+updated: '2026-10-23'
 verifies: [HLR-PLATFORM-010, FR-HOST-CONTROL-006-OPERATIONS, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, UC-RUNTIME-LAUNCH-001, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 use_case_refs: [UC-RUNTIME-LAUNCH-001]
-automated_by: []
+automated_by: ['crates/spacesuit-cli/src/commands/foundation/launch_progress.rs', 'crates/spacesuit-cli/src/commands/foundation/launch.rs', 'crates/spacesuit-cli/src/commands/remote.rs']
 ---
 
 # Acceptance journeys
+
+For terminal human-output launch, hold a synthetic preparation/launch operation
+long enough for display refresh and verify visible activity with advancing
+elapsed time and an accurate plain-language step before its first result.
+Transition from configuration/image/input preparation through workspace/clone,
+Codex/SSH setup and client registration; require descriptions before counters
+arrive and after they clear, without an ETA placeholder. Check success, workspace-ready return
+and error exits stop the display. Require no further display writes after the
+pairing prompt or client handoff, and preserve intervening diagnostic lines.
+Repeat with JSON and redirected output and require no animation or terminal
+control bytes. These focused display checks use synthetic work, not the owner's
+running environment, and do not establish live clone or relay acceptance.
+
+Feed known Git receiving/resolving records through the existing supervised stderr
+path, including split CR/LF records, malformed/oversized/unrecognized content and
+unrelated sensitive-looking text. Require only valid numeric observations to
+escape the parser and bounded memory on an unterminated record. Exercise Docker
+plain, HTTPS-credential and SSH clone command selection without another process
+or provider request. Check receiving/resolving counters, stage transitions,
+missing samples and clone completion. Reject unknown stages or arbitrary text
+at the existing private observation boundary.
+
+Through the existing private launch exchange, hold a synthetic clone while
+observing intermediate progress, then deliver success or failure. Require the
+unchanged single terminal stdout result, exact operation identity and no later
+frames. Missing opt-in retains the current single response. Check the existing
+deadline/query fallback, dropped/coalesced progress, a slow or closed observer
+and completion priority. Progress observation adds no sleeps, probes or durable
+resource checkpoints. These local checks do not measure live Docker latency;
+the owner's launch tests supply later performance and usability feedback.
+
+For a first interactive human launch, hold services pending after workspace
+readiness and verify the pairing offer is shown. Accept it and require a wait
+on the original admitted operation, with no pairing before verified readiness;
+then pair once without another question. Decline it and require early completion
+with no Remote enable/pair request. Persist the offer for retained relaunch.
+Verify `--pair` skips the question and waits before setup, and already paired
+environments reuse enrollment. Cover automatic JSON/noninteractive suppression,
+failed readiness with no pairing, and display stop/resume around the question.
+Exercise the same decision for local and registered Docker/Kubernetes launches;
+Strong launches retain their required full-admission path.
 
 For normal asynchronous native launch, hold project/SSH service readiness after
 workspace and selected-input publication and accepted runtime process start.

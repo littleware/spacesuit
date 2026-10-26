@@ -648,23 +648,23 @@ fn admin_response<R: RuntimeResources>(
         ControllerAdminRequest::PendingWorkspace { .. } => {
             ControllerAdminResponse::NoPendingWorkspace
         }
-        ControllerAdminRequest::QueryLaunch { idempotency_key } => {
-            match service.query_launch(&idempotency_key) {
-                Ok(response) => response,
-                Err(error) => {
-                    let failure = classify_error(&error);
-                    let _ = writeln!(
-                        io::stderr().lock(),
-                        "spacesuit-diagnostic scope=query-launch category={:?} code={} retryable={} failure={failure:?} request={}",
-                        error.category,
-                        error.code,
-                        error.retryable,
-                        spacesuit_core::configuration::Digest::of_text(idempotency_key.as_str())
-                    );
-                    ControllerAdminResponse::Failed { failure }
-                }
+        ControllerAdminRequest::QueryLaunch {
+            idempotency_key, ..
+        } => match service.query_launch(&idempotency_key) {
+            Ok(response) => response,
+            Err(error) => {
+                let failure = classify_error(&error);
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "spacesuit-diagnostic scope=query-launch category={:?} code={} retryable={} failure={failure:?} request={}",
+                    error.category,
+                    error.code,
+                    error.retryable,
+                    spacesuit_core::configuration::Digest::of_text(idempotency_key.as_str())
+                );
+                ControllerAdminResponse::Failed { failure }
             }
-        }
+        },
         ControllerAdminRequest::CheckProjectName {
             project_id,
             identity,
@@ -1077,7 +1077,7 @@ fn admin_for<R: RuntimeResources>(socket: PathBuf) -> Result<(), Box<dyn Error>>
     ) {
         stream.shutdown(Shutdown::Write)?;
     }
-    let response: ControllerAdminResponse<R> = read_runtime_controller_frame(&mut stream)?;
+    let response = read_admin_terminal_response(&mut stream, &request, &mut io::stderr().lock())?;
     serde_json::to_writer(io::stdout().lock(), &response)?;
     io::stdout().lock().write_all(b"\n")?;
     if matches!(
@@ -1087,6 +1087,82 @@ fn admin_for<R: RuntimeResources>(socket: PathBuf) -> Result<(), Box<dyn Error>>
         Err("runtime controller rejected the local registration".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn read_admin_terminal_response<R: RuntimeResources>(
+    stream: &mut impl io::Read,
+    request: &ControllerAdminRequest<R>,
+    stderr: &mut impl io::Write,
+) -> io::Result<ControllerAdminResponse<R>> {
+    use spacesuit_core::runtime_control::{FreshOutcome, FreshReceipt};
+    let expected = match request {
+        ControllerAdminRequest::LaunchPrepared {
+            launch,
+            observe_progress: true,
+            ..
+        } => Some((
+            &launch.idempotency_key,
+            launch.project.configuration.project_id(),
+            &launch.environment_instance,
+            Some(&launch.project.runtime_id),
+        )),
+        ControllerAdminRequest::LaunchRegistered {
+            idempotency_key,
+            project_id,
+            environment_instance,
+            observe_progress: true,
+            ..
+        } => Some((
+            idempotency_key,
+            project_id.as_str(),
+            environment_instance,
+            None,
+        )),
+        _ => None,
+    };
+    let mut admitted: Option<FreshReceipt> = None;
+    loop {
+        let response: ControllerAdminResponse<R> = read_runtime_controller_frame(&mut *stream)?;
+        let (
+            Some((key, project, instance, runtime)),
+            ControllerAdminResponse::LaunchProgress { receipt, progress },
+        ) = (expected, &response)
+        else {
+            // QueryLaunch intentionally returns its single observation on stdout.
+            return Ok(response);
+        };
+        receipt.validate().map_err(io::Error::other)?;
+        let environment = spacesuit_core::environment::derive_environment_id(project, instance)
+            .map_err(io::Error::other)?;
+        if receipt.outcome != FreshOutcome::Pending
+            || &receipt.idempotency_key != key
+            || receipt.project_id.as_str() != project
+            || receipt.environment_id.as_ref().map(Id::as_str) != Some(environment.as_str())
+            || runtime.is_some_and(|runtime| runtime != &receipt.runtime_id)
+            || admitted
+                .as_ref()
+                .is_some_and(|admitted| admitted != receipt)
+            || progress.is_some_and(|progress| !progress.is_valid())
+        {
+            return Err(io::Error::other(
+                "launch progress does not match the admitted operation",
+            ));
+        }
+        admitted.get_or_insert_with(|| receipt.clone());
+        // No receipt fields or raw provider bytes enter stderr. Display failure
+        // does not replace the launch's terminal result. The matched native
+        // supervisor drains this pipe; its nonblocking observer stores a sample
+        // while terminal rendering runs separately.
+        let _ = (|| -> io::Result<()> {
+            stderr.write_all(
+                spacesuit_provider_docker::radio_system::CONTROLLER_LAUNCH_PROGRESS_PREFIX,
+            )?;
+            serde_json::to_writer(&mut *stderr, progress)?;
+            stderr.write_all(b"\n")?;
+            stderr.flush()
+        })();
     }
 }
 

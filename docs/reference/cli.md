@@ -43,6 +43,13 @@ connection. Use `--wait-ready` when a script needs full readiness; `--connect` a
 Already-ready environments return the usual ready result. Local launch also waits
 when it needs to publish an enabled collaboration configuration.
 
+Interactive human-output launch names the current step and shows elapsed time
+with an activity indicator, including during image preparation, workspace cloning,
+Codex startup and client registration. Runtime-owned default-allow Docker clones
+also show receiving-object/resolving-delta counters when Git supplies them. A step
+description remains visible without counters. Progress adds no launch probes or
+waits. JSON and redirected output contain no terminal animation.
+
 Use `--registered-project PROJECT_ID` with `launch`, `codex`, `exec`, or `remote`
 to select a saved project without a checkout. The saved runtime supplies the
 connection; a new client discovers the project among its trusted named runtimes.
@@ -50,11 +57,12 @@ This selection uses the Controller's saved inputs and does not capture local
 credentials or refresh live sources. Local project overrides and `--rebuild`
 require a checkout. `status`, `stop`, and `remove` keep `--project PROJECT_ID`.
 
-The first interactive human-output full-ready launch offers phone Remote pairing after
-the environment is ready. Declining does not enable Remote and does not repeat
-the offer for that retained environment. Noninteractive and JSON launches never
-prompt. Use `--pair` to request guided Remote setup explicitly, optionally together
-with `--connect`; use human output because pairing credentials are not JSON
+The first interactive human-output launch offers Codex Remote pairing. Asking
+does not require full readiness: accepting waits for services before setup;
+declining preserves early workspace-ready completion and does not enable Remote.
+The offer does not repeat for that retained environment. Noninteractive and JSON
+launches never prompt. Use `--pair` to accept guided Remote setup without the
+yes/no question, optionally together with `--connect`; use human output because pairing credentials are not JSON
 launch records. The phone must use the container's ChatGPT account, with MFA
 enabled. A code authorizes access to the environment, not just one thread.
 

@@ -691,7 +691,8 @@ fn activate_registered_project(
     project: &Id,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<ActivatedProject, crate::commands::CommandError> {
-    let (launched, _) = super::foundation::launch_registered_environment(project, instance, true)?;
+    let (launched, _) =
+        super::foundation::launch_registered_environment(project, instance, true, None)?;
     Ok(match launched {
         runtime::NativeEnvironment::Docker(launched) => {
             let environment = launched.environment.ready()?;
@@ -750,8 +751,13 @@ fn activate_prepared_docker(
             runtime: controller.runtime().clone(),
         })));
     }
-    let (environment, _) =
-        super::foundation::launch_runtime_environment(prepared, environment_instance, false, true)?;
+    let (environment, _) = super::foundation::launch_runtime_environment(
+        prepared,
+        environment_instance,
+        false,
+        true,
+        None,
+    )?;
     let environment = environment.ready()?;
     Ok(ActivatedProject::Docker(Box::new(Activated {
         provider: DockerFoundationProvider::new(runtime::selected_docker_target()?),

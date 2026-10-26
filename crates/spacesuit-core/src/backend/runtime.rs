@@ -206,6 +206,87 @@ pub type RuntimeEffectResponse<R, T> =
 pub type RuntimeProgressRecorder<R> =
     std::sync::Arc<dyn Fn(&RuntimeEffect<'_>, &R) -> Result<(), HostControlError> + Send + Sync>;
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClonePhase {
+    Receiving,
+    Resolving,
+}
+
+/// Numeric Git clone observations; never a whole-launch completion estimate.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloneProgress {
+    pub phase: ClonePhase,
+    pub completed: u64,
+    pub total: u64,
+}
+
+impl CloneProgress {
+    pub const fn is_valid(self) -> bool {
+        self.total > 0 && self.completed <= self.total
+    }
+}
+
+/// Closed descriptions of existing launch work; never provider text or authority.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaunchStage {
+    ReadingConfiguration,
+    PreparingClient,
+    CheckingRuntime,
+    ComparingInputs,
+    PreparingImage,
+    PreparingInputs,
+    RegisteringProject,
+    CheckingHub,
+    PreparingWorkspace,
+    CloningRepository,
+    CheckingOutWorkspace,
+    StartingEnvironment,
+    CheckingCodex,
+    UpdatingCodex,
+    PreparingAuthentication,
+    StartingCodex,
+    RegisteringRemoteProject,
+    StartingSsh,
+    ConfiguringCollaboration,
+    RegisteringClients,
+    WaitingForServices,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
+pub enum LaunchProgressEvent {
+    Stage(LaunchStage),
+    Clone(CloneProgress),
+}
+
+impl LaunchProgressEvent {
+    pub const fn is_valid(self) -> bool {
+        match self {
+            Self::Stage(_) => true,
+            Self::Clone(progress) => progress.is_valid(),
+        }
+    }
+}
+
+impl LaunchStage {
+    pub fn report(self, observer: Option<&LaunchProgressObserver>) {
+        if let Some(observer) = observer {
+            observer(Some(LaunchProgressEvent::Stage(self)));
+        }
+    }
+}
+
+/// Lossy display observations only. `None` clears a completed clone phase.
+pub type LaunchProgressObserver = std::sync::Arc<dyn Fn(Option<LaunchProgressEvent>) + Send + Sync>;
+
 /// Synchronous physical effects. The shared lifecycle owner selects and
 /// sequences these calls; each adapter validates its full provider envelopes
 /// and exact ownership before exposing results through this port.
@@ -274,6 +355,7 @@ pub trait RuntimeProvider: Send {
     ) -> bool;
 
     fn fork(&self) -> Box<dyn RuntimeProvider<ResourceSet = Self::ResourceSet>>;
+    fn set_launch_progress_observer(&mut self, _observer: Option<LaunchProgressObserver>) {}
     fn set_progress_recorder(
         &mut self,
         _recorder: Option<RuntimeProgressRecorder<Self::ResourceSet>>,

@@ -7,8 +7,8 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-19'
-version: 10.0.0
+updated: '2026-10-23'
+version: 10.2.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
@@ -87,6 +87,38 @@ retain uncertainty and reconcile through the same operation identity. Native
 completion preference is not part of admitted lifecycle intent or persisted input.
 These additions are private to the current matched CLI/Controller distribution;
 the version 5 remote Hub protocol and remote Ready meaning remain unchanged.
+
+Private prepared/registered launch and its existing `QueryLaunch` read may opt
+into launch progress observation with `observeProgress: boolean`. Omitted or false
+selection preserves the current single-response exchange. An opted-in launch may
+send coalesced intermediate `LaunchProgress { receipt, progress }` frames before
+exactly one existing terminal response, including the existing pending response
+at its deadline. Each frame identifies the original pending receipt. Its optional
+progress is a closed tagged observation: a launch-stage identifier or Git clone
+phase (`receiving` or `resolving`) with completed and total object/delta counts.
+No sample clears clone counters. Stages name current existing operations only:
+configuration/client preparation, runtime/input checks, image/input preparation,
+project registration, Hub checks, workspace preparation, repository cloning and
+checkout, environment start, Codex inspection/update/authentication/start, remote
+project registration, SSH readiness, collaboration setup and client registration.
+No arbitrary strings or provider output cross this boundary. This private shape
+requires matched CLI/Controller builds; public and remote contracts are unchanged. Counts
+are nonnegative, total is positive, and completed cannot exceed total. The existing
+query fallback may return the same current observation for the exact operation;
+it adds no query, retry or delay. No progress frame follows the terminal response.
+
+This is transient display metadata, never readiness, lifecycle authority or a
+durable checkpoint. Keep one current sample with bounded parser memory and
+coalesce updates to at most one per second, apart from phase changes and clearing
+the sample. A slow/disconnected display may miss samples and cannot block the
+operation or displace its terminal completion. Completion, failure and restart
+discard the sample. Preserve the existing connection deadline, quota, receipts,
+failure propagation and recovery. The private helper forwards only the typed
+closed stage or numeric sample on stderr while retaining exactly one terminal JSON response on
+stdout; raw Git output, repository names/URLs, paths and credentials never become
+progress messages. This optional private extension requires the matched updated
+CLI/Controller distribution; it changes neither the remote wire version nor
+`FreshReceipt` or the public schemas.
 
 Registration is one bounded private transfer followed by atomic installation,
 not a begin/chunk/commit protocol. Reuse existing capture byte limits, projection
