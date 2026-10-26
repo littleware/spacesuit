@@ -199,14 +199,14 @@ fn workload(
                         ..Default::default()
                     }),
                     // The first qualified k3d cell keeps system components on its server.
-                    node_selector: Some(BTreeMap::from([
-                        ("kubernetes.io/os".into(), "linux".into()),
-                        ("kubernetes.io/arch".into(), "amd64".into()),
-                        (
+                    node_selector: Some({
+                        let mut selector = deployment.node_selector();
+                        selector.insert(
                             "node-role.kubernetes.io/control-plane".into(),
                             "true".into(),
-                        ),
-                    ])),
+                        );
+                        selector
+                    }),
                     tolerations: Some(vec![Toleration {
                         key: Some("node-role.kubernetes.io/control-plane".into()),
                         operator: Some("Exists".into()),
@@ -557,9 +557,21 @@ mod tests {
 
     #[test]
     fn system_workloads_keep_storage_and_authority_separate() {
+        for architecture in [
+            spacesuit_core::operations::TargetArchitecture::Arm64,
+            spacesuit_core::operations::TargetArchitecture::Amd64,
+        ] {
+            assert_native_system_workloads(architecture);
+        }
+    }
+
+    fn assert_native_system_workloads(
+        architecture: spacesuit_core::operations::TargetArchitecture,
+    ) {
         // TC-SEC-BACKEND-KUBERNETES-001 / K03 / K14.
         let mut value = crate::test_support::deployment();
         value["radioEnabled"] = true.into();
+        value["architecture"] = serde_json::json!(architecture);
         value["images"]["hub"] = value["images"]["controller"].clone();
         value["storage"]["hubGiB"] = 1.into();
         value["resources"]["hub"] = value["resources"]["controller"].clone();
@@ -586,6 +598,12 @@ mod tests {
             .spec
             .unwrap();
         for (pod, component) in [(&controller, CONTROLLER), (&hub, HUB)] {
+            let mut selector = deployment.node_selector();
+            selector.insert(
+                "node-role.kubernetes.io/control-plane".into(),
+                "true".into(),
+            );
+            assert_eq!(pod.node_selector, Some(selector));
             assert_eq!(pod.containers.len(), 1);
             assert_eq!(
                 pod.automount_service_account_token,

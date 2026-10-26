@@ -7,7 +7,7 @@ status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-19'
+updated: '2026-10-23'
 implements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 depends_on: [ADR-025, IFC-HOST-CONTROL-RUNTIME-002, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-BACKEND-KUBERNETES-PROVIDER-001]
 related_adrs: [ADR-025]
@@ -151,8 +151,13 @@ connection consumers wait for the original operation's verified ready connection
 Local launch requiring an enabled collaboration payload retains its existing full
 wait and native publication. Normal disabled-collaboration reconciliation belongs
 to the same Controller operation; early client exit cannot skip that cleanup.
-Already-ready reuse may return the existing ready result. Automatic interactive
-Remote pairing is offered on full-ready launch; explicit `--pair` waits for it.
+Already-ready reuse may return the existing ready result. The first interactive
+human-output launch offers Remote pairing independently of service readiness.
+The offer may precede full readiness; accepting waits for the same admitted
+operation's verified ready connection before pairing. Declining preserves
+workspace-ready completion and does not enable Remote. Record the offer once
+for the retained environment. Explicit `--pair` supplies acceptance without
+asking and waits for readiness. Noninteractive and JSON launches never ask.
 Strong/default-deny selection always uses that full path, regardless of a caller's
 completion preference. Admission, package execution and network enforcement keep
 their current order and protections.
@@ -173,6 +178,39 @@ before publishing their endpoint and host key. Keep strict host authentication
 and exact ownership checks; no native background reconciler or persistent queue
 is introduced. Early output exposes pending services and the ordinary full-ready
 wait, including when later reconciliation fails.
+
+Native human launch starts a terminal activity display before preparation and
+keeps it visible through blocking launch calls. It writes the current step in
+plain language with advancing elapsed time and an activity indicator to stderr
+only when both output streams are terminals. Emit each step before its blocking
+work, including native configuration, current-input comparison, image and input
+preparation, Controller workspace/services, and client connection registration. JSON
+and redirected output do not start the display. Use a command-scoped display
+worker and stop/join it before any pairing prompt, attached client or final
+result; errors also stop it before diagnostic rendering. Display failures do
+not change the operation outcome. Preserve intervening diagnostic lines. This
+is presentation of the foreground wait, not a second lifecycle coordinator.
+
+For the owner's runtime-owned default-allow Docker clone-progress follow-up, request progress from the
+existing Git clone command and parse only its bounded English receiving-object
+and resolving-delta numeric records. Use the existing stderr reader; preserve
+all current credential, process supervision, capture and failure handling.
+The provider publishes through a separate transient observer, never the durable
+resource-progress recorder. The Controller exposes one current sample through
+the opted-in private launch stream defined by IFC-HOST-CONTROL-RUNTIME-002 and
+the existing query fallback. Use existing workers/connections and no extra
+process, provider request or deliberate wait. Terminal completion keeps priority
+over lossy display updates. A missing sample leaves ordinary activity visible.
+
+The owner's installed feedback replaces the ETA with descriptive stages. Carry
+closed launch-stage observations through the same stream as numeric clone samples;
+never forward provider text, paths, repository names or credentials. Show full
+receiving-object/resolving-delta descriptions and completed/total counters when
+available. Cloning has a description before the first counter; later stages replace
+clone counters immediately. Keep elapsed time/activity advancing while a step
+blocks. No ETA calculation, unknown-time placeholder or timing history remains.
+The detailed runtime observations cover default-allow Docker; native Strong and
+Kubernetes retain explicit native-operation descriptions and elapsed activity.
 
 All launch waits retain the existing transport bound. Reuse the original final
 observation rather than repeating full connection discovery. Timeout or disconnect

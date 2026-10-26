@@ -56,6 +56,8 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
         launch: service.pending_launch_receipt(),
+        launch_progress: None,
+        launch_progress_active: Arc::new(AtomicBool::new(false)),
         workspace: None,
         statuses: Ok(service.environment_statuses().unwrap()),
     }));
@@ -485,6 +487,7 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
 fn registered_launch_request() -> ControllerAdminRequest {
     ControllerAdminRequest::LaunchRegistered {
         wait_for_services: true,
+        observe_progress: false,
         prepared_input_reference: None,
         project_id: id("project-1"),
         environment_instance: spacesuit_core::environment::EnvironmentInstanceId::default(),
@@ -774,7 +777,7 @@ fn launch_wait_returns_pending_only_after_observed_admission_on_deadline_or_owne
             if admitted {
                 reply
                     .send(AdminReply::LaunchWaiting {
-                        pending: pending.clone(),
+                        pending: Box::new(pending.clone()),
                         completion: receiver,
                         live,
                     })
@@ -787,6 +790,7 @@ fn launch_wait_returns_pending_only_after_observed_admission_on_deadline_or_owne
                 &mut stream,
                 admission,
                 Instant::now() + Duration::from_millis(100),
+                None,
             );
             assert_eq!(weak.strong_count(), 0);
             if admitted {
@@ -819,9 +823,297 @@ fn disconnected_launch_socket_releases_its_waiter_without_owner_progress() {
     reply.send(admission).unwrap();
     let (client, mut stream) = UnixStream::pair().unwrap();
     client.shutdown(Shutdown::Both).unwrap();
-    assert!(wait_for_launch(&mut stream, result, Instant::now() + WAIT_TIMEOUT).is_err());
+    assert!(wait_for_launch(&mut stream, result, Instant::now() + WAIT_TIMEOUT, None).is_err());
     assert_eq!(live.strong_count(), 0);
     let replacement = owner.launch_reply(launch_response(pending), true);
     assert!(matches!(&replacement, AdminReply::LaunchWaiting { .. }));
     assert_eq!(owner.launch_waiters.len(), 1);
+}
+
+fn clone_sample(completed: u64) -> LaunchProgressEvent {
+    LaunchProgressEvent::Clone(spacesuit_core::backend::CloneProgress {
+        phase: spacesuit_core::backend::ClonePhase::Receiving,
+        completed,
+        total: 100,
+    })
+}
+
+#[test]
+fn clone_progress_coalesces_counts_but_publishes_phase_changes_and_clear() {
+    let start = Instant::now();
+    let mut throttle = ProgressThrottle::default();
+    assert!(!throttle.take(None, start));
+    assert!(throttle.take(Some(clone_sample(10)), start));
+    assert!(!throttle.take(Some(clone_sample(10)), start + Duration::from_secs(1)));
+    assert!(!throttle.take(Some(clone_sample(20)), start + Duration::from_millis(999)));
+    assert!(throttle.take(Some(clone_sample(30)), start + Duration::from_secs(1)));
+    assert!(throttle.take(
+        Some(LaunchProgressEvent::Clone(
+            spacesuit_core::backend::CloneProgress {
+                phase: spacesuit_core::backend::ClonePhase::Resolving,
+                completed: 1,
+                total: 5,
+            }
+        )),
+        start + Duration::from_millis(1001)
+    ));
+    assert!(throttle.take(None, start + Duration::from_millis(1002)));
+    assert!(throttle.take(
+        Some(LaunchProgressEvent::Stage(
+            spacesuit_core::backend::LaunchStage::StartingCodex
+        )),
+        start + Duration::from_millis(1003)
+    ));
+}
+
+#[test]
+fn clone_progress_query_uses_exact_pending_operation_without_owner_work() {
+    let directory = Directory::new();
+    let (mut owner, connections, requests) = fixture(&directory);
+    register_project(&mut owner, &directory, "default-allow");
+    admin_response(&mut owner.service, registered_launch_request());
+    owner.publish().unwrap();
+    let pending = owner.service.pending_launch_receipt().unwrap();
+    let observer = launch_progress_observer(
+        Arc::clone(&owner.published),
+        pending.idempotency_key.clone(),
+    );
+    observer(Some(clone_sample(10)));
+    // Contended displays may drop observations; they cannot block the provider.
+    let held = owner.published.read().unwrap();
+    observer(Some(clone_sample(20)));
+    assert_eq!(held.launch_progress, Some(clone_sample(10)));
+    observer(None);
+    assert_eq!(held.launch_progress(), None);
+    drop(held);
+    observer(Some(clone_sample(10)));
+    let stale = launch_progress_observer(Arc::clone(&owner.published), id("another-launch"));
+    stale(Some(clone_sample(30)));
+    for observe_progress in [false, true] {
+        let mut client = connection(&connections, true, &Arc::new(AtomicUsize::new(0)));
+        write_runtime_controller_frame(
+            &mut client,
+            &ControllerAdminRequest::QueryLaunch {
+                idempotency_key: pending.idempotency_key.clone(),
+                observe_progress,
+            },
+        )
+        .unwrap();
+        match read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap() {
+            ControllerAdminResponse::Launch { receipt, .. } if !observe_progress => {
+                assert_eq!(receipt, pending)
+            }
+            ControllerAdminResponse::LaunchProgress { receipt, progress } if observe_progress => {
+                assert_eq!(receipt, pending);
+                assert_eq!(progress, Some(clone_sample(10)));
+            }
+            _ => panic!("unexpected query response"),
+        }
+    }
+    assert!(matches!(
+        requests.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    owner.complete_launch(launch_response(pending));
+    assert!(owner.published.read().unwrap().launch_progress.is_none());
+    drop(owner);
+    assert!(
+        connections
+            .published
+            .read()
+            .unwrap()
+            .launch_progress
+            .is_none()
+    );
+}
+
+#[test]
+fn clone_progress_stream_keeps_terminal_separate_and_stops_after_completion() {
+    for terminal_failed in [false, true] {
+        let directory = Directory::new();
+        let (mut owner, connections, requests) = fixture(&directory);
+        register_project(&mut owner, &directory, "default-allow");
+        let mut request = registered_launch_request();
+        if let ControllerAdminRequest::LaunchRegistered {
+            observe_progress, ..
+        } = &mut request
+        {
+            *observe_progress = true;
+        }
+        let mut client = connection(&connections, true, &Arc::new(AtomicUsize::new(0)));
+        write_runtime_controller_frame(&mut client, &request).unwrap();
+        owner
+            .handle(requests.recv_timeout(Duration::from_secs(2)).unwrap())
+            .unwrap();
+        let pending = owner.service.pending_launch_receipt().unwrap();
+        let observer = launch_progress_observer(
+            Arc::clone(&owner.published),
+            pending.idempotency_key.clone(),
+        );
+        for sample in [
+            LaunchProgressEvent::Stage(spacesuit_core::backend::LaunchStage::CloningRepository),
+            clone_sample(10),
+            LaunchProgressEvent::Stage(spacesuit_core::backend::LaunchStage::StartingCodex),
+        ] {
+            observer(Some(sample));
+            assert!(
+                matches!(read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap(),
+                    ControllerAdminResponse::LaunchProgress { receipt, progress: Some(progress) }
+                    if receipt == pending && progress == sample)
+            );
+        }
+        let mut terminal = pending;
+        if terminal_failed {
+            terminal.outcome = FreshOutcome::Uncertain;
+            terminal.error_code =
+                Some(spacesuit_core::runtime_control::RuntimeControllerErrorCode::Uncertain);
+            terminal.retryable = Some(true);
+        }
+        owner.complete_launch(launch_response(terminal.clone()));
+        assert!(
+            matches!(read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap(),
+            ControllerAdminResponse::Launch { receipt, .. } if receipt == terminal)
+        );
+        assert!(owner.launch_waiters.is_empty());
+        let mut byte = [0];
+        assert_eq!(client.read(&mut byte).unwrap(), 0);
+    }
+}
+
+#[test]
+fn clone_progress_ready_terminal_has_priority_over_refresh() {
+    let directory = Directory::new();
+    let (mut owner, _connections, _requests) = fixture(&directory);
+    let pending = launch_receipt("launch-1", FreshOutcome::Pending);
+    {
+        let mut view = owner.published.write().unwrap();
+        view.launch = Some(pending.clone());
+        view.launch_progress = Some(clone_sample(10));
+        view.launch_progress_active.store(true, Ordering::Release);
+    }
+    let admission = owner.launch_reply(launch_response(pending.clone()), true);
+    let (reply, receiver) = mpsc::sync_channel(1);
+    reply.send(admission).unwrap();
+    let completion = owner.launch_waiters.pop().unwrap();
+    completion
+        .completion
+        .send(launch_response(pending.clone()))
+        .unwrap();
+    let (mut client, mut stream) = UnixStream::pair().unwrap();
+    wait_for_launch(
+        &mut stream,
+        receiver,
+        Instant::now() + WAIT_TIMEOUT,
+        Some(&owner.published),
+    )
+    .unwrap();
+    assert!(
+        matches!(read_runtime_controller_frame::<ControllerAdminResponse>(&mut client).unwrap(),
+        ControllerAdminResponse::Launch { receipt, .. } if receipt == pending)
+    );
+}
+
+#[test]
+fn clone_progress_slow_socket_abandons_observation_without_lifecycle_effect() {
+    let directory = Directory::new();
+    let (mut owner, _connections, _requests) = fixture(&directory);
+    register_project(&mut owner, &directory, "default-allow");
+    admin_response(&mut owner.service, registered_launch_request());
+    owner.publish().unwrap();
+    let pending = owner.service.pending_launch_receipt().unwrap();
+    let observer = launch_progress_observer(
+        Arc::clone(&owner.published),
+        pending.idempotency_key.clone(),
+    );
+    observer(Some(clone_sample(10)));
+    let admission = owner.launch_reply(launch_response(pending.clone()), true);
+    let (reply, receiver) = mpsc::sync_channel(1);
+    reply.send(admission).unwrap();
+    let (_client, mut stream) = UnixStream::pair().unwrap();
+    stream.set_nonblocking(true).unwrap();
+    while stream.write(&[0; 4096]).is_ok() {}
+    assert!(
+        wait_for_launch(
+            &mut stream,
+            receiver,
+            Instant::now() + WAIT_TIMEOUT,
+            Some(&owner.published)
+        )
+        .is_err()
+    );
+    assert_eq!(
+        owner.service.pending_launch_receipt(),
+        Some(pending.clone())
+    );
+    owner.complete_launch(launch_response(pending));
+    assert!(owner.launch_waiters.is_empty());
+}
+
+#[test]
+fn clone_progress_helper_forwards_only_numeric_samples_and_one_terminal_response() {
+    let directory = Directory::new();
+    let (mut owner, _connections, _requests) = fixture(&directory);
+    register_project(&mut owner, &directory, "default-allow");
+    let mut request = registered_launch_request();
+    if let ControllerAdminRequest::LaunchRegistered {
+        observe_progress, ..
+    } = &mut request
+    {
+        *observe_progress = true;
+    }
+    admin_response(&mut owner.service, request.clone());
+    let pending = owner.service.pending_launch_receipt().unwrap();
+    let mut bytes = Vec::new();
+    for progress in [
+        Some(LaunchProgressEvent::Stage(
+            spacesuit_core::backend::LaunchStage::CloningRepository,
+        )),
+        Some(clone_sample(10)),
+        None,
+    ] {
+        write_runtime_controller_frame(
+            &mut bytes,
+            &ControllerAdminResponse::LaunchProgress {
+                receipt: pending.clone(),
+                progress,
+            },
+        )
+        .unwrap();
+    }
+    write_runtime_controller_frame(&mut bytes, &launch_response(pending.clone())).unwrap();
+    let terminal_end = bytes.len() as u64;
+    write_runtime_controller_frame(
+        &mut bytes,
+        &ControllerAdminResponse::LaunchProgress {
+            receipt: pending.clone(),
+            progress: Some(clone_sample(20)),
+        },
+    )
+    .unwrap();
+    let mut input = std::io::Cursor::new(bytes);
+    let mut stderr = Vec::new();
+    assert!(
+        matches!(read_admin_terminal_response(&mut input, &request, &mut stderr).unwrap(),
+        ControllerAdminResponse::Launch { receipt, .. } if receipt == pending)
+    );
+    assert_eq!(input.position(), terminal_end);
+    assert_eq!(
+        String::from_utf8(stderr).unwrap(),
+        "spacesuit-launch-progress {\"kind\":\"stage\",\"value\":\"cloning-repository\"}\nspacesuit-launch-progress {\"kind\":\"clone\",\"value\":{\"phase\":\"receiving\",\"completed\":10,\"total\":100}}\nspacesuit-launch-progress null\n"
+    );
+    let mut invalid = pending;
+    invalid.idempotency_key = id("different-launch");
+    let mut bytes = Vec::new();
+    write_runtime_controller_frame(
+        &mut bytes,
+        &ControllerAdminResponse::LaunchProgress {
+            receipt: invalid,
+            progress: Some(clone_sample(10)),
+        },
+    )
+    .unwrap();
+    assert!(
+        read_admin_terminal_response(&mut std::io::Cursor::new(bytes), &request, &mut Vec::new())
+            .is_err()
+    );
 }

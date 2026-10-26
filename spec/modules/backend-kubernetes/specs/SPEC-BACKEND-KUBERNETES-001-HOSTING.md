@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-19'
+updated: '2026-10-25'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-CODEX-004-HEADLESS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
@@ -92,6 +92,17 @@ Setup generates one closed deployment record consumed by manifests and mounted
 configuration. The owner does not edit namespace identities, manifests or duplicate
 deployment values. Repeating setup reconciles exact owned objects and retains state.
 Failures expose the unsupported prerequisite without partial success or a fallback.
+
+Before effects, discovery checks ready Linux ARM64 or AMD64 node status against
+the standard OS/architecture labels and renders the existing sandbox definition
+for that architecture. The installation retains one coherent native architecture
+and profile; conflicting facts are rejected. Freeze that architecture in the
+existing deployment record and bind all component and project image manifests,
+Pod placement, Codex package selection and boot validation to it. Reconciliation
+rejects architecture changes to retained state. Node preparation and removal use
+the same architecture selection, including new eligible nodes. The provider
+interface defines historical AMD64 record decoding without identity changes.
+Keep all kernel, runtime, user-namespace, image-integrity and admission checks.
 
 | Where | What |
 |---|---|
@@ -447,7 +458,8 @@ directories onto it, and Kubernetes mounts the disk over each of them on every
 boot. The root directory itself is read-only, so a new top-level directory cannot
 be created; `/tmp` and `/run` are memory-backed and do not persist.
 
-Normal-mode registration resolves the exact linux/amd64 image and its root
+Normal-mode registration resolves the exact Linux image for the installation's
+discovered native ARM64 or AMD64 architecture and its root
 directory layout before saving the prepared project. Store this bounded immutable
 fact with the image in existing Controller storage. The qualified native Docker
 connection may pull that exact image into its ordinary cache and inspect it in
@@ -715,8 +727,11 @@ scaffolding remains until execution is confirmed stopped in either removal mode.
 
 ## 12. Qualification
 
-The reference cell is local k3d, Kubernetes 1.36, Linux amd64 and Windows native
-clients. Pin exact runtime/kernel/storage/image/client versions and resources.
+Native Linux ARM64 and AMD64 are required. The original reference cell is local
+k3d, Kubernetes 1.36, Linux AMD64 and Windows native clients; it is not a product
+architecture restriction. The Mac cell uses native ARM64 k3d on OrbStack and direct
+OrbStack environments. Pin exact runtime/kernel/storage/image/client versions,
+backend/client architectures and resources independently.
 The storage fixture must prove user namespaces, SQLite durability and cross-node
 reattachment. The owner and cluster remain trusted.
 

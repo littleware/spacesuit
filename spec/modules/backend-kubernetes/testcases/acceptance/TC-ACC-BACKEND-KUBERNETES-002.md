@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-21'
+updated: '2026-10-25'
 level: acceptance
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-OPS-005, NFR-PLATFORM-REL-004]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING]
@@ -38,6 +38,15 @@ Use the frozen bounded fixture and client execution modes in the
 No user work or real credentials belong in fixtures or reports.
 
 ## Steps and expected results
+
+Use the required native ARM64 and AMD64 cells in the qualification rules. In each,
+verify backend architecture, component image manifests, actual executable and
+Codex package architecture and installed node profile before useful work. Exercise
+default and strong registration/launch, independent file/test results, retained
+restart, updates and public uninstall with exact node cleanup. Native ARM64 uses
+k3d on OrbStack; direct OrbStack regression remains required. Reuse only applicable
+assertions with recorded impact review. Missing native execution evidence remains
+unproven; emulation and deterministic two-architecture tests cannot replace it.
 
 Verify automatic setup/TLS, in-place default Codex updates with preserved tools,
 strong deferred updates, compatible upgrade/rollback,

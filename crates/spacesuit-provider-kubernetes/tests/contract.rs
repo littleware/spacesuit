@@ -420,6 +420,40 @@ fn baseline_ingress_requires_the_exact_requested_routes_and_role() {
 }
 
 #[test]
+fn deployment_freezes_native_architecture_and_preserves_existing_identity() {
+    use spacesuit_core::{configuration::Digest, operations::TargetArchitecture};
+    let check = validator("Deployment");
+    let existing = deployment();
+    let existing_digest = Digest::of_json(&existing).unwrap();
+    let typed: Deployment = serde_json::from_value(existing.clone()).unwrap();
+    assert_eq!(typed.architecture(), TargetArchitecture::Amd64);
+    assert_eq!(serde_json::to_value(&typed).unwrap(), existing);
+    assert_eq!(
+        typed.backend_configuration().unwrap().deployment_digest,
+        existing_digest
+    );
+    for architecture in [TargetArchitecture::Arm64, TargetArchitecture::Amd64] {
+        let mut value = existing.clone();
+        value["architecture"] = json!(architecture);
+        check.validate(&value).unwrap();
+        let typed: Deployment = serde_json::from_value(value.clone()).unwrap();
+        typed.validate().unwrap();
+        assert_eq!(typed.architecture(), architecture);
+        assert_eq!(serde_json::to_value(&typed).unwrap(), value);
+        assert_ne!(
+            typed.backend_configuration().unwrap().deployment_digest,
+            existing_digest
+        );
+    }
+    for architecture in [json!("unsupported"), json!(null), json!(7)] {
+        let mut invalid = existing.clone();
+        invalid["architecture"] = architecture;
+        assert!(!check.is_valid(&invalid));
+        assert!(serde_json::from_value::<Deployment>(invalid).is_err());
+    }
+}
+
+#[test]
 fn deployment_round_trips_with_optional_radio_and_sources() {
     let validator = validator("Deployment");
     for radio in [false, true] {

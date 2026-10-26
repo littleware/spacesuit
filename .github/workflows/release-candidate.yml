@@ -363,15 +363,15 @@ jobs:
           vuln-type: library
           severity: HIGH,CRITICAL
 
-      - name: Build the namespace network engine for the Kubernetes reference cell
-        if: ${{ !inputs.collaboration_resources_only && matrix.architecture == 'amd64' }}
+      - name: Build the native namespace network engine
+        if: ${{ !inputs.collaboration_resources_only }}
         id: network-engine-build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: .
           file: images/runtime-controller/Dockerfile
           target: network-engine
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.architecture }}
           load: ${{ github.event_name != 'push' && !inputs.publish_image }}
           provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
@@ -381,7 +381,7 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Verify the namespace engine executable and its notices
-        if: ${{ !inputs.collaboration_resources_only && matrix.architecture == 'amd64' }}
+        if: ${{ !inputs.collaboration_resources_only }}
         shell: bash
         env:
           ENGINE_IMAGE: ${{ steps.identity.outputs.network_engine_tags }}
@@ -589,7 +589,6 @@ jobs:
             reference="${!reference_key}"
             sources=()
             architectures=(amd64 arm64)
-            if [[ "$component" == network_engine ]]; then architectures=(amd64); fi
             for architecture in "${architectures[@]}"; do
               if ! digest="$(docker buildx imagetools inspect "$reference:$candidate-$architecture" --format '{{.Manifest.Digest}}')"; then
                 echo "Cannot resolve the $architecture candidate for this attempt; re-run all required platform builds." >&2
@@ -629,7 +628,6 @@ jobs:
             manifest="$(docker buildx imagetools inspect --raw "$reference@$digest")"
             printf '\nImage: `%s@%s`\n' "$reference" "$digest" >> "$GITHUB_STEP_SUMMARY"
             architectures=(amd64 arm64)
-            if [[ "$component" == network_engine ]]; then architectures=(amd64); fi
             for architecture in "${architectures[@]}"; do
               platform_digest="$(jq -er --arg architecture "$architecture" \
                 '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $architecture)] | if length == 1 then .[0].digest else error("expected exactly one platform manifest") end' <<<"$manifest")"
@@ -730,6 +728,20 @@ jobs:
           TRIVY_IGNORE_UNFIXED: "false"
         with:
           image-ref: ${{ steps.identity.outputs.network_engine_reference }}@${{ steps.platforms.outputs.network_engine_amd64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the namespace network engine Linux arm64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.network_engine_reference }}@${{ steps.platforms.outputs.network_engine_arm64 }}
           format: table
           exit-code: "1"
           ignore-unfixed: false

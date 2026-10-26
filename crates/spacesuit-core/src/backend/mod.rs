@@ -9,6 +9,7 @@ pub use runtime::{
     RuntimeSshEndpoint, RuntimeSshReady,
 };
 pub use runtime::{
+    ClonePhase, CloneProgress, LaunchProgressEvent, LaunchProgressObserver, LaunchStage,
     RuntimeEffect, RuntimeEffectResponse, RuntimeProgressRecorder, RuntimeProvider,
     RuntimeRecoveryObservation, effect_identity,
 };

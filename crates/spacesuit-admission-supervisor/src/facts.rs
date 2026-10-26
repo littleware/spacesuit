@@ -110,7 +110,9 @@ pub fn network_facts() -> io::Result<serde_json::Value> {
                 .map_err(|_| invalid())
         };
         let mac = bounded(&root.join("address"), 64)?;
-        if mac.len() != 17
+        // Linux tunnel links expose four- or sixteen-byte addresses in sysfs.
+        // Report every link; the provider validates its type and disposition.
+        if !matches!(mac.len(), 11 | 17 | 47)
             || !mac.bytes().enumerate().all(|(index, byte)| {
                 if index % 3 == 2 {
                     byte == b':'

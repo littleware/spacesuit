@@ -230,35 +230,63 @@ pub(crate) fn launch_pairing_eligible(
     human_output && (explicit || (!already_offered && stdin_terminal && stdout_terminal))
 }
 
-/// Return whether an offer was shown or an existing pairing made one unnecessary.
-pub(crate) fn pair_on_launch<P: spacesuit_core::backend::RuntimeProvider>(
-    provider: &mut P,
-    resources: &P::ResourceSet,
-    process: &AppServerProcess,
-    explicit: bool,
-    connect: bool,
-) -> Result<bool, CommandError> {
-    if !explicit {
-        let available = already_paired(provider, resources, process);
-        match available {
-            Ok(true) => return Ok(true),
+/// The pairing decision retained for this launch invocation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum LaunchPairing {
+    Offer,
+    Accepted,
+    Explicit,
+}
+
+impl LaunchPairing {
+    fn accepted(
+        self,
+        already_paired: impl FnOnce() -> Result<bool, CommandError>,
+        offer: impl FnOnce() -> Result<bool, CommandError>,
+    ) -> Result<bool, CommandError> {
+        if self != Self::Offer {
+            return Ok(true);
+        }
+        match already_paired() {
+            Ok(true) => return Ok(false),
             Ok(false) => {}
             Err(_) => eprintln!(
                 "Remote pairing could not be checked. Setup can check sign-in and pairing now."
             ),
         }
-        print!("Pair a phone for Codex Remote now? [y/N] ");
-        io::stdout()
-            .flush()
-            .map_err(|_| HostControlError::invalid("the pairing prompt could not be displayed"))?;
-        let mut answer = String::new();
-        io::stdin()
-            .read_line(&mut answer)
-            .map_err(|_| HostControlError::invalid("the pairing answer could not be read"))?;
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            println!("You can pair later with spacesuit remote pair or /remote pair in Slack.");
-            return Ok(true);
-        }
+        offer()
+    }
+}
+
+pub(crate) fn offer_pairing() -> Result<bool, CommandError> {
+    print!("Set up Codex Remote pairing when ready? [y/N] ");
+    io::stdout()
+        .flush()
+        .map_err(|_| HostControlError::invalid("the pairing prompt could not be displayed"))?;
+    let mut answer = String::new();
+    io::stdin()
+        .read_line(&mut answer)
+        .map_err(|_| HostControlError::invalid("the pairing answer could not be read"))?;
+    let accepted = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+    if !accepted {
+        println!("You can pair later with spacesuit remote pair or /remote pair in Slack.");
+    }
+    Ok(accepted)
+}
+
+/// Return whether an offer was shown or an existing pairing made one unnecessary.
+pub(crate) fn pair_on_launch<P: spacesuit_core::backend::RuntimeProvider>(
+    provider: &mut P,
+    resources: &P::ResourceSet,
+    process: &AppServerProcess,
+    pairing: LaunchPairing,
+    connect: bool,
+) -> Result<bool, CommandError> {
+    if !pairing.accepted(
+        || already_paired(provider, resources, process),
+        offer_pairing,
+    )? {
+        return Ok(true);
     }
     let result =
         pair_remote(provider, resources, process, false, display_setup).map_err(CommandError::from);
@@ -275,7 +303,7 @@ pub(crate) fn pair_on_launch<P: spacesuit_core::backend::RuntimeProvider>(
                 })?;
             }
         }
-        Err(error) if explicit => return Err(error),
+        Err(error) if pairing == LaunchPairing::Explicit => return Err(error),
         Err(error) => eprintln!(
             "Remote pairing was not completed: {error}. You can retry with spacesuit remote pair."
         ),
@@ -343,6 +371,37 @@ mod tests {
         assert!(!launch_pairing_eligible(false, false, true, true, false));
         assert!(launch_pairing_eligible(true, true, true, false, false));
         assert!(!launch_pairing_eligible(true, false, false, false, false));
+    }
+
+    #[test]
+    fn accepted_and_explicit_pairing_do_not_ask_again() {
+        for pairing in [LaunchPairing::Accepted, LaunchPairing::Explicit] {
+            assert!(
+                pairing
+                    .accepted(
+                        || panic!("accepted setup checks enrollment through pair_remote"),
+                        || panic!("accepted setup must not ask again"),
+                    )
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_pairing_requires_acceptance_unless_already_paired() {
+        assert!(
+            !LaunchPairing::Offer
+                .accepted(|| Ok(true), || panic!("already paired launch must not ask"))
+                .unwrap()
+        );
+        for answer in [false, true] {
+            assert_eq!(
+                LaunchPairing::Offer
+                    .accepted(|| Ok(false), || Ok(answer))
+                    .unwrap(),
+                answer,
+            );
+        }
     }
 
     #[test]

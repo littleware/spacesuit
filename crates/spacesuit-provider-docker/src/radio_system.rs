@@ -79,6 +79,7 @@ const COMPOSE_BYTES: &[u8] = include_bytes!("../../../images/system/spacesuit-sy
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_IMAGE_REFERENCE_BYTES: u64 = 4 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+pub const CONTROLLER_LAUNCH_PROGRESS_PREFIX: &[u8] = b"spacesuit-launch-progress ";
 const HUB_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const RUNTIME_CONTROLLER_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const RUNTIME_CONTROLLER_UP_ARGUMENTS: [&str; 8] = [
@@ -408,6 +409,15 @@ impl DockerRadioSystem {
         body: Zeroizing<Vec<u8>>,
         one_shot: bool,
     ) -> Result<SupervisedProcessOutcome, HostControlError> {
+        self.exchange_controller_admin_observed(body, one_shot, None)
+    }
+
+    pub fn exchange_controller_admin_observed(
+        &self,
+        body: Zeroizing<Vec<u8>>,
+        one_shot: bool,
+        stderr_observer: Option<spacesuit_core::process::StderrObserver>,
+    ) -> Result<SupervisedProcessOutcome, HostControlError> {
         if body.is_empty()
             || body.len() > spacesuit_core::runtime_control::MAX_PREPARED_PROJECT_BYTES
         {
@@ -415,11 +425,14 @@ impl DockerRadioSystem {
                 "Runtime Controller administration exceeds its transport bound",
             ));
         }
-        let command = if one_shot {
+        let mut command = if one_shot {
             self.controller_one_shot_command("admin-once")?
         } else {
             self.docker_command(RUNTIME_CONTROLLER_ADMIN_ARGUMENTS)?
         };
+        if let Some(observer) = stderr_observer {
+            command = command.stderr_observer(observer);
+        }
         run(command, Some(body))
     }
 

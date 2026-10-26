@@ -2,14 +2,19 @@
 //! physical cluster effects. Generated records live in the operations store.
 mod image_layout;
 mod images;
+#[cfg(test)]
+mod native_architecture_tests;
 mod removal;
 
 pub use removal::{
     EnvironmentRemoval, RemovalStage, RuntimeRemovalPreview, preview_removal, remove,
 };
 
-pub(crate) fn resolve_image(reference: &str) -> Result<ImagePin, HostControlError> {
-    images::Registry::open()?.resolve(reference)
+pub(crate) fn resolve_image(
+    reference: &str,
+    architecture: TargetArchitecture,
+) -> Result<ImagePin, HostControlError> {
+    images::Registry::open()?.resolve(reference, architecture)
 }
 pub(crate) use image_layout::inspect_image_root_layout;
 
@@ -17,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::Digest,
     host_control::{HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition},
-    operations::{NamedRuntime, OperationsStore, current_timestamp},
+    operations::{NamedRuntime, OperationsStore, TargetArchitecture, current_timestamp},
     runtime_control::RuntimeControllerQuota,
 };
 use spacesuit_provider_kubernetes::{
@@ -137,8 +142,8 @@ pub fn add(
     progress: impl FnMut(SetupProgress),
 ) -> Result<RuntimeInstallation, HostControlError> {
     let registry = images::Registry::open()?;
-    add_with_image_resolver(store, request, progress, |reference| {
-        registry.resolve(reference)
+    add_with_image_resolver(store, request, progress, |reference, architecture| {
+        registry.resolve(reference, architecture)
     })
 }
 
@@ -146,7 +151,7 @@ fn add_with_image_resolver(
     store: &OperationsStore,
     request: RuntimeAdd,
     mut progress: impl FnMut(SetupProgress),
-    resolve_image: impl Fn(&str) -> Result<ImagePin, HostControlError>,
+    resolve_image: impl Fn(&str, TargetArchitecture) -> Result<ImagePin, HostControlError>,
 ) -> Result<RuntimeInstallation, HostControlError> {
     let _guard = store.wait_for_environment_set()?;
     progress(SetupProgress::Connecting);
@@ -233,24 +238,34 @@ fn add_with_image_resolver(
     }
     progress(SetupProgress::Discovering);
     let facts = client.discover_cluster()?;
+    if state
+        .deployment
+        .as_ref()
+        .is_some_and(|deployment| deployment.architecture() != facts.architecture)
+    {
+        return Err(HostControlError::backend_rejected(
+            "discovered native architecture differs from the saved installation",
+        ));
+    }
     progress(SetupProgress::Images);
     let radio = request.radio
         || state
             .deployment
             .as_ref()
             .is_some_and(|record| record.radio_enabled);
-    let controller_image = resolve_image(&request.controller_image)?;
-    let engine_image = resolve_image(&request.engine_image)?;
+    let controller_image = resolve_image(&request.controller_image, facts.architecture)?;
+    let engine_image = resolve_image(&request.engine_image, facts.architecture)?;
     let hub_image = radio
-        .then(|| resolve_image(&request.hub_image))
+        .then(|| resolve_image(&request.hub_image, facts.architecture))
         .transpose()?;
-    let qualification_image = resolve_image(&request.qualification_image)?;
+    let qualification_image = resolve_image(&request.qualification_image, facts.architecture)?;
     let operation_id = unique_id("setup")?;
     let intent_digest = Digest::of_json(&serde_json::json!({
         "name": state.name, "runtimeId": state.connection.runtime_id,
         "controllerImage": controller_image, "engineImage": engine_image,
         "hubImage": hub_image, "qualificationImage": qualification_image,
         "network": facts.network, "profileDigest": facts.profile_digest,
+        "architecture": facts.architecture,
     }))
     .map_err(|_| HostControlError::invalid("installation intent is not canonical"))?;
     // Persist the original creation identity before any remote mutation.
@@ -401,6 +416,10 @@ fn deployment(
     }
     let deployment = Deployment {
         schema_version: DeploymentVersion::V1,
+        architecture: state
+            .deployment
+            .as_ref()
+            .map_or(Some(facts.architecture), |record| record.architecture),
         runtime_id: state.connection.runtime_id.clone(),
         system_namespace: bound(&state.system)?,
         workload_namespace: bound(&state.workload)?,

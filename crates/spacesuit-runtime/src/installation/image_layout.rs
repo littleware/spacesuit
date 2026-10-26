@@ -3,6 +3,7 @@ use super::unique_id;
 use spacesuit_core::{
     backend::{ContainerImage, ImageRootLayout},
     host_control::HostControlError,
+    operations::TargetArchitecture,
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
@@ -12,9 +13,10 @@ use std::time::Duration;
 
 pub(crate) fn inspect_image_root_layout(
     image: &ContainerImage,
+    architecture: TargetArchitecture,
 ) -> Result<ImageRootLayout, HostControlError> {
     let name = unique_id("spacesuit-image-layout")?;
-    inspect(image, name.as_str(), docker)
+    inspect(image, architecture, name.as_str(), docker)
 }
 
 fn docker(arguments: &[String], timeout: Duration) -> Result<Vec<u8>, HostControlError> {
@@ -73,13 +75,14 @@ fn container_id(bytes: &[u8]) -> Result<String, HostControlError> {
 
 fn inspect(
     image: &ContainerImage,
+    architecture: TargetArchitecture,
     name: &str,
     mut run: impl FnMut(&[String], Duration) -> Result<Vec<u8>, HostControlError>,
 ) -> Result<ImageRootLayout, HostControlError> {
     let arguments = [
         "create",
         "--pull=missing",
-        "--platform=linux/amd64",
+        &format!("--platform=linux/{}", architecture.as_str()),
         "--name",
         name,
         "--label",
@@ -173,10 +176,15 @@ mod tests {
             Digest::of_text("image")
         ))
         .unwrap();
-        for fail in [false, true] {
+        for (architecture, fail) in [
+            (TargetArchitecture::Arm64, false),
+            (TargetArchitecture::Arm64, true),
+            (TargetArchitecture::Amd64, false),
+            (TargetArchitecture::Amd64, true),
+        ] {
             let mut calls = Vec::new();
             let id = "a".repeat(64);
-            let result = inspect(&image, "owned-probe", |arguments, _| {
+            let result = inspect(&image, architecture, "owned-probe", |arguments, _| {
                 calls.push(arguments.to_vec());
                 match arguments[0].as_str() {
                     "create" => Ok(id.as_bytes().to_vec()),
@@ -188,6 +196,7 @@ mod tests {
             });
             assert_eq!(result.is_err(), fail);
             for required in [
+                &format!("--platform=linux/{}", architecture.as_str()),
                 "--user=1000:1000",
                 "--network=none",
                 "--read-only",

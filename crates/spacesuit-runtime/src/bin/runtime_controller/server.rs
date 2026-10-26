@@ -6,13 +6,14 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     sync::{
         Arc, RwLock, Weak,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
     time::{Duration, Instant},
 };
 
+use spacesuit_core::backend::{LaunchProgressEvent, LaunchProgressObserver};
 use spacesuit_core::runtime_control::{
     FreshOutcome, FreshReceipt, FreshWaitLease, RuntimeControllerCapabilitySnapshot,
     RuntimeControllerOutcome, private_tls::ControlTlsAcceptor,
@@ -41,7 +42,7 @@ enum AdminReply<R: RuntimeResources = spacesuit_provider_docker::DockerResourceS
         completion: Receiver<ControllerAdminResponse<R>>,
     },
     LaunchWaiting {
-        pending: FreshReceipt,
+        pending: Box<FreshReceipt>,
         completion: Receiver<ControllerAdminResponse<R>>,
         live: Arc<()>,
     },
@@ -54,11 +55,18 @@ struct Published<R: RuntimeResources = spacesuit_provider_docker::DockerResource
     lease: Weak<FreshWaitLease>,
     native_environments: std::collections::BTreeSet<Id>,
     launch: Option<spacesuit_core::runtime_control::FreshReceipt>,
+    launch_progress: Option<LaunchProgressEvent>,
+    launch_progress_active: Arc<AtomicBool>,
     workspace: Option<(spacesuit_runtime::WorkspaceReady<R>, bool)>,
     statuses: Result<Vec<ControllerAdminResponse<R>>, RuntimeControllerControlFailure>,
 }
 
 impl<R: RuntimeResources> Published<R> {
+    fn launch_progress(&self) -> Option<LaunchProgressEvent> {
+        self.launch_progress
+            .filter(|_| self.launch_progress_active.load(Ordering::Acquire))
+    }
+
     fn environment_status(
         &self,
         project_id: &Id,
@@ -193,7 +201,7 @@ impl<R: RuntimeResources> Owner<R> {
                 completion,
             });
             return AdminReply::LaunchWaiting {
-                pending: receipt.clone(),
+                pending: Box::new(receipt.clone()),
                 completion: receiver,
                 live,
             };
@@ -205,6 +213,15 @@ impl<R: RuntimeResources> Owner<R> {
         let ControllerAdminResponse::Launch { receipt, .. } = &response else {
             return;
         };
+        if let Ok(mut view) = self.published.write()
+            && view
+                .launch
+                .as_ref()
+                .is_some_and(|pending| pending.idempotency_key == receipt.idempotency_key)
+        {
+            view.launch_progress = None;
+            view.launch_progress_active.store(false, Ordering::Release);
+        }
         self.prune_launch_waiters();
         while let Some(index) = self
             .launch_waiters
@@ -241,6 +258,8 @@ impl<R: RuntimeResources> Owner<R> {
             lease: self.lease.clone(),
             native_environments: self.service.native_environment_ids(),
             launch: self.service.pending_launch_receipt(),
+            launch_progress: None,
+            launch_progress_active: Arc::new(AtomicBool::new(false)),
             workspace: None,
             statuses,
         };
@@ -389,6 +408,10 @@ impl<R: RuntimeResources> Drop for Owner<R> {
             published.capability = Err(RuntimeControllerControlFailure::Unavailable);
             published.statuses = Err(RuntimeControllerControlFailure::Unavailable);
             published.workspace = None;
+            published.launch_progress = None;
+            published
+                .launch_progress_active
+                .store(false, Ordering::Release);
         }
     }
 }
@@ -414,6 +437,8 @@ pub(super) fn serve<R: RuntimeResources>(
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
         launch: service.pending_launch_receipt(),
+        launch_progress: None,
+        launch_progress_active: Arc::new(AtomicBool::new(false)),
         workspace: None,
         statuses: Ok(service.environment_statuses()?),
     }));
@@ -512,12 +537,17 @@ pub(super) fn serve<R: RuntimeResources>(
         // Admission replies/published snapshots precede long provider effects.
         // A persisted pending creation is also picked up after Controller restart.
         let published = Arc::clone(&owner.published);
+        let launch_progress = owner.service.pending_launch_receipt().map(|receipt| {
+            launch_progress_observer(Arc::clone(&published), receipt.idempotency_key)
+        });
         let waiters = &mut owner.launch_waiters;
-        if let Some((receipt, connection)) = owner
-            .service
-            .execute_pending_runtime_launch_with_workspace(&mut |workspace, saved_inputs| {
-                publish_workspace(&published, waiters, workspace, saved_inputs);
-            })?
+        if let Some((receipt, connection)) =
+            owner.service.execute_pending_runtime_launch_with_progress(
+                &mut |workspace, saved_inputs| {
+                    publish_workspace(&published, waiters, workspace, saved_inputs);
+                },
+                launch_progress,
+            )?
         {
             owner.publish()?;
             owner.complete_launch(ControllerAdminResponse::Launch {
@@ -687,10 +717,9 @@ fn listen_tls<R: RuntimeResources>(
                 let connections = connections.clone();
                 thread::Builder::new().name("controller-connection".into()).spawn(move || {
                     let _permit = permit;
-                    if let Ok(mut stream) = acceptor.accept(socket, IO_TIMEOUT) {
-                        if matches!(connections.control(&mut stream), Ok(true)) {
-                            let _ = stream.confirm_request();
-                        }
+                    if let Ok(mut stream) = acceptor.accept(socket, IO_TIMEOUT)
+                        && matches!(connections.control(&mut stream), Ok(true)) {
+                        let _ = stream.confirm_request();
                     }
                 })?;
             }
@@ -809,23 +838,36 @@ impl<R: RuntimeResources> Connections<R> {
             Ok(request) => {
                 // Long provider effects run on the owner, but pending status is
                 // already committed and can be read without queuing behind them.
-                if let ControllerAdminRequest::QueryLaunch { idempotency_key } = &request {
-                    let receipt = self
+                if let ControllerAdminRequest::QueryLaunch {
+                    idempotency_key,
+                    observe_progress,
+                } = &request
+                {
+                    let snapshot = self
                         .published
                         .read()
-                        .map_err(|_| io::Error::other("controller publication failed"))?
+                        .map_err(|_| io::Error::other("controller publication failed"))?;
+                    let response = snapshot
                         .launch
                         .as_ref()
                         .filter(|receipt| receipt.idempotency_key == *idempotency_key)
-                        .cloned();
-                    if let Some(receipt) = receipt {
-                        return write_runtime_controller_frame(
-                            stream,
-                            &ControllerAdminResponse::<R>::Launch {
-                                receipt,
-                                connection: None,
-                            },
-                        );
+                        .map(|receipt| {
+                            let receipt = receipt.clone();
+                            if *observe_progress {
+                                ControllerAdminResponse::<R>::LaunchProgress {
+                                    receipt,
+                                    progress: snapshot.launch_progress(),
+                                }
+                            } else {
+                                ControllerAdminResponse::Launch {
+                                    receipt,
+                                    connection: None,
+                                }
+                            }
+                        });
+                    drop(snapshot);
+                    if let Some(response) = response {
+                        return write_runtime_controller_frame(stream, &response);
                     }
                 }
                 let waiting = matches!(
@@ -838,13 +880,28 @@ impl<R: RuntimeResources> Connections<R> {
                     ControllerAdminRequest::LaunchPrepared { .. }
                         | ControllerAdminRequest::LaunchRegistered { .. }
                 );
+                let observe_progress = matches!(
+                    request,
+                    ControllerAdminRequest::LaunchPrepared {
+                        observe_progress: true,
+                        ..
+                    } | ControllerAdminRequest::LaunchRegistered {
+                        observe_progress: true,
+                        ..
+                    }
+                );
                 let deadline = Instant::now() + WAIT_TIMEOUT;
                 match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
                     Ok(reply) if waiting => {
                         return wait_for_host(stream, reply, deadline);
                     }
                     Ok(reply) if launching => {
-                        return wait_for_launch(stream, reply, deadline);
+                        return wait_for_launch(
+                            stream,
+                            reply,
+                            deadline,
+                            observe_progress.then_some(self.published.as_ref()),
+                        );
                     }
                     Ok(reply) => match reply.recv() {
                         Ok(AdminReply::Complete(response)) => *response,
@@ -908,6 +965,7 @@ fn wait_for_launch<R: RuntimeResources>(
     stream: &mut UnixStream,
     reply: Receiver<AdminReply<R>>,
     deadline: Instant,
+    progress: Option<&RwLock<Published<R>>>,
 ) -> io::Result<()> {
     stream.set_nonblocking(true)?;
     let response = match receive_while_connected(stream, reply, deadline) {
@@ -916,10 +974,11 @@ fn wait_for_launch<R: RuntimeResources>(
             completion,
             live,
         }) => {
-            let response = receive_while_connected(stream, completion, deadline);
+            let response =
+                receive_launch_completion(stream, completion, deadline, &pending, progress)?;
             drop(live);
             response.unwrap_or(ControllerAdminResponse::Launch {
-                receipt: pending,
+                receipt: *pending,
                 connection: None,
             })
         }
@@ -928,6 +987,127 @@ fn wait_for_launch<R: RuntimeResources>(
     };
     stream.set_nonblocking(false)?;
     write_runtime_controller_frame(stream, &response)
+}
+
+fn launch_progress_observer<R: RuntimeResources>(
+    published: Arc<RwLock<Published<R>>>,
+    key: Id,
+) -> LaunchProgressObserver {
+    let active = published
+        .read()
+        .ok()
+        .filter(|view| {
+            view.launch
+                .as_ref()
+                .is_some_and(|receipt| receipt.idempotency_key == key)
+        })
+        .map(|view| Arc::clone(&view.launch_progress_active));
+    Arc::new(move |progress| {
+        let Some(active) = &active else { return };
+        // Clone completion must clear even if a display holds a snapshot lock.
+        if progress.is_none() {
+            active.store(false, Ordering::Release);
+        }
+        // Observation is lossy: even brief display contention must not hold up
+        // the existing provider stderr reader or the launch owner.
+        if let Ok(mut view) = published.try_write()
+            && view
+                .launch
+                .as_ref()
+                .is_some_and(|receipt| receipt.idempotency_key == key)
+            && Arc::ptr_eq(active, &view.launch_progress_active)
+        {
+            view.launch_progress = progress;
+            if progress.is_some() {
+                active.store(true, Ordering::Release);
+            }
+        }
+    })
+}
+
+#[derive(Default)]
+struct ProgressThrottle {
+    last: Option<LaunchProgressEvent>,
+    emitted: Option<Instant>,
+}
+
+impl ProgressThrottle {
+    fn take(&mut self, sample: Option<LaunchProgressEvent>, now: Instant) -> bool {
+        if sample == self.last {
+            return false;
+        }
+        let changed_phase = match (sample, self.last) {
+            (Some(LaunchProgressEvent::Clone(next)), Some(LaunchProgressEvent::Clone(last))) => {
+                next.phase != last.phase
+            }
+            (next, last) => next != last,
+        };
+        if changed_phase
+            || self
+                .emitted
+                .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1))
+        {
+            self.last = sample;
+            self.emitted = Some(now);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn receive_launch_completion<R: RuntimeResources>(
+    stream: &mut UnixStream,
+    completion: Receiver<ControllerAdminResponse<R>>,
+    deadline: Instant,
+    pending: &FreshReceipt,
+    published: Option<&RwLock<Published<R>>>,
+) -> io::Result<Option<ControllerAdminResponse<R>>> {
+    let Some(published) = published else {
+        return Ok(receive_while_connected(stream, completion, deadline));
+    };
+    let mut throttle = ProgressThrottle::default();
+    while Instant::now() < deadline && connected(stream) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match completion.recv_timeout(remaining.min(DISCONNECT_CHECK)) {
+            Ok(response) => {
+                return Ok((Instant::now() < deadline && connected(stream)).then_some(response));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        let sample = published.try_read().ok().and_then(|view| {
+            view.launch
+                .as_ref()
+                .filter(|receipt| receipt.idempotency_key == pending.idempotency_key)
+                .map(|_| view.launch_progress())
+        });
+        if let Some(sample) = sample
+            && throttle.take(sample, Instant::now())
+        {
+            // Completion keeps its separate bounded channel and wakes the wait
+            // immediately. Prefer it even when it arrived during sample copying.
+            match completion.try_recv() {
+                Ok(response) => return Ok(Some(response)),
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            // The socket is nonblocking. A partial write ends this observer
+            // connection; never append a terminal frame to a truncated frame.
+            // The admitted operation and its ordinary query recovery survive.
+            write_runtime_controller_frame(
+                &mut *stream,
+                &ControllerAdminResponse::<R>::LaunchProgress {
+                    receipt: pending.clone(),
+                    progress: sample,
+                },
+            )?;
+        }
+    }
+    Ok(None)
 }
 
 fn bind_socket(

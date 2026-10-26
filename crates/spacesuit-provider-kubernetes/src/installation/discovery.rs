@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::Digest,
     network_control::{CidrNetwork, IpAddress},
+    operations::TargetArchitecture,
 };
 use std::collections::BTreeSet;
 
@@ -21,6 +22,7 @@ use std::collections::BTreeSet;
 pub struct NodeFacts {
     pub name: String,
     pub uid: ObjectUid,
+    pub architecture: TargetArchitecture,
     pub kernel: String,
     pub kubelet: String,
     pub container_runtime: String,
@@ -32,6 +34,7 @@ pub struct NodeFacts {
 #[derive(Clone, Debug)]
 pub struct ClusterFacts {
     pub nodes: Vec<NodeFacts>,
+    pub architecture: TargetArchitecture,
     pub network: ClusterNetwork,
     pub profile: String,
     pub profile_digest: Digest,
@@ -40,7 +43,7 @@ pub struct ClusterFacts {
 fn unsupported() -> KubernetesError {
     KubernetesError::new(
         KubernetesReason::UnsupportedCapability,
-        "installation requires ready Kubernetes 1.36 Linux amd64 nodes with containerd 2 and a supported kernel",
+        "installation requires ready Kubernetes 1.36 Linux ARM64 or AMD64 nodes with matching platform labels, containerd 2 and a supported kernel",
     )
 }
 
@@ -64,10 +67,24 @@ fn collect_nodes(nodes: Vec<Node>) -> Result<ClusterFacts, KubernetesError> {
     let mut pod_cidrs = BTreeSet::new();
     let mut node_cidrs = BTreeSet::new();
     let mut profile = None;
+    let mut architecture = None;
     for node in nodes {
         let status = node.status.ok_or_else(unsupported)?;
         let info = status.node_info.ok_or_else(unsupported)?;
         let spec = node.spec.ok_or_else(unsupported)?;
+        let node_architecture = match info.architecture.as_str() {
+            "arm64" => TargetArchitecture::Arm64,
+            "amd64" => TargetArchitecture::Amd64,
+            _ => return Err(unsupported()),
+        };
+        if architecture.is_some_and(|current| current != node_architecture) {
+            return Err(KubernetesError::new(
+                KubernetesReason::UnsupportedCapability,
+                "installation nodes must have one consistent native architecture",
+            ));
+        }
+        architecture = Some(node_architecture);
+        let labels = node.metadata.labels.as_ref().ok_or_else(unsupported)?;
         let version = info
             .kernel_version
             .split('.')
@@ -75,8 +92,10 @@ fn collect_nodes(nodes: Vec<Node>) -> Result<ClusterFacts, KubernetesError> {
             .map(str::parse::<u32>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| unsupported())?;
-        if info.architecture != "amd64"
-            || info.operating_system != "linux"
+        if info.operating_system != "linux"
+            || labels.get("kubernetes.io/os").map(String::as_str) != Some("linux")
+            || labels.get("kubernetes.io/arch").map(String::as_str)
+                != Some(node_architecture.as_str())
             || !info.kubelet_version.starts_with("v1.36.")
             || !info
                 .container_runtime_version
@@ -92,7 +111,7 @@ fn collect_nodes(nodes: Vec<Node>) -> Result<ClusterFacts, KubernetesError> {
         {
             return Err(unsupported());
         }
-        let rendered = super::node::node_profile(&info.kernel_version)?;
+        let rendered = super::node::node_profile(node_architecture, &info.kernel_version)?;
         if profile.as_ref().is_some_and(|current| current != &rendered) {
             return Err(KubernetesError::new(
                 KubernetesReason::UnsupportedCapability,
@@ -125,6 +144,7 @@ fn collect_nodes(nodes: Vec<Node>) -> Result<ClusterFacts, KubernetesError> {
         facts.push(NodeFacts {
             name: node.metadata.name.ok_or_else(unsupported)?,
             uid: ObjectUid::new(node.metadata.uid.ok_or_else(unsupported)?)?,
+            architecture: node_architecture,
             kernel: info.kernel_version,
             kubelet: info.kubelet_version,
             container_runtime: info.container_runtime_version,
@@ -135,6 +155,7 @@ fn collect_nodes(nodes: Vec<Node>) -> Result<ClusterFacts, KubernetesError> {
     facts.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(ClusterFacts {
         nodes: facts,
+        architecture: architecture.ok_or_else(unsupported)?,
         profile,
         profile_digest,
         network: ClusterNetwork {
@@ -220,7 +241,8 @@ mod tests {
     fn node() -> Node {
         serde_json::from_value(json!({
             "apiVersion":"v1", "kind":"Node", "metadata":{
-                "name":"worker", "uid":"00000000-0000-0000-0000-000000000001"
+                "name":"worker", "uid":"00000000-0000-0000-0000-000000000001",
+                "labels":{"kubernetes.io/os":"linux","kubernetes.io/arch":"amd64"}
             }, "spec":{"podCIDRs":["10.42.1.0/24"]}, "status":{
                 "conditions":[{"type":"Ready","status":"True"}],
                 "addresses":[{"type":"InternalIP","address":"10.0.0.2"}],
@@ -232,6 +254,77 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    // TC-CON-BACKEND-KUBERNETES-001: scheduling labels and the actual
+    // runtime architecture must agree before image or namespace effects.
+    #[test]
+    fn native_architecture_selects_the_profile_and_rejects_incoherent_nodes() {
+        for (architecture, seccomp) in [
+            (
+                TargetArchitecture::Amd64,
+                json!(["SCMP_ARCH_X86_64", "SCMP_ARCH_X86", "SCMP_ARCH_X32"]),
+            ),
+            (
+                TargetArchitecture::Arm64,
+                json!(["SCMP_ARCH_AARCH64", "SCMP_ARCH_ARM"]),
+            ),
+        ] {
+            let mut selected = node();
+            selected
+                .status
+                .as_mut()
+                .unwrap()
+                .node_info
+                .as_mut()
+                .unwrap()
+                .architecture = architecture.as_str().into();
+            selected
+                .metadata
+                .labels
+                .as_mut()
+                .unwrap()
+                .insert("kubernetes.io/arch".into(), architecture.as_str().into());
+            let facts = collect_nodes(vec![selected.clone()]).unwrap();
+            assert_eq!(facts.architecture, architecture);
+            assert_eq!(facts.nodes[0].architecture, architecture);
+            let profile: serde_json::Value = serde_json::from_str(&facts.profile).unwrap();
+            assert_eq!(profile["architectures"], seccomp);
+            let mut mismatched = selected.clone();
+            mismatched
+                .metadata
+                .labels
+                .as_mut()
+                .unwrap()
+                .insert("kubernetes.io/arch".into(), "unsupported".into());
+            assert!(collect_nodes(vec![mismatched]).is_err());
+            let mut unlabeled = selected.clone();
+            unlabeled.metadata.labels = None;
+            assert!(collect_nodes(vec![unlabeled]).is_err());
+            selected
+                .status
+                .as_mut()
+                .unwrap()
+                .node_info
+                .as_mut()
+                .unwrap()
+                .architecture = "unsupported".into();
+            assert!(collect_nodes(vec![selected]).is_err());
+        }
+        let mut arm = node();
+        arm.status
+            .as_mut()
+            .unwrap()
+            .node_info
+            .as_mut()
+            .unwrap()
+            .architecture = "arm64".into();
+        arm.metadata
+            .labels
+            .as_mut()
+            .unwrap()
+            .insert("kubernetes.io/arch".into(), "arm64".into());
+        assert!(collect_nodes(vec![node(), arm]).is_err());
     }
 
     #[test]

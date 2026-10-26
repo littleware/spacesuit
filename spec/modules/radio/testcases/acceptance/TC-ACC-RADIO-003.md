@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-07'
+updated: '2026-10-23'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -322,7 +322,11 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
 7. Restart the Hub and one app-server/environment session, disconnect/reconnect Slack,
    remove provider history, and replay stale/duplicate events and controls.
    Verify reconstruction, explicit degraded state, and idempotency.
-8. Pair a phone directly with an environment at launch. With Desktop closed,
+8. Verify the first interactive launch offers pairing even while services are
+   pending: yes waits for the same operation to become ready before setup, no
+   preserves early completion and does not enable Remote, and `--pair` skips
+   the consent question. Retained relaunch does not repeat the offer; JSON and
+   noninteractive launches do not ask. Pair a phone directly with an environment at launch. With Desktop closed,
    use Codex Remote to send and observe a real turn. Request another pairing
    code with `/remote pair new` from the authorized owner's existing Slack
    attachment after launch; ordinary `/remote pair` reuses an existing pairing.

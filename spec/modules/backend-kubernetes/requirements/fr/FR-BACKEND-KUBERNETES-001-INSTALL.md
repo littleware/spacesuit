@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-11'
+updated: '2026-10-25'
 priority: must
 risk: high
 derived_from: [HLR-PLATFORM-011]
@@ -26,6 +26,14 @@ discovers cluster address facts, sets up suitable storage and the shared source
 claim, and installs the network
 engine and required node settings. The owner needs no Kubernetes knowledge or
 manual namespace, manifest, certificate, storage or node operation.
+
+The system SHALL support native Linux ARM64 and AMD64 backends. Setup discovers
+and records the backend architecture independently of the connecting computer,
+then selects matching immutable component images and sandbox profiles. Project
+images and Codex packages use that same native architecture. Missing matching
+artifacts or inconsistent node facts fail explicitly before installation effects;
+setup never substitutes another architecture or treats the tested Windows
+reference cell as an architecture restriction.
 
 A cluster supports exactly one Spacesuit installation. Setup connects to or
 reconciles that installation; it never creates a second installation under a
@@ -48,6 +56,15 @@ no Hub resources or provider connections. Installation repeats reconcile the sam
 owned resources and preserve registrations and state. Inspection is read-only.
 
 ## Acceptance criteria
+
+```gherkin
+Given a supported native ARM64 or AMD64 cluster and a client of either architecture
+When the owner installs and registers a project
+Then component images project images Codex packages and sandbox profiles match the cluster architecture
+And workloads and cleanup run only on nodes of that architecture
+And unavailable matching artifacts fail before effects without architecture fallback
+And retained installations never silently change architecture during reconciliation
+```
 
 ```gherkin
 Given an owner with access to a supported existing cluster

@@ -1,4 +1,6 @@
 pub use spacesuit_core::backend::normalize_ed25519_public_key;
+#[path = "clone_progress.rs"]
+mod clone_progress;
 use spacesuit_core::codex::package::{self, CODEX_QUIESCENCE_SCRIPT};
 #[cfg(test)]
 use spacesuit_core::codex::package::{
@@ -31,7 +33,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
-    backend::{Provider, ProviderFailure, ProviderStatus, RuntimeRecoveryObservation},
+    backend::{
+        LaunchProgressObserver, LaunchStage, Provider, ProviderFailure, ProviderStatus,
+        RuntimeRecoveryObservation,
+    },
     configuration::{Digest, StorageConfiguration, StorageMode},
     environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{
@@ -61,7 +66,7 @@ use spacesuit_core::{
     },
     process::{
         CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
-        SupervisedTermination, SupervisionLimits, supervise_child,
+        StderrObserver, SupervisedTermination, SupervisionLimits, supervise_child,
     },
     projections::{
         AuthenticationMaterialization, AuthenticationSnapshot, ContextInjectionFile,
@@ -304,6 +309,24 @@ struct DockerResultFileStat {
 trait CommandRunner: Send {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()>;
 
+    fn run_observed(
+        &mut self,
+        arguments: &[String],
+        _observer: StderrObserver,
+    ) -> Result<CommandOutput, ()> {
+        self.run(arguments)
+    }
+
+    fn run_with_secret_environment_observed(
+        &mut self,
+        arguments: &[String],
+        name: &str,
+        value: &SecretBytes,
+        _observer: StderrObserver,
+    ) -> Result<CommandOutput, ()> {
+        self.run_with_secret_environment(arguments, name, value)
+    }
+
     fn transfer_archive(
         &mut self,
         _source: &[String],
@@ -540,6 +563,40 @@ impl CommandRunner for NativeDockerRunner {
         Ok(command_output(outcome))
     }
 
+    fn run_observed(
+        &mut self,
+        arguments: &[String],
+        observer: StderrObserver,
+    ) -> Result<CommandOutput, ()> {
+        let outcome = native_docker_command(arguments)?
+            .stderr_observer(observer)
+            .run()
+            .map_err(|_| ())?;
+        if outcome.stdout_truncated || outcome.stderr_truncated {
+            return Err(());
+        }
+        Ok(command_output(outcome))
+    }
+
+    fn run_with_secret_environment_observed(
+        &mut self,
+        arguments: &[String],
+        name: &str,
+        value: &SecretBytes,
+        observer: StderrObserver,
+    ) -> Result<CommandOutput, ()> {
+        let command = native_docker_command(arguments)?.stderr_observer(observer);
+        let command = value.expose(|bytes| {
+            let value = std::str::from_utf8(bytes).map_err(|_| ())?;
+            Ok::<_, ()>(command.env(name, value))
+        })?;
+        let outcome = command.run().map_err(|_| ())?;
+        if outcome.stdout_truncated || outcome.stderr_truncated {
+            return Err(());
+        }
+        Ok(command_output(outcome))
+    }
+
     fn run_with_secret(
         &mut self,
         arguments: &[String],
@@ -680,6 +737,7 @@ pub struct DockerFoundationProvider {
     target: DockerTarget,
     execution_context: Id,
     runner: Box<dyn CommandRunner>,
+    pub(crate) launch_progress_observer: Option<LaunchProgressObserver>,
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
     workspace_ssh_credential: Option<WorkspaceSshCredential>,
@@ -1119,6 +1177,7 @@ impl DockerFoundationProvider {
             target,
             execution_context,
             runner: Box::new(NativeDockerRunner),
+            launch_progress_observer: None,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
@@ -1132,6 +1191,7 @@ impl DockerFoundationProvider {
     pub(crate) fn fork_for_effects(&self) -> Self {
         let mut provider = Self::new(self.target.clone());
         provider.execution_context = self.execution_context.clone();
+        provider.launch_progress_observer = self.launch_progress_observer.clone();
         provider
     }
 
@@ -3401,6 +3461,7 @@ impl DockerFoundationProvider {
             target,
             execution_context,
             runner,
+            launch_progress_observer: None,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
@@ -3412,12 +3473,24 @@ impl DockerFoundationProvider {
     }
 
     fn docker(&mut self, arguments: Vec<String>) -> Result<CommandOutput, ProviderFailure> {
+        self.docker_observed(arguments, None)
+    }
+
+    fn docker_observed(
+        &mut self,
+        arguments: Vec<String>,
+        observer: Option<StderrObserver>,
+    ) -> Result<CommandOutput, ProviderFailure> {
         let mut exact = vec![
             "--context".to_owned(),
             self.execution_context.as_str().to_owned(),
         ];
         exact.extend(arguments);
-        self.runner.run(&exact).map_err(|()| ProviderFailure {
+        let result = match observer {
+            Some(observer) => self.runner.run_observed(&exact, observer),
+            None => self.runner.run(&exact),
+        };
+        result.map_err(|()| ProviderFailure {
             diagnostic: None,
             retryable: true,
             may_have_mutated: false,
@@ -3428,6 +3501,7 @@ impl DockerFoundationProvider {
         &mut self,
         arguments: Vec<String>,
         repository: &RepositoryIdentity,
+        observer: Option<StderrObserver>,
     ) -> Result<CommandOutput, ProviderFailure> {
         let mut exact = vec![
             "--context".to_owned(),
@@ -3449,17 +3523,24 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
-        runner
-            .run_with_secret_environment(
+        let result = match observer {
+            Some(observer) => runner.run_with_secret_environment_observed(
                 &exact,
                 "GIT_CONFIG_VALUE_0",
                 &credential.authorization_header,
-            )
-            .map_err(|()| ProviderFailure {
-                diagnostic: None,
-                retryable: true,
-                may_have_mutated: false,
-            })
+                observer,
+            ),
+            None => runner.run_with_secret_environment(
+                &exact,
+                "GIT_CONFIG_VALUE_0",
+                &credential.authorization_header,
+            ),
+        };
+        result.map_err(|()| ProviderFailure {
+            diagnostic: None,
+            retryable: true,
+            may_have_mutated: false,
+        })
     }
 
     fn matching_workspace_https_credential(
@@ -3642,10 +3723,21 @@ impl DockerFoundationProvider {
         arguments: Vec<String>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let outcome = self.docker(arguments).map_err(|mut failure| {
-            failure.may_have_mutated = may_have_mutated;
-            failure
-        })?;
+        self.successful_docker_observed(arguments, may_have_mutated, None)
+    }
+
+    fn successful_docker_observed(
+        &mut self,
+        arguments: Vec<String>,
+        may_have_mutated: bool,
+        observer: Option<StderrObserver>,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let outcome = self
+            .docker_observed(arguments, observer)
+            .map_err(|mut failure| {
+                failure.may_have_mutated = may_have_mutated;
+                failure
+            })?;
         if outcome.exit_code == Some(0) {
             Ok(outcome)
         } else {
@@ -4142,7 +4234,7 @@ impl DockerFoundationProvider {
             arguments.extend(strings(["--entrypoint", "git", request.image.as_str()]));
             arguments.extend(git_arguments);
             if credentialed {
-                self.docker_with_workspace_https_credential(arguments, intent.repository())?
+                self.docker_with_workspace_https_credential(arguments, intent.repository(), None)?
             } else {
                 self.docker(arguments)?
             }
@@ -4652,6 +4744,7 @@ impl DockerFoundationProvider {
         if predecessor.is_none() || expected.storage.codex_home == StorageMode::Volume {
             self.initialize_codex_session(&expected)?;
         }
+        LaunchStage::StartingEnvironment.report(self.launch_progress_observer.as_ref());
         self.create_primary_container(&expected)?;
         self.publish_container_storage(&expected, predecessor.as_ref())?;
         self.ensure_radio_hub_attachment(&expected)?;
@@ -8779,9 +8872,12 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         expected: &ExpectedWorkspace,
         repository: &RepositoryIdentity,
         network: &str,
-        argv: Vec<String>,
+        mut argv: Vec<String>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
+        if argv.first().is_none_or(|arg| arg != "clone") {
+            LaunchStage::CheckingOutWorkspace.report(self.launch_progress_observer.as_ref());
+        }
         if network != "none" && repository.canonical_remote().kind() == GitRemoteKind::Ssh {
             return self.ssh_remote_git(
                 expected.helper_name.as_str(),
@@ -8795,6 +8891,8 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 may_have_mutated,
             );
         }
+        let observation =
+            clone_progress::Observation::new(&mut argv, self.launch_progress_observer.as_ref());
         let mut arguments = strings([
             "container",
             "run",
@@ -8834,6 +8932,9 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 self.matching_workspace_https_credential(repository)
                     .is_some(),
             )?;
+        if observation.is_some() {
+            arguments.extend(strings(["--env", "LC_ALL=C"]));
+        }
         append_labels(&mut arguments, &expected.helper_labels);
         arguments.extend(strings([
             "--entrypoint",
@@ -8844,14 +8945,26 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         ]));
         arguments.extend(argv);
         let outcome = if credentialed {
-            self.docker_with_workspace_https_credential(arguments, repository)
+            self.docker_with_workspace_https_credential(
+                arguments,
+                repository,
+                observation
+                    .as_ref()
+                    .map(clone_progress::Observation::stderr_observer),
+            )
         } else {
-            self.docker(arguments)
+            self.docker_observed(
+                arguments,
+                observation
+                    .as_ref()
+                    .map(clone_progress::Observation::stderr_observer),
+            )
         }
         .map_err(|mut failure| {
             failure.may_have_mutated = may_have_mutated;
             failure
         })?;
+        drop(observation);
         if self.container_exists(&expected.helper_name)? {
             return Err(uncertain());
         }
@@ -8876,7 +8989,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         repository: &RepositoryIdentity,
         network: &str,
         volume_name: Option<&str>,
-        argv: Vec<String>,
+        mut argv: Vec<String>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
         if network == "none" || self.container_exists(helper_name)? {
@@ -8990,6 +9103,8 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 SecretBytes::new(ssh_config.as_bytes().to_vec())
                     .map_err(|_| provider_contract())?,
             )?;
+            let observation =
+                clone_progress::Observation::new(&mut argv, self.launch_progress_observer.as_ref());
             let mut arguments = strings([
                 "container",
                 "exec",
@@ -9009,6 +9124,11 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 "GIT_CONFIG_NOSYSTEM=1",
                 "--env",
                 "GIT_CONFIG_GLOBAL=/dev/null",
+            ]);
+            if observation.is_some() {
+                arguments.extend(strings(["--env", "LC_ALL=C"]));
+            }
+            arguments.extend(strings([
                 helper_name,
                 "git",
                 "-c",
@@ -9019,9 +9139,15 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 "core.hooksPath=/dev/null",
                 "-c",
                 "http.followRedirects=false",
-            ]);
+            ]));
             arguments.extend(argv);
-            self.successful_docker(arguments, may_have_mutated)
+            self.successful_docker_observed(
+                arguments,
+                may_have_mutated,
+                observation
+                    .as_ref()
+                    .map(clone_progress::Observation::stderr_observer),
+            )
         })();
         let cleanup =
             self.successful_docker(strings(["container", "rm", "--force", helper_name]), true);
@@ -19081,6 +19207,227 @@ mod tests {
                 if value.code == FoundationRejectionCode::DkrCapabilityUnsupported
         ));
         assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-002: the existing clone command supplies display progress.
+    fn clone_progress_preserves_command_count_and_failure_result() {
+        use super::{StderrObserver, WORKSPACE_PATH, digest_json, strings};
+
+        type SecretInputs = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+        struct CloneRunner {
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+            secrets: SecretInputs,
+            fails: bool,
+        }
+        impl CommandRunner for CloneRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                Ok(CommandOutput {
+                    exit_code: Some(
+                        if self.fails && arguments.iter().any(|arg| arg == "clone") {
+                            1
+                        } else {
+                            0
+                        },
+                    ),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+            fn run_observed(
+                &mut self,
+                arguments: &[String],
+                mut observer: StderrObserver,
+            ) -> Result<CommandOutput, ()> {
+                observer(b"Receiving objects: 50% (1/2)\r");
+                self.run(arguments)
+            }
+            fn run_with_secret_environment(
+                &mut self,
+                arguments: &[String],
+                name: &str,
+                value: &SecretBytes,
+            ) -> Result<CommandOutput, ()> {
+                assert_eq!(name, "GIT_CONFIG_VALUE_0");
+                self.secrets
+                    .lock()
+                    .unwrap()
+                    .push((name.to_owned(), value.expose(<[u8]>::to_vec)));
+                self.run(arguments)
+            }
+            fn run_with_secret_environment_observed(
+                &mut self,
+                arguments: &[String],
+                name: &str,
+                value: &SecretBytes,
+                mut observer: StderrObserver,
+            ) -> Result<CommandOutput, ()> {
+                observer(b"Receiving objects: 50% (1/2)\r");
+                self.run_with_secret_environment(arguments, name, value)
+            }
+            fn run_with_secret(
+                &mut self,
+                arguments: &[String],
+                input: SecretBytes,
+            ) -> Result<CommandOutput, ()> {
+                self.secrets
+                    .lock()
+                    .unwrap()
+                    .push(("stdin".to_owned(), input.expose(<[u8]>::to_vec)));
+                self.run(arguments)
+            }
+        }
+        let plan = remote_plan();
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        for (kind, credentialed, url) in [
+            (
+                GitRemoteKind::Https,
+                false,
+                "https://example.test/owner/repo.git",
+            ),
+            (
+                GitRemoteKind::Https,
+                true,
+                "https://example.test/owner/repo.git",
+            ),
+            (GitRemoteKind::Ssh, true, "git@example.test:owner/repo.git"),
+        ] {
+            let repository = RemoteWorkspaceIntent::new(
+                "workspace-1",
+                GitRemote::parse(kind, url).unwrap(),
+                credentialed.then(|| "workspace-credential".to_owned()),
+                None,
+                false,
+                false,
+            )
+            .unwrap();
+            for fails in [false, true] {
+                let mut baseline = None;
+                for observe in [false, true] {
+                    let calls = Arc::new(Mutex::new(Vec::new()));
+                    let secrets = Arc::new(Mutex::new(Vec::new()));
+                    let seen = Arc::new(Mutex::new(Vec::new()));
+                    let capture = seen.clone();
+                    let mut provider = DockerFoundationProvider::with_runner(
+                        target(),
+                        Box::new(CloneRunner {
+                            calls: calls.clone(),
+                            secrets: secrets.clone(),
+                            fails,
+                        }),
+                    );
+                    if kind == GitRemoteKind::Ssh {
+                        provider
+                            .configure_workspace_ssh_credential(
+                                Id::new("workspace-credential").unwrap(),
+                                "example.test".to_owned(),
+                                SecretBytes::new(b"private-key-fixture".to_vec()).unwrap(),
+                                SecretBytes::new(b"known-host-fixture".to_vec()).unwrap(),
+                            )
+                            .unwrap();
+                    } else if credentialed {
+                        provider
+                            .configure_workspace_https_credential(
+                                Id::new("workspace-credential").unwrap(),
+                                "example.test".to_owned(),
+                                SecretBytes::new(b"token-fixture".to_vec()).unwrap(),
+                            )
+                            .unwrap();
+                    }
+                    if observe {
+                        provider.launch_progress_observer = Some(Arc::new(move |progress| {
+                            capture.lock().unwrap().push(progress)
+                        }));
+                    }
+                    let outcome = provider.remote_git(
+                        &expected,
+                        repository.repository(),
+                        "bridge",
+                        strings(["clone", url, WORKSPACE_PATH]),
+                        true,
+                    );
+                    assert_eq!(outcome.is_err(), fails);
+                    let calls = calls.lock().unwrap();
+                    let secrets = secrets.lock().unwrap();
+                    let clone = calls
+                        .iter()
+                        .find(|call| call.iter().any(|arg| arg == "clone"))
+                        .unwrap();
+                    assert_eq!(clone.iter().any(|arg| arg == "--progress"), observe);
+                    assert_eq!(clone.iter().any(|arg| arg == "LC_ALL=C"), observe);
+                    let argv = calls
+                        .iter()
+                        .flatten()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    for private in ["token-fixture", "private-key-fixture", "known-host-fixture"] {
+                        assert!(!argv.contains(private));
+                    }
+                    if kind == GitRemoteKind::Ssh {
+                        assert_eq!(secrets.len(), 3);
+                        assert!(secrets.iter().all(|(source, _)| source == "stdin"));
+                        assert_eq!(secrets[0].1, b"private-key-fixture");
+                        assert_eq!(secrets[1].1, b"known-host-fixture");
+                    } else if credentialed {
+                        assert_eq!(secrets.len(), 1);
+                        assert_eq!(secrets[0].0, "GIT_CONFIG_VALUE_0");
+                        let header = &secrets[0].1;
+                        let encoded = header.strip_prefix(b"Authorization: Basic ").unwrap();
+                        assert_eq!(
+                            base64::engine::general_purpose::STANDARD
+                                .decode(encoded)
+                                .unwrap(),
+                            b"x-access-token:token-fixture"
+                        );
+                        assert!(!argv.contains(std::str::from_utf8(header).unwrap()));
+                        assert!(
+                            clone
+                                .windows(2)
+                                .any(|pair| pair == ["--env", "GIT_CONFIG_VALUE_0"])
+                        );
+                    } else {
+                        assert!(secrets.is_empty());
+                    }
+                    if let Some((count, inputs)) = &baseline {
+                        assert_eq!(calls.len(), *count, "progress adds no subprocesses");
+                        assert_eq!(&*secrets, inputs, "progress preserves credential delivery");
+                    } else {
+                        baseline = Some((calls.len(), secrets.clone()));
+                    }
+                    if observe {
+                        assert_eq!(
+                            *seen.lock().unwrap(),
+                            [
+                                Some(spacesuit_core::backend::LaunchProgressEvent::Stage(
+                                    spacesuit_core::backend::LaunchStage::CloningRepository
+                                )),
+                                Some(spacesuit_core::backend::LaunchProgressEvent::Clone(
+                                    spacesuit_core::backend::CloneProgress {
+                                        phase: spacesuit_core::backend::ClonePhase::Receiving,
+                                        completed: 1,
+                                        total: 2
+                                    }
+                                )),
+                                None,
+                            ]
+                        );
+                    } else {
+                        assert!(seen.lock().unwrap().is_empty());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-28'
+updated: '2026-10-23'
 implements:
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
@@ -208,9 +208,12 @@ and confirmed Delete apply to created environments.
 
 The owner-directed 2026-09-04 Remote amendment uses the existing app-server's
 persistent `remoteControl/enable` and `remoteControl/pairing/start` APIs.
-The first interactive `spacesuit launch` offers pairing after readiness;
-declining does not enable Remote. Noninteractive launch never prompts.
-`spacesuit launch --pair` requests pairing explicitly; `spacesuit remote pair`
+The first interactive human-output `spacesuit launch` offers pairing once for
+the retained environment. Asking does not require readiness; accepted pairing
+waits for the existing launch operation's verified full readiness. Declining
+does not enable Remote or require a service-readiness wait. Noninteractive and
+JSON launch never prompt. `spacesuit launch --pair` supplies acceptance without
+asking and waits for readiness; `spacesuit remote pair`
 operates later against an existing project/session. Ordinary startup
 restores Codex-owned enrollment rather than creating a second server or store.
 Slack `@Spacesuit /remote pair` checks the configured project principal and

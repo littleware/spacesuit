@@ -28,6 +28,49 @@ results in the plan. Earlier full document validation is reused. SSH-only repair
 the pre-existing generation-contract gap, live measurements and G12 remain open.
 Installation and running-environment changes were not performed.
 
+Owner correction (2026-10-25): ARM64 and AMD64 are both required, selected from
+native backend facts. The Windows test cell never limits product architecture.
+The plan's native architecture correction reopens the directly affected T003/T004
+installation, discovery and execution paths plus T007 cleanup and T008 artifact
+verification. Validate the direct amendment before implementation, preserve old
+AMD64 deployment identities, add focused tests for both architectures and run
+native ARM64 checks on OrbStack. Record absent native evidence explicitly; no
+package or release gate becomes accepted through this correction alone.
+
+The architecture implementation and focused regression checks are complete.
+Native ARM64 direct-OrbStack and local-k3d normal/Strong checks, retained restart
+and exact cleanup passed. Current native AMD64 execution and the complete Mac
+client/qualification matrix remain pending. The plan records the broad test-run
+limitations; detailed evidence remains local. T008/G12/G2/G9 are not accepted.
+
+Owner-directed bounded launch-feedback follow-up (2026-10-23): validate the
+direct FR-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
+and TC-ACC-HOST-CONTROL-002 amendment, then add native terminal activity and
+elapsed-time feedback through preparation and blocking launch. Cover delayed
+work, error cleanup, prompt/result handoff and machine/nonterminal suppression.
+Restore the first interactive pairing offer independently of service readiness,
+wait on the same operation only after acceptance, and treat `--pair` as acceptance
+without asking. Reconcile direct Radio wording and cover pending yes/no,
+retained offers, explicit selection and readiness failure before setup.
+Implement measured Docker clone observation and closed current-step descriptions
+through the existing process/launch connection, after validating the private IFC
+amendment. The installed owner feedback supersedes ETA: remove estimation and its
+unknown placeholder. Cover safe parsing, descriptive stages with and without clone
+counters, stream/final ordering, slow/absent display and the existing query fallback.
+Add no probes, polling calls, timing store or waits.
+Keep lifecycle ownership unchanged. This is a focused
+launch correction, not a new qualification campaign or G12 acceptance.
+Status: display, pairing, clone observation and the current-step correction are
+implemented. Fresh correction checks passed: 75 Windows and 11 Linux focused
+tests, affected-package Windows lint, formatting, whitespace validation and a
+Windows terminal preview; two live-environment tests were intentionally ignored.
+The six scoped canonical checks passed before implementation and again before
+review. Commands, historical initial results and cleanup limits are in the plan.
+The earlier matched CLI/Controller installation at b9982345 passed with the owner
+environment unchanged. The correction requires a new matched installation. Live
+launch latency and relay pairing remain owner-run checks; no broader qualification
+is claimed.
+
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.
 Ordinary feedback follows the whole-batch

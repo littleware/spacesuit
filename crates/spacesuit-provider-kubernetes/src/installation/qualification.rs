@@ -288,7 +288,11 @@ impl KubernetesClient {
         if output.exit_code != Some(0) {
             return Err(failed(
                 KubernetesReason::UnsupportedCapability,
-                "installation check command did not pass",
+                if argv.first() == Some(&"/spacesuit/admission-supervisor") {
+                    "installation network-facts command did not pass"
+                } else {
+                    "installation storage and sandbox command did not pass"
+                },
             ));
         }
         Ok(output.stdout)
@@ -306,6 +310,7 @@ fn probe_pod(
         "apiVersion": "v1", "kind": "Pod", "metadata": metadata(deployment, &deployment.workload_namespace, name.as_str(), "installation-check"),
         "spec": {
             "nodeName": node, "hostUsers": false, "automountServiceAccountToken": false,
+                "nodeSelector":deployment.node_selector(),
             "serviceAccountName": deployment.workload_service_account_name,
             "enableServiceLinks": false, "restartPolicy": "Never", "terminationGracePeriodSeconds": 10,
             "securityContext": {"runAsUser":1000,"runAsGroup":1000,"fsGroup":1000},

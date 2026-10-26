@@ -21,6 +21,10 @@ pub use supervised::{
 
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
 
+/// A bounded, nonblocking observer called by the existing stderr reader.
+/// Observation does not replace or change the captured subprocess output.
+pub type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;
+
 /// A subprocess assembled only as an executable plus literal argv entries.
 /// The child environment is empty unless the trusted caller adds an entry.
 pub struct NativeCommand {
@@ -28,6 +32,7 @@ pub struct NativeCommand {
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
     current_directory: Option<PathBuf>,
+    stderr_observer: Option<StderrObserver>,
 }
 
 impl NativeCommand {
@@ -43,6 +48,7 @@ impl NativeCommand {
             arguments: Vec::new(),
             environment: Vec::new(),
             current_directory: None,
+            stderr_observer: None,
         })
     }
 
@@ -74,8 +80,14 @@ impl NativeCommand {
         self
     }
 
+    #[must_use]
+    pub fn stderr_observer(mut self, observer: StderrObserver) -> Self {
+        self.stderr_observer = Some(observer);
+        self
+    }
+
     /// Execute without a shell and capture each output stream to a fixed cap.
-    pub fn run(self) -> Result<NativeProcessOutcome, HostControlError> {
+    pub fn run(mut self) -> Result<NativeProcessOutcome, HostControlError> {
         let mut command = self.as_std_command();
         hide_captured_subprocess_window(&mut command);
         command
@@ -94,8 +106,9 @@ impl NativeCommand {
             .stderr
             .take()
             .expect("stderr is piped before the child is spawned");
-        let stdout_reader = thread::spawn(move || read_bounded(stdout));
-        let stderr_reader = thread::spawn(move || read_bounded(stderr));
+        let observer = self.stderr_observer.take();
+        let stdout_reader = thread::spawn(move || read_bounded(stdout, None));
+        let stderr_reader = thread::spawn(move || read_bounded(stderr, observer));
 
         let status = child
             .wait()
@@ -127,27 +140,36 @@ impl NativeCommand {
 
     /// Run one shell-free child under bounded synchronous supervision.
     pub fn run_supervised(
-        self,
+        mut self,
         stdin: Option<Vec<u8>>,
         limits: SupervisionLimits,
         cancellation: CancellationToken,
     ) -> Result<SupervisedProcessOutcome, HostControlError> {
-        supervise_child(self.spawn_piped()?, stdin, limits, cancellation)
+        let observer = self.stderr_observer.take();
+        supervised::supervise_child_zeroizing(
+            self.spawn_piped()?,
+            stdin.map(Zeroizing::new),
+            limits,
+            cancellation,
+            observer,
+        )
     }
 
     /// Run with a secret stdin value whose only controller-owned buffer is
     /// zeroed after the pipe writer exits, including on unwind.
     pub fn run_supervised_secret(
-        self,
+        mut self,
         stdin: Zeroizing<Vec<u8>>,
         limits: SupervisionLimits,
         cancellation: CancellationToken,
     ) -> Result<SupervisedProcessOutcome, HostControlError> {
+        let observer = self.stderr_observer.take();
         supervised::supervise_child_zeroizing(
             self.spawn_piped()?,
             Some(stdin),
             limits,
             cancellation,
+            observer,
         )
     }
 
@@ -208,7 +230,10 @@ pub struct NativeProcessOutcome {
     pub stderr_truncated: bool,
 }
 
-fn read_bounded(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
+fn read_bounded(
+    mut reader: impl Read,
+    mut observer: Option<StderrObserver>,
+) -> io::Result<(Vec<u8>, bool)> {
     let mut kept = Vec::new();
     let mut truncated = false;
     let mut buffer = [0_u8; 8192];
@@ -216,6 +241,9 @@ fn read_bounded(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
         let count = reader.read(&mut buffer)?;
         if count == 0 {
             break;
+        }
+        if let Some(observer) = &mut observer {
+            observer(&buffer[..count]);
         }
         let remaining = MAX_CAPTURE_BYTES.saturating_sub(kept.len());
         let retained = remaining.min(count);
