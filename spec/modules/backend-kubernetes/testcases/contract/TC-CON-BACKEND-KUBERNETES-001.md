@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-26'
 level: contract
 verifies: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-CODEX-004-HEADLESS, IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-HOST-CONTROL-RUNTIME-002]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
@@ -41,6 +41,16 @@ match deployment identity. Boot image/runtime metadata and prepared/active Codex
 packages of another architecture must fail admission. Check explicit ARM64 and
 AMD64 deployment round trips and unchanged digests for historical AMD64 records
 without the field. These deterministic tests do not prove native execution.
+
+On native Linux ARM64, publish and refresh both file and directory live inputs;
+preserve file inodes, sharing and RO/RW boundaries. Refuse symlinked sources and
+non-directory roots using the platform's actual open flags.
+
+Inject a definite 409 after a StatefulSet status-only update during scaling and
+seed-template publication. Require fresh UID/resourceVersion preconditions and
+unchanged intended fields, with at most three attempts. Refuse changed UID,
+owner, spec, deletion state or Namespace, exhausted contention and every other
+API rejection. Lost replies and timeouts remain uncertain without another write.
 
 For normal-mode registration, inspect an exact image with an additional eligible
 top-level directory and verify its bounded layout is saved and passed unchanged

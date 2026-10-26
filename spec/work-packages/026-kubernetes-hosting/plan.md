@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-26'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -1230,6 +1230,25 @@ The follow-on is implemented. Its bounded runtime checks, earlier failed attempt
 and ownership-proven cleanup are recorded locally without a full G12 claim.
 
 ## Verification
+
+### Mac verification repairs (2026-10-26)
+
+The owner requested separate harness and production PRs after the deferred Mac
+run exposed native ARM64 source-publication failure and StatefulSet status races.
+Keep production fixes based on main and rerun the affected recovered harness
+cases against the same candidate. Use the existing workspace libc dependency for
+Linux open flags. Keep status-conflict handling inside the existing journaled
+compute effect, with the exact bounded reread rules in the hosting contract.
+Repair the existing native request fixtures and worker-start synchronization so
+the current Mac test suite compiles and tests the intended request deadlines.
+
+The expected footprint is the existing materializer, compute-effect helper and
+seed-template call, their focused tests, the two current test fixtures, and
+concise canonical evidence. Add no service, persistent state, protocol or general
+retry facility. Run focused boundaries, native Mac workspace checks, trusted
+canonical validation, and the failed source/public-removal harness cases with
+rebuilt native images. Preserve incomplete qualification claims and remove only
+the task's tooling, fixtures and build caches after recording concise results.
 
 ### Native launch feedback amendment (2026-10-23)
 

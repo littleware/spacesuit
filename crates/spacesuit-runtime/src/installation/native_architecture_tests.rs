@@ -105,6 +105,7 @@ fn exercise(
         ));
         let launch_key = unique_id("native-launch")?;
         let mut response = system.controller_admin(&ControllerAdminRequest::LaunchRegistered {
+            observe_progress: false,
             wait_for_services: true,
             project_id: project_id.clone(),
             environment_instance: EnvironmentInstanceId::new("default")?,
@@ -140,6 +141,7 @@ fn exercise(
             }
             thread::sleep(Duration::from_millis(250));
             response = system.controller_admin(&ControllerAdminRequest::QueryLaunch {
+                observe_progress: false,
                 idempotency_key: launch_key.clone(),
             })?;
         };

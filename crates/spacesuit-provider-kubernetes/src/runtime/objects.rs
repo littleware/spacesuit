@@ -1068,14 +1068,11 @@ impl KubernetesRuntimeProvider {
             "resourceVersion":workload.metadata.resource_version,"annotations":next.metadata.annotations},
             "spec":{"replicas":1,"template":next.spec.as_ref().ok_or_else(conflict)?.template}});
         patch["spec"]["template"]["spec"]["initContainers"] = Value::Null;
-        workload = self.client.call(
+        workload = self.client.patch_compute(
+            &self.deployment,
+            workload,
+            patch,
             "retain seeded environment template",
-            true,
-            workloads.patch(
-                owned.name.as_str(),
-                &PatchParams::default(),
-                &Patch::Merge(&patch),
-            ),
         )?;
         owned.observe(&self.deployment, &workload.metadata)?;
         if replace_pod {

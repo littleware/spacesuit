@@ -121,6 +121,7 @@ pub fn run(
 mod linux {
     use super::*;
     use crate::configuration::Digest;
+    use libc::{O_DIRECTORY, O_NOFOLLOW};
     use std::path::{Component, Path};
     const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
     use std::{
@@ -133,9 +134,6 @@ mod linux {
         },
         path::PathBuf,
     };
-
-    const O_NOFOLLOW: i32 = 0o400000;
-    const O_DIRECTORY: i32 = 0o200000;
 
     fn unsafe_source() -> io::Error {
         io::Error::other("selected source is not a direct owned object")
@@ -159,6 +157,25 @@ mod linux {
             return Err(unsafe_source());
         }
         Ok(file)
+    }
+
+    #[test]
+    fn source_directories_require_native_directory_and_nofollow_flags() {
+        // TC-CON-BACKEND-KUBERNETES-001: exercise actual Linux opens on each
+        // native architecture, including ARM64's different flag values.
+        let root =
+            std::env::temp_dir().join(format!("spacesuit-source-flags-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("direct")).unwrap();
+        fs::write(root.join("file"), b"source").unwrap();
+        std::os::unix::fs::symlink(root.join("direct"), root.join("link")).unwrap();
+        assert!(directory(&root.join("direct")).is_ok());
+        assert!(directory(&root.join("file")).is_err());
+        assert!(directory(&root.join("link")).is_err());
+        let opened = directory(&root).unwrap();
+        assert!(parent(&opened, Path::new("link/child")).is_err());
+        drop(opened);
+        fs::remove_dir_all(root).unwrap();
     }
     fn state(root: &File, kind: ProjectionEntryType) -> io::Result<Option<u64>> {
         let marker = match OpenOptions::new()
