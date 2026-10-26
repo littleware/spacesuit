@@ -208,6 +208,14 @@ actual launch testing to the owner.
 
 ## Iteration and campaign boundaries
 
+The owner requested a separate remote harness branch on 2026-10-25 after merging
+PRs 206, 207 and 208. Transfer the recovered qualification sources, supporting
+client adapters and minimal test-only wiring onto that merged baseline. Record
+the recovered source provenance and any current-API adaptations in
+`tests/wp026/README.md`. Check compilation and source contents locally; do not
+launch a qualification fixture or claim Mac execution. Preserve the original
+local source and keep this transfer branch separate from product `main`.
+
 The [ordinary development and profiling rules](acceptance.md#ordinary-development-and-profiling)
 govern every same-change feedback batch, including test compilation and cleanup.
 Validate changed schemas, traces, interfaces, work-package readiness and affected

@@ -5,6 +5,8 @@ mod contract;
 #[cfg(target_os = "linux")]
 pub mod engine;
 mod inventory;
+#[cfg(test)]
+mod live_tests;
 #[cfg(target_os = "linux")]
 mod namespace;
 pub mod policy;

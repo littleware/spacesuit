@@ -1,0 +1,10 @@
+{
+  "name": "wp026-k10-probe",
+  "publisher": "spacesuit",
+  "version": "0.0.0",
+  "engines": {
+    "vscode": "^1.140.0"
+  },
+  "main": "./runner.js",
+  "extensionKind": ["ui"]
+}

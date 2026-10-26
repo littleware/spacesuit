@@ -49,6 +49,12 @@ from product commits at the owner's direction. Product source, ordinary focused
 regression tests and canonical test intent remain versioned. This storage rule
 does not waive an assertion or establish a case, task or G12 PASS.
 
+Owner exception (2026-10-25): preserve the recovered harness sources and their
+test-only compile wiring on `feature/wp026-mac-validation-harness`, separately
+from `main`, for the remaining Mac validation. Keep credentials, live state,
+detailed receipts and build artifacts local. Source transfer and compilation do
+not qualify the Mac cell or change the evidence-reuse requirements below.
+
 Record each run's candidate commit, immutable image digests, actual Codex/client
 versions, Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and
 storage. New image builds always select the latest official Codex release and

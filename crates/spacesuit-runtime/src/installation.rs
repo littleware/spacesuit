@@ -3,6 +3,8 @@
 mod image_layout;
 mod images;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod native_architecture_tests;
 mod removal;
 

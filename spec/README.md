@@ -53,6 +53,9 @@ contract or a product runtime dependency.
 
 WP-026's later owner direction keeps its qualification harness and evidence local
 and outside product commits; its canonical contract and test intent remain tracked.
+The 2026-10-25 owner request permits the recovered harness sources on the separate
+`feature/wp026-mac-validation-harness` branch for Mac validation. Detailed evidence,
+credentials and build artifacts remain local; this branch is not a product merge.
 Its [acceptance rules](work-packages/026-kubernetes-hosting/acceptance.md#fixture-and-evidence-rules)
 preserve every required qualification and gate assertion.
 

@@ -23,6 +23,8 @@ zeroize.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
 spacesuit-radio = { path = "../spacesuit-radio" }
 serde_yaml_ng.workspace = true
 
