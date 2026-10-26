@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-20'
+updated: '2026-10-25'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -39,6 +39,137 @@ T005, T006, T007, T008 and G12 remain open until their unchanged automatic and
 owner-manual requirements are met. The merge expands no support or qualification
 claim. Disclose unexplained earlier failures in the local qualification record
 and pull request; a later passing run alone does not establish their root cause.
+
+## Retained-service detection amendment (2026-10-25)
+
+The owner authorizes this bounded implementation, local checks and a new PR.
+Leave running environments and installed artifacts unchanged. Keep the existing
+HLR-PLATFORM-005/008 -> FR-HOST-CONTROL-009 -> SPEC-HOST-CONTROL-009 ->
+TC-CON-HOST-CONTROL-002 chain and this package's spec/plan/tasks.
+
+Separate the 60-second lightweight service detector from independent five-second
+security observations and fresh full recovery validation. Preserve queued-request
+priority, unfinished-journal reconciliation and maintenance timing. A hint cannot
+refresh readiness or full verification. Failed observations never establish absence.
+
+Reuse the Controller owner, queue, journal, provider forks and existing full
+recovery/protection operations. Add one internal read-only provider hint method
+for bounded app-server/attachment facts; it changes no public interface or durable
+schema. Keep at most one service detection/validation worker and one independent
+security worker. No executable, service, worker pool, store, dependency or cache.
+Expected changes are the existing Controller scheduler/service, shared provider
+trait, Docker/Kubernetes observation helpers and focused tests in those modules.
+
+Independent SSH-only detection/repair is deferred. Preserve existing app-server
+recovery and accompanying SSH restoration. Preserve existing public receipt and
+generation behavior. The standing process-only generation requirement remains:
+existing repair currently advances the environment generation as required by its
+public Restarted receipt as well as the process generation. This pre-existing gap
+is outside the polling change and remains unresolved; no full service-contract
+conformance is claimed. Neither deferred gap is reported as resolved.
+
+Bind deterministic timing tests to the canonical parameters and examples. Verify
+healthy hints avoid full audits, failure hints receive fresh validation before
+repair, stale/uncertain results cause no service effect, and blocked service work
+does not block security observation or owner requests. Use focused provider and
+Controller tests, formatting, scoped trusted canonical validation and diff review.
+The earlier full document validation is reusable where enforcement is unchanged.
+Live overhead/repair measurements and full qualification campaigns remain unproven;
+no live fixture or running-environment mutation is authorized. Record only concise
+commands/outcomes. G12 and earlier qualification verdicts remain unchanged.
+
+Draft validation record, 2026-10-25: base and HEAD
+`409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`, with only the six local Markdown
+amendments named above. The externally extracted bootstrap returned `passed`,
+validator exit 0, in 401645 ms against accepted enforcement root
+`sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`.
+The full agent-profile suite includes tooling self-tests, canonical/policy checks
+and generated traces. Schema, traces and semantics also passed independently;
+`git diff --check` passed. Generated views and the 1.2 MB local toolchain copy are
+ignored. No implementation tests, live recovery trials or environment changes ran.
+
+Executed command arguments below use role variables for private absolute paths:
+`$validationPython` is the existing dependency-equipped Python, `$bootstrap` was
+extracted byte-for-byte from the base outside the checkout, `$checkout` is this
+isolated worktree and `$trustedGit` is the non-hardlinked installed `Git/bin/git.exe`.
+`$base` is the exact base/HEAD above; `GITHUB_BASE_REF` was `origin/main`.
+
+```powershell
+& $validationPython -I -B bin/spec-tools validate schema
+& $validationPython -I -B bin/spec-tools validate traces
+& $validationPython -I -B bin/spec-tools validate semantics
+& $validationPython -I -B $bootstrap --repo-root $checkout --git-executable $trustedGit --base-commit $base --head-commit $base
+git diff --check
+```
+
+Initial validation setup attempts found missing dependencies in the system Python
+and rejected the hardlinked `Git/cmd/git.exe` before running validation. Reusing
+the existing validation Python and physical Git resolved both without modifying
+the installed toolchain or trust policy. Document checks do not establish runtime
+conformance, measured overhead or a recovery-latency result. The narrower
+implementation was subsequently authorized as described above.
+
+Implementation record, 2026-10-25, based on
+`409555e7c30ec52845ec6beb59ac6e2e0c39f7e1` plus this branch's amendments:
+
+- The Controller checks the captured binding before full validation and again
+  before accepting it. Healthy hints make no full-recovery call. Failed service
+  validation cannot restore an attachment. Security has an independent bounded
+  worker and cursor; unfinished journal work also remains on that five-second path.
+- Docker detection uses current process/socket/boot observations and required
+  attachment inventory. Its separate security observation retains resource,
+  mount/network and package/Radio path protections without executing Codex.
+  Kubernetes uses its existing bounded process observation for hints and retains
+  its existing full protection observation independently; security cost is not
+  removed or included in a claimed detector-only saving.
+- Code files: `crates/spacesuit-core/src/backend/runtime.rs` and
+  `crates/spacesuit-core/src/codex/package.rs`;
+  `crates/spacesuit-provider-docker/src/provider.rs` and `src/runtime.rs`;
+  `crates/spacesuit-runtime/src/runtime_control.rs`,
+  `src/bin/spacesuit-runtime-controller.rs` and `src/bin/runtime_controller/server.rs`.
+  The six directly amended contract files are the FR/SPEC/testcase above and this
+  work package's spec/plan/tasks. No Kubernetes production file needed changing.
+- Windows runtime library: 135 passed, two external Git fixtures ignored.
+  Focused follow-ups passed for independent security during blocked detection/full
+  validation, stale completion and rotating selection. Core protection-parser and
+  canonical timing tests passed. Docker retained-operation checks passed after
+  correcting the test runner to support the existing supervised read API.
+  Kubernetes retained-operation checks: 14 passed, two live seed fixtures ignored.
+  Windows Clippy passed with warnings denied for all targets of the changed crates.
+- Linux Controller and physical shell-structure checks are pending completion.
+  They use the existing Rust 1.94.1 Alpine image in a task-owned disposable build
+  container, a read-only source mount and an ignored ordinary build cache. No
+  Docker socket, live environment, runtime credential or persistent test volume is
+  attached. No installed artifact, running environment or hosted CI was changed.
+- Current-head scoped agent-profile schema, traces, semantics, coverage,
+  interfaces, code linkage, work-package readiness/sensitive-change/review-surface,
+  trusted front-door and workflow-policy checks passed; traces were regenerated.
+  The front-door/workflow guards used the same accepted enforcement root recorded
+  above. Full tooling self-tests are reused from the earlier full validation.
+  Live overhead, service-failure recovery, installation and qualification remain
+  unmeasured/unperformed; this is no G12 or performance claim.
+
+Commands for the implementation checks (all local):
+
+```powershell
+cargo test -p spacesuit-runtime --lib --no-fail-fast
+cargo test -p spacesuit-runtime --lib service_recovery_security_observation_progresses_during_each_blocked_stage
+cargo test -p spacesuit-runtime --lib same_project_environments_keep_independent_docker_resources_and_lifecycle
+cargo test -p spacesuit-core --lib protection_checks
+cargo test -p spacesuit-provider-docker --lib retained_
+cargo test -p spacesuit-runtime --bin spacesuit-runtime-controller retained_detection
+cargo test -p spacesuit-provider-kubernetes --lib retained_
+cargo clippy -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-runtime --all-targets -- -D warnings
+cargo fmt --all -- --check
+git diff --check
+```
+
+Scoped specification commands use the same isolated Python and accepted pins as
+above: `bin/spec-tools validate <gate> --profile agent` for the gates listed, and
+`bin/spec-tools traces generate`. Trusted front-door/workflow invocations additionally
+supply `--expected-base-commit`, `--expected-enforcement-root-digest`,
+`--base-ref origin/main --head-ref HEAD`. The final committed diff is checked again
+so commit-dependent gates include the implementation paths.
 
 ## Iteration and campaign boundaries
 
@@ -688,8 +819,10 @@ samples are not evidence of update-related delay.
 
 The owner's subsequent asynchronous-recovery and combined-request direction adds
 one read-only recovery worker and one configured Kubernetes shell-exec handoff.
-Keep the five-second quiet trigger, one selected environment and one in-flight
-worker, using the existing provider fork and a bounded result channel. The worker
+The draft retained-service amendment above supersedes this paragraph's former
+shared quiet trigger; its canonical timing is in SPEC-HOST-CONTROL-009. Keep one
+selected environment and one in-flight service worker, using the existing provider
+fork and a bounded result channel. The worker
 has no store/journal handles or effects. Consume its coherent result through the
 existing owner's observation validation after exact current-state checks; discard
 stale results. Healthy acceptance performs no provider I/O. Exceptional recovery

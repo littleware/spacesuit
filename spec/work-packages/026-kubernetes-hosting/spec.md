@@ -5,7 +5,7 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-21'
+updated: '2026-10-25'
 modules_touched: [platform, host-control, configuration-policy, backend-docker, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
@@ -48,6 +48,18 @@ command retains forced `--yolo`; nested Codex sandbox use is qualified separatel
 and is not required for installation or execution.
 
 ## Required behavior
+
+The owner authorized implementation of the 2026-10-25 retained-service
+amendment: a 60-second lightweight detection loop, independent ongoing security monitoring and
+full fresh validation before recovery, local validation and a new pull request.
+Installation and changes to running environments are not authorized. Independent
+SSH-only recovery is deferred. FR-HOST-CONTROL-009, SPEC-HOST-CONTROL-009 and
+TC-CON-HOST-CONTROL-002 carry the directly amended requirement, timing parameters
+and executable scenario intent. One selected environment per quiet interval
+intentionally increases recovery latency. No readiness cache, authority change,
+new public interface or release/qualification verdict is introduced. This amendment's
+authorization is limited to the narrower existing recovery behavior; the plan
+and tasks define its handoff.
 
 The owner-authorized native handoff amendment measures the real CLI path before
 optimizing its observed bottlenecks. It preserves current security, ownership,

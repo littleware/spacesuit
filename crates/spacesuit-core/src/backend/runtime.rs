@@ -397,6 +397,20 @@ pub trait RuntimeProvider: Send {
         &mut self,
         resources: &Self::ResourceSet,
     ) -> Result<Self::ResourceSet, super::ProviderFailure>;
+    /// A read-only hint, never readiness or permission to recover. Providers
+    /// with a separate retained attachment include it in this observation.
+    fn retained_services_need_recovery(
+        &mut self,
+        request: AppServerRequest<Self::ResourceSet>,
+    ) -> Result<bool, super::ProviderFailure> {
+        self.observe_running_app_server(
+            &request.resources,
+            &request.instance_id,
+            &request.runtime_digest,
+            request.process_generation,
+        )
+        .map(|process| process.is_none())
+    }
     /// Observe current protection and services together without mutation.
     /// An outer failure means no coherent resource observation is available.
     fn observe_recovery(

@@ -5,11 +5,25 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-21'
+updated: '2026-10-25'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
 # Ordered implementation tasks
+
+### Retained-service follow-up (2026-10-25)
+
+The owner authorizes the direct FR-HOST-CONTROL-009, SPEC-HOST-CONTROL-009 and
+TC-CON-HOST-CONTROL-002 amendments, this package bundle and their narrow runtime
+implementation. Implement the 60-second detector, independent security monitoring
+and full fresh validation before existing journaled app-server recovery. Defer
+SSH-only repair and preserve current generation behavior; the standing generation
+requirement gap remains recorded in the plan. Run scoped canonical
+validation before code, then focused behavioral/provider checks and review; record
+commands and results in the plan and open a new PR. Leave installed artifacts and
+running environments unchanged. Live measurements and G12 remain unproven.
+
+Status: implementation authorized; earlier full document validation passed.
 
 Each stage includes focused tests and a separate reviewable result. T001 is
 complete, so production work is open from T002.

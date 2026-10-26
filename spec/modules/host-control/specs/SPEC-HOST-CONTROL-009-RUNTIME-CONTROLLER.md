@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-18'
+updated: '2026-10-25'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -61,38 +61,126 @@ through private administration and uses Controller inventory for operations.
 
 ## Existing retained service recovery
 
-Docker's ordinary `unless-stopped` policy owns compute restart. The existing
-Controller recovery loop repairs only missing registered app-server/SSH services
-in freshly inspected, owned, running default-allow compute. Preserve host keys,
-workspace/history and healthy processes; one restored successor advances only
-the existing process generation. Explicit compute stops remain stopped.
+Owner-authorized amendment, 2026-10-25: implement the detector and independent
+security monitoring, with fresh validation before existing recovery. Installation
+and changes to running environments remain outside this amendment.
 
-After five seconds without queued administration/control work, select at most
-one environment for one in-flight read-only worker using the existing provider
-fork. Queued owner requests take priority and remain serviceable while the survey
-is blocked. The worker holds no state-store or journal handle and returns one
-bounded result through an in-process channel; health/quota reads remain independent.
+Docker's ordinary `unless-stopped` policy owns compute restart. The existing
+Controller recovery loop repairs missing registered app-server services and
+restores SSH in freshly inspected, owned, running default-allow compute. Preserve
+host keys, workspace/history and healthy processes; one restored successor
+advances only the existing process generation. Independent SSH-only recovery is
+deferred; presence of the app-server does not establish SSH health. Explicit
+compute stops remain stopped. The WP-026 plan records the pre-existing generation
+implementation gap, which this detector amendment does not resolve.
+
+### Cadence and independent security monitoring
+
+These are the canonical timing parameters; deterministic tests consume them and
+derive boundary inputs rather than repeating duration literals in test code:
+
+```yaml
+retained_service_detection_quiet_seconds: 60
+security_observation_quiet_seconds: 5
+```
+
+Within the existing Controller loop, schedule the first ordinary service detector
+after its quiet interval from startup. After completion, failure or stale-result
+discard, wait a new full interval. Administration/control work resets that quiet
+deadline and queued owner requests take priority. Security/maintenance ticks do
+not reset it. Select at most one environment with the existing rotating selection
+per attempt; keep at most one service-detection/full-validation worker in flight.
+No immediate retry follows failed inspection. Already admitted journal work keeps
+its existing reconciliation timing and does not wait for a new detection attempt.
+
+This is an opportunistic quiet interval, not a recovery deadline or one check per
+environment per minute. With N continuously eligible environments, no queued work
+and instantaneous observations, a full revisit takes N detection intervals.
+Observation/validation/repair duration and owner work add delay. For one environment,
+uniformly timed failures have about half an interval of mean detection wait and
+up to an interval before the next check, plus observation and repair time.
+
+Retain periodic security observations at their separate existing quiet cadence,
+including exact resource/boot ownership and security settings, mount/network
+bindings, protected package-path ownership/modes/structure and Radio inbox/outbox
+directory permissions. Kubernetes protection observation must continue independently
+of whether service detection is due, healthy, failed or blocked. Keep current native
+strong enforcement and authenticated session/file-operation checks at their own
+consuming boundaries. A blocked service worker must not prevent due security work
+or queued owner requests; independent health/quota reads remain serviceable.
+
+Use the existing Controller queue, provider fork and protection/inspection surfaces
+with separate transient due times; introduce no external scheduler or new service.
+Security observations have their own state binding and use the existing owner for
+any containment effect. Preserve observation-loss continuation and new-authority
+blocking, and observed-drift drop-all/stop/fencing where the provider requires it.
+Service inspection failure cannot erase successful protection facts; historical
+protection facts cannot supply current service facts. TLS renewal, collaboration
+cleanup and update scheduling retain their existing timing independently.
+
+### Lightweight detection
+
+The read-only worker holds no state-store/journal handle and returns one bounded
+result through the existing in-process channel. On the exact owned compute,
+inspect current resource/boot binding and bounded service facts: expected managed
+listener/process generation, executable/UID binding and socket, and required Hub
+attachment. Recorded runtime identity is an expectation
+to compare, never evidence that today's package is safe. Wrong or conflicting
+identities are not missing services. Cheap security metadata may share reads
+within the same bounded observation; it must not depend on the minute timer.
+
+The ordinary detector performs no image/package compatibility audit, manifest
+compatibility walk, `codex --version`, preparation, launchability probe, session
+handshake, application-responsiveness probe or service mutation. Those execution
+readiness checks remain at their existing launch/package/execution boundaries and
+the full recovery validation below. This does not remove periodic path protection.
+
+Classify the result as no repair indicated, possible service/attachment failure,
+or unavailable/inconsistent/security-refused. These describe internal meaning,
+not new public response fields. No repair indicated causes no full validation,
+provider resurvey, readiness change or refreshed full-verification claim on owner
+acceptance. Possible failure only requests full validation. Unavailable or refused
+inspection retains uncertainty and the existing typed failure/protection handling;
+it cannot be converted into an empty process list or authority to repair.
 
 Capture the selected profile, capability, resources, readiness and verified
-runtime identity. Before accepting the result, the owner compares those values
-with current state and checks pending work, drain, physical and storage state.
-Discard stale results without effects or readiness changes. Accept a current
-coherent observation through existing logical validation, without another provider
-survey; healthy acceptance performs no provider I/O. Failed service inspection
-cannot erase a successful protection observation or become known process absence.
-This transient handoff adds no durable revision, readiness cache or recovery store.
+runtime expectation, including registration, authentication source, environment
+and process generations. Before accepting either stage's result, the owner compares
+the captured binding with current state and checks pending work, drain, physical
+and storage state. Stop, removal, update/activation, changed credentials, replacement
+or storage transfer invalidates conflicting observations. Discard stale results
+without effects or readiness changes. A current owner snapshot alone cannot prove
+that physical resources stayed unchanged during inspection.
+
+### Full validation before recovery
+
+For a current possible-failure hint, use the existing full provider recovery
+observation and logical validation before admitting a service-only action. Prove
+current immutable ownership, exact compute/boot/runtime identity, running state,
+eligible network mode, actual security and required protection, resource/storage
+bindings, applicable package compatibility and protected-path/Radio permissions.
+Re-inspect current processes, sockets, required attachment
+and service readiness. Use full package/version inspection where the existing
+execution contract requires it. Failed or incomplete validation admits no repair.
+If the service returned meanwhile, preserve it without restart. An attachment
+failure alone cannot justify replacing a healthy app-server or replaying work.
 
 Recovery actions remain serialized under the existing owner/journal, with current
 target, package and authority checks at each effect. A survey cannot authorize an
-action after its binding changes. Known pending effects retain their existing
-reconciliation. Requested execution and connection still prove current state at
-their consuming boundary; an observation result is never an execution capability.
+action after its binding changes. Recheck physical facts at the effect boundary;
+reject changed/security-refused targets and avoid duplicate starts if a service
+has returned. Restore only positively missing app-server services with the existing
+SSH restoration and host-key checks. Preserve environment/compute identity and
+retained data. Requested execution and connection still prove current state at their consuming boundary
+without waiting for this timer. Restart loses transient detector results; fresh
+validation of original resources precedes continuation of any journaled effect.
 
 Use the existing service-recovery operation identity and journal to preserve
 service-only intent across interruption. Recovery never starts/stops compute,
 creates absent resources, reapplies current project/auth inputs or replays tasks.
 Docker restricted compute requires native fresh admission. No launchability probe loop
-or additional scheduler is introduced.
+or additional scheduler is introduced. There is no readiness cache, durable
+observation revision, new recovery store, public operation or interface version.
 
 ## Data contracts
 
