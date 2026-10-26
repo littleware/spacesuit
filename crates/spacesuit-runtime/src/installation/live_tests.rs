@@ -4,9 +4,9 @@ use super::*;
 mod capped_disk;
 mod creation_failures;
 mod git_remote;
-mod model;
 #[cfg(target_os = "macos")]
 mod mac;
+mod model;
 #[cfg(windows)]
 mod performance;
 mod quota;
@@ -1154,8 +1154,12 @@ fn public_removal_retains_exact_bindings_and_resumes_complete_uninstall() {
             matches!(refused.process, NativeProcessTermination::Exit { exit_code } if exit_code != 0)
         );
         assert!(
-            std::str::from_utf8(&refused.stderr).is_ok_and(|stderr| stderr.trim()
-                == "OPS_INVALID_REQUEST: Kubernetes workspace export requires a running environment"),
+            std::str::from_utf8(&refused.stderr).is_ok_and(|stderr| {
+                stderr
+                    .lines()
+                    .filter(|line| !line.starts_with("spacesuit-phase "))
+                    .eq(["OPS_INVALID_REQUEST: Kubernetes workspace export requires a running environment"])
+            }),
             "stopped export returned an unexpected diagnostic"
         );
         assert!(refused.stdout.is_empty() && !stopped_destination.exists());

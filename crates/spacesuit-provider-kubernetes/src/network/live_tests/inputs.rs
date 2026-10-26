@@ -336,7 +336,8 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
             eprintln!("input check: selected file and directory seeded; source helpers removed");
             let provider = KubernetesRuntimeProvider::new(client.clone(), deployment.clone())?;
             let mut request = RuntimeWorkspaceRequest {
-                image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
+                image_root_layout: (!configuration.network_control_enabled())
+                    .then(|| fixture_image_layout(image.as_str())),
                 codex_egress: None,
                 workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan)
                     .unwrap(),
@@ -464,8 +465,29 @@ fn live_inputs_share_only_selected_objects_and_refresh_files_in_place() {
                 &retained,
                 "test \"$(cat /workspace/rw)\" = explicit-refresh && test \"$(cat /workspace/private)\" = private-work && test \"$(cat /workspace/copied)\" = private-copy",
             )?;
-            provider.stop_environment(&effect, &retained)?;
-            provider.stop_environment(&effect, second)?;
+            for (index, environment) in [&retained, second].into_iter().enumerate() {
+                let stopped = provider.stop_environment(&effect, environment)?;
+                let preview = spacesuit_core::backend::removal_preview(
+                    spacesuit_core::operations::DestructiveOperation::Remove,
+                    &stopped,
+                    plan.fingerprint(),
+                    vec![
+                        spacesuit_core::operations::DurabilityScope::Compute,
+                        spacesuit_core::operations::DurabilityScope::Workspace,
+                        spacesuit_core::operations::DurabilityScope::CodexSession,
+                        spacesuit_core::operations::DurabilityScope::Engine,
+                    ],
+                )
+                .unwrap();
+                let removal = Id::new(format!("remove-input-{index}")).unwrap();
+                provider.remove_environment_resources(
+                    &RuntimeEffect::new(&removal, "remove", &plan).unwrap(),
+                    &stopped,
+                    &preview,
+                    removal.clone(),
+                )?;
+                assert!(provider.remaining_resources(&stopped)?.is_empty());
+            }
             assert_eq!(fs::read(inputs.0.join("sibling")).unwrap(), b"unselected\n");
             assert!(
                 client

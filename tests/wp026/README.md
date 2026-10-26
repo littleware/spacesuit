@@ -367,3 +367,101 @@ After the source was pushed, the app refused to archive the attached checkout:
 checkout remains, clean and pushed. It contains no ignored build output, client
 profiles, copied credentials or raw evidence. No workaround deleted the app's
 active checkout.
+
+## Production repair verification (2026-10-26)
+
+The owner requested two PRs: production repairs in
+[#210](https://github.com/littleware/spacesuit/pull/210), based on main
+`2841d8dd65c37fd1715a36b03af30472d9ad7f64`, and harness changes in
+[#209](https://github.com/littleware/spacesuit/pull/209), based on the separate
+`feature/wp026-mac-validation-harness` branch. The rebuilt production candidate is
+`024cdedcf428eed3d84244d0892c6680b6b771f8`. Its patch was temporarily overlaid on
+this checkout for live execution; no production patch is retained in the harness
+PR. Earlier execution above remains attributed to its original candidate.
+
+The approved ignored specification tooling toolchain was recovered from the owner's
+`example/specifications` repository and Spacesuit's own history, including the exact
+two approved patches in
+[PR #176's tool receipt](https://github.com/littleware/spacesuit/pull/176#issuecomment-6084680917).
+The enforcement root remained
+`sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`.
+Trusted full validation passed for the baseline, direct canonical amendments
+before implementation, and production candidate (51.398 s). No policy or trust
+anchor was bypassed; `spec-tools/` remains ignored and uncommitted.
+
+The same Mac/OrbStack versions and native three-node ARM64 K3s cell were used.
+New images contain Codex 0.164.0 and current OS packages, with these private
+`docker.io/library/` pins:
+
+| Image | Digest |
+| --- | --- |
+| `spacesuit-wp026-fixes-base` | `sha256:b84e1feee80a2f84330c5a4a6a17873fa2720b29ca7164f9aae1633f011139c5` |
+| `spacesuit-wp026-fixes-controller` | `sha256:b5ef74aa902e1c01e22e80c4c4760bd63614dcaf8dd42a5f9190e98f15d93766` |
+| `spacesuit-wp026-fixes-engine` | `sha256:299677392d7e9e32d5b325b0185995f0884dc1cb9969678332e318145e142f3a` |
+| `spacesuit-wp026-fixes-hub` | `sha256:03c23e41512aa7fee5490cb4e6c1e5f8233ff5103b1b2e8bcaed1f3492296181` |
+
+Production validation passed `cargo check -p spacesuit-runtime -p spacesuit-radio
+--tests`, `cargo test --locked --workspace --all-features --no-fail-fast -j 2 --
+--test-threads=2` (1,655 passed, zero failed, 32 ignored), workspace/all-target
+Clippy with all features and warnings denied, formatting and diff checks. The
+first workspace invocation used a temporary directory too long for Mac Unix
+sockets; the complete repeat used a short private directory and passed.
+The native Linux ARM64 regression
+`projections::materialize::live::linux::source_directories_require_native_directory_and_nofollow_flags`
+passed with `cargo test --locked --release -p spacesuit-core --lib '<case>' --
+--exact`; actual directory opens, regular-file refusal and direct/intermediate
+symlink refusal were checked. The direct source-helper inspection command above
+returned `absent` successfully on the fixed Controller. Native AMD64 execution
+is still outstanding. Root Python discovery passed four tests and failed the
+unchanged public-content manifest digest check already recorded above.
+
+The live commands used `cargo test --locked -j 2 -p '<package>' --lib '<case>' --
+--ignored --exact --nocapture --test-threads=1` with the private fixture inputs.
+Durations below are the Rust test durations, excluding compilation.
+
+| Case | Fixed-candidate result |
+| --- | --- |
+| `installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall` (`spacesuit-runtime`) | PASS, 574.40 s: actual SSH Git launch/exec and reuse without the source, running export/stopped refusal, exact retained bindings, reinstall, unchanged running Pods on repeat setup, interrupted uninstall and complete public resumption, including storage, node profiles, namespaces and local selections. |
+| `network::live_tests::inputs::live_inputs_share_only_selected_objects_and_refresh_files_in_place` (`spacesuit-provider-kubernetes`) | PASS, 507.61 s: selected file/directory publication, RO/RW sharing, same file inode, private copies, explicit refresh, retained restart with stale host bytes, and exact cleanup. |
+| `network::live_tests::inputs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers` (`spacesuit-provider-kubernetes`) | PASS, 527.34 s: interrupted publication, accepted upload followed by lost reply, partial directory refresh, visible uncertainty, no ordinary-seed replay, unchanged unrelated source and exact helper/installation cleanup. |
+| `installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal` (`spacesuit-runtime`) | PASS, 412.22 s: normal and Strong registration, useful work, workspace sandbox, retained restart and complete exact removal. This test's source is identical to the production PR. |
+
+Initial fixed-candidate failures remain part of the record. The first source
+run reached every behavior checkpoint but failed cleanup after 309.06 s: the
+harness stopped its two environments without removing their owned ConfigMaps
+and claims before installation removal. The installation correctly refused.
+That disposable cluster was removed and replaced; this infrastructure cleanup
+does not convert the failure into a pass. The harness now uses the existing
+preview/removal surfaces for both exact environments before uninstalling.
+
+The first public-removal attempt failed after 119.43 s on an exec HTTP 500;
+the K3s server logged a backend EOF. It preserved uncertainty, and the public
+removal command completed cleanup in 210.58 s. The next attempt passed actual
+SSH work and retained reinstall, then failed after 318.53 s because main now
+emits phase-timing lines before the expected stopped-export diagnostic.
+Independent repetition confirmed the exact error, empty stdout and no archive.
+The harness now excludes only the known `spacesuit-phase ` lines when comparing
+that diagnostic; all no-side-effect assertions remain. Public cleanup completed
+in 209.91 s, and the complete fresh repeat passed. Neither failure required an
+additional production change. Final provider/runtime test Clippy passed with
+warnings denied (19.67 s).
+
+An independent final check restored the original namespace UIDs, found no PVs,
+PVCs or installation cluster objects, and verified empty shared storage and no
+installed node profiles on all three owned nodes. These passes close the
+source-publication and status-race repair checks on ARM64; they do not reattribute
+the earlier real-client runs to this candidate. The focused source/compute changes
+and test-fixture repairs introduce no client, update, Radio protocol or network
+policy redesign. Current AMD64 execution, full update/client/performance matrices,
+the separately recorded Docker raw-exec cancellation failure, and the pre-existing
+public-content manifest check remain outside this passing repair result.
+T005–T008 and G12 acceptance remain incomplete; no owner-manual result is inferred.
+
+Both task clusters, their node volumes/networks, all eight candidate/support
+images, the temporary builder/cache, generated node files and native host
+registrations were removed. Docker again matched the exact original four
+containers, three images, three networks and zero volumes; SSH configuration
+matched its original SHA-256. The original checkout stayed clean at
+`409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`. Private tools, copied credentials,
+build outputs, generated views and raw logs are disposable and are removed
+after final PR validation; only source and concise evidence are retained.
