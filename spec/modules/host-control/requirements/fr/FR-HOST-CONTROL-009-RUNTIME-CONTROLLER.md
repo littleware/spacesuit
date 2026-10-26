@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-10-18'
+updated: '2026-10-25'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-008]
 depends_on: [FR-HOST-CONTROL-002-LIFECYCLE, FR-HOST-CONTROL-003-OWNERSHIP, FR-HOST-CONTROL-004-DURABILITY]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -44,16 +44,29 @@ strong mode SHALL use Controller-owned namespace-program admission as specified
 in WP-026, including runtime-only Fresh and retained start/restart, without a
 native worker. All shared capability, identity and no-replay boundaries and each
 provider's explicit protection-loss behavior remain mandatory. Existing bounded
-service recovery SHALL restore only missing registered app-server/SSH services
-in owned running default-allow compute, never start/replace stopped or absent
-compute, change configuration/authentication, or replay agent work.
+service recovery SHALL restore missing registered app-server services and the
+accompanying SSH service in owned running default-allow compute, never start/replace
+stopped or absent compute, change configuration/authentication, or replay agent
+work. Independent SSH-only recovery remains deferred.
 
-Recovery observation SHALL run asynchronously without blocking queued owner
-requests. A read-only worker SHALL return one coherent result for the selected
-environment; only the existing owner may accept it or perform journaled effects.
-Changed ownership, pending work or lifecycle state SHALL invalidate a stale result.
-A healthy result SHALL require no repeated provider survey on the owner. Unknown
-observations SHALL not establish absence, readiness or recovery authority.
+Retained-service detection SHALL run asynchronously at the quiet cadence defined
+by SPEC-HOST-CONTROL-009, selecting one environment per attempt without blocking
+queued owner requests. Its read-only result SHALL be only a detection hint, never
+current readiness, refreshed full verification or execution authority. A current
+no-repair result SHALL require no repeated provider survey on the owner.
+
+Ongoing security and identity monitoring SHALL remain independent of this service
+detection cadence and retain its existing checks, scheduling and protection-loss
+semantics. Failed service inspection SHALL NOT erase a successful security
+observation. Unknown observations SHALL NOT establish absence or permission to
+repair. Normal launch, connection and unfinished journal reconciliation SHALL
+retain their own current checks without waiting for periodic service detection.
+
+Only the existing owner SHALL admit recovery after full fresh read-only validation
+positively establishes a missing service in eligible compute. Changed ownership,
+runtime identity, pending work or lifecycle state SHALL invalidate both detection
+and validation results. Each effect SHALL recheck its current target, package and
+authority through the existing journal. Recovery SHALL preserve healthy services.
 
 ## Scenarios / acceptance criteria
 
@@ -81,9 +94,17 @@ And task completion is not a precondition and other environments remain unchange
 
 ```gherkin
 Given owned default-allow compute is running with missing registered client services
-When existing bounded service recovery inspects it
+When lightweight detection indicates a possible failure
+And full fresh validation and current effect checks establish safe service recovery
 Then only those services are restored while workspace history and SSH identity survive
 And stopped absent foreign or default-deny compute is not started or replaced
+```
+
+```gherkin
+Given no service repair is indicated by a current lightweight observation
+When the owner accepts that observation
+Then no full recovery validation or repair runs and full verification is not refreshed
+And ongoing security monitoring remains independently scheduled
 ```
 
 ## Data requirements

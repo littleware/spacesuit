@@ -6465,6 +6465,69 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         Ok((runtime, Some(process)))
     }
 
+    pub(crate) fn retained_service_failure_hint(
+        &mut self,
+        request: AppServerRequest,
+    ) -> Result<bool, ProviderFailure> {
+        let process = self.observe_running_app_server(
+            &request.resources,
+            &request.instance_id,
+            &request.runtime_digest,
+            request.process_generation,
+        )?;
+        let attachment = if request.resources.private_control_ingress.is_some() {
+            let (_, _, observed) = self
+                .observe_cleanup_inventory(&request.resources)
+                .map_err(observation_failure)?;
+            self.recovery_hub_attachment_required(&request.resources, &observed)?
+        } else {
+            false
+        };
+        Ok(process.is_none() || attachment)
+    }
+
+    pub(crate) fn observe_retained_protection(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        let (resources, _, observed) = self
+            .observe_cleanup_inventory(recorded)
+            .map_err(observation_failure)?;
+        if !resources.running || resources.network_access != DockerNetworkAccess::Unrestricted {
+            return Ok(resources);
+        }
+        let resources = self
+            .accept_recorded_resources(recorded, &observed)
+            .map_err(observation_failure)?;
+        let before =
+            self.current_primary(&resources, Instant::now() + CURRENT_OBSERVATION_WINDOW)?;
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            "root",
+            resources.container_name.as_str(),
+        ]);
+        arguments.extend(package::protection_check_command());
+        let mut outcome = self.docker(arguments)?;
+        let valid = outcome.exit_code == Some(0)
+            && outcome.stderr.is_empty()
+            && package::valid_root_protection_check(&outcome.stdout);
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        let after =
+            self.current_primary(&resources, Instant::now() + CURRENT_OBSERVATION_WINDOW)?;
+        if !valid
+            || before.id != after.id
+            || before.state.started_at != after.state.started_at
+            || !after.state.running
+            || !self.private_engine_ready(&resources)?
+        {
+            return Err(provider_contract());
+        }
+        Ok(resources)
+    }
+
     pub(crate) fn observe_retained_services(
         &mut self,
         request: AppServerRequest,
@@ -15787,7 +15850,6 @@ mod tests {
             std::env::temp_dir().join(format!("spacesuit-codex-facts-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let result = std::panic::catch_unwind(|| {
-            let argv = super::package::runtime_facts_command();
             for (name, zsh, voice, mutation, accepted) in [
                 ("legacy", true, false, "", true),
                 ("both", true, true, "", true),
@@ -15835,6 +15897,9 @@ mod tests {
                     fs::create_dir_all(path.parent().unwrap()).unwrap();
                     fs::write(path, b"fixture").unwrap();
                 }
+                for relative in ["run/spacesuit/radio/inbox", "run/spacesuit/radio/outbox"] {
+                    fs::create_dir_all(fixture.join(relative)).unwrap();
+                }
                 for (present, relative, mode) in [
                     (zsh, "codex-resources/zsh/bin/zsh", 0o555),
                     (
@@ -15862,24 +15927,36 @@ mod tests {
                         symlink(retained, path).unwrap();
                     }
                 }
-                let output = Command::new(&argv[0])
-                    .args(&argv[1..4])
-                    .args(
-                        argv[4..]
-                            .iter()
-                            .map(|path| fixture.join(path.trim_start_matches('/'))),
-                    )
-                    .output()
-                    .unwrap();
-                assert_eq!(output.status.success(), accepted, "{name}");
-                if accepted {
-                    assert!(output.stderr.is_empty(), "{name}");
-                    let fields: Vec<_> = output.stdout.split(|byte| *byte == 0).collect();
-                    assert_eq!(fields.len(), 5, "{name}");
-                    let modes: Vec<_> = std::str::from_utf8(fields[4]).unwrap().lines().collect();
-                    assert_eq!(modes.len(), 13, "{name}");
-                    let uid = fs::metadata(&package).unwrap().uid();
-                    assert_eq!(modes[8], format!("{uid}:555"), "{name}");
+                for (argv, fields_count) in [
+                    (super::package::runtime_facts_command(), 5),
+                    (super::package::protection_check_command(), 2),
+                ] {
+                    let output = Command::new(&argv[0])
+                        .args(&argv[1..4])
+                        .args(
+                            argv[4..]
+                                .iter()
+                                .map(|path| fixture.join(path.trim_start_matches('/'))),
+                        )
+                        .output()
+                        .unwrap();
+                    assert_eq!(output.status.success(), accepted, "{name}");
+                    if accepted {
+                        assert!(output.stderr.is_empty(), "{name}");
+                        let fields: Vec<_> = output.stdout.split(|byte| *byte == 0).collect();
+                        assert_eq!(fields.len(), fields_count, "{name}");
+                        let modes: Vec<_> = std::str::from_utf8(fields[fields_count - 1])
+                            .unwrap()
+                            .lines()
+                            .collect();
+                        assert_eq!(
+                            modes.len(),
+                            if fields_count == 5 { 13 } else { 15 },
+                            "{name}"
+                        );
+                        let uid = fs::metadata(&package).unwrap().uid();
+                        assert_eq!(modes[8], format!("{uid}:555"), "{name}");
+                    }
                 }
             }
         });
@@ -22428,6 +22505,103 @@ mod tests {
         AdmissionSupervisor::from_journal(&[record])
             .resume(&snapshot)
             .unwrap()
+    }
+
+    #[test]
+    fn retained_protection_observes_permissions_without_executing_codex() {
+        struct ProtectionRunner {
+            volumes: BTreeMap<String, Vec<u8>>,
+            primary: Vec<u8>,
+            network: Vec<u8>,
+            permissions: Vec<u8>,
+            unavailable: bool,
+            checks: Arc<Mutex<usize>>,
+        }
+        impl CommandRunner for ProtectionRunner {
+            fn run_with_input(
+                &mut self,
+                arguments: &[String],
+                input: Vec<u8>,
+            ) -> Result<CommandOutput, ()> {
+                assert!(input.is_empty());
+                self.run(arguments)
+            }
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let stdout = match (&*arguments[2], &*arguments[3]) {
+                    ("volume", "inspect") => self.volumes[arguments.last().unwrap()].clone(),
+                    ("container", "inspect") => self.primary.clone(),
+                    ("network", "inspect") => self.network.clone(),
+                    ("container", "exec") => {
+                        assert!(arguments.ends_with(&super::package::protection_check_command()));
+                        *self.checks.lock().unwrap() += 1;
+                        if self.unavailable {
+                            return Err(());
+                        }
+                        self.permissions.clone()
+                    }
+                    _ => panic!("unexpected security observation command"),
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let modes = "codex-package-image\n\0\
+0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n\
+0:444\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
+        for case in ["healthy", "package-mode", "radio-mode", "unavailable"] {
+            let (resources, volume, sessions, primary, network) = recorded_resources();
+            let checks = Arc::new(Mutex::new(0));
+            let permissions = match case {
+                "package-mode" => modes.replacen("0:555", "0:755", 1),
+                "radio-mode" => modes.replacen("1000:700", "1000:777", 1),
+                _ => modes.to_owned(),
+            }
+            .into_bytes();
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(ProtectionRunner {
+                    volumes: BTreeMap::from([
+                        (resources.volume_name.clone().unwrap(), volume),
+                        (
+                            resources.codex_session_volume_name.clone().unwrap(),
+                            sessions,
+                        ),
+                    ]),
+                    primary,
+                    network,
+                    permissions,
+                    unavailable: case == "unavailable",
+                    checks: Arc::clone(&checks),
+                }),
+            );
+            let result = provider.observe_retained_protection(&resources);
+            assert_eq!(result.is_ok(), case == "healthy", "{case}");
+            assert_eq!(*checks.lock().unwrap(), 1, "{case}");
+            if let Err(failure) = result {
+                assert!(!failure.may_have_mutated);
+            }
+        }
+    }
+
+    #[test]
+    fn retained_service_detector_uses_only_current_process_observations() {
+        for (case, expected) in [("present", false), ("proxy", false), ("absent", true)] {
+            let (request, runner) = current_observation_fixture(case, false);
+            let calls = runner.calls.clone();
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert_eq!(
+                provider.retained_service_failure_hint(request).unwrap(),
+                expected
+            );
+            // The fixture rejects every command outside the bounded process,
+            // socket, lifetime and current immutable compute observations.
+            let calls = calls.lock().unwrap();
+            assert_eq!(&calls.first().unwrap()[2..4], ["container", "inspect"]);
+            assert_eq!(&calls.last().unwrap()[2..4], ["container", "inspect"]);
+        }
     }
 
     #[test]

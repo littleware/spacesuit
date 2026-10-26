@@ -3803,6 +3803,7 @@ pub struct RuntimeControllerService<R: RuntimeResources = DockerResourceSet> {
     package_worker: crate::codex_preparation::PackageWorker,
     live_worker: crate::codex_live_update::Worker<R>,
     recovery_worker: Option<std::sync::mpsc::Receiver<RecoverySurvey<R>>>,
+    protection_worker: Option<std::sync::mpsc::Receiver<EnvironmentRecoveryResult<R>>>,
 }
 
 struct RecoveryEnvironment<R: RuntimeResources> {
@@ -3819,8 +3820,13 @@ type EnvironmentRecoveryResult<R> = (
 );
 type CompletedRuntimeLaunch<R> = (FreshReceipt, Option<LaunchedEnvironment<R>>);
 
+enum RecoveryStage<R: RuntimeResources> {
+    Detection(RecoveryEnvironment<R>, Result<bool, ProviderFailure>),
+    Validation(EnvironmentRecoveryResult<R>),
+}
+
 struct RecoverySurvey<R: RuntimeResources> {
-    environment: Option<EnvironmentRecoveryResult<R>>,
+    environment: Option<RecoveryStage<R>>,
     collaboration: Option<(
         collaboration::RecoveryCheck,
         Result<serde_json::Value, HostControlError>,
@@ -5432,6 +5438,7 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
         };
         service.load_project_capabilities()?;
         service.package_worker.builder = if service.backend.state.target.provider()
@@ -7419,8 +7426,8 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
                             retryable: false,
                             may_have_mutated: false,
                         })
-                        .and_then(|request| provider.observe_recovery(request));
-                    (captured, result)
+                        .and_then(|request| provider.retained_services_need_recovery(request));
+                    RecoveryStage::Detection(captured, result)
                 });
                 let _ = send.send(RecoverySurvey {
                     environment,
@@ -7519,6 +7526,67 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         self.recovery_worker.is_some()
     }
 
+    /// Security observations and already admitted repairs keep their own quiet
+    /// cadence, even while a service hint or full validation is blocked.
+    pub fn start_protection_observation(
+        &mut self,
+        after: &mut Option<Id>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if self.protection_worker.is_some() {
+            return Ok(None);
+        }
+        let (environment, immediate) = self.prepare_environment_recovery(after)?;
+        let Some(captured) = environment else {
+            return Ok(immediate);
+        };
+        let mut provider = self.backend.provider.fork();
+        provider.set_progress_recorder(None);
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("retained-protection".to_owned())
+            .spawn(move || {
+                let result = provider
+                    .observe_protection(&captured.environment.resources)
+                    .map(
+                        |resources| spacesuit_core::backend::RuntimeRecoveryObservation {
+                            resources,
+                            services: None,
+                            hub_attachment_required: false,
+                        },
+                    );
+                let _ = send.send((captured, result));
+            })
+            .map_err(|_| HostControlError::backend_failure(true))?;
+        self.protection_worker = Some(receive);
+        Ok(immediate)
+    }
+
+    pub fn protection_observation_pending(&self) -> bool {
+        self.protection_worker.is_some()
+    }
+
+    pub fn poll_protection_observation(
+        &mut self,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let Some(worker) = &self.protection_worker else {
+            return Ok(None);
+        };
+        let result = match worker.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.protection_worker = None;
+                return Err(HostControlError::backend_failure(true));
+            }
+        };
+        self.protection_worker = None;
+        let (captured, result) = result;
+        if !self.recovery_is_current(&captured) {
+            return Ok(None);
+        }
+        self.accept_environment_recovery(captured, result)
+    }
+
     /// Poll without blocking owner work. Dropping the owner drops this receiver;
     /// shutdown never waits for a provider survey.
     pub fn poll_service_recovery(
@@ -7541,10 +7609,43 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
 
     fn recovery_is_current(&self, captured: &RecoveryEnvironment<R>) -> bool {
         let id = &captured.recorded.environment_id;
+        let Some(current) = self.backend.state.environments.get(id) else {
+            return false;
+        };
+        // Independent protection reads may refresh observation timestamps. They
+        // cannot invalidate an otherwise identical in-flight service binding,
+        // nor can a changed admission, resource identity or boot be ignored.
+        let before = &captured.environment.resources;
+        let after = &current.resources;
+        let same_admission = match (before.admission_snapshot(), after.admission_snapshot()) {
+            (Some(before), Some(after)) => {
+                before.context == after.context
+                    && before.binding == after.binding
+                    && before.observation == after.observation
+                    && before.quiescence == after.quiescence
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let same_resources = before == after
+            || (same_admission
+                && before
+                    .identity_fingerprint()
+                    .ok()
+                    .zip(after.identity_fingerprint().ok())
+                    .is_some_and(|(before, after)| before == after)
+                && before.primary_ownership() == after.primary_ownership()
+                && before.compute_instance_id() == after.compute_instance_id()
+                && before.running() == after.running()
+                && before.compute_stopped() == after.compute_stopped()
+                && before.has_pending_storage_transfer() == after.has_pending_storage_transfer());
+        let mut expected = captured.environment.clone();
+        expected.resources = current.resources.clone();
         self.backend.state.target == captured.target
             && self.controller.profile(&captured.profile.profile_id) == Some(&captured.profile)
             && self.controller.environment(id) == Some(&captured.recorded)
-            && self.backend.state.environments.get(id) == Some(&captured.environment)
+            && same_resources
+            && current == &expected
             && !self.controller.environment_has_pending_operation(id)
             && self.backend.state.pending.is_none()
             && self.backend.state.physical_effect.is_none()
@@ -7563,11 +7664,50 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             let _ = self.accept_collaboration_recovery(check, status);
         }
         match result.environment {
-            Some((captured, result)) if self.recovery_is_current(&captured) => {
-                self.accept_environment_recovery(captured, result)
+            Some(RecoveryStage::Detection(captured, result))
+                if self.recovery_is_current(&captured) =>
+            {
+                match result {
+                    Ok(false) => Ok(None),
+                    Ok(true) => self.start_recovery_validation(captured).map(|()| None),
+                    Err(failure) => Err(HostControlError::backend_failure(failure.retryable)),
+                }
+            }
+            Some(RecoveryStage::Validation((captured, result)))
+                if self.recovery_is_current(&captured) =>
+            {
+                // Failure is uncertainty, never an implicit repair request.
+                let observation = result
+                    .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+                self.accept_environment_recovery(captured, Ok(observation))
             }
             _ => Ok(None),
         }
+    }
+
+    fn start_recovery_validation(
+        &mut self,
+        captured: RecoveryEnvironment<R>,
+    ) -> Result<(), HostControlError> {
+        let request = captured.environment.readiness.app_server_request(
+            captured.environment.resources.clone(),
+            captured.environment.readiness.app_server_process_generation,
+        )?;
+        let mut provider = self.backend.provider.fork();
+        provider.set_progress_recorder(None);
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("service-validation".to_owned())
+            .spawn(move || {
+                let result = provider.observe_recovery(request);
+                let _ = send.send(RecoverySurvey {
+                    environment: Some(RecoveryStage::Validation((captured, result))),
+                    collaboration: None,
+                });
+            })
+            .map_err(|_| HostControlError::backend_failure(true))?;
+        self.recovery_worker = Some(receive);
+        Ok(())
     }
 
     fn accept_environment_recovery(
@@ -7654,12 +7794,6 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         ) {
             return Ok(None);
         }
-        if survey.hub_attachment_required {
-            self.backend
-                .provider
-                .restore_hub_attachment(&resources)
-                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        }
         let process = survey
             .services
             .transpose()
@@ -7677,6 +7811,12 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             })
         {
             return Err(HostControlError::provider_contract_mismatch());
+        }
+        if survey.hub_attachment_required {
+            self.backend
+                .provider
+                .restore_hub_attachment(&resources)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         }
         let generation = process.as_ref().and_then(Option::as_ref).map_or(
             environment.readiness.app_server_process_generation,
@@ -9191,9 +9331,11 @@ mod tests {
         codex_activity: Option<crate::codex_live_update::Activity>,
         codex_drain_ticks: usize,
         recovery_gate: Option<RecoveryGate>,
+        validation_gate: Option<RecoveryGate>,
         collaboration_gate: Option<RecoveryGate>,
         recovery_threads: Vec<std::thread::ThreadId>,
         recovery_service_failure: bool,
+        recovery_validation_failure: bool,
     }
 
     #[derive(Clone)]
@@ -10339,6 +10481,51 @@ mod tests {
                 }
             }
         }
+        fn retained_services_need_recovery(
+            &mut self,
+            request: AppServerRequest,
+        ) -> Result<bool, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("service-detect");
+            state.recovery_threads.push(std::thread::current().id());
+            let process = state
+                .app_servers
+                .get(&request.resources.environment_id)
+                .filter(|process| process.running);
+            let result = if state.recovery_service_failure {
+                Err(ProviderFailure {
+                    diagnostic: None,
+                    retryable: true,
+                    may_have_mutated: false,
+                })
+            } else if process.is_some_and(|process| {
+                process.process_generation != request.process_generation
+                    || process.app_server_instance_id != request.instance_id
+                    || process.runtime_digest != request.runtime_digest
+            }) {
+                Err(ProviderFailure {
+                    diagnostic: None,
+                    retryable: false,
+                    may_have_mutated: false,
+                })
+            } else {
+                Ok(state.hub_attachment_missing || process.is_none())
+            };
+            let gate = state.recovery_gate.clone();
+            drop(state);
+            if let Some(gate) = gate {
+                gate.entered.send(()).unwrap();
+                gate.release.lock().unwrap().recv().unwrap();
+            }
+            result
+        }
+        fn observe_protection(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<DockerResourceSet, ProviderFailure> {
+            self.state.lock().unwrap().calls.push("protection-observe");
+            self.observe_cleanup_resources(resources)
+        }
         fn observe_recovery(
             &mut self,
             request: AppServerRequest,
@@ -10353,7 +10540,6 @@ mod tests {
             };
             let mut state = self.state.lock().unwrap();
             state.calls.push("recovery-observe");
-            state.recovery_threads.push(std::thread::current().id());
             let resources = match state.environments.get(&request.resources.environment_id) {
                 Some(resources)
                     if RuntimeRealization::fingerprint_imported_resources(resources).unwrap()
@@ -10373,7 +10559,7 @@ mod tests {
             };
             let services =
                 (resources.running() && !resources.requires_native_lifecycle()).then(|| {
-                    if state.recovery_service_failure {
+                    if state.recovery_validation_failure {
                         Err(failure())
                     } else {
                         Ok(state
@@ -10390,7 +10576,7 @@ mod tests {
                 resources,
                 services,
             };
-            let gate = state.recovery_gate.clone();
+            let gate = state.validation_gate.clone();
             drop(state);
             if let Some(gate) = gate {
                 gate.entered.send(()).unwrap();
@@ -12035,6 +12221,7 @@ mod tests {
                 package_worker: crate::codex_preparation::PackageWorker::default(),
                 live_worker: crate::codex_live_update::Worker::default(),
                 recovery_worker: None,
+                protection_worker: None,
                 controller: RuntimeController::open(
                     root.join("controller"),
                     runtime.clone(),
@@ -12104,6 +12291,7 @@ mod tests {
                 package_worker: crate::codex_preparation::PackageWorker::default(),
                 live_worker: crate::codex_live_update::Worker::default(),
                 recovery_worker: None,
+                protection_worker: None,
                 controller: RuntimeController::open(
                     self.root.join("controller"),
                     Id::new("runtime-1").unwrap(),
@@ -13762,6 +13950,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -15736,7 +15925,7 @@ mod tests {
     }
 
     #[test]
-    fn observation_and_recovery_refresh_process_counters_without_restarting() {
+    fn explicit_observation_refreshes_counters_but_detection_refuses_generation_conflicts() {
         let (root, mut service, fake) = recovery_fixture(true);
         service
             .handle(request(
@@ -15761,22 +15950,19 @@ mod tests {
                 .app_servers
                 .insert(environment_id.clone(), process.clone());
             fake.lock().unwrap().calls.clear();
-            let observed = if generation == 5 {
-                service
-                    .handle(
-                        super::observation_request(
-                            &profile(&target(), &retained.resources),
-                            &environment_id,
-                        )
-                        .unwrap(),
+            let before = service.capability_snapshot().unwrap();
+            assert!(service.recover_next_environment(&mut None).is_err());
+            assert_eq!(service.capability_snapshot().unwrap(), before);
+            assert_eq!(fake.lock().unwrap().calls, ["service-detect"]);
+            let observed = service
+                .handle(
+                    super::observation_request(
+                        &profile(&target(), &retained.resources),
+                        &environment_id,
                     )
-                    .unwrap()
-            } else {
-                service
-                    .recover_next_environment(&mut None)
-                    .unwrap()
-                    .unwrap()
-            };
+                    .unwrap(),
+                )
+                .unwrap();
             assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
             assert_eq!(observed.environment_generation, Some(2));
             assert_eq!(observed.app_server_process_generation, Some(generation));
@@ -15827,6 +16013,18 @@ mod tests {
             assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
             assert_eq!(receipt.environment_generation, Some(2));
             assert_eq!(receipt.app_server_process_generation, Some(4));
+            {
+                let state = fake.lock().unwrap();
+                let position = |call| {
+                    state
+                        .calls
+                        .iter()
+                        .position(|observed| *observed == call)
+                        .unwrap()
+                };
+                assert!(position("service-detect") < position("recovery-observe"));
+                assert!(position("recovery-observe") < position("start-app"));
+            }
             // A recreated Hub has lost its endpoints while compute and Codex
             // remain healthy. Reattachment must not restart either of them.
             if radio {
@@ -15906,6 +16104,7 @@ mod tests {
         let template = register_native_project(&mut service, &root);
         let before = service.backend.state.environments.clone();
         let release = block_recovery(&mut service, &fake);
+        assert_eq!(fake.lock().unwrap().calls, ["service-detect"]);
         assert!(service.start_service_recovery(&mut None).unwrap().is_none());
         assert_eq!(fake.lock().unwrap().recovery_threads.len(), 1);
         assert_ne!(
@@ -15934,6 +16133,108 @@ mod tests {
         );
         assert_eq!(service.backend.state.environments, before);
         assert!(fake.lock().unwrap().calls.is_empty());
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn service_recovery_security_observation_progresses_during_each_blocked_stage() {
+        for validation in [false, true] {
+            let (root, mut service, fake, _) = live_codex_fixture();
+            let (entered, waiting) = std::sync::mpsc::sync_channel(1);
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let gate = RecoveryGate {
+                entered,
+                release: Arc::new(Mutex::new(released)),
+            };
+            {
+                let mut state = fake.lock().unwrap();
+                if validation {
+                    state.hub_attachment_missing = true;
+                    state.validation_gate = Some(gate);
+                } else {
+                    state.recovery_gate = Some(gate);
+                }
+            }
+            service.start_service_recovery(&mut None).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while waiting.try_recv().is_err() {
+                assert!(std::time::Instant::now() < deadline);
+                service.poll_service_recovery().unwrap();
+                std::thread::yield_now();
+            }
+            assert!(service.service_recovery_pending());
+            service.start_protection_observation(&mut None).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while service.protection_observation_pending() {
+                assert!(std::time::Instant::now() < deadline);
+                assert!(service.poll_protection_observation().unwrap().is_none());
+                std::thread::yield_now();
+            }
+            assert!(service.service_recovery_pending());
+            assert_eq!(service.capability_snapshot().unwrap().environments.len(), 1);
+            assert!(fake.lock().unwrap().calls.contains(&"protection-observe"));
+            if validation {
+                service
+                    .backend
+                    .state
+                    .environments
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .environment_generation += 1;
+            }
+            let current = service.backend.state.environments.clone();
+            fake.lock().unwrap().calls.clear();
+            release.send(()).unwrap();
+            service.recover_next_environment(&mut None).unwrap();
+            assert_eq!(service.backend.state.environments, current);
+            assert!(fake.lock().unwrap().calls.is_empty());
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn service_recovery_requires_successful_validation_before_attachment_or_service_effects() {
+        let (root, mut service, fake, _) = live_codex_fixture();
+        let before = service.backend.state.environments.clone();
+        {
+            let mut state = fake.lock().unwrap();
+            state.hub_attachment_missing = true;
+            state.recovery_validation_failure = true;
+        }
+        assert!(service.recover_next_environment(&mut None).is_err());
+        assert_eq!(
+            fake.lock().unwrap().calls,
+            ["service-detect", "recovery-observe"]
+        );
+        assert_eq!(service.backend.state.environments, before);
+        assert!(service.backend.state.pending.is_none());
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn service_recovery_preserves_a_process_that_returns_after_the_hint() {
+        let (root, mut service, fake, _) = live_codex_fixture();
+        let before = service.backend.state.environments.clone();
+        let processes = std::mem::take(&mut fake.lock().unwrap().app_servers);
+        let release = block_recovery(&mut service, &fake);
+        fake.lock().unwrap().app_servers = processes.clone();
+        release.send(()).unwrap();
+        assert!(
+            service
+                .recover_next_environment(&mut None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(service.backend.state.environments, before);
+        assert_eq!(fake.lock().unwrap().app_servers, processes);
+        assert_eq!(
+            fake.lock().unwrap().calls,
+            ["service-detect", "recovery-observe"]
+        );
         drop(service);
         fs::remove_dir_all(root).unwrap();
     }
@@ -16066,7 +16367,7 @@ mod tests {
         let (root, mut service, fake, _) = live_codex_fixture();
         fake.lock().unwrap().recovery_service_failure = true;
         assert!(service.recover_next_environment(&mut None).is_err());
-        assert_eq!(fake.lock().unwrap().calls, ["recovery-observe"]);
+        assert_eq!(fake.lock().unwrap().calls, ["service-detect"]);
         assert!(service.backend.state.pending.is_none());
         drop(service);
         fs::remove_dir_all(root).unwrap();
@@ -16178,7 +16479,7 @@ mod tests {
             }
             let mut service = open_recovery_service(&root, &fake);
             let receipt = service
-                .recover_next_environment(&mut None)
+                .start_protection_observation(&mut None)
                 .unwrap()
                 .unwrap();
             assert_eq!(receipt.idempotency_key, key);
@@ -16278,7 +16579,7 @@ mod tests {
                     .unwrap()
                     .calls
                     .iter()
-                    .all(|call| matches!(*call, "recovery-observe"))
+                    .all(|call| matches!(*call, "service-detect" | "recovery-observe"))
             );
             drop(service);
             fs::remove_dir_all(root).unwrap();
@@ -16375,6 +16676,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -16640,6 +16942,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -16765,6 +17068,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -16889,6 +17193,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -17137,6 +17442,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -17260,6 +17566,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -17413,6 +17720,7 @@ mod tests {
             package_worker: crate::codex_preparation::PackageWorker::default(),
             live_worker: crate::codex_live_update::Worker::default(),
             recovery_worker: None,
+            protection_worker: None,
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -17443,6 +17751,16 @@ mod tests {
                 second_resources.clone(),
             )
             .unwrap();
+        let mut cursor = None;
+        for expected in [
+            &first_resources.environment_id,
+            &second_resources.environment_id,
+            &first_resources.environment_id,
+        ] {
+            let (captured, immediate) = service.prepare_environment_recovery(&mut cursor).unwrap();
+            assert!(immediate.is_none());
+            assert_eq!(&captured.unwrap().recorded.environment_id, expected);
+        }
         let third_resources = fake_resources_for(
             &service.backend.state.target,
             "env-project-3",

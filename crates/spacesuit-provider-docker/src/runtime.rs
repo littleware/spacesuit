@@ -436,6 +436,18 @@ impl RuntimeProvider for DockerFoundationProvider {
     ) -> Result<Option<spacesuit_core::codex::AppServerProcess>, ProviderFailure> {
         DockerFoundationProvider::discover_app_server(self, resources, instance, runtime)
     }
+    fn retained_services_need_recovery(
+        &mut self,
+        request: AppServerRequest<DockerResourceSet>,
+    ) -> Result<bool, ProviderFailure> {
+        self.retained_service_failure_hint(request)
+    }
+    fn observe_protection(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        self.observe_retained_protection(resources)
+    }
     fn observe_recovery(
         &mut self,
         request: AppServerRequest<DockerResourceSet>,

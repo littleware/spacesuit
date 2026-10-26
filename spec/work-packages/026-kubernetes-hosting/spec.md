@@ -49,6 +49,18 @@ and is not required for installation or execution.
 
 ## Required behavior
 
+The owner authorized implementation of the 2026-10-25 retained-service
+amendment: a 60-second lightweight detection loop, independent ongoing security monitoring and
+full fresh validation before recovery, local validation and a new pull request.
+Installation and changes to running environments are not authorized. Independent
+SSH-only recovery is deferred. FR-HOST-CONTROL-009, SPEC-HOST-CONTROL-009 and
+TC-CON-HOST-CONTROL-002 carry the directly amended requirement, timing parameters
+and executable scenario intent. One selected environment per quiet interval
+intentionally increases recovery latency. No readiness cache, authority change,
+new public interface or release/qualification verdict is introduced. This amendment's
+authorization is limited to the narrower existing recovery behavior; the plan
+and tasks define its handoff.
+
 The owner-directed 2026-10-23 launch-feedback amendment requires a live terminal
 status line that describes the current launch step and shows advancing elapsed
 time or activity throughout preparation and waiting. The owner's installed test

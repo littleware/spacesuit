@@ -26,9 +26,6 @@ const QUEUE_LIMIT: usize = 2 * CONNECTION_LIMIT;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 const DISCONNECT_CHECK: Duration = Duration::from_millis(100);
-const SERVICE_RECOVERY_IDLE_INTERVAL: Duration = Duration::from_secs(5);
-const SERVICE_RECOVERY_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
 enum Work<R: RuntimeResources = spacesuit_provider_docker::DockerResourceSet> {
     Control(
         RuntimeControllerControlRequest,
@@ -493,11 +490,14 @@ pub(super) fn serve<R: RuntimeResources>(
         launch_waiters: Vec::new(),
     };
     let mut recovery_cursor = None;
+    let mut protection_cursor = None;
+    let mut reported_protection_failure = false;
     let mut reported_recovery_failure = false;
     let mut reported_update_failure = false;
     let mut reported_control_failure = false;
     let mut control_renewal_at = Instant::now();
-    let mut service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+    let mut service_schedule = QuietInterval::new(Instant::now(), SERVICE_RECOVERY_IDLE_INTERVAL);
+    let mut protection_schedule = QuietInterval::new(Instant::now(), PROTECTION_IDLE_INTERVAL);
     let mut cleanup_retry_at = Instant::now();
     loop {
         if let Some((deployment, client, acceptor)) = &private_control
@@ -513,7 +513,7 @@ pub(super) fn serve<R: RuntimeResources>(
                 );
             }
             reported_control_failure = failed;
-            control_renewal_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+            control_renewal_at = Instant::now() + MAINTENANCE_INTERVAL;
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -525,7 +525,7 @@ pub(super) fn serve<R: RuntimeResources>(
         {
             // Also bound failures that precede a durable retry write, such as
             // unavailable Controller storage. Other service work keeps its pace.
-            cleanup_retry_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+            cleanup_retry_at = Instant::now() + MAINTENANCE_INTERVAL;
         }
         let update_failed = owner.service.tick_codex_preparation(now).is_err();
         if update_failed && !reported_update_failure {
@@ -555,11 +555,17 @@ pub(super) fn serve<R: RuntimeResources>(
                 connection: connection.map(Box::new),
             });
         }
-        let recovery_wait = if owner.service.service_recovery_pending() {
-            SERVICE_RECOVERY_POLL_INTERVAL
-        } else {
-            service_recovery_at.saturating_duration_since(Instant::now())
-        };
+        let monotonic_now = Instant::now();
+        let mut recovery_wait = service_schedule
+            .wait(monotonic_now, owner.service.service_recovery_pending())
+            .min(protection_schedule.wait(
+                monotonic_now,
+                owner.service.protection_observation_pending(),
+            ));
+        if private_control.is_some() {
+            recovery_wait =
+                recovery_wait.min(control_renewal_at.saturating_duration_since(monotonic_now));
+        }
         let wait = owner
             .service
             .collaboration_cleanup_wait_bound(now)
@@ -570,14 +576,40 @@ pub(super) fn serve<R: RuntimeResources>(
         match requests.recv_timeout(wait) {
             Ok(work) => {
                 owner.handle(work)?;
-                service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+                service_schedule.reset(Instant::now());
+                protection_schedule.reset(Instant::now());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                let protection_pending = owner.service.protection_observation_pending();
+                if protection_pending || Instant::now() >= protection_schedule.due {
+                    let result = if protection_pending {
+                        owner.service.poll_protection_observation()
+                    } else {
+                        owner
+                            .service
+                            .start_protection_observation(&mut protection_cursor)
+                    };
+                    if !owner.service.protection_observation_pending() {
+                        protection_schedule.reset(Instant::now());
+                        let failed = result.as_ref().map_or(true, |receipt| {
+                            receipt
+                                .as_ref()
+                                .is_some_and(|receipt| receipt.error_code.is_some())
+                        });
+                        if failed && !reported_protection_failure {
+                            eprintln!(
+                                "Retained security observation is blocked; inspect the affected environment."
+                            );
+                        }
+                        reported_protection_failure = failed;
+                        owner.complete_wait()?;
+                    }
+                }
                 let pending = owner.service.service_recovery_pending();
-                if !pending && Instant::now() < service_recovery_at {
+                if !pending && Instant::now() < service_schedule.due {
                     continue;
                 }
                 let result = if pending {
@@ -585,7 +617,7 @@ pub(super) fn serve<R: RuntimeResources>(
                 } else {
                     owner.service.start_service_recovery(&mut recovery_cursor)
                 };
-                if pending && owner.service.service_recovery_pending() {
+                if owner.service.service_recovery_pending() && matches!(&result, Ok(None)) {
                     continue;
                 }
                 let failed = match result {
@@ -601,7 +633,9 @@ pub(super) fn serve<R: RuntimeResources>(
                     Ok(None) => false,
                     Err(_) => true,
                 };
-                service_recovery_at = Instant::now() + SERVICE_RECOVERY_IDLE_INTERVAL;
+                if !owner.service.service_recovery_pending() {
+                    service_schedule.reset(Instant::now());
+                }
                 owner.complete_wait()?;
                 if failed && !reported_recovery_failure {
                     eprintln!(

@@ -53,6 +53,61 @@ pub fn runtime_facts_command() -> Vec<String> {
     .collect()
 }
 
+/// Protected path structure and modes, without reading compatibility manifests
+/// or executing Codex. Root-owned packages use the same path protections as
+/// full runtime inspection.
+pub fn protection_check_command() -> Vec<String> {
+    [
+        "/bin/sh",
+        "-c",
+        CODEX_PROTECTION_CHECK_SCRIPT,
+        "spacesuit-protection-inspection",
+        CODEX_PACKAGE_PATH,
+    ]
+    .into_iter()
+    .chain(ROOT_PATHS.iter().map(|(path, _)| *path))
+    .chain(["/run/spacesuit/radio/inbox", "/run/spacesuit/radio/outbox"])
+    .map(str::to_owned)
+    .collect()
+}
+
+pub fn valid_root_protection_check(checks: &[u8]) -> bool {
+    let Some((target, modes)) = std::str::from_utf8(checks)
+        .ok()
+        .and_then(|value| value.split_once('\0'))
+    else {
+        return false;
+    };
+    let target_matches = target.trim() == CODEX_IMAGE_PACKAGE_NAME
+        || target
+            .trim()
+            .strip_prefix(CODEX_RUNTIME_PACKAGE_PREFIX)
+            .is_some_and(|digest| {
+                digest.len() == 24 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+    target_matches
+        && modes.lines().eq(ROOT_PATHS
+            .iter()
+            .map(|(_, mode)| *mode)
+            .chain(["1000:700", "1000:700"]))
+}
+
+const CODEX_PROTECTION_CHECK_SCRIPT: &str = r#"set -eu
+auxiliary="$1/codex-resources/zsh/bin/zsh"
+if test ! -e "$1/codex-resources/zsh" && test ! -L "$1/codex-resources/zsh"; then
+    auxiliary="$1/codex-resources/voice/bin/codex-voice-host"
+fi
+for path in "$1/codex-resources" "$(dirname "$(dirname "$auxiliary")")" "$(dirname "$auxiliary")" "$auxiliary"; do
+    test ! -L "$path"
+done
+test -f "$auxiliary"
+readlink -- "$1"
+printf '\0'
+shift
+stat --dereference --format=%u:%a -- "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" \
+    "$auxiliary" "${10}" "${11}" "${12}" "${13}" "${14}" "${15}"
+"#;
+
 /// The command returns fixed NUL framing; these are observations from a
 /// provider-selected running environment, never launch admission evidence.
 pub fn parse_runtime_facts(
@@ -430,3 +485,35 @@ sync -f "$root"
 if test "$mode" != stage; then publish_codex; fi
 
 "#;
+
+#[cfg(test)]
+mod protection_tests {
+    use super::*;
+
+    const IMAGE: &str = "codex-package-image\n\0\
+0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n\
+0:444\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
+
+    #[test]
+    fn protection_checks_require_complete_expected_structure_owners_and_modes() {
+        assert!(valid_root_protection_check(IMAGE.as_bytes()));
+        let published = IMAGE.replace(
+            "codex-package-image",
+            "codex-package-runtime-0123456789abcdef01234567",
+        );
+        assert!(valid_root_protection_check(published.as_bytes()));
+        for invalid in [
+            IMAGE.replacen("0:555", "1000:555", 1),
+            IMAGE.replacen("0:555", "0:755", 1),
+            IMAGE.replacen("0:444", "0:644", 1),
+            IMAGE.replacen("1000:700", "0:700", 1),
+            IMAGE.replacen("1000:700", "1000:777", 1),
+            IMAGE.replace("codex-package-image", "../outside-package"),
+            IMAGE.replace("codex-package-image", "codex-package-runtime-invalid"),
+            IMAGE.replacen("0:555\n", "", 1),
+            format!("{IMAGE}0:555\n"),
+        ] {
+            assert!(!valid_root_protection_check(invalid.as_bytes()));
+        }
+    }
+}

@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-18'
+updated: '2026-10-25'
 verifies: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -59,21 +59,158 @@ compute and a native strong-mode project. Use synthetic secret canaries only.
    existing service recovery restores only services and preserves SSH identity,
    workspace/history and compute identity. Healthy services are reused. Stopped,
    absent, foreign and restricted compute are never started/replaced by recovery.
-   Observe the existing five-second quiet interval and one-environment selection;
-   permit only one read-only worker in flight. Block its provider survey and prove
-   queued owner work and independent health/quota reads still complete. Return a
-   healthy result and prove its owner acceptance adds no provider call.
-   While a worker is blocked, change the selected profile, resources, generation,
-   pending operation, drain or storage state; its stale completion must change
-   neither readiness nor effects. Reopen the owner with no worker result and retain
-   existing journal reconciliation. Failed service inspection is not absence;
-   degraded/revoked protection never supplies current process facts from history.
-   Actual recovery still applies current effect checks, preserves the same journal
-   identity and never repeats uncertain agent work. Deterministic call counts may
-   prove this boundary; live counts remain observations.
+   Apply the parameterized detection, security and validation scenarios below.
+   Deterministic call counts prove operation classes and ordering; measured live
+   counts remain observations and include independent security work separately.
 7. Inspect redacted public receipts and logs for absence of synthetic secret
    bytes/private paths. Private selected inputs stay in owned restrictive storage;
    Hub session/provider credentials stay outside the Controller.
+
+## Retained-service detection scenarios (2026-10-25)
+
+The owner authorized these scenarios and the bounded implementation. Use the existing fake monotonic clock, provider fault/barrier seams and
+call recorder. Bind D and S directly to the detection and security quiet-second
+parameters in SPEC-HOST-CONTROL-009; let delta be one positive clock tick smaller
+than both intervals. Zero-duration observations below are deterministic fixtures,
+not a claim about live provider latency. The adapter must consume these parameters
+and example outcomes, arrange state, call real behavior and compare results;
+production observations must not supply their own expected answers.
+
+```gherkin
+Feature: Lightweight detection with independent security and fresh recovery proof
+
+  Scenario Outline: Ordinary detection observes its quiet boundary
+    Given one eligible environment and no owner requests or pending journal work
+    And the detection quiet period begins at startup or the last attempt completion
+    When the fake clock advances by <elapsed>
+    Then <attempts> service detection attempts have started
+    Examples:
+      | elapsed   | attempts |
+      | D - delta | 0        |
+      | D         | 1        |
+      | D + delta | 1        |
+
+  Scenario: Completion and queued owner work postpone the next detection
+    Given a detector completes with success failure or stale-result discard at time C
+    When time reaches C + D - delta
+    Then no new detection attempt has started
+    When an administration or control request completes at time Q before C + D
+    Then the next detection is due at Q + D and queued requests still take priority
+    And security and maintenance ticks do not postpone that detection deadline
+
+  Scenario: Selection rotates without a burst or a per-environment minute guarantee
+    Given N continuously eligible environments and zero-duration attempts with no owner work
+    When N detection intervals elapse
+    Then each environment has been selected once with one selection per interval
+    And no second service worker starts while the selected attempt remains blocked
+    And queued owner requests and independent health and quota reads still complete
+
+  Scenario: A healthy sample is a no-op hint
+    Given owned compute with the expected app-server and required attachment
+    When lightweight detection completes and the owner accepts its unchanged binding
+    Then no full package compatibility audit or codex version command has run
+    And no preparation session handshake responsiveness probe or mutation has run
+    And acceptance adds no provider call or full validation
+    And readiness and recorded full-verification evidence are unchanged
+
+  Scenario Outline: Only a proven missing service is restored
+    Given eligible running default-allow compute with <missing> missing
+    When detection requests full validation
+    And full current ownership runtime package security storage and authority validation passes
+    And the same service absence and effect-specific checks still hold before action
+    Then the existing owner journals and restores <missing>
+    And <preserved> remains unchanged
+    And SSH host keys workspace history and environment and compute identities survive
+    And recovery preserves existing receipt and generation semantics
+    Examples:
+      | missing            | preserved                  |
+      | app-server         | healthy SSH service        |
+      | app-server and SSH | unrelated services         |
+
+  Scenario Outline: Apparent failure is not permission to restart a healthy service
+    Given detection indicates a possible service or attachment failure
+    When fresh validation observes <condition>
+    Then no app-server restart or new process generation is produced
+    And no agent work is replayed
+    Examples:
+      | condition                                         |
+      | the service returned before validation            |
+      | only the required attachment is unavailable        |
+      | the service returned at the final pre-effect check |
+
+  Scenario Outline: Uncertain or refused observations cannot establish absence
+    Given detection or full validation encounters <fault>
+    When the owner handles that stage result
+    Then no service-only repair is admitted from that result and no readiness proof is refreshed
+    And any successful protection observation retains its independent meaning
+    And an ordinary failed attempt waits a new D before another detection
+    Examples:
+      | fault                                                |
+      | provider unavailable or inspection timed out          |
+      | incomplete or malformed process or socket observation |
+      | conflicting executable UID or process generation      |
+      | changed ownership boot or resource identity            |
+      | incompatible package or refused protected-path modes  |
+
+  Scenario Outline: Both stages reject stale state and changed physical facts
+    Given a detection or full-validation worker is blocked on the selected environment
+    When <change> occurs before acceptance or the effect boundary
+    And the original result is delivered
+    Then it causes no service recovery or readiness change
+    And an explicit stop remains stopped with healthy unrelated work preserved
+    Examples:
+      | change                                                    |
+      | registration profile or authentication source changes     |
+      | environment process generation or resource binding changes |
+      | compute is stopped removed or replaced                     |
+      | Codex activation update or drain becomes pending           |
+      | storage transfer or another conflicting operation starts   |
+
+  Scenario: Security monitoring retains its independent cadence and consequences
+    Given no detector is due or a service detector or validator is blocked
+    And a security quiet period starts at time B with no queued owner request
+    When time reaches B + S - delta
+    Then no periodic security observation for that period has started
+    When time reaches B + S
+    Then security observation proceeds without waiting for service detection
+    And it checks current ownership boot security mount and network bindings
+    And it checks protected package paths and Radio directory ownership and modes
+    When Kubernetes protection observation is unavailable
+    Then admitted same-boot continuation survives and new authority is blocked
+    When current Kubernetes protection drift is positively observed
+    Then the existing owner applies drop-all and stop or fencing independently of repair
+    And service-inspection failure cannot erase that protection result
+
+  Scenario: A permission change is detected without a missing service
+    Given the app-server remains present in owned compute
+    When a protected package path or Radio directory gains an incompatible owner or mode
+    Then the independent security observation reports the current refusal
+    And service presence cannot establish current security or authorize recovery
+    And consuming operations retain their existing permission and identity checks
+
+  Scenario: Controller restart discards hints and reconciles original intent
+    Given the Controller stops after a detection hint or a journaled service effect
+    When the same Controller state is reopened
+    Then no prior worker result is reused and the first ordinary detector waits D
+    And admitted unfinished work follows existing reconciliation without waiting D
+    And fresh validation of original resources precedes any remaining effect
+    And uncertain service effects are inspected without duplicate starts or turn replay
+
+  Scenario: Ordinary operations keep their own checks and scheduling
+    Given periodic detection is not due
+    When normal launch connection package activation or requested execution is admitted
+    Then its existing current identity security package and authority checks still run
+    And it does not wait for the detection timer or use a detection hint as authority
+    And TLS renewal collaboration cleanup and update scheduling keep their existing timing
+```
+
+Retain step 6's explicit stopped, absent, foreign and restricted-compute refusal
+fixtures for full validation even if ordinary detector selection skips them.
+Count actual provider operations separately for detection, security observation,
+full validation and effect checks. Live healthy idle counts and isolated failure experiments require separate
+authorization; local deterministic checks establish call classes and ordering. Report detection wait plus validation/repair time, N-environment
+revisit delay and queued-work delay separately. No CPU reduction, recovery deadline
+or fixed total exec budget is established by these scenario expectations.
 
 ## Expected results
 

@@ -29,6 +29,43 @@ use spacesuit_runtime::{
     ControllerAdminRequest, ControllerAdminResponse, RuntimeControllerService,
 };
 
+#[cfg(any(unix, test))]
+const SERVICE_RECOVERY_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(any(unix, test))]
+const PROTECTION_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(unix)]
+const MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(any(unix, test))]
+const SERVICE_RECOVERY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+#[cfg(any(unix, test))]
+struct QuietInterval {
+    interval: std::time::Duration,
+    due: std::time::Instant,
+}
+
+#[cfg(any(unix, test))]
+impl QuietInterval {
+    fn new(now: std::time::Instant, interval: std::time::Duration) -> Self {
+        Self {
+            interval,
+            due: now + interval,
+        }
+    }
+
+    fn reset(&mut self, now: std::time::Instant) {
+        self.due = now + self.interval;
+    }
+
+    fn wait(&self, now: std::time::Instant, pending: bool) -> std::time::Duration {
+        if pending {
+            SERVICE_RECOVERY_POLL_INTERVAL
+        } else {
+            self.due.saturating_duration_since(now)
+        }
+    }
+}
+
 const DEFAULT_CONTROL_SOCKET: &str = "/run/spacesuit/runtime-controller/control.sock";
 const DEFAULT_ADMIN_SOCKET: &str = "/run/spacesuit-runtime-controller-admin/admin.sock";
 const DEFAULT_STATE_ROOT: &str = "/var/lib/spacesuit/runtime-controller";
@@ -1198,6 +1235,79 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    fn observation_parameters() -> (std::time::Duration, std::time::Duration) {
+        let specification = include_str!(
+            "../../../../spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md"
+        );
+        let seconds = |name: &str| {
+            specification
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap()
+        };
+        (
+            std::time::Duration::from_secs(seconds("retained_service_detection_quiet_seconds:")),
+            std::time::Duration::from_secs(seconds("security_observation_quiet_seconds:")),
+        )
+    }
+
+    #[test]
+    fn retained_detection_uses_canonical_quiet_boundaries_and_independent_security() {
+        let (d, security) = observation_parameters();
+        assert_eq!(SERVICE_RECOVERY_IDLE_INTERVAL, d);
+        assert_eq!(PROTECTION_IDLE_INTERVAL, security);
+        let now = std::time::Instant::now();
+        let delta = std::time::Duration::from_millis(1);
+        let testcase = include_str!(
+            "../../../../spec/modules/host-control/testcases/contract/TC-CON-HOST-CONTROL-002.md"
+        );
+        let examples = testcase
+            .split("| elapsed   | attempts |")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .take_while(|line| line.trim().starts_with('|'));
+        for example in examples {
+            let columns = example.split('|').map(str::trim).collect::<Vec<_>>();
+            let elapsed = match columns[1] {
+                "D - delta" => d - delta,
+                "D" => d,
+                "D + delta" => d + delta,
+                other => panic!("unknown canonical elapsed value: {other}"),
+            };
+            let expected: usize = columns[2].parse().unwrap();
+            let schedule = QuietInterval::new(now, SERVICE_RECOVERY_IDLE_INTERVAL);
+            assert_eq!(
+                usize::from(schedule.wait(now + elapsed, false).is_zero()),
+                expected
+            );
+        }
+        let mut detection = QuietInterval::new(now, d);
+        let mut protection = QuietInterval::new(now, security);
+        assert!(!protection.wait(now + security - delta, false).is_zero());
+        assert!(protection.wait(now + security, false).is_zero());
+        assert!(!detection.wait(now + security, false).is_zero());
+        // A blocked service observation polls without occupying the independent worker.
+        assert_eq!(
+            detection.wait(now + d, true),
+            SERVICE_RECOVERY_POLL_INTERVAL
+        );
+        protection.reset(now + security);
+        assert_eq!(detection.due, now + d);
+        // Success, failure and stale discard all use the same completion reset.
+        let completed = now + d + security;
+        detection.reset(completed);
+        assert!(!detection.wait(completed + d - delta, false).is_zero());
+        assert!(detection.wait(completed + d, false).is_zero());
+        let request_completed = completed + security;
+        detection.reset(request_completed);
+        assert_eq!(detection.due, request_completed + d);
+    }
 
     #[test]
     fn framing_is_bounded_and_round_trips_a_closed_health_request() {

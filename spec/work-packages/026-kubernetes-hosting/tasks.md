@@ -11,6 +11,23 @@ plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 
 # Ordered implementation tasks
 
+### Retained-service follow-up (2026-10-25)
+
+The owner authorizes the direct FR-HOST-CONTROL-009, SPEC-HOST-CONTROL-009 and
+TC-CON-HOST-CONTROL-002 amendments, this package bundle and their narrow runtime
+implementation. Implement the 60-second detector, independent security monitoring
+and full fresh validation before existing journaled app-server recovery. Defer
+SSH-only repair and preserve current generation behavior; the standing generation
+requirement gap remains recorded in the plan. Run scoped canonical
+validation before code, then focused behavioral/provider checks and review; record
+commands and results in the plan and open a new PR. Leave installed artifacts and
+running environments unchanged. Live measurements and G12 remain unproven.
+
+Status: implementation and scoped local validation complete, with commands and
+results in the plan. Earlier full document validation is reused. SSH-only repair,
+the pre-existing generation-contract gap, live measurements and G12 remain open.
+Installation and running-environment changes were not performed.
+
 Owner correction (2026-10-25): ARM64 and AMD64 are both required, selected from
 native backend facts. The Windows test cell never limits product architecture.
 The plan's native architecture correction reopens the directly affected T003/T004
