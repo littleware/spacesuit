@@ -767,6 +767,17 @@ a separate cleanup resume. OrbStack's allocation stayed unchanged. Full amended
 specification validation passed in 46.655 s; the running harness includes the
 committed OOM repair at `353f8aa` with the production `c90f935` execution overlay.
 
+The complete K19 model-outage selection **passed in 413.29 s**. Independently
+observed denied HTTPS traffic left the original turn active and its work marker
+absent; restoration resumed that exact turn, then completed new useful work
+without replay. Controller, environment, process and claim identities stayed
+unchanged. The complete K19 package-outage selection **passed in 469.53 s** using
+the approved 0.163.0 reference: a real release-channel failure preserved verified
+running work, and restored 0.164.0 package preparation recovered while protected
+work stayed active. The staged artifact digest, immutable tests, exact expected
+turns, recovered work and retained identities passed. Both selections completed
+public removal and the independent exact cluster/profile/storage baseline.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
