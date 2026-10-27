@@ -495,12 +495,19 @@ the owned builder was stopped afterward. Production full validation passed befor
 and after the change (47.289 s and 47.398 s). Existing live results retain their
 original pins; this artifact repair changes no package or executable.
 
+Committed-image read-back caught host/container ownership inherited by the
+temporary copy adapter. Explicit root-owned archive import corrected that adapter;
+all four final artifacts passed exact hashes, root ownership, `0444` file modes
+and traversable notice-directory checks. The superseded images and every
+inspection container were removed. The production Dockerfiles already copy these
+files as root; no further product change was needed.
+
 | Notice-only image | Immutable digest (`sha256:`) |
 | --- | --- |
-| Engine | `5477dac6c2d2659343909d640d8d39f4676d0b9456ca86e0335facaccff525c4` |
-| Hub | `289b4ca96a99f0974c91f57f5c6a736db1175d78f4418e0c4b81c82917126116` |
-| Base | `936bc2d50e87fe879acd38cf5e16267e3be85197cd107d0fe7b5f36f516db1f5` |
-| Controller | `2ebe5fea1290e70879f69ca0a0d1c902e71616f17583bab54c4574f2ada35cc3` |
+| Engine | `82e70e60e2a869a20ac32042d4a35fe97d7f0b796f227e7beef221cd3c07fc08` |
+| Hub | `fbce0fbeaea291715061d54771f75282f4b3932a5ca339e0ac33959a58d5e5fd` |
+| Base | `350b2b402c3217cf27530f3eeaada578c3e951b76fe184bea336dbb7f44fa942` |
+| Controller | `a531faa2e50573238f404c2deb1d2f6a13dfba6d05035694ec66c2deef37c4f7` |
 
 The current-candidate K19 selection
 `installation::live_tests::model::outages_slack::slack_outage_preserves_task_and_recovers_without_replay`
