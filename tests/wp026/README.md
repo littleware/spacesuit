@@ -789,6 +789,23 @@ the unchanged enforcement root. A separate read-only check confirmed the deferre
 K09 fixture still has its original running Pod/container/image and zero restarts;
 no Desktop connection or timed Stop helper was started.
 
+The complete Controller upgrade/rollback selection
+`installation::live_tests::model::system_upgrade::registered_model_work_continues_through_controller_upgrade_and_rollback`
+**passed in 501.45 s** with the rebuilt production Controller and its distinct
+compatible successor. Both transitions preserved the environment, claims and
+same upstream thread while independently tested edits completed. Unsupported
+retained state caused the expected startup exit and diagnostic without changing
+the stored bytes; restoration resumed useful work. Public removal and the
+independent exact cluster, profile and shared-storage baseline passed.
+
+The corresponding Hub upgrade/rollback selection
+`installation::live_tests::model::system_upgrade::registered_model_work_continues_through_hub_upgrade_and_rollback`
+**passed in 384.93 s**. Upgrade, compatible rollback and restored
+unsupported state each preserved healthy work, the managed process, runtime,
+exact claims and the same upstream thread. Independent edits/tests, retained
+Hub credential and Controller binding checks, public removal and the independent
+exact baseline passed.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
