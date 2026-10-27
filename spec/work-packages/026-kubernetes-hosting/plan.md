@@ -53,6 +53,19 @@ evidence; add no dependency, process or product behavior. Validate the intent,
 run focused formatting and test-target lint, rebuild the existing release harness,
 then rerun the complete partial-creation quota case and independent cleanup.
 
+The running-store fixture on OrbStack reported ENOSPC before `sync -f`, but the
+subsequent free-block observation still showed space. A guarded append to that
+same synthetic filler followed by another flush reached zero available blocks.
+Keep the existing capped filesystem and exact ownership guards; repeat only the
+fixture's block-sized filler writes and flushes within a fixed finite bound until
+the post-flush free-block count is zero. Every write must still report ENOSPC and
+the underlying shared store must retain its safety margin. This harness-only
+amendment touches `capped_disk.rs` and concise evidence, with no product change,
+new process, dependency or store. Validate the intent, rebuild and lint the
+runtime harness, then repeat the full running-store and image-seed assertions.
+Remove any preserved filler, mount and loop device only under their exact recorded
+identities and confirmed writer quiescence, then use public runtime removal.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
