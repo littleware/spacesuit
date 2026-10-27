@@ -721,6 +721,29 @@ validation passed in 46.049 s, release Clippy in 15.30 s, the release harness
 rebuilt in 80.10 s, and formatting of the changed Rust file plus whitespace
 checks passed. A separate complete diagnostic repeat is running.
 
+That diagnostic repeat captured the actual four-GiB group OOM: leaf counters
+`[max, oom, oom_kill, oom_group_kill]` changed from `[0, 0, 0, 0]` to
+`[182, 1, 5, 1]`, with zero workload swap and unchanged ancestor OOM counters.
+Automatic fresh admission, retained immutable tests/data and useful work on the
+same thread passed. The complete selection nevertheless **failed in 209.86 s**
+because public removal returned incomplete. Its retained request and physical
+progress were preserved; no manual resource deletion was used. Resuming that
+original public request **passed in 174.95 s**, followed by the independent exact
+baseline and restoration of the original memory limits and scheduling taints.
+The first incomplete result remains unexplained and is not converted into a pass.
+
+The next complete attempt **failed in 339.23 s** because the 50-ms shell observer
+read `ENODEV` after the empty cgroup was removed. Public cleanup and the original
+resource/scheduling baseline passed. The witness now registers kernel file-change
+notifications, reads the already opened exact descriptors without per-read
+subprocesses, and arms its marker only after registration and counter readback.
+It reuses the fixture's Python interpreter through its pinned root while remaining
+outside the pressured cgroup. No package, binary or retained process is added;
+all original kernel, identity, headroom, swap, deadline and cleanup assertions
+remain. Intent validation passed in 46.334 s, release Clippy in 14.99 s, the
+release harness rebuilt in 79.26 s, and embedded Python syntax plus changed-file
+formatting checks passed. The complete event-notification repeat is running.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

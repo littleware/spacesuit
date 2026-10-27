@@ -147,6 +147,17 @@ stage and numeric result before fixture cleanup. Preserve all prerequisite and
 kernel-evidence assertions; use this diagnostic to resolve the actual fixture
 condition rather than treating a missing ready marker as an OOM result.
 
+The actual OOM repeat exposed a witness race: container cleanup can remove the
+empty cgroup before the 50-ms shell poll reads its final counters. Replace that
+poll with kernel change notification and direct reads of the already opened
+exact counter descriptors. Run the existing fixture Python interpreter outside
+the pressured cgroup; add no binary, package or retained process. Keep before/after
+group-kill evidence, original process/cgroup identity, zero workload swap,
+unchanged ancestor OOM counters, the same deadline and exact marker cleanup.
+An unreadable counter remains failure. Limit this repair to the existing OOM
+harness and concise evidence, validate intent and lint/rebuild before a complete
+repeat with public cleanup and restoration of the original resource allocation.
+
 The worker-loss case has the same recovery-observation interference: its
 three-second Controller connection query resets the service quiet interval.
 Derive that interval from the existing canonical timing before each automatic
