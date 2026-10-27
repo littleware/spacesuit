@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-26'
+updated: '2026-10-27'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -46,6 +46,20 @@ and this plan note. Run focused provider validation and the unchanged installed
 K18 failure/cleanup journey with a locally inspectable, cluster-unavailable
 image input. Rebuild the affected native CLI and Controller, retain unaffected
 image pins, and keep fixture inputs and execution evidence in the harness PR.
+
+The continued installation checks exposed a cleanup race: writing the probe's
+completion marker can terminate its primary container before the exec reply is
+validated. Retain the marker command result, but resolve cleanup only from the
+existing bounded observation of the original Pod UID and container termination.
+Do not replay the command or accept failed/unknown observation as termination.
+Keep exact network retirement and UID-fenced Pod/claim deletion. Split the existing
+packet-protection failure into static bounded details for installation state,
+hosting-API denial and allowed HTTPS reachability, preserving probe order, checks
+and fail-closed behavior. This bounded production repair affects the existing
+qualification cleanup/check functions and this plan, with no new interface,
+dependency, process or evidence store. Validate before implementation; run provider
+lint/tests, rebuild affected candidates, and verify installed setup, cleanup and
+the outstanding quota case. Keep the earlier failures and harness evidence separate.
 
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
