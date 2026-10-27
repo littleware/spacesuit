@@ -355,6 +355,40 @@ node-profile and shared-storage checks passed. The previous 344.25-second remova
 failure did not recur, so the armed failure snapshot was not taken; its cause
 remains unproven rather than attributed to the host-only qualification repair.
 
+The first running-environment full-store selection **failed in 106.68 s** before
+creating a capped disk: OrbStack's matching ext4 kernel module was present on the
+VM but not loaded. Read-only checks bound the original node, mount namespace,
+claim and volume and confirmed no capped directory, loop device or mount existed.
+Public removal restored the exact cluster/profile/shared-storage baseline. A
+120-second wrapper expired during ordinary removal; resuming that same public
+removal completed. Its output contains both preview and final JSON records, so
+the independent reader selects the final `spacesuit.remove/v1` receipt.
+
+Loading OrbStack's supplied module with `modprobe ext4` made the unchanged
+filesystem prerequisite pass. The disposable helper used an existing image,
+no network, a read-only module mount and only the module-loading capability;
+it was removed immediately. The four newly loaded modules are recorded privately
+for removal after all capped-storage cases. No production code, assertion,
+memory allocation or filesystem substitute changed. The unchanged live selection
+is repeated with a separate log; its result remains pending.
+
+That repeat **failed in 124.65 s** after correctly mounting the capped ext4 disk
+in the workload. The filler write had failed with ENOSPC, but the post-flush
+filesystem still reported 22,908 KiB available. One append to the same
+inode-checked synthetic filler followed by another flush reported ENOSPC and
+zero available blocks. This diagnoses a fixture precondition, not a product
+full-store result. The existing filler now repeats block-sized writes and flushes
+at most ten times before its unchanged zero-free-space assertion; the outer
+120-second command bound and underlying-store safety margin remain.
+
+The preserved fixture was recovered under its original node, namespace, claim,
+volume, mount, loop, file and writer identities. Exact filler removal, public
+retained removal, confirmed writer quiescence, ordinary unmount/loop detach,
+original underlay verification, public full removal and exact cap-file deletion
+all completed. Independent cluster, absent-profile and empty-storage checks passed.
+The bounded intent passed full validation (46.832 s); the repaired harness passed
+warnings-denied release Clippy (17.20 s) and full validation (53.698 s).
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file

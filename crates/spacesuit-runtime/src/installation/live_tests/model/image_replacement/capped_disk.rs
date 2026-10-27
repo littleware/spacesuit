@@ -493,9 +493,14 @@ test "$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")" = "$mountns""#,
 if dd if=/dev/zero of="$2" bs=1048576 2>/dev/null; then exit 1; fi
 # A failed large write can leave free filesystem blocks. Append block-sized
 # writes; capture stderr before redirecting stdout into the owned filler.
-if diagnostic=$(dd if=/dev/zero bs=4096 2>&1 >> "$2"); then exit 1; fi
-case "$diagnostic" in *"No space left on device"*) ;; *) exit 1;; esac
-sync -f "$1"
+# The post-flush free count can be nonzero after ENOSPC. Observe it after
+# each flush before declaring the store full.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if diagnostic=$(dd if=/dev/zero bs=4096 2>&1 >> "$2"); then exit 1; fi
+    case "$diagnostic" in *"No space left on device"*) ;; *) exit 1;; esac
+    sync -f "$1"
+    test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" != 0 || break
+done
 test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" = 0
 test "$(df -Pk /var/lib/spacesuit-shared | awk 'NR==2 {print $4}')" -ge 1048576
 stat -c %d:%i "$2""#,
