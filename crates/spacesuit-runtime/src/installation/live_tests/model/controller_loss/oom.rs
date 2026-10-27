@@ -34,6 +34,28 @@ test "$(cat "$cg/memory.swap.max")" = 0
 stage=swap-use
 test "$(cat /proc/self/fd/6)" = 0
 current=$(cat "$cg/memory.current"); need=$((limit-current+536870912))
+node_limit=$(cat /sys/fs/cgroup/memory.max); node_used=$(cat /sys/fs/cgroup/memory.current)
+if test "$node_limit" != max && test "$((node_limit-node_used))" -lt "$need"; then
+    stage=pod-cache-preparation
+    file_before=$(awk '$1=="file" {print $2}' "$pod/memory.stat")
+    # Reclaim only the identified fixture Pod's caches; no global cache control
+    # or limit change. EAGAIN means partial reclaim, so actual headroom below
+    # remains authoritative. Reuse fixture Python outside the pressured group.
+    timeout -k 2 8 chroot /proc/self/fd/5 /usr/bin/python3 -I -c '
+import errno, os, sys
+fd = os.open(sys.argv[1].lstrip("/"), os.O_WRONLY, dir_fd=3)
+try:
+    os.write(fd, b"2147483648 swappiness=0")
+except OSError as error:
+    if error.errno != errno.EAGAIN:
+        raise
+finally:
+    os.close(fd)
+' "$pod/memory.reclaim"
+    printf 'OOM fixture cache preparation: pod_file_before=%s pod_file_after=%s node_used_before=%s node_used_after=%s\n' "$file_before" "$(awk '$1=="file" {print $2}' "$pod/memory.stat")" "$node_used" "$(cat /sys/fs/cgroup/memory.current)" >&2
+    test "$(cat /proc/self/fd/6)" = 0
+    current=$(cat "$cg/memory.current"); need=$((limit-current+536870912))
+fi
 available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
 stage="host-headroom available=$((available*1024)) need=$need"
 test "$((available*1024))" -ge "$need"

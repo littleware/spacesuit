@@ -744,6 +744,18 @@ remain. Intent validation passed in 46.334 s, release Clippy in 14.99 s, the
 release harness rebuilt in 79.26 s, and embedded Python syntax plus changed-file
 formatting checks passed. The complete event-notification repeat is running.
 
+That repeat **failed in 345.83 s** before allocation: the owned five-GiB worker
+held 1,770,938,368 bytes while the required remaining workload plus headroom was
+4,674,998,272 bytes. It did not arm the witness or establish an OOM result; public
+cleanup, exact baseline and original resource/scheduling restoration passed.
+The fixture now makes one bounded cache-reclaim request, only when needed and
+only against the exact identified test Pod's cgroup, with swappiness zero and a
+two-GiB request ceiling. It then rereads usage and enforces every original
+headroom and zero-swap check. This changes no limit and uses no global cache
+control. Its intent passed full validation in 45.906 s, embedded shell/Python
+syntax and changed-file formatting passed, release Clippy passed in 15.12 s,
+and the release harness rebuilt in 78.90 s. The full repeat remains required.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

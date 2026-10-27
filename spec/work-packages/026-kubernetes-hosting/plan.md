@@ -158,6 +158,15 @@ An unreadable counter remains failure. Limit this repair to the existing OOM
 harness and concise evidence, validate intent and lint/rebuild before a complete
 repeat with public cleanup and restoration of the original resource allocation.
 
+The bounded readiness diagnostic also observed insufficient node headroom after
+fixture preparation. When necessary, request at most two GiB of proactive reclaim
+from only the already identified test Pod's cgroup, with swappiness zero, before
+taking the OOM baseline. Accept only the kernel's documented partial-reclaim
+result; then reread actual memory usage and enforce the unchanged host/ancestor
+headroom and zero-swap requirements. Do not change any memory limit, use global
+cache controls or reclaim another workload. This is disposable fixture preparation
+using the same interpreter, not a production memory policy.
+
 The worker-loss case has the same recovery-observation interference: its
 three-second Controller connection query resets the service quiet interval.
 Derive that interval from the existing canonical timing before each automatic
