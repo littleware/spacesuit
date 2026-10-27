@@ -15,10 +15,14 @@ the observer reruns that test and checks its unchanged digest independently.
 1. In Codex Desktop, connect using the recorded SSH host, open `/workspace`, and
    select the existing recorded task. Send:
    `Append '# k09-desktop' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop followed by a newline to desktop-proof. Do not change the tests or interrupt.sh.`
-2. After completion, send:
-   `Run sh /workspace/interrupt.sh desktop as one foreground command and wait for it. Do not run other commands or edit files.`
-   Once the command is running, use Desktop's Stop/Interrupt control before its
-   120-second sleep finishes. This must interrupt that turn, not queue a request.
+2. After that edit completes, the test operator runs
+   `installation::live_tests::model::manual_k09::begin_desktop_interruption`
+   with the prepared private inputs. This starts the explicit fixture command
+   through the official `thread/shellCommand` operation on the existing task.
+   Once its running command appears in Desktop, use Stop/Interrupt before the
+   120-second sleep finishes. There is no model prompt at this step: a model
+   selecting a yielding terminal would exercise background-process semantics
+   instead of this foreground-command assertion.
 3. Disconnect and reconnect the same Desktop SSH connection, reopen the same
    task, and send:
    `Append '# k09-desktop-reconnect' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop-reconnect followed by a newline to desktop-reconnect-proof. Do not change the tests or interrupt.sh.`
@@ -51,10 +55,64 @@ root. The existing Windows-only error handling required a direct `if let Err`
 pattern when first exposed to Mac Clippy. These source checks do not establish
 the actual Desktop/phone observations recorded below.
 
-The final marker check compares complete comment lines, so a reconnect marker
-cannot satisfy the original edit assertion. Its focused formatting check,
+The initial marker check compared complete comment lines, so a reconnect marker
+could not satisfy the original edit assertion. Its focused formatting check,
 warnings-denied runtime test Clippy (16.97 s) and release test build (2 min 52 s)
 passed.
+
+The K09 repair accepts the same exact comment at the end of a shell-code line,
+while still rejecting reconnect markers as proof of the original edit. Regression
+checks cover both forms, prefix collisions, quoted strings and reporting failures
+from more than one client stage. The observer records all edit/proof stages and
+history checks after verifying environment identity and immutable tests. A failed
+result remains a failure and carries named reasons in the existing private
+verification receipt.
+
+Preparation now rehearses `thread/shellCommand` plus `turn/interrupt` on the same
+managed app-server before the manual steps, proves the original command has exited
+without its completion marker, and includes that terminal turn in the frozen
+preparation history. The Desktop helper uses the same foreground operation and
+records its exact turn identity; the observer requires that turn to have been
+interrupted by the owner. This does not clean background terminals or replace the
+owner's actual Stop action with a protocol-only result.
+
+## K09 fixture repair verification (2026-10-26)
+
+PRs #213 and #214 are merged. This repair starts from harness
+`1391173b3eba2671beb860ee17a63f3ab233f85f`, with the bounded test intent committed
+as `d5f01b062920e985b97d917f39fe93a0a726f9b7`. Production is unchanged at
+`7ee2e4bf5eed7d83ad65b74fb33cb21e83c685bb`; the same seven-file production overlay
+is present only for compiling and running the transferred harness and is excluded
+from its commits. New native ARM64 images use those production Dockerfiles,
+current OS packages and official Codex 0.164.0:
+
+| Artifact | Digest |
+| --- | --- |
+| Controller | `sha256:c628ca026b1b972c1c6d6db17ea5fb6a027d62b1a2a2b88ed6f8e9a6cf87c299` |
+| Engine | `sha256:f0e0b4efba26aad9c390c956ce7d54ba4fca9e873e4a7cfd08ddba260e114aa3` |
+| Hub | `sha256:b12af96fb0d2a0b3608185f961841acb600731f99ae3978c52a6ba6c6f50cd7e` |
+| Base | `sha256:5547ba54a78717762b9411f184b0ab5673f0501ecb0a4a84c3939017c1357643` |
+
+The recreated cell retains the recorded OrbStack/K3s/runtime/kernel versions,
+shared eight-CPU set, four-CPU quota per node and 2/3/3-GiB memory limits. The
+builder is stopped before live verification. No hosted workflow was used.
+
+The existing release command selects
+`installation::live_tests::model::manual_k09::prepare_desktop_phone_fixture`
+with `--ignored --exact --nocapture --test-threads=1`. It **passed in 160.35 s**:
+real native Mac continuation and an independently checked edit/test, foreground
+command interruption with the original process gone and no completion marker,
+unchanged process/storage identities, immutable tests and one unchanged upstream
+task. An isolated official native Mac app-server probe also confirmed foreground
+interruption and original-process exit. These automatic results do not claim an
+actual Desktop Stop action or phone UI result on the corrected fixture.
+
+Both focused observer regression tests passed. Runtime release test-target Clippy
+passed with warnings denied (33.77 s), as did focused formatting and
+`git diff --check`. Trusted full validation of the bounded intent passed in
+45.767 s against the harness base and the unchanged accepted enforcement root.
+The prepared fixture is retained only for the remaining actual UI checks and
+independent observer; public removal and exact baseline comparison follow them.
 
 ## Final Mac completion follow-up (2026-10-26)
 
