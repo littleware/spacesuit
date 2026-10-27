@@ -756,6 +756,17 @@ control. Its intent passed full validation in 45.906 s, embedded shell/Python
 syntax and changed-file formatting passed, release Clippy passed in 15.12 s,
 and the release harness rebuilt in 78.90 s. The full repeat remains required.
 
+The complete group-OOM selection with these repairs **passed in 480.34 s**,
+including its resource wrapper. Actual four-GiB leaf counters changed from
+`[0, 0, 0, 0]` to `[57, 1, 5, 1]`; workload swap remained zero and ancestor OOM
+counters were unchanged. Automatic fresh admission, independently tested retained
+files, exactly one allocator attempt, unchanged earlier turns and useful new work
+on the same thread all passed. Public removal, the independent exact baseline,
+original 2/3/3-GiB memory/swap caps and original scheduling taints passed without
+a separate cleanup resume. OrbStack's allocation stayed unchanged. Full amended
+specification validation passed in 46.655 s; the running harness includes the
+committed OOM repair at `353f8aa` with the production `c90f935` execution overlay.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
