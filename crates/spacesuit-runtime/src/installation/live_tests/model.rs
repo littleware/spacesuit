@@ -10,7 +10,7 @@ pub(super) mod controller_loss;
 mod external_kubernetes;
 mod image_replacement;
 mod live_inputs;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod manual_k09;
 mod native_cancel;
 mod network;

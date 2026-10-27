@@ -1,5 +1,56 @@
 # WP-026 qualification harness transfer
 
+## Retained Mac Desktop and phone procedure
+
+The existing `model::manual_k09` preparation and observer are available on macOS
+as well as Windows. Preparation retains one owned environment and first proves
+an actual native Codex edit on its upstream thread. Keep its private `fixture.json`
+until verification and cleanup finish. The record supplies `desktopSshHost`,
+`threadId`, workspace and exact resource identities; never publish its contents.
+
+With that fixture prepared, perform these actual client actions in order. Do not
+create a new task or environment between steps. Each edit prompt includes a test;
+the observer reruns that test and checks its unchanged digest independently.
+
+1. In Codex Desktop, connect using the recorded SSH host, open `/workspace`, and
+   select the existing recorded task. Send:
+   `Append '# k09-desktop' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop followed by a newline to desktop-proof. Do not change the tests or interrupt.sh.`
+2. After completion, send:
+   `Run sh /workspace/interrupt.sh desktop as one foreground command and wait for it. Do not run other commands or edit files.`
+   Once the command is running, use Desktop's Stop/Interrupt control before its
+   120-second sleep finishes. This must interrupt that turn, not queue a request.
+3. Disconnect and reconnect the same Desktop SSH connection, reopen the same
+   task, and send:
+   `Append '# k09-desktop-reconnect' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop-reconnect followed by a newline to desktop-reconnect-proof. Do not change the tests or interrupt.sh.`
+4. Run the candidate's `spacesuit remote pair --registered-project
+   wp026-k09-clients` in a private terminal. Follow any official sign-in step and
+   enter its short-lived pairing code in the phone's Remote device-pairing screen.
+   Keep codes out of agent prompts, reports and public channels. Select this
+   environment's project and the same existing task on the phone, then send:
+   `Append '# k09-phone' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly phone followed by a newline to phone-proof. Do not change the tests or interrupt.sh.`
+5. Close and reopen the phone's Remote view, select the same task, and send:
+   `Append '# k09-phone-reconnect' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly phone-reconnect followed by a newline to phone-reconnect-proof. Do not change the tests or interrupt.sh.`
+
+Record actual Desktop and phone app versions and which actions completed. Run
+`installation::live_tests::model::manual_k09::verify_desktop_phone_fixture`
+with the same private inputs. It requires all five new turns, one interrupted
+Desktop turn, distinct proof bytes and edits, immutable tests, the interrupted
+shell's absence, one upstream task and unchanged environment/storage identities.
+The owner-deferred phone interruption is not executed or inferred. The independent
+receipt still needs the owner's actual UI report before K09 acceptance. Afterwards,
+remove the fixture through the public runtime-removal command and independently
+compare the original cluster and native-registration baselines.
+
+The final Mac observer adaptation compiled with Rust 1.94.1 in release mode and
+passed runtime test-target Clippy with warnings denied (17.73 s), focused formatting
+and `git diff --check`. The existing 16 performance-helper unit checks passed.
+Trusted full specification validation passed before implementation (71.349 s) and
+after the observer amendment (54.022 s), against harness base
+`1cec60b7ca0ef014f70081f9e4a5112daf646502` and the unchanged accepted enforcement
+root. The existing Windows-only error handling required a direct `if let Err`
+pattern when first exposed to Mac Clippy. These source checks do not establish
+the pending actual Desktop/phone observations.
+
 This branch carries the recovered WP-026 harness source for the remaining Mac validation.
 The owner requested this separate source branch on 2026-10-25. Keep it separate
 from product `main`.
