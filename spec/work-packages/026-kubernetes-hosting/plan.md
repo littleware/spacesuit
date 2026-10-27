@@ -84,6 +84,26 @@ existing detach behavior. This bounded harness repair affects the existing disk
 helper, storage case and concise evidence only. Validate the intent, lint and
 rebuild the harness, then repeat the complete Controller storage and cleanup case.
 
+The API-observation-loss check received the expected durable `Uncertain` launch
+receipt before its first response, but the fixture required an intermediate
+`Pending` response. The existing private full-ready exchange may return terminal
+completion within its wait. Accept either pending or the exact expected terminal
+refusal on that first observation, and retain original request/operation/environment
+identities, absent access, retry semantics, bounded query, no replay and restoration
+checks. This harness-only correction changes the existing observation-loss helper
+and concise evidence, without a product or interface change. Validate before
+implementation, rebuild and lint, then repeat the complete API and Engine loss
+cases. Preserve the separate incomplete-removal result and resume its original
+public request; a successful later cleanup does not establish its original cause.
+
+The subsequent API-loss run passed the refusal check, then its public-status
+parser treated existing metadata-only phase diagnostics on stderr as the machine
+enforcement envelope. Recognize only the current bounded phase/phase-link field
+shapes, valid digests, phase names and numeric timings. Continue requiring exactly
+one enforcement envelope and the existing provider-limitation notice count; reject
+unrecognized diagnostics. Keep this correction in the same harness helper, with
+a focused parser check, full intent validation, rebuild and complete live rerun.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

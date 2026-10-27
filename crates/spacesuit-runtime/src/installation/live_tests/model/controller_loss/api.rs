@@ -393,6 +393,61 @@ pub(super) fn wait_for_observation(
     }
 }
 
+fn phase_diagnostic(line: &str) -> bool {
+    let fields: Vec<_> = line.split(' ').collect();
+    let digest = |field: &str, key| {
+        field
+            .strip_prefix(key)
+            .is_some_and(|value| Digest::try_from(value.to_owned()).is_ok())
+    };
+    match fields.as_slice() {
+        ["spacesuit-phase", operation, phase, start, duration] => {
+            digest(operation, "operation=")
+                && phase.strip_prefix("phase=").is_some_and(|value| {
+                    !value.is_empty()
+                        && value
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || b".-".contains(&byte))
+                })
+                && start
+                    .strip_prefix("start_us=")
+                    .and_then(|value| value.parse::<u128>().ok())
+                    .zip(
+                        duration
+                            .strip_prefix("duration_us=")
+                            .and_then(|value| value.parse::<u128>().ok()),
+                    )
+                    .and_then(|(start, duration)| start.checked_add(duration))
+                    .is_some()
+        }
+        ["spacesuit-phase-link", parent, operation] => {
+            digest(parent, "parent=") && digest(operation, "operation=")
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn public_status_recognizes_only_valid_phase_metadata() {
+    let digest = Digest::of_text("status-operation");
+    let phase = format!(
+        "spacesuit-phase operation={digest} phase=native.controller-selection start_us=12 duration_us=34"
+    );
+    assert!(phase_diagnostic(&phase));
+    assert!(phase_diagnostic(&format!(
+        "spacesuit-phase-link parent={digest} operation={digest}"
+    )));
+    for invalid in [
+        phase.replace(digest.as_str(), "private-value"),
+        phase.replace("native.controller-selection", "/private/path"),
+        phase.replace("duration_us=34", "duration_us=unknown"),
+        format!("{phase} extra=value"),
+        r#"{"schema":"spacesuit.machine/v1"}"#.into(),
+    ] {
+        assert!(!phase_diagnostic(&invalid));
+    }
+}
+
 pub(super) fn public_status(
     project: &Id,
     environment: &Id,
@@ -453,6 +508,8 @@ pub(super) fn public_status(
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         if line == KUBERNETES_ENGINE_LIMITATION {
             notices += 1;
+        } else if phase_diagnostic(line) {
+            continue;
         } else {
             assert!(envelope.is_none(), "duplicate public enforcement envelope");
             envelope = Some(serde_json::from_str::<Value>(line).unwrap_or_else(|_| {
@@ -648,9 +705,15 @@ pub(super) fn controller_absence_requests(
         // alternative. The request itself is the attempted authority change.
         let (changed, _) = crate::native_kubernetes::prepare_project_with_image_resolver::<
             Box<dyn std::error::Error>,
-        >(root, configuration, &fixture.runtime, false, |_, _architecture| {
-            ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into)
-        })
+        >(
+            root,
+            configuration,
+            &fixture.runtime,
+            false,
+            |_, _architecture| {
+                ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into)
+            },
+        )
         .unwrap();
         assert_ne!(changed.plan_fingerprint, prepared.plan_fingerprint);
         let launch = crate::PreparedLaunch {
@@ -733,12 +796,29 @@ pub(super) fn deny_authority(
         panic!("valid fresh request did not reach installed admission")
     };
     first.validate().unwrap();
-    assert!(
-        first.outcome == FreshOutcome::Pending
-            && first.operation_id.is_some()
-            && first.environment_id.is_some()
-            && connection.is_none()
-    );
+    assert!(first.operation_id.is_some() && first.environment_id.is_some() && connection.is_none());
+    // The full-ready exchange may already observe terminal refusal. API loss
+    // cannot prove absence; denied engine exec leaves API observation intact.
+    let (outcome, error) = match cause {
+        ObservationLoss::ApiUnavailable => (
+            FreshOutcome::Uncertain,
+            RuntimeControllerErrorCode::Uncertain,
+        ),
+        ObservationLoss::EngineUnavailable => {
+            (FreshOutcome::Failed, RuntimeControllerErrorCode::Runtime)
+        }
+        _ => unreachable!(),
+    };
+    let refused = |receipt: &FreshReceipt| {
+        assert_eq!(
+            (receipt.outcome, receipt.error_code, receipt.retryable),
+            (outcome, Some(error), Some(true)),
+            "fresh launch did not retain the expected observation-loss refusal"
+        );
+    };
+    if first.outcome != FreshOutcome::Pending {
+        refused(&first);
+    }
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let ControllerAdminResponse::Launch {
@@ -761,23 +841,11 @@ pub(super) fn deny_authority(
                 && connection.is_none(),
             "fresh attempt changed identity or obtained access"
         );
+        if first.outcome != FreshOutcome::Pending {
+            assert_eq!(receipt, first, "terminal launch refusal changed on query");
+        }
         if receipt.outcome != FreshOutcome::Pending {
-            // API loss cannot prove absence; denied engine exec leaves API observation intact.
-            let (outcome, error) = match cause {
-                ObservationLoss::ApiUnavailable => (
-                    FreshOutcome::Uncertain,
-                    RuntimeControllerErrorCode::Uncertain,
-                ),
-                ObservationLoss::EngineUnavailable => {
-                    (FreshOutcome::Failed, RuntimeControllerErrorCode::Runtime)
-                }
-                _ => unreachable!(),
-            };
-            assert!(
-                receipt.outcome == outcome
-                    && receipt.error_code == Some(error)
-                    && receipt.retryable == Some(true)
-            );
+            refused(&receipt);
             return (authentication_receipt, receipt);
         }
         assert!(

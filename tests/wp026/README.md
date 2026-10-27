@@ -509,6 +509,15 @@ files as root; no further product change was needed.
 | Base | `350b2b402c3217cf27530f3eeaada578c3e951b76fe184bea336dbb7f44fa942` |
 | Controller | `a531faa2e50573238f404c2deb1d2f6a13dfba6d05035694ec66c2deef37c4f7` |
 
+At production `02115514adda7d05c35fc9b3460b1aa4ce84cc22`, the complete K31 source
+commands passed locally: `cargo fmt --all -- --check` (2.49 s),
+`cargo clippy --workspace --all-targets -- -D warnings` (58.50 s), and
+`cargo test --workspace` (217.74 s including compilation). The suite passed
+1,658 tests with zero failures; 32 live tests were ignored and are qualified by
+their separate installed commands. Compilation used two jobs. Trusted full
+specification validation at that exact production head passed in 46.835 s with
+the unchanged enforcement root. The production checkout remained clean.
+
 The current-candidate K19 selection
 `installation::live_tests::model::outages_slack::slack_outage_preserves_task_and_recovers_without_replay`
 with `--ignored --exact --nocapture --test-threads=1` **passed in 818.28 s**
@@ -524,6 +533,46 @@ and exact `during\nrecovered\n` output with no replay. Public removal passed;
 independent checks restored original node/namespace/PV identities, absent node
 profiles and empty shared storage on all three nodes. Slack channel cleanup
 retains the existing owner-managed exception.
+
+Three complete Controller/Hub outage selections passed with the repaired native
+candidate. Commands used the runtime release test binary with prefix
+`installation::live_tests::model::controller_loss::` and
+`--ignored --exact --nocapture --test-threads=1`:
+
+| Selection | Result |
+| --- | --- |
+| `registered_model_control_continues_during_controller_loss` | PASS, 501.48 s: useful model edits, steering, interruption and authenticated reconnect on the admitted boot. |
+| `registered_controller_absence_refuses_new_authority` | PASS, 448.21 s: four authority requests refused while deterministic useful work continued; boot, configuration, authentication, inventory and claims unchanged. |
+| `registered_model_control_continues_during_hub_loss` | PASS, 419.47 s: useful model work, steering, interruption and reconnect continued through Hub loss. |
+
+Each complete case restored its fault, passed public removal, and independently
+restored exact original node/namespace/PV identities, absent node profiles and
+empty owned shared storage.
+
+The first API-observation-loss selection failed in 236.00 s at a compound
+assertion requiring an intermediate `Pending` launch response. Its retained
+receipt already contained the required `Uncertain` / `RTC_UNCERTAIN`, retryable
+refusal with the original request and environment identities. The private
+full-ready exchange permits terminal completion before that first response.
+The harness now accepts the exact expected refusal either immediately or through
+the existing bounded query, retaining identity, no-access, replay and restoration
+assertions. A terminal first response must match its subsequent query exactly.
+
+That failed run also returned incomplete public removal. Resuming the original
+saved public request completed in 175.75 s and passed the independent baseline;
+its initial incomplete-removal cause is not established by that recovery.
+Intent validation passed in 46.155 s; release Clippy (15.40 s), rebuild (78.60 s)
+and amended full specification validation (46.745 s validator time) passed.
+The next API run passed the terminal-refusal check, then failed in 428.11 s when
+its public-status parser treated metadata-only phase diagnostics on stderr as
+the enforcement JSON envelope. Public removal and the independent exact baseline
+passed. The parser now recognizes only the defined phase/phase-link fields with
+valid digests, phase names and numeric timing, while retaining the single-envelope
+and exact limitation-notice assertions. Its intent passed full validation in
+46.308 s. The focused parser regression, release Clippy (14.21 s), release test
+build (84.49 s including the test), and amended full specification validation
+(64.790 s validator time) passed. Complete API/Engine-loss selections are repeated
+with separate logs.
 
 ## Final Mac completion follow-up (2026-10-26)
 
