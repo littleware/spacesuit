@@ -202,6 +202,16 @@ tampering and every closed-boot/package/claim assertion afterwards. Release
 test-target Clippy passed with warnings denied (15.32 s); the amended live result
 remains pending.
 
+The first status-observation amendment (`4c9249a`) passed full specification
+validation and rebuilt in 84 s. Its live run observed `Deferred` after 31.478 s
+but then failed the immediate environment-archive check: Controller preparation
+can precede delivery into that environment. Restore the original separate bounded
+archive/digest wait after observing preparation; the initial amendment incorrectly
+collapsed those two boundaries. This is another failed fixture attempt, not
+tamper-rejection evidence. Separately, all five existing public-content tests
+passed on production revision `f9f676f` in 0.335 s, resolving the historical
+public-content test failure for that current checkout.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file

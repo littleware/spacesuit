@@ -154,13 +154,14 @@ fn registered_strong_corrupted_package_is_refused_before_opening() {
             std::thread::sleep(Duration::from_secs(2));
         }
         // The observed mount supplies the path; basename is supervisor package::ARCHIVE.
+        // Controller preparation can precede delivery into this environment.
         let archive = format!("{}/.codex-staged.tar.gz", text(&mount["mountPath"]));
         exec(
             &project,
             &[
                 "/bin/sh",
                 "-c",
-                "set -eu; test -f \"$1\"; test \"$(sha256sum \"$1\" | cut -d' ' -f1)\" = \"$2\"",
+                "set -eu; for attempt in $(seq 1 180); do if test -f \"$1\"; then test \"$(sha256sum \"$1\" | cut -d' ' -f1)\" = \"$2\"; exit 0; fi; sleep 1; done; exit 1",
                 "verified-staging",
                 &archive,
                 &digest.as_str()[7..],
