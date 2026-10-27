@@ -17,6 +17,17 @@ rollout_strategy: registered-runtime
 
 ## Remaining Mac verification campaign (2026-10-26)
 
+The K18 Mac continuation exposed an immediate absence check after deleting
+non-Pod resources from an unfinished creation. Reuse the existing bounded,
+UID-checked deletion wait for pending deletions in the Kubernetes provider's
+partial-creation cleanup path. Keep the original journal, ownership, quotas and
+uncertainty on timeout or failed observation; add no retry protocol or new
+interface. The expected production footprint is that existing cleanup function
+and this plan note. Run focused provider validation and the unchanged installed
+K18 failure/cleanup journey with a locally inspectable, cluster-unavailable
+image input. Rebuild the affected native CLI and Controller, retain unaffected
+image pins, and keep fixture inputs and execution evidence in the harness PR.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

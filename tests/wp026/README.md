@@ -212,6 +212,42 @@ tamper-rejection evidence. Separately, all five existing public-content tests
 passed on production revision `f9f676f` in 0.335 s, resolving the historical
 public-content test failure for that current checkout.
 
+The repaired tamper selection at `6e9100d` **passed in 395.54 s**. Controller
+preparation reached `Deferred` after 39.589 s; the separate environment wait then
+verified the official archive digest. Modifying that staged archive caused the
+next launch to refuse activation. Independent supervisor inspection proved a
+complete closed boot with no app-server process; the active package, corrupted
+archive and exact claims remained unchanged. Public removal and the runner's
+independent original node/namespace/PV comparison passed before the next case.
+The preceding status-only fixture attempt failed in 398.87 s and also restored
+the exact cluster, profile and shared-storage baseline. Final release Clippy
+passed (15.59 s), the runtime test binary rebuilt in 78 s, and trusted full
+specification validation passed at `6e9100d`.
+
+K18's first current-candidate creation-failure run **failed in 378.31 s** before
+its pull-failure assertion: normal registration now inspects the image root
+layout, so the historical nonexistent image input was rejected too early. Public
+removal and independent exact cluster, node-profile and shared-storage cleanup
+passed. `SPACESUIT_K8S_PULL_FAILURE_IMAGE` must be locally inspectable while
+remaining unavailable to Kubernetes. Its corrected immutable fixture is
+`docker.io/library/wp026-k18-pull-failure@sha256:3d97fd82ce4340eaf800a978544a05cf3203d29ed3b3b76808e7935a3e2820cf`.
+It is a local configuration-only derivative of the current candidate, with zero
+additional filesystem layers and unchanged user, entrypoint, command, environment
+and working directory. Verify its local manifest/platform and absence from all
+three node image stores; do not import it into the cluster. Its temporary,
+never-started holder container was removed immediately. No production validation
+is bypassed, and the resumed K18 result remains pending. Subsequent automatic
+cases independently check absent node profiles and empty shared storage as well
+as exact node/namespace/PV identities between executions.
+
+With that valid local input, K18 reached actual `ImagePullBackOff` and recognized
+the intended failed creation, but **failed in 567.05 s** when public environment
+removal returned `Uncertain`. Full runtime removal and the independent original
+cluster, absent-profile and empty-storage checks succeeded. Review found that
+partial-creation deletion omitted the bounded exact-absence wait already used
+by ordinary environment removal. The production PR now owns that focused repair;
+the failure is retained and the repaired installed result is still pending.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
