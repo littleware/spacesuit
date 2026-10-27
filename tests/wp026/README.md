@@ -835,8 +835,21 @@ and removal of init containers from the future StatefulSet template, matching
 the current contract. A separate explicit recovery entry point uses the existing
 Controller-installation effects and ordinary launch, then checks the retained
 seed identity, claims, immutable tests and acknowledged bytes. It leaves capped
-storage for guarded cleanup; neither that recovery nor the complete repeat has
-passed yet. The corrected K09 owner UI fixture remains untouched.
+storage for guarded cleanup.
+
+The retained-fixture recovery **passed in 36.54 s** with Controller production
+code `29e2382fc31e08d9c8c628fabb1404ab362c001c` (documentation head `ddeb280`).
+It recovered through ordinary launch and preserved all listed seed, claim, test
+and acknowledged-byte assertions. Public retained removal, exact quiescence,
+cap unmount/loop detach, full removal, cap deletion and the independent exact
+baseline then passed. The Controller image is
+`docker.io/library/wp026-k11-controller@sha256:ca259e46394dcbfb34a90e3fbbec0b36803d4cf90462ce3936a01ac41a005945`;
+its production Dockerfile build and independent notice/inventory byte/permission
+checks passed, and the temporary image archive was deleted. Runtime release
+Clippy passed (17.72 s), the harness rebuild took 176 s and the native CLI rebuild
+166 s. Trusted full validation passed for production `ddeb280` (50.885 s) and
+harness `470e5ab` (49.533 s). The complete K11 repeat remains outstanding; the
+corrected K09 owner UI fixture remains untouched.
 
 ## Final Mac completion follow-up (2026-10-26)
 
