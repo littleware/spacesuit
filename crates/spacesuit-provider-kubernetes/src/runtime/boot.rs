@@ -29,8 +29,8 @@ use spacesuit_core::{
         KubernetesPolicyServices, KubernetesProgramDisposition, KubernetesProgramState, NetworkId,
         NetworkPlan, NetworkProvider, OriginClass, OriginQuiesceProof,
         ProvenOriginQuiesceObservation, ProvenQuiesceState, QuiesceAction, QuiesceProof,
-        QuiesceProofKind, QuiesceReason, QuiesceRequest, UnverifiedOriginQuiesceObservation,
-        UnverifiedQuiesceState,
+        QuiesceProofKind, QuiesceReason, QuiesceRequest, QuiesceState,
+        UnverifiedOriginQuiesceObservation, UnverifiedQuiesceState,
     },
     operations::TargetArchitecture,
 };
@@ -322,8 +322,10 @@ pub(super) fn record_quiescence(
                 })
                 .map(|_| cutoff.digest().clone())
         });
-    let proof = if halt_evidence.is_none()
-        && let Some(previous) = &snapshot.quiescence
+    // Reconfirming the same stopped origin must not replace its durable proof.
+    // New evidence still upgrades a previously unverified halt.
+    let proof = if let Some(previous) = &snapshot.quiescence
+        && (halt_evidence.is_none() || previous.proof.state == QuiesceState::Stopped)
     {
         previous.proof.clone()
     } else {
@@ -2188,6 +2190,15 @@ pub(super) mod admission_tests {
                 );
             }
             assert_eq!(record_quiescence(&retained, None).unwrap(), retained);
+            assert_eq!(
+                record_quiescence(
+                    &retained,
+                    Some(Digest::of_text("reconfirmed-absent-pod-zero-replicas")),
+                )
+                .unwrap(),
+                retained,
+                "reconfirming stopped compute must preserve the durable halt proof"
+            );
             for pointer in [
                 "/admission/quiescence/request/origins/0/originId",
                 "/admission/quiescence/proof/requestId",

@@ -77,6 +77,29 @@ artifact identities separately; no package, executable, client or behavior chang
 is authorized by this metadata correction. Keep complete license-review claims
 bounded by the actual evidence and retain source-reference limitations.
 
+The installed drift journey confirmed drop-all and stopped compute, but reopening
+the Controller replaced the retained successful halt proof with fresh timestamps
+and an evidence identity from a repeated absence observation. Preserve the first
+confirmed stopped proof for the same validated quiescence request and admission
+binding when subsequent observations reconfirm that stop. Continue upgrading an
+unverified proof when halt evidence first arrives; do not bypass any current
+ownership, absence, zero-replica, cutoff or state validation. A fresh admitted
+boot retains its existing separate admission path. This bounded production repair
+touches the existing Kubernetes quiescence recorder, its focused regression and
+this plan, without an interface, dependency, process or store change. Validate
+the intent, reproduce the proof-replacement regression, run provider tests/lint,
+rebuild the affected Controller and native binaries, and repeat the complete
+installed drift/reopen/recovery assertions. Keep harness changes and evidence in
+the separate harness PR.
+
+Validation on `02115514` plus this bounded amendment: trusted intent validation
+passed in 45.813 s. The selected halt-proof regression failed before the repair
+(one test, 0.01 s), then all 148 provider unit tests passed (2.51 s; six live cases
+ignored). Provider test-target Clippy passed with warnings denied (13.40 s).
+Trusted amended full validation passed in 49.966 s with the unchanged enforcement
+root, and formatting/whitespace checks passed. Installed proof retention and
+complete recovery still require the rebuilt candidate's live rerun.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
