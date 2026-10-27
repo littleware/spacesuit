@@ -120,7 +120,7 @@ all-target/all-feature Clippy passed; the complete workspace/all-feature run
 passed 1,659 tests with 32 ignored using the established two test threads. An
 earlier unconstrained-parallel run hit the runtime-settings lock in a separate
 core cleanup test; retain that failure. Trusted amended validation passed in
-46.531 s. Installed recovery and complete K11 remain to be run with the new image.
+46.564 s. Installed recovery and complete K11 remain to be run with the new image.
 
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
