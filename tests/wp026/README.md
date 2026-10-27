@@ -851,6 +851,21 @@ Clippy passed (17.72 s), the harness rebuild took 176 s and the native CLI rebui
 harness `470e5ab` (49.533 s). The complete K11 repeat remains outstanding; the
 corrected K09 owner UI fixture remains untouched.
 
+The third complete K11 selection **failed in 472.53 s** at the old
+completion-replay response adapter. Its concurrent observer released the exact
+filler after a real ENOSPC witness at 3.711 s, observed the deliberate exit 73,
+and saw successful seed completion at 49.913 s. The same-Pod completion checks
+passed. The first post-restart LaunchRegistered call did not return the old
+adapter's expected Launch variant. The current interface explicitly permits the
+verified EnvironmentConnection response when inputs match a running environment.
+The fixture now checks that exact connection, and queries the original key both
+before and afterward to preserve the immutable Created receipt, operation and
+discarded-completion digest checks. No production change is needed for this
+response adaptation. Public retained/full removal, cap teardown and independent
+exact baseline passed after the failure. Intent validation passed in 46.186 s;
+the complete rerun is still required. K16 runs independently while this small
+adapter rebuilds, using a temporary exact copy of the previously verified harness.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

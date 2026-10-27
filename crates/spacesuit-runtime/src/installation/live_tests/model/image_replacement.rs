@@ -633,8 +633,18 @@ sync -f /home/developer/.codex
             .start_controller(&fixture.deployment)
             .unwrap();
         wait_ready(&fixture.client, &fixture.deployment).unwrap();
-        for request in [&launch, &query] {
-            let replay = receipt(request);
+        for replay_ready_launch in [false, true] {
+            if replay_ready_launch {
+                let ControllerAdminResponse::EnvironmentConnection { connection } =
+                    administration.controller_admin(&launch).unwrap()
+                else {
+                    panic!("matching already-ready launch did not reuse its verified connection");
+                };
+                assert_eq!(identity(&connection), identity(&completed));
+            }
+            // Ready launch deliberately returns a connection without another
+            // admission. The original operation still owns its exact receipt.
+            let replay = receipt(&query);
             assert_eq!(replay.outcome, FreshOutcome::Created);
             assert_eq!(replay.idempotency_key, key);
             assert_eq!(replay.operation_id, admitted.operation_id);

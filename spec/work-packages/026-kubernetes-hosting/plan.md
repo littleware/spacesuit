@@ -206,6 +206,13 @@ injected exhaustion does not accumulate unobserved kubelet retries. Reuse the
 existing installation upgrade effects in an explicitly invoked K11 recovery
 entry point to verify the retained failed fixture with the repaired Controller;
 leave its capped disk for the existing guarded public-removal sequence.
+The concurrent repeat completed seeding within 50 seconds, then its old replay
+adapter rejected the already-ready launch response. IFC-HOST-CONTROL-RUNTIME-002
+explicitly returns EnvironmentConnection for matching applied inputs and a
+verified running process. Check that exact connection identity on ready launch,
+and query the original key before and afterward to prove its immutable Created
+receipt, operation identity and discarded-completion digest. Preserve every disk,
+acknowledged-state, interruption, same-thread work and cleanup assertion.
 
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
