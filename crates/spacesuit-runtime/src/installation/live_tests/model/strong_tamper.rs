@@ -89,7 +89,10 @@ fn registered_strong_corrupted_package_is_refused_before_opening() {
         assert!(!subpath.split('/').any(|p| matches!(p, "" | "." | "..")));
         let root = format!("{path}/{subpath}");
         let node = text(&pod["spec"]["nodeName"]);
-        assert!(node.starts_with(&format!("k3d-{}-", std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap())));
+        assert!(node.starts_with(&format!(
+            "k3d-{}-",
+            std::env::var("SPACESUIT_K8S_TEST_CLUSTER").unwrap()
+        )));
         // Exact owned storage is read with node tools, never closed environment code.
         let witness = || {
             command(
@@ -114,6 +117,42 @@ fn registered_strong_corrupted_package_is_refused_before_opening() {
         let digest = setting("SPACESUIT_K8S_CODEX_PACKAGE_DIGEST");
         let digest = Digest::try_from(digest).unwrap();
         command(&cli, &["codex", "--registered-project", id, "update"], true);
+        let started = std::time::Instant::now();
+        let mut previous_phase = None;
+        loop {
+            let ControllerAdminResponse::CodexUpdateStatus { status } = admin
+                .controller_admin(&ControllerAdminRequest::CodexUpdateStatus {
+                    project_id: project.clone(),
+                    environment_id: environment.clone(),
+                })
+                .unwrap()
+            else {
+                panic!("update status unavailable");
+            };
+            if previous_phase != Some(status.phase) {
+                eprintln!(
+                    "strong tamper: preparation phase={:?} elapsed_ms={}",
+                    status.phase,
+                    started.elapsed().as_millis()
+                );
+                previous_phase = Some(status.phase);
+            }
+            assert_ne!(
+                status.phase,
+                crate::CodexUpdatePhase::Failed,
+                "package preparation failed: {:?}",
+                status.reason
+            );
+            if status.phase == crate::CodexUpdatePhase::Deferred {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(600),
+                "package preparation did not finish: {:?}",
+                status.phase
+            );
+            std::thread::sleep(Duration::from_secs(2));
+        }
         // The observed mount supplies the path; basename is supervisor package::ARCHIVE.
         let archive = format!("{}/.codex-staged.tar.gz", text(&mount["mountPath"]));
         exec(
@@ -121,7 +160,7 @@ fn registered_strong_corrupted_package_is_refused_before_opening() {
             &[
                 "/bin/sh",
                 "-c",
-                "set -eu; for attempt in $(seq 1 180); do if test -f \"$1\"; then test \"$(sha256sum \"$1\" | cut -d' ' -f1)\" = \"$2\"; exit 0; fi; sleep 1; done; exit 1",
+                "set -eu; test -f \"$1\"; test \"$(sha256sum \"$1\" | cut -d' ' -f1)\" = \"$2\"",
                 "verified-staging",
                 &archive,
                 &digest.as_str()[7..],

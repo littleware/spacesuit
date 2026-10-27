@@ -183,6 +183,24 @@ cause. The harness recovery helper resumes only an explicitly selected existing
 incomplete installation through the production setup owner, preserves its runtime
 and namespace identities, and then uses public removal. It does not bypass
 qualification or count the failed tamper attempt as a pass.
+That recovery command **passed in 266.31 s**. Independent checks restored the
+original node/namespace/PV identities, absent node profiles and empty shared
+storage. Recovery source is `7a8f77b`; release Clippy passed with warnings denied
+(15.77 s), the rebuilt runtime test binary completed in 171 s, and trusted full
+specification validation passed in 47.336 s. The first compile found one fixture
+argument using `String` where `PathBuf` was required; the corrected build passed.
+
+The second tamper attempt reached the running Strong environment but **failed in
+598.48 s** when its 180-second in-environment staging wait ended without the
+archive. Read-only public update status observed `downloading`, current 0.163.0
+and available 0.164.0 shortly before that failure. This does not prove a download
+or resource-limit cause. Public removal and independent exact cluster, profile
+and shared-storage cleanup passed. The fixture now observes the public preparation
+phase for at most 600 seconds, reports phase transitions, and immediately rejects
+an explicit preparation failure. It still checks the exact staged digest before
+tampering and every closed-boot/package/claim assertion afterwards. Release
+test-target Clippy passed with warnings denied (15.32 s); the amended live result
+remains pending.
 
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
@@ -226,6 +244,22 @@ inventory. `cargo metadata --locked --format-version 1` found 271 declared MSRVs
 none above the workspace's Rust 1.94 floor. Some binary Go-module records lack a
 declared license field, so catalog presence alone is not a complete license verdict.
 These are bounded artifact checks, not full K32 or public-release acceptance.
+
+The current-candidate K19 selection
+`installation::live_tests::model::outages_slack::slack_outage_preserves_task_and_recovers_without_replay`
+with `--ignored --exact --nocapture --test-threads=1` **passed in 818.28 s**
+(818.29 s including the wrapper). Execution used harness `7a8f77b` and the same
+production overlay. Actual Slack interaction ran in the signed-in in-app browser;
+the test's historical `Chrome` log label is corrected to `browser` in source.
+The UI created one task in the existing environment and completed its baseline
+edit/test. During observed Hub-only HTTPS denial, that same task finished useful
+work without changing its process, Pod, Controller, Hub or claim identities.
+After restoration, Slack displayed that completion and accepted one continuation.
+The independent observer proved three distinct completed turns, unchanged tests,
+and exact `during\nrecovered\n` output with no replay. Public removal passed;
+independent checks restored original node/namespace/PV identities, absent node
+profiles and empty shared storage on all three nodes. Slack channel cleanup
+retains the existing owner-managed exception.
 
 ## Final Mac completion follow-up (2026-10-26)
 
