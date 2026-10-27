@@ -15,6 +15,54 @@ rollout_strategy: registered-runtime
 
 # Delivery plan
 
+## Remaining Mac verification campaign (2026-10-26)
+
+The owner requests continuation after the merged production repair and harness
+PRs. Exercise remaining automatable Mac assertions against the current native
+ARM64 production candidate, fixing bounded defects as they arise. Keep production
+changes on a separate main-targeted PR and harness adapters/evidence on the
+dedicated harness branch. Reuse earlier passing assertions only after impact
+review; preserve original failures and incomplete claims.
+
+Begin with the remaining T005 native/editor and security assertions. Continue
+later qualification only under the existing automatic prerequisite rules; missing
+real-client inputs remain visible. Independent focused diagnostics may use the
+ordinary feedback path without claiming completion of a gated matrix. Adapt only
+existing harness entry points and platform adapters needed for executable Mac
+checks, preserving assertions and cleanup. Expect a small set of test-only source
+edits, concise evidence, four native candidate images and one disposable k3d cell;
+no new product process, dependency, interface or retained store. Remove downloaded
+tooling, client profiles, images, credentials and raw outputs after verification.
+
+Owner correction (2026-10-26): preserve OrbStack's current lower memory allocation
+and remove the historical 16-GiB prerequisite from Mac qualification. Freeze the
+actual 2/3/3-GiB node limits, record shared-host resources, and adapt the existing
+test-only reference-cell check. Keep product correctness, isolation, cleanup and
+CPU/RSS assertions; report latency against its advisory targets. This changes
+fixture eligibility, not product resource admission or runtime behavior.
+
+A remaining Default network journey exposed stale Hub readiness after a retained
+restart: saved launch reused the running process while the Hub still selected the
+previous environment generation. Add a focused retained-restart/launch/Hub-SSH
+regression and gate launch reuse on the existing exact Hub binding. A stale or
+missing binding uses the existing journalled launch reconciliation; ordinary
+connection queries keep their read-only behavior. This is a bounded readiness
+repair within T005, with no new interface, state store or process.
+
+The remaining Strong network journey completed its three protocol phases but
+public uninstall stopped after the peer's workload and claim disappeared, leaving
+owned Services and ConfigMaps. Its precise provider error was not retained. Source
+review exposes an independently reproducible deletion race: ordinary Kubernetes
+garbage collection can remove a selected object between its exact read and DELETE.
+Extend the existing adapter tests and handle only a definite DELETE 404/409 by one
+fresh authenticated exact read. Report absence only for GET 404 under unchanged
+Namespace bindings; a present object, changed UID/owner, failed read or lost reply
+still fails. Do not retry DELETE, force deletion, alter confirmation or add state.
+This bounded correction touches the existing resource adapter and its tests, plus
+this plan and direct contract testcase. Validate before code, then run the focused
+regression and installed cleanup through the remaining feedback cases. Preserve
+the original failed journey and do not attribute it to this race without evidence.
+
 ## Entry
 
 T001 is complete: the direct contract, diagrams, threat model and acceptance intent

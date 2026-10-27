@@ -20,6 +20,11 @@ enum Fault {
     ReadDenied,
     NamespaceReplaced,
     DeleteRace,
+    DeleteAbsentRace(u16),
+    DeleteForeignRace,
+    DeleteOwnerRace,
+    DeleteReadDenied,
+    DeleteNamespaceRace,
     LostDeleteReply,
     ScaleRace,
     ScaleStatusRace,
@@ -151,13 +156,16 @@ fn fixture_kind(
             }) {
                 assert_eq!(parts.method, http::Method::GET);
                 let replaced = matches!(fault, Fault::NamespaceReplaced) && state.reads > 0
-                    || matches!(fault, Fault::ScaleNamespaceRace) && !state.patches.is_empty();
+                    || matches!(fault, Fault::ScaleNamespaceRace) && !state.patches.is_empty()
+                    || matches!(fault, Fault::DeleteNamespaceRace) && !state.deletes.is_empty();
                 json!({"apiVersion":"v1", "kind":"Namespace", "metadata":{"name":namespace.name, "uid":if replaced { FOREIGN_UID } else { namespace.uid.as_str() }}})
             } else {
                 assert_eq!(parts.uri.path(), path);
                 if parts.method == http::Method::GET {
                     state.reads += 1;
-                    if matches!(fault, Fault::ReadDenied) {
+                    if matches!(fault, Fault::ReadDenied)
+                        || matches!(fault, Fault::DeleteReadDenied) && !state.deletes.is_empty()
+                    {
                         code = 403;
                         status(code)
                     } else {
@@ -247,6 +255,25 @@ fn fixture_kind(
                     assert!(params.get("gracePeriodSeconds").is_none());
                     state.deletes.push(params);
                     match fault {
+                        Fault::DeleteAbsentRace(rejection) => {
+                            state.object = None;
+                            code = rejection;
+                            status(code)
+                        }
+                        Fault::DeleteForeignRace
+                        | Fault::DeleteOwnerRace
+                        | Fault::DeleteReadDenied
+                        | Fault::DeleteNamespaceRace => {
+                            let metadata = &mut state.object.as_mut().unwrap()["metadata"];
+                            if matches!(fault, Fault::DeleteForeignRace) {
+                                metadata["uid"] = FOREIGN_UID.into();
+                            } else if matches!(fault, Fault::DeleteOwnerRace) {
+                                metadata["annotations"][RUNTIME_ANNOTATION] =
+                                    "foreign-runtime".into();
+                            }
+                            code = 409;
+                            status(code)
+                        }
                         Fault::DeleteRace => {
                             code = 409;
                             status(code)
@@ -318,6 +345,35 @@ fn deletion_requires_current_exact_ownership_and_positive_absence() {
             );
             assert_eq!(state.lock().unwrap().deletes.len(), 1);
         }
+    }
+}
+
+#[test]
+fn rejected_deletion_accepts_only_fresh_exact_absence_without_replaying() {
+    // TC-CON-BACKEND-KUBERNETES-001: garbage collection may win the read/delete race.
+    for rejection in [404, 409] {
+        let (client, deployment, handle, state) = fixture(Fault::DeleteAbsentRace(rejection));
+        assert_eq!(
+            client.delete_resource(&deployment, &handle).unwrap(),
+            DeletionOutcome::Absent
+        );
+        let state = state.lock().unwrap();
+        assert_eq!(state.deletes.len(), 1);
+        assert_eq!(state.reads, 2);
+    }
+    for (fault, reason) in [
+        (Fault::DeleteRace, KubernetesReason::ResourceConflict),
+        (Fault::DeleteForeignRace, KubernetesReason::ResourceConflict),
+        (Fault::DeleteOwnerRace, KubernetesReason::ResourceConflict),
+        (Fault::DeleteReadDenied, KubernetesReason::PermissionDenied),
+        (Fault::DeleteNamespaceRace, KubernetesReason::TargetMismatch),
+    ] {
+        let (client, deployment, handle, state) = fixture(fault);
+        let error = client.delete_resource(&deployment, &handle).unwrap_err();
+        assert_eq!(error.reason, reason);
+        assert!(!error.may_have_mutated);
+        assert!(!error.to_string().contains("private API content"));
+        assert_eq!(state.lock().unwrap().deletes.len(), 1);
     }
 }
 

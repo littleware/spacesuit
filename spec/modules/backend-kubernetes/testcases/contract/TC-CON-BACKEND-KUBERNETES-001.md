@@ -52,6 +52,14 @@ unchanged intended fields, with at most three attempts. Refuse changed UID,
 owner, spec, deletion state or Namespace, exhausted contention and every other
 API rejection. Lost replies and timeouts remain uncertain without another write.
 
+Inject ordinary garbage collection between the exact ownership read and DELETE,
+returning a definite 404 or 409. One subsequent authenticated exact GET 404 under
+unchanged Namespace bindings may establish absence. Require exactly one DELETE;
+refuse a still-present or replacement object, changed ownership or Namespace, and
+failed observation. Lost mutation replies remain uncertain without a follow-up
+mutation or an invented successful outcome. Keep these cases in the existing
+resource-deletion adapter tests.
+
 For normal-mode registration, inspect an exact image with an additional eligible
 top-level directory and verify its bounded layout is saved and passed unchanged
 to realization. Refuse malformed, duplicate, excluded or mismatched-image roots

@@ -224,32 +224,37 @@ impl KubernetesClient {
                     self.api.clone(),
                     deployment.workload_namespace.name.as_str(),
                 );
-                self.call(
-                    "delete exact environment object",
-                    true,
-                    api.delete(recorded.name.as_str(), &params),
-                )?;
+                self.call("delete exact environment object", true, async {
+                    match api.delete(recorded.name.as_str(), &params).await {
+                        Ok(_) => Ok(true),
+                        Err(kube::Error::Api(error)) if matches!(error.code, 404 | 409) => {
+                            Ok(false)
+                        }
+                        Err(error) => Err(error),
+                    }
+                })?
             }};
         }
-        match recorded.kind {
+        let accepted = match recorded.kind {
             ResourceKind::Pod => delete!(Pod),
             ResourceKind::StatefulSet => delete!(StatefulSet),
             ResourceKind::PersistentVolumeClaim => delete!(PersistentVolumeClaim),
             ResourceKind::Service => delete!(Service),
             ResourceKind::ConfigMap => delete!(ConfigMap),
-        }
+        };
         // Accepted deletion can remain pending under ordinary Kubernetes GC.
         // A successful API response alone never releases retained ownership.
+        // GC may also win the read/delete race. A definite rejection permits
+        // only this fresh exact absence check, never another DELETE.
         self.inspect_resource(deployment, recorded)
-            .map(|resource| {
-                if resource.is_none() {
-                    DeletionOutcome::Deleted
-                } else {
-                    DeletionOutcome::Pending
-                }
+            .and_then(|resource| match (accepted, resource.is_none()) {
+                (true, true) => Ok(DeletionOutcome::Deleted),
+                (true, false) => Ok(DeletionOutcome::Pending),
+                (false, true) => Ok(DeletionOutcome::Absent),
+                (false, false) => Err(conflict()),
             })
             .map_err(|mut error| {
-                error.may_have_mutated = true;
+                error.may_have_mutated |= accepted;
                 error
             })
     }
