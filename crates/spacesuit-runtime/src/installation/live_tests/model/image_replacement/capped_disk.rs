@@ -545,6 +545,39 @@ stat -c %d:%i "$2""#,
         )
     }
 
+    // Controller removal reopens this store after retained shutdown. Preserve
+    // that latest state rather than exposing the pre-test underlay snapshot.
+    pub(super) fn restore_underlay(&mut self) {
+        self.assert_certain();
+        if self.loop_device.is_none() {
+            return;
+        }
+        assert!(
+            self.mounted
+                .as_ref()
+                .is_some_and(|(path, _)| path == &self.path)
+        );
+        self.binding();
+        self.quiescent();
+        self.unmount();
+        self.mount(format!("{}/mnt", self.directory));
+        self.guard_loop();
+        self.node(
+            r#"test "$(readlink -f "$1")" = "$1"
+test "$(stat -c %d:%i "$1")" = "$3"
+awk -v p="$1" '$5==p || index($5,p"/")==1 {found=1} END {exit found}' /proc/self/mountinfo
+test "$(du -sk "$2/mnt" | awk '{print $1}')" -lt 3145728
+test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" -ge 4194304
+find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf -- '{}' +
+cp -a "$2/mnt/." "$1/"
+sync -f "$1"
+diff -r "$2/mnt" "$1"
+test "$(stat -c %d:%i "$1")" = "$3""#,
+            &[&self.path, &self.directory, &self.original_id],
+        );
+        self.unmount();
+    }
+
     pub(super) fn detach(&mut self) {
         self.assert_certain();
         self.binding();

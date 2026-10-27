@@ -408,6 +408,29 @@ shared-storage checks passed. The earlier execution rejection did not recur;
 no failure snapshot was taken and its cause remains unproven. Controller/Hub
 full-storage and the remaining recovery cases follow this passing baseline.
 
+The first Controller full-store case **failed in 352.88 s** during cleanup,
+after all behavior assertions passed. Detaching the capped disk exposed the
+pre-test Controller store, so public removal correctly rejected its changed
+selection. A fresh public preview/removal and exact cap-file deletion restored
+the independent baseline. The harness now preserves the complete quiescent
+Controller store in the original inode-checked underlay before loop detach;
+it checks bindings, writer absence and mount identities, flushes and compares
+the copy, and retains the capped recovery image until public removal succeeds.
+Other capped-disk cases keep their previous detach behavior.
+
+With that amendment over harness `9813082` and the same `f76c94c` production
+overlay, `storage::controller_full_store_refuses_commit_and_recovers` **passed
+in 381.49 s**: unavailable admission left no workload, claim or committed-state
+change; reopen preserved the original receipt and boot, and renewed admission
+and fsynced work passed. `storage::hub_full_store_refuses_commit_and_recovers`
+then **passed in 315.93 s**, preserving state through ENOSPC and reopen, refusing
+acknowledgement with `RAD_STORAGE`, and proving a recovered write after another
+reopen. Both used the runtime installation prefix and unchanged ignored/exact
+flags. Public retained/full removal, cap files, loop devices, node profiles,
+registrations and independent exact baseline checks all passed. The copyback
+intent passed full validation (46.009 s); final release Clippy passed (15.11 s)
+and the runtime test binary rebuilt in 77.47 s.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
@@ -450,6 +473,34 @@ inventory. `cargo metadata --locked --format-version 1` found 271 declared MSRVs
 none above the workspace's Rust 1.94 floor. Some binary Go-module records lack a
 declared license field, so catalog presence alone is not a complete license verdict.
 These are bounded artifact checks, not full K32 or public-release acceptance.
+
+The local Engine release check reproduced a missing
+`/usr/share/licenses/os/SOURCE.json`. The separate production repair adds one
+shared source-reference document and verbatim installed APK databases to the
+three existing image Dockerfiles. The inventories contain 50/30/127/7 packages
+for Engine/Hub/base/Controller, totaling less than 400 KiB; every package has a
+version, architecture, license, origin and supplier build commit. The source
+document points to the public Wolfi source mirror and package repository.
+Two sampled supplier commit URLs returned 404, so these records do not establish
+public availability of every exact recipe or complete source/license coverage.
+
+Four disposable notice-only artifacts preserve every original ordered layer
+and Linux runtime setting and add only those two notice files. Docker's commit
+conversion omits the Windows-only `ArgsEscaped` field; that serialization change
+is recorded separately. Inventories match their actual parent package databases
+byte for byte. Both unchanged Engine release commands pass, including executable
+help, notice presence and the exact nftables version. BuildKit's local
+`--call=check --platform linux/arm64` passes for all three production Dockerfiles;
+the owned builder was stopped afterward. Production full validation passed before
+and after the change (47.289 s and 47.398 s). Existing live results retain their
+original pins; this artifact repair changes no package or executable.
+
+| Notice-only image | Immutable digest (`sha256:`) |
+| --- | --- |
+| Engine | `5477dac6c2d2659343909d640d8d39f4676d0b9456ca86e0335facaccff525c4` |
+| Hub | `289b4ca96a99f0974c91f57f5c6a736db1175d78f4418e0c4b81c82917126116` |
+| Base | `936bc2d50e87fe879acd38cf5e16267e3be85197cd107d0fe7b5f36f516db1f5` |
+| Controller | `2ebe5fea1290e70879f69ca0a0d1c902e71616f17583bab54c4574f2ada35cc3` |
 
 The current-candidate K19 selection
 `installation::live_tests::model::outages_slack::slack_outage_preserves_task_and_recovers_without_replay`

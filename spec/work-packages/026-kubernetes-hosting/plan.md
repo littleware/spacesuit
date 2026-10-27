@@ -73,6 +73,17 @@ admission and the actual write boundary can be distinguished. Keep raw diagnosti
 and private content out of reports, preserve the required ENOSPC, durable-work,
 identity and cleanup assertions, and rerun the case before judging product behavior.
 
+The Controller full-store assertions passed, but fixture teardown uncovered the
+older underlay after retaining the updated Controller store on the capped disk.
+Preserve the quiescent Controller store when detaching this test disk: check the
+original node, claim, volume, mount, file and writer identities, copy the complete
+latest store back into its exact original directory, flush and compare it before
+detaching the loop. Keep the capped image until public full removal succeeds;
+uncertain effects preserve recovery data. Other capped-disk cases retain their
+existing detach behavior. This bounded harness repair affects the existing disk
+helper, storage case and concise evidence only. Validate the intent, lint and
+rebuild the harness, then repeat the complete Controller storage and cleanup case.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

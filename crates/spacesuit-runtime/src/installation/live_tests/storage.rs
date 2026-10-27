@@ -414,6 +414,9 @@ fn run(component: &str) {
                 remove_command(&name, &["--retain-state", "--yes"])["complete"],
                 true
             );
+            if component == "controller" {
+                cap.restore_underlay();
+            }
             cap.detach();
         }
         if load(&store, &name).unwrap().is_some() {
