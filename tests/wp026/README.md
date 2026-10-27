@@ -658,6 +658,45 @@ passed in 15.37 s, the release test binary rebuilt in 79.75 s, and full amended
 validation passed in 47.585 s against `e699c3f` plus these amendments, with the
 unchanged enforcement root. The live OOM result remains pending.
 
+The diagnostic drift repeat **failed in 489.22 s** after confirmed stopping at
+5.665 seconds. Reopen preserved the exact admission context, binding, observation,
+verification time, quiescence request, cutoff, gates and stopped state. It replaced
+the halt evidence ID and its observation/completion timestamps. Public removal
+and the independent exact baseline passed. The production PR owns the resulting
+proof-retention repair: retain the first confirmed stopped proof for the same
+validated request/binding, while still upgrading unverified halt evidence and
+performing all current ownership/absence checks. Its focused regression failed
+before the repair; all 148 provider unit tests and Clippy passed afterwards.
+
+The worker-loss recovery observer also queried the Controller every three seconds,
+resetting the canonical service quiet interval. It now derives that interval and
+leaves it before each read-only recovery query, with the original 600-second bound
+and all partition, cold-stop, single-writer, fresh-boot, retained-work, rejoin and
+cleanup assertions. Intent validation passed in 47.111 s, release Clippy in
+17.36 s, and amended full validation in 61.671 s. Its installed result is pending.
+
+Production `c90f935887d2dee7d138e8ae326a06feb18313af` rebuilt the native CLI
+(87.94 s) and ARM64 Controller from the production Dockerfile. The Controller is
+`docker.io/library/wp026-k35-controller@sha256:143bac327f8d8c442171a23df678d96b3a6daff69c2b9fbef2ed548fd75b2ba8`.
+The compatible K24 configuration-only successor is
+`docker.io/library/wp026-k24-controller@sha256:70100565de9ed30d2112990d77bd5e3684aade9c9ca52a723d889a5284e67226`;
+all Controller filesystem layers and runtime settings match its parent. The
+Controller's APK inventory, source-reference bytes and root-owned 0444 notice
+files passed independent image readback. This rebuilt image replaces the earlier
+notice-only Controller in the pending installed artifact check; the other three
+notice-only pins remain unchanged. Its never-started inspection container and
+import archive were removed, and the owned builder was stopped before live work.
+
+The harness uses the production boot-recorder patch only as an uncommitted
+execution overlay. Combined runtime/provider release Clippy passed in 8.28 s;
+both release test binaries rebuilt in 96.97 s, and the provider binary lists all
+166 expected tests. The retained K09 fixture keeps its original artifacts.
+Impact review limits this production change to repeated observations of already
+confirmed drift stopping; it changes no healthy/degraded continuation, package,
+client protocol, network program, dependency or image base. Earlier unaffected
+assertions retain their original candidate attribution; the complete drift case
+is rerun with this new Controller and unchanged exact proof assertions.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

@@ -142,6 +142,14 @@ existing OOM harness, the direct fixture intent and concise evidence, plus a
 disposable local execution wrapper; no product limit, process or dependency
 changes. Validate the intent, lint/rebuild and execute the complete case.
 
+The worker-loss case has the same recovery-observation interference: its
+three-second Controller connection query resets the service quiet interval.
+Derive that interval from the existing canonical timing before each automatic
+recovery query, retain the 600-second bound, and preserve control partition,
+independent old-writer evidence, exact cold stop/Node release, fresh admission,
+single-writer, durable-work, same-thread, rejoin and cleanup assertions. This is
+a bounded change to the existing worker harness and concise evidence only.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
