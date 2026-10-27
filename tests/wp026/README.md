@@ -778,6 +778,17 @@ work stayed active. The staged artifact digest, immutable tests, exact expected
 turns, recovered work and retained identities passed. Both selections completed
 public removal and the independent exact cluster/profile/storage baseline.
 
+The complete projected-token rotation selection **passed in 1103.73 s**. The
+actual 600-second token rotated, the expired original returned HTTP 401, and the
+replacement returned HTTP 200. The unchanged Controller process then performed a
+fresh healthy environment inspection and retained useful work, with unchanged
+environment/process/claim identities. The original Controller template was
+restored, and public removal plus the independent exact baseline passed. Full
+specification validation of committed harness `39581a7` passed in 46.540 s with
+the unchanged enforcement root. A separate read-only check confirmed the deferred
+K09 fixture still has its original running Pod/container/image and zero restarts;
+no Desktop connection or timed Stop helper was started.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
