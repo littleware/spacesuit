@@ -248,6 +248,33 @@ partial-creation deletion omitted the bounded exact-absence wait already used
 by ordinary environment removal. The production PR now owns that focused repair;
 the failure is retained and the repaired installed result is still pending.
 
+Production `0755862d2bea2e1f148718ba7e29ca9290fed307` now waits for each pending
+non-Pod deletion using the existing 90-second, UID-checked observer, then confirms
+the original creation inventory is empty. Timeouts, failed reads and surviving
+resources retain uncertainty and quota. The bounded plan passed full validation
+before implementation (48.692 s); the repaired revision passed it afterwards
+(60.907 s). Focused Rust 2024 formatting, Clippy with warnings denied (10.71 s)
+and all 147 ordinary provider tests (2.10 s; 18 live cases ignored) passed.
+
+The rebuilt native CLI took 98 s and the runtime test binary 93 s. Their seven
+overlaid source/manifest files exactly match the production checkout; the lockfile
+differs only in the harness's existing `rcgen` and `rustls` runtime dev dependencies.
+The replacement ARM64 Controller manifest is
+`sha256:f39d3cd4452ad15844c8a6a729e2d71f6655c795652387b4a9118f879b4bdf54`.
+It contains 119 license files, matching project license bytes and nonempty notices
+without unresolved copyright placeholders. A compatible K24 configuration-only
+derivative, with identical executable/filesystem layers and process configuration,
+uses `sha256:fb82360fb420ad6bfbc673a0a6fd676557677299aa08d156549e9d73bc4099aa`.
+Exact manifest names were installed on all three owned automatic-test nodes;
+the deliberate pull-failure image remains absent there. The builder and inspection
+container are stopped/removed before qualification. Engine, Hub and base pins
+are unchanged. The separate K09 fixture retains its original CLI and images.
+
+Harness intent revision `db047bb` initially failed full validation because two
+child validators reported missing isolated/bytecode-free interpreter flags. The
+identical isolated bootstrap command then passed (49.657 s); the first failure is
+retained, and its cause is unproven. Production validation passed independently.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
