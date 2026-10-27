@@ -15,6 +15,25 @@ rollout_strategy: registered-runtime
 
 # Delivery plan
 
+## Final Mac verification follow-up (2026-10-26)
+
+The owner requests completion of the outstanding Mac verification after merging
+the production and harness repairs. Preserve their separation. The public-content
+manifest's last recorded revision predates this package's CLI guide updates;
+the guide is the only declared content member changed since that refresh. Update
+the manifest digest from the current declared bytes and run the unchanged public
+content checks. This corrects the verification record without changing a public
+claim, requirement, runtime behavior or release verdict. Keep temporary runtime
+evidence on the dedicated harness branch, and retain the client fixture until
+the required manual observations finish.
+
+Local validation at `f400b717c1cdce12d3c907bd00ac1a1f310c83ca` with these two
+canonical amendments: `python -B tests/test_public_content.py` reproduced the
+single digest mismatch, then passed all five unchanged checks after correction
+(0.269 s). The base-extracted trusted bootstrap passed full agent-profile
+validation in 56.859 s with the unchanged accepted enforcement root.
+`git diff --check` passed. This is content consistency evidence, not G12 acceptance.
+
 ## Remaining Mac verification campaign (2026-10-26)
 
 The owner requests continuation after the merged production repair and harness
