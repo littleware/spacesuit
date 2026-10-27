@@ -603,6 +603,34 @@ public removal and the independent full baseline all passed. The corresponding
 also **passed in 455.59 s**, including its distinct exact `Failed` / `RTC_RUNTIME`
 fresh refusal, useful work, restored enforcement and full cleanup.
 
+The complete
+`installation::live_tests::model::controller_loss::policy::registered_policy_outage_preserves_admitted_work_and_control`
+selection **passed in 495.38 s**. Actual resolver/gateway loss blocked dependent
+traffic without a direct fallback; admitted local work, steering, interruption
+and reconnect continued. New credentials were refused, and restoration preserved
+the boot and useful same-thread model work. Public removal and the independent
+exact cluster, profile and storage baseline passed.
+
+The first complete drift selection **failed in 633.29 s**, including cleanup,
+when the 300-second halt observation expired. Its 100-ms deep-status requests
+reset the canonical five-second security quiet interval. Retained admission
+subsequently showed revocation, drop-all and provider-confirmed stopping after
+polling ended; that later proof does not turn the original timeout into a pass.
+The first public removal was incomplete. Resuming its original saved request
+**passed in 178.13 s**, followed by the independent exact baseline checks.
+
+The harness now derives the security quiet interval from SPEC-HOST-CONTROL-009
+and leaves it, plus 100 ms, between drift observations. The existing 300-second
+bound, full stopped-origin/cutoff proof and recovery assertions remain. The later
+reply-loss step now uses the existing create-new, flushed private-file helper on
+Unix and independently checks regular-file ownership, one link, mode 0600 and
+exact length; Windows retains its private ACL path. Full intent validation passed
+in 45.952 s. An initial borrow-check error in the metadata assertion was corrected;
+release Clippy passed in 14.05 s and the release harness rebuilt in 80.49 s.
+Amended full specification validation passed in 47.152 s against `e9ccac4` with
+these local amendments and the unchanged enforcement root. The complete live
+repeat remains separate from these source checks.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

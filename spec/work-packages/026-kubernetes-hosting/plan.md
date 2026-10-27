@@ -104,6 +104,22 @@ one enforcement envelope and the existing provider-limitation notice count; reje
 unrecognized diagnostics. Keep this correction in the same harness helper, with
 a focused parser check, full intent validation, rebuild and complete live rerun.
 
+The drift-halt fixture polled deep status every 100 milliseconds, resetting the
+Controller's canonical security quiet interval. Its retained admission recorded
+revocation and confirmed stopping only after that polling ended. Let each status
+observation leave a full security quiet interval, derived from
+SPEC-HOST-CONTROL-009 with a small scheduling margin, while preserving the existing
+300-second bound and all cutoff, stopped-origin, durable-proof, identity and
+same-thread recovery assertions. Report bounded state transitions and include the
+last state on timeout. The subsequent reply-loss fixture also needs a Unix
+create-new, owner-private, flushed kubeconfig clone alongside its existing Windows
+ACL path; retain its size bound, exact saved binding restoration and clone cleanup.
+These are bounded harness corrections in the existing drift files and concise
+evidence, without new production behavior, dependencies, processes or stores.
+Validate this intent, lint and rebuild the runtime harness, then repeat the complete
+drift/recovery case and independent public cleanup. Preserve the failed attempt
+and resume its original public removal before rerunning.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
