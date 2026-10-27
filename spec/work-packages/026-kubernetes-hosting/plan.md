@@ -100,6 +100,28 @@ Trusted amended full validation passed in 49.966 s with the unchanged enforcemen
 root, and formatting/whitespace checks passed. Installed proof retention and
 complete recovery still require the rebuilt candidate's live rerun.
 
+The Mac K11 interrupted replacement timed out after changing the retained
+StatefulSet's intent. Its next ordinary launch used a new physical operation,
+which could not reconcile that recorded partial replacement. Reuse the original
+ensure-workspace identity only when existing durable physical progress matches
+an admitted launch attempt for the same environment and unchanged public launch
+inputs. Keep exact transport receipts unchanged, reject changed inputs while
+that effect is unresolved, and retain all provider UID, ownership, intent and
+template checks. This repair uses the existing Controller history and backend
+progress record; it adds no interface, store, process or dependency. Add focused
+reopen/retry and changed-input regressions, validate locally, rebuild the affected
+Controller, and verify recovery of the retained failed fixture before repeating
+the complete K11 journey. Keep harness corrections and results in its own PR.
+
+This amendment passed trusted intent validation on `c90f935` in 46.067 s.
+The retry/reopen regression reproduced the changed physical effect identity
+before the repair and passed afterward (1.10 s). Workspace formatting and
+all-target/all-feature Clippy passed; the complete workspace/all-feature run
+passed 1,659 tests with 32 ignored using the established two test threads. An
+earlier unconstrained-parallel run hit the runtime-settings lock in a separate
+core cleanup test; retain that failure. Trusted amended validation passed in
+46.531 s. Installed recovery and complete K11 remain to be run with the new image.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
