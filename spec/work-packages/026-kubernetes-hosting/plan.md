@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-26'
+updated: '2026-10-27'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -27,6 +27,17 @@ and this plan note. Run focused provider validation and the unchanged installed
 K18 failure/cleanup journey with a locally inspectable, cluster-unavailable
 image input. Rebuild the affected native CLI and Controller, retain unaffected
 image pins, and keep fixture inputs and execution evidence in the harness PR.
+
+The K20 partial-creation quota fixture captured an unbound PVC before its volume
+was assigned, then rejected that ordinary asynchronous binding as a retained-state
+change. Before freezing its volume snapshot, wait at most 90 seconds for volume
+assignment while checking the original claim identities and every already-bound
+volume on each observation. Preserve all subsequent exact snapshot, uncertain
+replay, Controller reopen, failed-observation, quota and public-removal assertions.
+This harness-only repair changes the existing quota case, this plan and concise
+evidence; add no dependency, process or product behavior. Validate the intent,
+run focused formatting and test-target lint, rebuild the existing release harness,
+then rerun the complete partial-creation quota case and independent cleanup.
 
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
