@@ -214,6 +214,16 @@ and query the original key before and afterward to prove its immutable Created
 receipt, operation identity and discarded-completion digest. Preserve every disk,
 acknowledged-state, interruption, same-thread work and cleanup assertion.
 
+K16's public registration-refusal preflight received the exact required security
+error alongside existing bounded phase diagnostics. Move the harness's existing
+strict phase-metadata recognizer to its shared installation-test scope and reuse
+it at this comparison. Continue requiring exactly one precise refusal after
+validated metadata is excluded, exit code 2, empty stdout, unchanged registration,
+resources, claims and stopped Controller; reject other diagnostics. This bounded
+harness-only change affects the existing installation helper, its former parser
+location, this plan and concise evidence. Validate intent first, run the parser
+regression and test-target lint, rebuild and repeat complete K16 plus cleanup.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

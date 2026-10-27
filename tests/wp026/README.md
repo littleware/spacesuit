@@ -866,6 +866,46 @@ exact baseline passed after the failure. Intent validation passed in 46.186 s;
 the complete rerun is still required. K16 runs independently while this small
 adapter rebuilds, using a temporary exact copy of the previously verified harness.
 
+That K16 live-auth selection **failed in 160.96 s** during initial installation's
+packet positive control, before its live-auth assertions began. The combined
+diagnostic does not establish which positive control failed. The incomplete
+installation had no Controller, so its first public removal could not complete.
+The existing `resume_incomplete_fixture_setup_and_remove` selection recovered the
+same setup and completed public removal in **271.13 s**; actual qualification and
+the independent exact node, namespace, PV, profile and shared-storage baseline
+passed. No packet assertion, probe timeout or product behavior was weakened.
+The failed run remains recorded and the complete K16 rerun is still required.
+The temporary pre-adapter harness copy was removed after its process exited.
+
+The ready-launch adapter at harness `febf861` passed release test-target Clippy
+with warnings denied (16.93 s), a release rebuild (176 s), and trusted current-head
+full specification validation (53.145 s). Its production execution overlay remains
+excluded from harness commits.
+
+The complete fourth K11 selection **passed in 515.84 s** with that harness and
+the production `29e2382` Controller. It witnessed real ENOSPC and released the
+exact filler at 3.281 s, observed the deliberate exit 73, and completed seeding
+on the same Pod at 49.469 s. The lost-completion replay retained the original
+Created receipt and operation, exact ready connection, disk and acknowledged
+state. Embedded and separate workspace/Codex-home volume transitions preserved
+their required claims, mounts and data, and the same upstream thread completed
+another independently tested edit. Both public removal phases, capped-filesystem
+and loop teardown, and the independent exact baseline passed. This completes
+the selected image-replacement journey; the corrected K09 UI checks remain open.
+
+The second K16 selection **failed in 407.34 s** at the registration-refusal
+preflight: the exact required endpoint-security error was preceded by valid
+native phase diagnostics. The old adapter compared all stderr with the refusal.
+The existing strict phase-metadata recognizer and regression now live in the
+shared installation-test helper and serve this comparison as well as status.
+Only validated metadata is excluded; exactly one required refusal, exit code 2,
+empty stdout and all registration/resource/Controller no-effect checks remain.
+Public removal and the independent exact baseline passed after that failure.
+The original failure is retained. Intent validation passed in 46.709 s and
+release test-target Clippy passed with warnings denied in 16.98 s.
+The release harness rebuilt in 171 s and the moved strict-parser regression
+passed; the complete K16 repeat remains required.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

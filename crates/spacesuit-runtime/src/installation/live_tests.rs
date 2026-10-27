@@ -14,7 +14,7 @@ mod storage;
 use crate::{ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration};
 use spacesuit_core::{
     backend::{ContainerImage, RuntimeTarget},
-    configuration::ConfigurationDocument,
+    configuration::{ConfigurationDocument, Digest},
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
@@ -539,6 +539,61 @@ struct InstalledFixture {
     runtime: NamedRuntime<KubernetesTarget>,
 }
 
+fn phase_diagnostic(line: &str) -> bool {
+    let fields: Vec<_> = line.split(' ').collect();
+    let digest = |field: &str, key| {
+        field
+            .strip_prefix(key)
+            .is_some_and(|value| Digest::try_from(value.to_owned()).is_ok())
+    };
+    match fields.as_slice() {
+        ["spacesuit-phase", operation, phase, start, duration] => {
+            digest(operation, "operation=")
+                && phase.strip_prefix("phase=").is_some_and(|value| {
+                    !value.is_empty()
+                        && value
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || b".-".contains(&byte))
+                })
+                && start
+                    .strip_prefix("start_us=")
+                    .and_then(|value| value.parse::<u128>().ok())
+                    .zip(
+                        duration
+                            .strip_prefix("duration_us=")
+                            .and_then(|value| value.parse::<u128>().ok()),
+                    )
+                    .and_then(|(start, duration)| start.checked_add(duration))
+                    .is_some()
+        }
+        ["spacesuit-phase-link", parent, operation] => {
+            digest(parent, "parent=") && digest(operation, "operation=")
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn public_diagnostics_recognize_only_valid_phase_metadata() {
+    let digest = Digest::of_text("status-operation");
+    let phase = format!(
+        "spacesuit-phase operation={digest} phase=native.controller-selection start_us=12 duration_us=34"
+    );
+    assert!(phase_diagnostic(&phase));
+    assert!(phase_diagnostic(&format!(
+        "spacesuit-phase-link parent={digest} operation={digest}"
+    )));
+    for invalid in [
+        phase.replace(digest.as_str(), "private-value"),
+        phase.replace("native.controller-selection", "/private/path"),
+        phase.replace("duration_us=34", "duration_us=unknown"),
+        format!("{phase} extra=value"),
+        r#"{"schema":"spacesuit.machine/v1"}"#.into(),
+    ] {
+        assert!(!phase_diagnostic(&invalid));
+    }
+}
+
 // TC-ACC-BACKEND-KUBERNETES-001 / TC-SEC-BACKEND-KUBERNETES-001:
 // K04 and K17 public refusals precede registration effects.
 fn registration_refusals(
@@ -659,8 +714,15 @@ fn registration_refusals(
         assert_eq!(controller["spec"]["replicas"], 0);
         let refusal = refused();
         assert_eq!(
-            std::str::from_utf8(&refusal).unwrap().trim(),
-            "OPS_INVALID_REQUEST: strong network control requires an exact HTTPS DNS model endpoint without embedded credentials"
+            std::str::from_utf8(&refusal)
+                .unwrap()
+                .trim()
+                .lines()
+                .filter(|line| !phase_diagnostic(line))
+                .collect::<Vec<_>>(),
+            [
+                "OPS_INVALID_REQUEST: strong network control requires an exact HTTPS DNS model endpoint without embedded credentials"
+            ]
         );
         let current = kubectl(&["get", "statefulset", "controller", "-n", namespace]);
         assert_eq!(current["metadata"]["uid"], controller["metadata"]["uid"]);

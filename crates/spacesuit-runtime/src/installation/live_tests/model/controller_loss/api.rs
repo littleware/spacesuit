@@ -393,61 +393,6 @@ pub(super) fn wait_for_observation(
     }
 }
 
-fn phase_diagnostic(line: &str) -> bool {
-    let fields: Vec<_> = line.split(' ').collect();
-    let digest = |field: &str, key| {
-        field
-            .strip_prefix(key)
-            .is_some_and(|value| Digest::try_from(value.to_owned()).is_ok())
-    };
-    match fields.as_slice() {
-        ["spacesuit-phase", operation, phase, start, duration] => {
-            digest(operation, "operation=")
-                && phase.strip_prefix("phase=").is_some_and(|value| {
-                    !value.is_empty()
-                        && value
-                            .bytes()
-                            .all(|byte| byte.is_ascii_lowercase() || b".-".contains(&byte))
-                })
-                && start
-                    .strip_prefix("start_us=")
-                    .and_then(|value| value.parse::<u128>().ok())
-                    .zip(
-                        duration
-                            .strip_prefix("duration_us=")
-                            .and_then(|value| value.parse::<u128>().ok()),
-                    )
-                    .and_then(|(start, duration)| start.checked_add(duration))
-                    .is_some()
-        }
-        ["spacesuit-phase-link", parent, operation] => {
-            digest(parent, "parent=") && digest(operation, "operation=")
-        }
-        _ => false,
-    }
-}
-
-#[test]
-fn public_status_recognizes_only_valid_phase_metadata() {
-    let digest = Digest::of_text("status-operation");
-    let phase = format!(
-        "spacesuit-phase operation={digest} phase=native.controller-selection start_us=12 duration_us=34"
-    );
-    assert!(phase_diagnostic(&phase));
-    assert!(phase_diagnostic(&format!(
-        "spacesuit-phase-link parent={digest} operation={digest}"
-    )));
-    for invalid in [
-        phase.replace(digest.as_str(), "private-value"),
-        phase.replace("native.controller-selection", "/private/path"),
-        phase.replace("duration_us=34", "duration_us=unknown"),
-        format!("{phase} extra=value"),
-        r#"{"schema":"spacesuit.machine/v1"}"#.into(),
-    ] {
-        assert!(!phase_diagnostic(&invalid));
-    }
-}
-
 pub(super) fn public_status(
     project: &Id,
     environment: &Id,
