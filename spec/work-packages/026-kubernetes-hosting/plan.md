@@ -45,6 +45,20 @@ existing harness files and concise evidence only. Complete the outstanding K25
 latency series and idle/active resource windows under the unchanged qualification
 rules and lower-memory allocation.
 
+The K09 follow-up repairs the test arrangement and observer before repeating the
+affected checks. Accept an exact end-of-line comment marker both on its own line
+and following shell code; reconnect markers must remain distinguishable. Report
+each failed edit/proof stage and continue collecting independent observations on
+the already verified environment instead of losing all later evidence at the
+first marker mismatch. Arrange the explicit foreground interruption command with
+the official thread shell-command operation so a model-selected terminal yield
+cannot change the intended test into a background-process test. First verify
+that operation and exact command termination automatically; keep the actual
+Desktop Stop action and phone work as owner observations. Preserve all identity,
+immutable-test, same-thread, stopped-command and cleanup requirements. This adds
+only bounded test code in the existing K09 module and concise evidence, with no
+new product process, dependency, interface or terminal-kill fallback.
+
 Owner correction (2026-10-26): preserve OrbStack's current lower memory allocation
 and remove the historical 16-GiB prerequisite from Mac qualification. Freeze the
 actual 2/3/3-GiB node limits, record shared-host resources, and adapt the existing
