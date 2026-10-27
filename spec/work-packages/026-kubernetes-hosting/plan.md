@@ -224,6 +224,16 @@ harness-only change affects the existing installation helper, its former parser
 location, this plan and concise evidence. Validate intent first, run the parser
 regression and test-target lint, rebuild and repeat complete K16 plus cleanup.
 
+The provider-level K23 package fixture expected workspace realization to have
+started Codex. The accepted launch path instead admits a childless boot before
+explicit StartRuntime. Assert that initial absence, then use the existing
+`start_app_server` provider effect with generation one and the observed installed
+runtime digest. Validate its response before the unchanged running-stage,
+quiescence, update, process-generation, same-Pod persistence and cleanup checks.
+This is a bounded correction to the existing package fixture, this plan and
+concise evidence, without production changes or new interfaces. Validate intent,
+lint and rebuild the provider harness, then repeat the complete selected journey.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

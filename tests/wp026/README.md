@@ -906,6 +906,32 @@ release test-target Clippy passed with warnings denied in 16.98 s.
 The release harness rebuilt in 171 s and the moved strict-parser regression
 passed; the complete K16 repeat remains required.
 
+The complete K16 repeat on harness `287b8e1` **passed in 742.26 s**. Two
+registered environments shared the same selected authentication/file inodes
+while actual model work, homes, histories, copied files and workspaces remained
+private. Missing and stale host inputs did not overwrite cluster state. Explicit
+refresh updated the existing mounts while both exact authentication writers were
+held, and both writers resumed with unchanged process identities. Overlapping
+official renewal requests produced changed tokens and a newer refresh timestamp,
+followed by useful work and independent tests in both original threads. Public
+removal, private input cleanup and the independent exact cluster/profile/storage
+baseline passed. All 24 latest runtime-batch selections now pass; prior failed
+attempts remain in this record. Trusted full validation of committed `287b8e1`
+passed in 47.246 s with the unchanged enforcement root.
+
+The provider-level K23 selection **failed in 251.75 s** because its fixture
+expected workspace realization to have started an app-server. The accepted
+launch path admits a childless boot, then starts services explicitly. The fixture
+now requires that initial absence and invokes the existing `start_app_server`
+effect with generation one and the observed installed-package digest. It validates
+and retains the returned resource observation before the unchanged update checks.
+This changes no production behavior. The failed attempt removed its installation
+and restored the independent exact baseline. Intent validation passed in 46.423 s;
+provider release test-target Clippy passed with warnings denied in 9.97 s.
+The release provider harness rebuilt in 96 s; all 148 provider unit tests passed
+with zero failures and 18 installed tests ignored (2.10 s). The complete installed
+package repeat remains required.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

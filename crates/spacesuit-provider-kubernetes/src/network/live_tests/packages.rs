@@ -74,7 +74,8 @@ fn default_codex_update_stages_while_running_and_activates_in_the_same_pod() {
             let binding = discovery.plan_binding(&deployment, &sources)?;
             let plan = compile_environment_plan(&configuration, &discovery, &binding);
             let request = RuntimeWorkspaceRequest {
-                image_root_layout: (!configuration.network_control_enabled()).then(|| fixture_image_layout(image.as_str())),
+                image_root_layout: (!configuration.network_control_enabled())
+                    .then(|| fixture_image_layout(image.as_str())),
                 codex_egress: None,
                 workspace: spacesuit_core::workspace::prepare_workspace(&configuration, &plan)
                     .unwrap(),
@@ -114,7 +115,7 @@ fn default_codex_update_stages_while_running_and_activates_in_the_same_pod() {
                 .payload
                 .unwrap();
             owned = Some((provider, plan.clone(), resources.clone()));
-            let (provider, _, _) = owned.as_mut().unwrap();
+            let (provider, _, owned_resources) = owned.as_mut().unwrap();
             let pod_uid = resources
                 .handles()
                 .iter()
@@ -126,7 +127,31 @@ fn default_codex_update_stages_while_running_and_activates_in_the_same_pod() {
                 .clone();
             let instance = Id::new("package-check-app-server").unwrap();
             let (current, process) = provider.inspect_codex_process(&resources, &instance)?;
-            let process = process.expect("initial app-server");
+            assert!(
+                process.is_none(),
+                "workspace realization must leave Codex stopped"
+            );
+            let started = provider
+                .start_app_server(
+                    &effect,
+                    AppServerRequest::new(
+                        resources.clone(),
+                        instance.clone(),
+                        1,
+                        current.runtime_digest.clone(),
+                    )
+                    .unwrap(),
+                )
+                .map_err(failure)?;
+            started
+                .envelope
+                .validate_integrity(&started.extension)
+                .unwrap();
+            let resources = resources.with_observation(&started.extension).unwrap();
+            *owned_resources = resources.clone();
+            let process = started.payload.expect("explicit initial app-server start");
+            assert!(resources.application_ready() && process.running);
+            assert_eq!(process.process_generation, 1);
             assert_eq!(
                 spacesuit_core::codex::is_newer(&release.release, &current.release),
                 Some(true)
