@@ -186,6 +186,27 @@ image-replacement case and concise evidence only, with no production, dependency
 interface or retained-process change. Validate the intent, lint and rebuild the
 runtime harness, then rerun the complete case and independent baseline check.
 
+The next K11 run reached real ENOSPC and retained its disk after an uncertain
+replacement. Preserve that failure and the subsequent ordinary-launch ownership
+conflict. Align this existing fixture with normal seeding's accepted same-Pod
+completion: verify the successful seed's bound image/layout, unchanged seed Pod
+UID, and retired init container in the future StatefulSet template. Keep the
+separate-volume transfer's required Pod replacement. Capture only bounded seed
+restart/exit/ENOSPC observations to diagnose deadlines. An ordinary retry after
+an uncertain public result must retain the original physical seed operation and
+disk, and exact transport replay must preserve the stored public receipt. Keep
+the original finite case deadline, acknowledged-state and useful-work assertions;
+do not turn an unexplained failure into a passing claim. This is confined to the
+existing K11 harness and concise evidence. Validate intent before implementation,
+then rebuild and run the full journey against the separate production repair.
+The launch API retains its response until readiness or a 90-second timeout;
+the old fixture did not begin observing/releasing ENOSPC until that wait ended.
+Submit that same request concurrently with the existing observation loop so
+injected exhaustion does not accumulate unobserved kubelet retries. Reuse the
+existing installation upgrade effects in an explicitly invoked K11 recovery
+entry point to verify the retained failed fixture with the repaired Controller;
+leave its capped disk for the existing guarded public-removal sequence.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

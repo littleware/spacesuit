@@ -57,6 +57,130 @@ fn seed_reports_enospc(namespace: &str, pod_name: &str, pod_uid: &Value) -> bool
         .any(|bytes| bytes == error)
 }
 
+fn assert_seed_completed(pod: &Value, workload: &Value, image: &str, roots: &[String]) {
+    assert!(workload["spec"]["template"]["spec"]["initContainers"].is_null());
+    if let Some(containers) = pod["spec"]["initContainers"].as_array() {
+        let seed = containers
+            .iter()
+            .find(|container| container["name"] == "image-seed")
+            .unwrap();
+        assert_eq!(seed["image"], image);
+        let status = pod["status"]["initContainerStatuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|status| status["name"] == "image-seed")
+            .unwrap();
+        assert_eq!(status["state"]["terminated"]["exitCode"], 0);
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(
+                status["state"]["terminated"]["message"].as_str().unwrap()
+            )
+            .unwrap(),
+            roots
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the retained owned K11 fixture and explicit old/new Controller pins; leaves its capped disk for guarded public cleanup"]
+fn resume_interrupted_image_replacement_with_updated_controller() {
+    let name = Id::new("wp026-image-replacement").unwrap();
+    let project = Id::new("wp026-image-replacement-selection").unwrap();
+    let store = OperationsStore::for_current_user().unwrap();
+    let mut state = load(&store, &name)
+        .unwrap()
+        .expect("retained K11 installation");
+    assert!(state.ready && state.removal.is_none());
+    assert_eq!(
+        state.connection.context,
+        setting("SPACESUIT_K8S_TEST_CONTEXT")
+    );
+    assert_eq!(
+        state.connection.kubeconfig_file,
+        setting("SPACESUIT_K8S_TEST_KUBECONFIG")
+    );
+    let mut deployment = state.deployment.clone().unwrap();
+    assert_eq!(
+        deployment.images.controller.as_str(),
+        setting("SPACESUIT_K8S_PREVIOUS_CONTROLLER_IMAGE")
+    );
+    let next = ImagePin::new(setting("SPACESUIT_K8S_CONTROLLER_IMAGE")).unwrap();
+    assert_ne!(deployment.images.controller, next);
+    let client = KubernetesClient::connect(&state.connection).unwrap();
+    client.check_installation(&deployment).unwrap();
+    let namespace = deployment.workload_namespace.name.as_str();
+    let pods = kubectl(&["get", "pods", "-n", namespace]);
+    let pods = pods["items"].as_array().unwrap();
+    assert_eq!(pods.len(), 1);
+    let before = pods[0].clone();
+    let pod_name = before["metadata"]["name"].as_str().unwrap();
+    let seed = before["status"]["initContainerStatuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|status| status["name"] == "image-seed")
+        .unwrap();
+    assert_eq!(seed["state"]["terminated"]["exitCode"], 0);
+    let before_claims = claims(&deployment);
+    deployment.images.controller = next;
+    state.ready = false;
+    state.deployment = Some(deployment.clone());
+    state.save(&store).unwrap();
+    client.install_controller_workload(&deployment).unwrap();
+    client.start_controller(&deployment).unwrap();
+    wait_ready(&client, &deployment).unwrap();
+    state.ready = true;
+    state.save(&store).unwrap();
+    command(
+        &setting("SPACESUIT_K8S_TEST_CLI"),
+        &[
+            "launch",
+            "--registered-project",
+            project.as_str(),
+            "--wait-ready",
+            "--format",
+            "json",
+        ],
+        true,
+    );
+    let after = kubectl(&["get", "pod", pod_name, "-n", namespace]);
+    assert_eq!(after["metadata"]["uid"], before["metadata"]["uid"]);
+    assert_eq!(
+        after["spec"]["initContainers"],
+        before["spec"]["initContainers"]
+    );
+    assert_eq!(
+        after["status"]["initContainerStatuses"],
+        before["status"]["initContainerStatuses"]
+    );
+    assert_eq!(claims(&deployment), before_claims);
+    exec(&project, &["sh", "/workspace/test_total.sh"], true);
+    assert_eq!(
+        exec(&project, &["sha256sum", "/workspace/test_total.sh"], true),
+        format!(
+            "{}  /workspace/test_total.sh\n",
+            &Digest::of_text(TESTS).as_str()[7..]
+        )
+        .into_bytes()
+    );
+    assert_eq!(
+        exec(&project, &["cat", "/workspace/acknowledged"], true),
+        b"acknowledged workspace\0\xff\n"
+    );
+    assert_eq!(
+        exec(
+            &project,
+            &["cat", "/home/developer/.codex/wp026-acknowledged"],
+            true
+        ),
+        b"acknowledged Codex state\0\xff\n"
+    );
+    eprintln!(
+        "retained K11 recovery: ordinary launch completed with original seed Pod/operation, claims, immutable tests and acknowledged bytes; capped-disk cleanup remains explicit"
+    );
+}
+
 #[test]
 #[ignore = "requires idle local k3d, imported base and image-replacement fixture pins, public CLI and selected signed-in Codex authentication"]
 fn registered_image_replacement_recovers_seed_interruption_and_discarded_completion() {
@@ -234,6 +358,12 @@ sync -f /home/developer/.codex
             )
             .unwrap(),
         );
+        let expected_roots = prepared
+            .image_root_layout
+            .as_ref()
+            .unwrap()
+            .roots()
+            .to_vec();
         prepared.image = successor.clone();
         prepared
             .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
@@ -264,117 +394,175 @@ sync -f /home/developer/.codex
             ControllerAdminResponse::Launch { receipt, .. } => receipt,
             _ => panic!("registered replacement did not return a launch receipt"),
         };
-        let admitted = receipt(&launch);
-        assert_eq!(admitted.outcome, FreshOutcome::Pending);
-        assert!(admitted.operation_id.is_some());
-        let deadline = Instant::now() + Duration::from_secs(300);
-        let full_deadline = Instant::now() + Duration::from_secs(90);
-        let mut full_storage_seen = false;
-        let mut interrupted_pod = None;
-        let completed_digest = loop {
-            let pod = kubectl(&[
-                "get",
-                "pod",
-                &pod_name,
-                "-n",
-                namespace,
-                "--ignore-not-found",
-            ]);
-            if let Some(seed) = pod["status"]["initContainerStatuses"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|status| status["name"] == "image-seed")
-            {
-                let interrupted = interrupted_pod.is_none()
-                    && seed["lastState"]["terminated"]["exitCode"] == 73
-                    && seed["restartCount"]
-                        .as_u64()
-                        .is_some_and(|count| count >= 1)
-                    && seed["state"]["terminated"].is_null();
-                let failed = !full_storage_seen
-                    && (seed["state"]["terminated"].is_object()
-                        || seed["state"]["waiting"]["reason"] == "CrashLoopBackOff")
-                    && [&seed["state"], &seed["lastState"]].iter().any(|state| {
-                        state["terminated"]["exitCode"]
-                            .as_i64()
-                            .is_some_and(|exit| exit != 0)
-                    });
-                if failed || interrupted {
-                    assert_eq!(pod["spec"]["nodeName"], cap.pinned_node());
-                    assert!(
-                        pod["spec"]["initContainers"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|container| container["name"] == "image-seed"
-                                && container["image"] == successor.as_str())
-                    );
-                    assert!(
-                        pod["metadata"]["ownerReferences"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|owner| owner["uid"] == workload.uid.as_str()
-                                && owner["controller"] == true)
-                    );
-                    let primary = pod["status"]["containerStatuses"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|status| status["name"] == "environment")
-                        .unwrap();
-                    assert!(
-                        primary["state"]["waiting"].is_object()
-                            && primary["started"] != true
-                            && primary["containerID"].is_null()
-                            && primary["lastState"]["terminated"].is_null()
-                            && primary["restartCount"] == 0
-                    );
-                    if failed && seed_reports_enospc(namespace, &pod_name, &pod["metadata"]["uid"])
-                    {
-                        cap.free_filler();
-                        full_storage_seen = true;
+        // Launch waits for workspace/services (or its 90-second response bound).
+        // Observe and release ENOSPC concurrently so fault injection does not
+        // silently turn that wait into repeated kubelet failures and backoff.
+        let (admitted, completed_digest, interrupted_pod) = std::thread::scope(|scope| {
+            let launcher =
+                crate::KubernetesControllerAdministration::for_runtime(&fixture.runtime).unwrap();
+            let launch_request = &launch;
+            let submitted = scope.spawn(move || launcher.controller_admin(launch_request).unwrap());
+            let started = Instant::now();
+            let deadline = Instant::now() + Duration::from_secs(300);
+            let full_deadline = Instant::now() + Duration::from_secs(90);
+            let mut admitted = None;
+            let mut full_storage_seen = false;
+            let mut interrupted_pod = None;
+            let mut last_seed = Value::Null;
+            let completed_digest = loop {
+                let pod = kubectl(&[
+                    "get",
+                    "pod",
+                    &pod_name,
+                    "-n",
+                    namespace,
+                    "--ignore-not-found",
+                ]);
+                if let Some(seed) = pod["status"]["initContainerStatuses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|status| status["name"] == "image-seed")
+                {
+                    let observed = json!({"restarts":seed["restartCount"],
+                    "exit":seed["state"]["terminated"]["exitCode"],
+                    "previousExit":seed["lastState"]["terminated"]["exitCode"],
+                    "waiting":seed["state"]["waiting"]["reason"]});
+                    if observed != last_seed {
+                        eprintln!(
+                            "K11 seed at {} ms: {observed}",
+                            started.elapsed().as_millis()
+                        );
+                        last_seed = observed;
                     }
-                    if interrupted {
+                    let interrupted = interrupted_pod.is_none()
+                        && seed["lastState"]["terminated"]["exitCode"] == 73
+                        && seed["restartCount"]
+                            .as_u64()
+                            .is_some_and(|count| count >= 1)
+                        && seed["state"]["terminated"].is_null();
+                    let failed = !full_storage_seen
+                        && (seed["state"]["terminated"].is_object()
+                            || seed["state"]["waiting"]["reason"] == "CrashLoopBackOff")
+                        && [&seed["state"], &seed["lastState"]].iter().any(|state| {
+                            state["terminated"]["exitCode"]
+                                .as_i64()
+                                .is_some_and(|exit| exit != 0)
+                        });
+                    if failed || interrupted {
+                        assert_eq!(pod["spec"]["nodeName"], cap.pinned_node());
+                        assert!(
+                            pod["spec"]["initContainers"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|container| container["name"] == "image-seed"
+                                    && container["image"] == successor.as_str())
+                        );
+                        assert!(
+                            pod["metadata"]["ownerReferences"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|owner| owner["uid"] == workload.uid.as_str()
+                                    && owner["controller"] == true)
+                        );
+                        let primary = pod["status"]["containerStatuses"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|status| status["name"] == "environment")
+                            .unwrap();
+                        assert!(
+                            primary["state"]["waiting"].is_object()
+                                && primary["started"] != true
+                                && primary["containerID"].is_null()
+                                && primary["lastState"]["terminated"].is_null()
+                                && primary["restartCount"] == 0
+                        );
+                        if failed
+                            && seed_reports_enospc(namespace, &pod_name, &pod["metadata"]["uid"])
+                        {
+                            cap.free_filler();
+                            full_storage_seen = true;
+                            eprintln!(
+                                "K11 real ENOSPC witnessed and exact filler released at {} ms",
+                                started.elapsed().as_millis()
+                            );
+                        }
+                        if interrupted {
+                            assert!(
+                                full_storage_seen,
+                                "seed interruption preceded the required ENOSPC witness"
+                            );
+                            interrupted_pod = Some(pod["metadata"]["uid"].clone());
+                        }
+                    }
+                }
+                assert!(
+                    full_storage_seen || Instant::now() < full_deadline,
+                    "real seed ENOSPC was not observed before the launch deadline"
+                );
+                let response = match administration.controller_admin(&query).unwrap() {
+                    ControllerAdminResponse::Launch { receipt, .. } => receipt,
+                    ControllerAdminResponse::Failed { .. }
+                        if admitted.is_none() && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(250));
+                        continue;
+                    }
+                    _ => panic!("replacement query did not return the admitted launch"),
+                };
+                assert_eq!(response.idempotency_key, key);
+                if admitted.is_none() {
+                    assert_eq!(response.outcome, FreshOutcome::Pending);
+                    assert!(response.operation_id.is_some());
+                    admitted = Some(response.clone());
+                }
+                assert_eq!(
+                    response.operation_id,
+                    admitted.as_ref().unwrap().operation_id
+                );
+                match response.outcome {
+                    FreshOutcome::Pending => {}
+                    FreshOutcome::Created => {
                         assert!(
                             full_storage_seen,
-                            "seed interruption preceded the required ENOSPC witness"
+                            "replacement never demonstrated real full storage"
                         );
-                        interrupted_pod = Some(pod["metadata"]["uid"].clone());
+                        assert!(
+                            interrupted_pod.is_some(),
+                            "seed interruption was not witnessed"
+                        );
+                        // Simulate losing completion at the native admin boundary:
+                        // hash only for comparison, discard without importing/publishing.
+                        break Digest::of_bytes(&serde_json::to_vec(&response).unwrap());
+                    }
+                    outcome => {
+                        panic!("replacement ended {outcome:?}; do not replay under a new key")
                     }
                 }
-            }
-            assert!(
-                full_storage_seen || Instant::now() < full_deadline,
-                "real seed ENOSPC was not observed before the launch deadline"
-            );
-            let response = receipt(&query);
-            assert_eq!(response.idempotency_key, key);
-            assert_eq!(response.operation_id, admitted.operation_id);
-            match response.outcome {
-                FreshOutcome::Pending => {}
-                FreshOutcome::Created => {
-                    assert!(
-                        full_storage_seen,
-                        "replacement never demonstrated real full storage"
-                    );
-                    assert!(
-                        interrupted_pod.is_some(),
-                        "seed interruption was not witnessed"
-                    );
-                    // Simulate losing completion at the native admin boundary:
-                    // hash only for comparison, discard without importing/publishing.
-                    break Digest::of_bytes(&serde_json::to_vec(&response).unwrap());
-                }
-                outcome => panic!("replacement ended {outcome:?}; do not replay under a new key"),
-            }
-            assert!(
-                Instant::now() < deadline,
-                "original replacement operation did not complete"
-            );
-            std::thread::sleep(Duration::from_millis(250));
-        };
+                assert!(
+                    Instant::now() < deadline,
+                    "original replacement operation did not complete"
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            let admitted = admitted.unwrap();
+            let ControllerAdminResponse::Launch {
+                receipt: submitted, ..
+            } = submitted.join().unwrap()
+            else {
+                panic!("replacement submission did not return its launch receipt");
+            };
+            assert_eq!(submitted.idempotency_key, admitted.idempotency_key);
+            assert_eq!(submitted.operation_id, admitted.operation_id);
+            assert!(matches!(
+                submitted.outcome,
+                FreshOutcome::Pending | FreshOutcome::Created
+            ));
+            (admitted, completed_digest, interrupted_pod)
+        });
         let completed = update::connection(&administration, &project, &environment);
         assert_eq!(completed.resources.image(), &successor);
         assert!(
@@ -383,8 +571,20 @@ sync -f /home/developer/.codex
         );
         assert_eq!(claims(&fixture.deployment), before_claims);
         let primary = kubectl(&["get", "pod", &pod_name, "-n", namespace]);
-        assert_ne!(Some(primary["metadata"]["uid"].clone()), interrupted_pod);
-        assert!(primary["spec"]["initContainers"].is_null());
+        assert_eq!(Some(primary["metadata"]["uid"].clone()), interrupted_pod);
+        assert!(primary["spec"]["initContainers"].is_array());
+        assert_seed_completed(
+            &primary,
+            &kubectl(&[
+                "get",
+                "statefulset",
+                workload.name.as_str(),
+                "-n",
+                namespace,
+            ]),
+            successor.as_str(),
+            &expected_roots,
+        );
         assert_eq!(
             kubectl(&[
                 "get",
@@ -455,7 +655,10 @@ sync -f /home/developer/.codex
         verify();
         let replayed_pod = kubectl(&["get", "pod", &pod_name, "-n", namespace]);
         assert_eq!(replayed_pod["metadata"]["uid"], primary["metadata"]["uid"]);
-        assert!(replayed_pod["spec"]["initContainers"].is_null());
+        assert_eq!(
+            replayed_pod["status"]["initContainerStatuses"],
+            primary["status"]["initContainerStatuses"]
+        );
         exec(
             &project,
             &[
@@ -563,6 +766,12 @@ sync -f /home/developer/.codex
                 |_, _architecture| ImagePin::new(image.as_str()).map_err(Into::into),
             )
             .unwrap();
+            let selected_roots = selected
+                .image_root_layout
+                .as_ref()
+                .unwrap()
+                .roots()
+                .to_vec();
             assert!(
                 selected.authentication.is_some(),
                 "selected Codex sign-in is unavailable"
@@ -597,7 +806,18 @@ sync -f /home/developer/.codex
             assert!(pod["metadata"]["uid"] != prior_pod);
             prior_pod = pod["metadata"]["uid"].clone();
             assert!(pod["spec"]["nodeName"] == cap.pinned_node());
-            assert!(pod["spec"]["initContainers"].is_null());
+            assert_seed_completed(
+                &pod,
+                &kubectl(&[
+                    "get",
+                    "statefulset",
+                    workload.name.as_str(),
+                    "-n",
+                    namespace,
+                ]),
+                image.as_str(),
+                &selected_roots,
+            );
             let container = pod["spec"]["containers"]
                 .as_array()
                 .unwrap()

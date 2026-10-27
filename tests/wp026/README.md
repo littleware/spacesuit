@@ -816,6 +816,28 @@ and all replacement, interrupted-seed, retained-data and replay assertions remai
 Full intent validation passed in 46.178 s; runtime release test-target Clippy
 passed with warnings denied in 16.98 s. The complete live repeat remains required.
 
+The second image-replacement selection **failed in 328.47 s** after observing
+real ENOSPC; the original replacement became Uncertain at its readiness bound.
+Retained removal refused the unfinished creation and preserved the owned capped
+disk. Its seed subsequently completed, but an ordinary launch failed with a
+recorded ownership/intent conflict. Production PR #216 now preserves the original
+physical operation on a matching ordinary retry; its reopen/retry regression
+failed before repair and passed afterward. Complete production workspace tests
+passed 1,659/0 with 32 ignored using the established two test threads.
+
+The old fixture synchronously waited 90 seconds for the launch response before
+observing full storage. The matching metadata phase took 90.024 seconds, and
+source inspection confirms the API's bounded readiness wait. The fixture now
+submits launch concurrently with ENOSPC observation/release, retains its
+300-second case deadline, and records bounded restart/exit observations. Normal
+seed completion now asserts the same Pod, successful image-bound root layout,
+and removal of init containers from the future StatefulSet template, matching
+the current contract. A separate explicit recovery entry point uses the existing
+Controller-installation effects and ordinary launch, then checks the retained
+seed identity, claims, immutable tests and acknowledged bytes. It leaves capped
+storage for guarded cleanup; neither that recovery nor the complete repeat has
+passed yet. The corrected K09 owner UI fixture remains untouched.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
