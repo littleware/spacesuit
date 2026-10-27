@@ -53,6 +53,17 @@ edits, concise evidence, four native candidate images and one disposable k3d cel
 no new product process, dependency, interface or retained store. Remove downloaded
 tooling, client profiles, images, credentials and raw outputs after verification.
 
+The owner approved one disposable official Codex 0.163.0 ARM64 reference image
+on 2026-10-26 for K23's real update to the current 0.164.0 candidate. Use the
+existing Default and Strong update journeys and preserve every update, useful
+work, identity and cleanup assertion. Keep the corrected K09 fixture intact
+while its owner UI steps are deferred; a separate temporary three-node cell
+isolates disruptive automatic checks without raising OrbStack's memory allocation.
+Both cells retain 2/3/3-GiB per-node limits on the same shared host. No new test
+service, product dependency or retained evidence store is introduced. Remove the
+automatic cell and reference image after those checks, and remove K09 after its
+owner actions and independent verification finish.
+
 Owner correction (2026-10-26): preserve OrbStack's current lower memory allocation
 and remove the historical 16-GiB prerequisite from Mac qualification. Freeze the
 actual 2/3/3-GiB node limits, record shared-host resources, and adapt the existing
