@@ -70,14 +70,41 @@ impl AddedNode {
             .call("bind added fixture node", false, api.get(&name))
             .unwrap();
         let uid = crate::ObjectUid::new(node.metadata.uid.unwrap()).unwrap();
-        Self {
+        let owned = Self {
             client: client.clone(),
             context,
             cluster,
             name,
             container_id,
             uid,
-        }
+        };
+        // Bound the exact new node before qualification work. Applying limits
+        // after creation avoids k3d's synthetic /proc/meminfo bind on macOS.
+        command(&[
+            "--context",
+            &owned.context,
+            "update",
+            "--cpus",
+            "2",
+            "--memory",
+            "2g",
+            "--memory-swap",
+            "4g",
+            &owned.container_id,
+        ]);
+        let limits: serde_json::Value = serde_json::from_str(&command(&[
+            "--context",
+            &owned.context,
+            "inspect",
+            "--format",
+            "{{json .HostConfig}}",
+            &owned.container_id,
+        ]))
+        .unwrap();
+        assert_eq!(limits["NanoCpus"], 2_000_000_000u64);
+        assert_eq!(limits["Memory"], 2 * 1024 * 1024 * 1024u64);
+        assert_eq!(limits["MemorySwap"], 4 * 1024 * 1024 * 1024u64);
+        owned
     }
 
     // Candidate images are ordinary fixture inputs. Their identity is checked
@@ -213,7 +240,7 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
     );
     let image = ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
     let executable = Digest::try_from(setting("SPACESUIT_K8S_ENGINE_EXECUTABLE")).unwrap();
-    let (client, facts, deployment, cleanup) = installed_engine_fixture("node-check");
+    let (client, facts, deployment, mut cleanup) = installed_engine_fixture("node-check");
     let engines: Api<k8s_openapi::api::apps::v1::DaemonSet> = Api::namespaced(
         client.api.clone(),
         deployment.network_engine.namespace.name.as_str(),
@@ -226,6 +253,7 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
         )
         .unwrap();
     let mut node = AddedNode::create(&client, &deployment.runtime_id, context, cluster);
+    let mut sandbox_uid = None;
     let checked = catch_unwind(AssertUnwindSafe(|| {
         assert!(
             !facts
@@ -290,6 +318,7 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
             )
             .unwrap();
         let uid = created.metadata.uid.unwrap();
+        sandbox_uid = Some(uid.clone());
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let current = client
@@ -397,6 +426,66 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
             "added-node check: unchanged DaemonSet installed the exact profile; same Pod started confined without a restart request"
         );
     }));
+    // Namespace deletion alone leaves the installed profiles on the original
+    // nodes. Retire the exact check Pod, then use the provider's owned teardown.
+    let removed = catch_unwind(AssertUnwindSafe(
+        || -> Result<(), crate::KubernetesError> {
+            let pods: Api<Pod> = Api::namespaced(
+                client.api.clone(),
+                deployment.workload_namespace.name.as_str(),
+            );
+            if let Some(current) = client.call(
+                "read added-node check for removal",
+                false,
+                pods.get_opt("waiting-sandbox"),
+            )? {
+                assert!(sandbox_uid.is_some());
+                assert_eq!(current.metadata.uid, sandbox_uid);
+                client.call(
+                    "remove exact added-node check",
+                    true,
+                    pods.delete(
+                        "waiting-sandbox",
+                        &DeleteParams {
+                            preconditions: Some(Preconditions {
+                                uid: sandbox_uid.clone(),
+                                resource_version: current.metadata.resource_version,
+                            }),
+                            ..Default::default()
+                        },
+                    ),
+                )?;
+                let deadline = Instant::now() + Duration::from_secs(120);
+                while let Some(current) = client.call(
+                    "confirm added-node check removal",
+                    false,
+                    pods.get_opt("waiting-sandbox"),
+                )? {
+                    assert_eq!(current.metadata.uid, sandbox_uid);
+                    assert!(
+                        Instant::now() < deadline,
+                        "added-node check removal remains pending"
+                    );
+                    thread::sleep(Duration::from_millis(200));
+                }
+            }
+            let targets = client.node_removal_targets(&deployment)?;
+            client.set_installation_removing(&deployment, true)?;
+            client.remove_node_files(&deployment, &targets)?;
+            client.stop_node_engine(&deployment, &targets.engine_uid)
+        },
+    ));
+    match removed {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            cleanup.namespaces.clear();
+            panic!("added-node fixture teardown incomplete; exact installation retained: {error}");
+        }
+        Err(failure) => {
+            cleanup.namespaces.clear();
+            resume_unwind(failure);
+        }
+    }
     cleanup.finish();
     node.remove();
     let nodes: Api<Node> = Api::all(client.api.clone());

@@ -114,6 +114,67 @@ passed with warnings denied (33.77 s), as did focused formatting and
 The prepared fixture is retained only for the remaining actual UI checks and
 independent observer; public removal and exact baseline comparison follow them.
 
+## Remaining automatic Mac campaign (2026-10-26)
+
+The owner approved a disposable official Codex 0.163.0 ARM64 reference for the
+real K23 transition to 0.164.0. Production code remains `7ee2e4b`; harness execution
+uses `a2876d3` with the recorded production overlay. The reference uses the
+production base Dockerfile and current OS packages. Its immutable image digest is
+`sha256:3f3a37bd182f34dee8306134f2dc2e26a9647d93f564196e6d660892e19f1f05`;
+the official 0.163.0 package digest is
+`sha256:9d8ecf2d19d3e184877983902d6c85de48b3888dcb72c382a8a0c975845927fb`.
+The target remains the 0.164.0 package recorded above.
+
+For these update cases, both `SPACESUIT_BASE_IMAGE` and
+`SPACESUIT_K8S_NETWORK_TEST_IMAGE` must select the reference pin. The latter is
+the existing model-registration image resolver's input; setting only the former
+does not select the older workload. `SPACESUIT_K8S_CODEX_RELEASE` is the semantic
+version `0.164.0`, without the release tag's `rust-v` prefix. Before execution,
+read the selected image's runtime metadata and verify both selectors agree.
+
+Automatic checks use a separate owned three-node cell while the owner defers
+the corrected K09 UI steps. Both cells retain 2/3/3-GiB node limits within the
+unchanged OrbStack allocation. Execute cases sequentially; public removal and
+an independent exact node/namespace/PV identity comparison must finish before
+the next case. The original K09 fixture remains untouched.
+
+Three initial Default update attempts failed before exercising a version
+transition. The first (405.88 s) rejected an incorrectly placed PV: the fixture
+had unnecessarily overridden the provisioner's global shared path. Restore the
+bundled original configuration and let production configure its per-class path.
+The second (751.57 s) rejected a nonsemantic target release. The third (737.59 s)
+correctly rejected an equal-version workload selected by the overlooked model
+registration input. All three completed public cleanup and independently restored
+the exact baseline. These are fixture/input failures, not passing K23 results;
+they required no production assertion change. The later two passed native Ctrl+C,
+retained restart, closed Pod replacement, same-thread edits and separate-volume
+persistence before reaching the update prerequisite.
+
+The corrected complete Default command
+`installation::live_tests::model::registered_model_work_preserves_thread_through_restart_and_idle_update`
+with `--ignored --exact --nocapture --test-threads=1` **passed in 1,191.63 s**.
+The Controller fetched and verified official 0.164.0, staged it while the retained
+thread was busy, deferred during unknown activity, and waited a fresh full idle
+interval after observation recovered. The injected package-lock failure recovered;
+withheld publication completion reconciled to Applied with exactly one new process
+generation. Pod and claim identities, installed Python, files and upstream thread
+were preserved. One completion notice, a fresh native headless task and a third
+independently tested edit through the actual native Mac interactive client passed.
+Public removal and the independent exact cluster baseline comparison passed.
+The native continuation's single readiness observation was 1,432.618 ms; it is
+not a latency distribution or a new K25 campaign.
+
+Review of the remaining added-node harness found namespace-only teardown would
+leave profiles on the original nodes. That existing case now records its check
+Pod UID, removes and observes that exact Pod, and uses the provider's node-file
+teardown before deleting namespaces. An uncertain cleanup preserves the remaining
+installation. The exact temporary node receives a two-CPU, 2-GiB memory limit
+after creation, avoiding k3d's synthetic meminfo bind. These test-only changes
+preserve the automatic preparation, sandbox and unchanged-DaemonSet assertions.
+The amended provider passed release Clippy with warnings denied (4.01 s), the
+release test build (70 s), and all 147 ordinary provider tests (2.26 s; 18 live
+cases ignored). Its live added-node result remains pending at this checkpoint.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
