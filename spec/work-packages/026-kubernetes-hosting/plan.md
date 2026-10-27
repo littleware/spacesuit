@@ -28,6 +28,20 @@ K18 failure/cleanup journey with a locally inspectable, cluster-unavailable
 image input. Rebuild the affected native CLI and Controller, retain unaffected
 image pins, and keep fixture inputs and execution evidence in the harness PR.
 
+The continued installation checks exposed a cleanup race: writing the probe's
+completion marker can terminate its primary container before the exec reply is
+validated. Retain the marker command result, but resolve cleanup only from the
+existing bounded observation of the original Pod UID and container termination.
+Do not replay the command or accept failed/unknown observation as termination.
+Keep exact network retirement and UID-fenced Pod/claim deletion. Split the existing
+packet-protection failure into static bounded details for installation state,
+hosting-API denial and allowed HTTPS reachability, preserving probe order, checks
+and fail-closed behavior. This bounded production repair affects the existing
+qualification cleanup/check functions and this plan, with no new interface,
+dependency, process or evidence store. Validate before implementation; run provider
+lint/tests, rebuild affected candidates, and verify installed setup, cleanup and
+the outstanding quota case. Keep the earlier failures and harness evidence separate.
+
 The K20 partial-creation quota fixture captured an unbound PVC before its volume
 was assigned, then rejected that ordinary asynchronous binding as a retained-state
 change. Before freezing its volume snapshot, wait at most 90 seconds for volume
