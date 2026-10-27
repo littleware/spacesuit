@@ -49,7 +49,7 @@ after the observer amendment (54.022 s), against harness base
 `1cec60b7ca0ef014f70081f9e4a5112daf646502` and the unchanged accepted enforcement
 root. The existing Windows-only error handling required a direct `if let Err`
 pattern when first exposed to Mac Clippy. These source checks do not establish
-the pending actual Desktop/phone observations.
+the actual Desktop/phone observations recorded below.
 
 The final marker check compares complete comment lines, so a reconnect marker
 cannot satisfy the original edit assertion. Its focused formatting check,
@@ -181,10 +181,76 @@ The final `model::manual_k09::prepare_desktop_phone_fixture` command passed in
 and independent immutable tests on the existing upstream task, and preserved
 process/storage identities. A separate authenticated SSH invocation through the
 saved Desktop alias reran the tests successfully. The actual Desktop/phone UI
-observations remain pending; preparation and SSH success do not establish them.
-The image builder and its cache were removed after measurement. The fixture and
-its required tools remain temporarily available until client verification and
-public cleanup finish.
+actions were subsequently completed by the owner, who reported that all manual
+tests were done. Preparation and SSH success are not substitutes for that report
+or the independent assertions. The owner confirmed Desktop 26.1021.31345 and
+iPhone app 1.2026.286. The installed Desktop build was 21828 on macOS 27.0.1
+(26A434); the iOS version was not recorded.
+
+The final independent observer was invoked directly from the already built
+release test executable:
+
+```sh
+"$CARGO_TARGET_DIR/release/deps/spacesuit_runtime-550738055f0d643f" \
+  installation::live_tests::model::manual_k09::verify_desktop_phone_fixture \
+  --ignored --exact --nocapture --test-threads=1
+```
+
+It **failed in 1.76 s**, at the full-line edit-marker assertion in
+`manual_k09.rs:246`. Before that failure, the current environment/process and
+storage identities, healthy admission, immutable test/script digests and
+independent workspace tests passed. The assertion did not identify the stage;
+the retained log does not distinguish a missing edit from a comment-format
+mismatch. Later proof/history assertions were not reached, and no successful
+verification receipt was written. The owner's report records completed actions,
+not an independent all-assertions PASS.
+
+A separate read-only observation had already established the Desktop interruption
+result: the upstream turn was `interrupted`, but its shell command completed with
+exit code 0 after 119,856 ms and created `desktop-interrupt-finished`. The command
+was launched through `exec_command` with `yield_time_ms: 1000`; the abort event
+arrived about seven seconds after launch. The reconnect proof was written about
+56 seconds after launch, before the delayed completion marker. Thus the Stop
+action reached the upstream turn, while the yielded terminal continued running.
+The same observed history also contained completed Desktop edit/reconnect and
+first-phone turns. It was captured before the final owner report and does not
+independently establish the later phone reconnect.
+
+The official [Codex 0.164.0 protocol source](https://github.com/openai/codex/blob/rust-v0.164.0/codex-rs/protocol/src/protocol.rs#L622-L635)
+defines turn interruption as preserving background terminals, with a separate
+operation for terminating them. That is consistent with the recorded yielded
+command, but it neither satisfies the current stopped-command assertion nor
+establishes a Spacesuit transport defect. No terminal-kill fallback, altered
+history, erased marker or weakened acceptance assertion was introduced. Further
+client connection attempts stopped at the owner's request. K09 remains failed or
+unproven at the stated boundaries; no K09, T005–T008 or G12 completion is claimed.
+
+Trusted full specification validation at harness revision
+`e5485212d374a71c28ab908377efe69704947c9a` passed in 47.701 s with the unchanged
+accepted enforcement root. The later closeout changes only this concise evidence.
+The genuine K23 version transition and a native AMD64 cell remain unperformed;
+equal-version checks or emulation do not qualify them. The image builder and its
+cache were removed after measurement.
+
+Final public removal used
+`spacesuit remove runtime wp026-k09-clients --yes --format json` and returned
+`complete: true` on the first request. Independent checks restored the exact
+original node/namespace/PV identities, found no PVCs or node security profiles,
+confirmed ready schedulable nodes and empty owned shared storage, and verified
+that native connection files were absent. Removing only the empty owned SSH
+Include restored the original configuration hash.
+
+The disposable k3d cluster, its recorded volumes, seven task-added images and
+builder cache were removed. Docker returned to the exact baseline of four
+containers, three images, three networks, zero volumes and zero build cache;
+the existing OrbStack context was preserved. Ownership-checked native journals
+and k3d host files, copied authentication, downloaded toolchains, build caches,
+raw evidence and generated specification files were removed. Both task temporary
+directories are gone; about 9 GiB became available during closeout. The original
+user checkout remained clean at `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`.
+Only concise evidence and reviewed source changes are retained in Git. The
+owner-managed saved Desktop SSH entry can now be removed from Settings >
+Connections; its removal is not independently confirmed by this task.
 
 This branch carries the recovered WP-026 harness source for the remaining Mac validation.
 The owner requested this separate source branch on 2026-10-25. Keep it separate
