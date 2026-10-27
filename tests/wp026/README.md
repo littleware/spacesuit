@@ -275,6 +275,18 @@ child validators reported missing isolated/bytecode-free interpreter flags. The
 identical isolated bootstrap command then passed (49.657 s); the first failure is
 retained, and its cause is unproven. Production validation passed independently.
 
+The complete installed K18 selection **passed in 1,058.68 s** with harness
+`db047bb` plus the recorded production overlay and repaired Controller above.
+Pull, claim, provisioning, scheduling, shared-setup and private-clone faults each
+produced their expected bounded failure, preserved the original creation receipt,
+retained workspace/Codex claims and foreign object, and allowed a fresh useful-work
+launch only after public cleanup confirmed the failed creation's absence. The
+provisioner and node scheduling were restored. Public runtime removal passed;
+before starting K20, the independent runner confirmed exact original node,
+namespace and PV identities, absent node profiles and empty shared storage on all
+three owned nodes. This resolves the reproduced partial-creation cleanup failure.
+Full harness validation also passed at evidence revision `8c30c58` (47.018 s).
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
