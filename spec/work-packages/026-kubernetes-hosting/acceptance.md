@@ -62,6 +62,15 @@ current OS packages under WP-017 T008. Recorded versions identify tested bytes;
 they are not a release allowlist or permission to hold Codex at a reviewed
 version. Managed updates retain FR-HOST-CONTROL-011-CODEX-UPDATES' asynchronous
 discovery and safe activation rules.
+
+Owner exception (2026-10-26): for the remaining Mac K23 verification only, build
+one disposable native ARM64 reference base image with official Codex 0.163.0,
+then exercise the real transition to 0.164.0. Use the production Dockerfile and
+verified official package; retain current OS packages. The selected final
+candidate remains on 0.164.0. This exception supplies an older reference, not a
+new release allowlist or a changed update policy. Remove the reference image
+after verification; keep exact identities and concise outcomes.
+
 ARM64 and AMD64 hosting are both required. The original reference cell used Linux
 AMD64 workers and Windows native clients. The owner-directed Mac cell uses native
 ARM64 workers in k3d on OrbStack, plus direct OrbStack environments. Record backend
