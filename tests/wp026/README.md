@@ -697,6 +697,30 @@ client protocol, network program, dependency or image base. Earlier unaffected
 assertions retain their original candidate attribution; the complete drift case
 is rerun with this new Controller and unchanged exact proof assertions.
 
+The complete drift repeat with that rebuilt Controller **passed in 1119.70 s**.
+Default and Strong modes reached confirmed stopping in 7.009 and 36.770 seconds,
+respectively. Both retained the exact admission and public halt proof through
+Controller reopen, recovered independently tested useful work on the same thread
+in a fresh admitted boot, and completed public removal. The independent exact
+node/namespace/PV, profile and shared-storage baseline also passed.
+
+Production `c90f935` separately passed `cargo fmt --all -- --check` (2.01 s),
+`cargo clippy --workspace --all-targets -- -D warnings` (10.13 s), and
+`cargo test --workspace` (87.92 s): 1,658 passed, zero failed, 32 ignored across
+35 result groups. Trusted full specification validation of that committed revision
+passed in 63.323 s with the unchanged enforcement root. These source checks and
+the installed drift result do not substitute for the remaining live selections.
+
+The first group-OOM run **failed in 351.03 s**, including public cleanup and
+resource restoration, because its independent witness never produced the ready
+marker. It did not reach the allocator and provides no OOM evidence. Public
+removal, the independent baseline, original 2/3/3-GiB caps and original scheduling
+taints all passed restoration. The witness now reports only its prerequisite
+stage and numeric result on failure, preserving all assertions. Diagnostic intent
+validation passed in 46.049 s, release Clippy in 15.30 s, the release harness
+rebuilt in 80.10 s, and formatting of the changed Rust file plus whitespace
+checks passed. A separate complete diagnostic repeat is running.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

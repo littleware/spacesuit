@@ -142,6 +142,11 @@ existing OOM harness, the direct fixture intent and concise evidence, plus a
 disposable local execution wrapper; no product limit, process or dependency
 changes. Validate the intent, lint/rebuild and execute the complete case.
 
+If the independent OOM witness cannot arm, report only its bounded prerequisite
+stage and numeric result before fixture cleanup. Preserve all prerequisite and
+kernel-evidence assertions; use this diagnostic to resolve the actual fixture
+condition rather than treating a missing ready marker as an OOM result.
+
 The worker-loss case has the same recovery-observation interference: its
 three-second Controller connection query resets the service quiet interval.
 Derive that interval from the existing canonical timing before each automatic

@@ -6,6 +6,8 @@ use spacesuit_core::{backend::RuntimeTransportAccess, host_control::AdmissionGat
 // Runs outside the pressured cgroup. Open descriptors retain the exact observed
 // groups; a removed/unreadable counter is a failure, never replacement evidence.
 const OBSERVE: &str = r#"set -eu
+stage=identity
+trap 'code=$?; if test "$code" -ne 0; then printf "OOM observer prerequisite: %s; exit=%s\n" "$stage" "$code" >&2; fi' EXIT
 cid=$1; marker=$2; uid=$3
 tasks() { ctr --address /run/k3s/containerd/containerd.sock -n k8s.io tasks list; }
 pid=$(tasks | awk -v id="$cid" '$1==id && $3=="RUNNING" {n++; p=$2} END {if(n!=1)exit 1; print p}')
@@ -18,23 +20,31 @@ case "$(basename "$pod")" in "pod$uid") ;; *) exit 1;; esac
 exec 9<"$cg"; exec 8<"$cg/memory.events.local"; exec 7<"$pod/memory.events.local"
 exec 6<"$cg/memory.swap.current"
 limit=4294967296
+stage=container-limit
 test "$(cat "$cg/memory.max")" = "$limit"
+stage=pod-limit
 test "$(cat "$pod/memory.max")" = "$limit"
+stage=group-kill
 test "$(cat "$cg/memory.oom.group")" = 1
+stage=swap-limit
 test "$(cat "$cg/memory.swap.max")" = 0
+stage=swap-use
 test "$(cat /proc/self/fd/6)" = 0
 current=$(cat "$cg/memory.current"); need=$((limit-current+536870912))
 available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+stage="host-headroom available=$((available*1024)) need=$need"
 test "$((available*1024))" -ge "$need"
 ancestors=''; path=$(dirname "$pod")
 while :; do
     max=$(cat "$path/memory.max"); used=$(cat "$path/memory.current")
+    stage="ancestor-headroom maximum=$max used=$used need=$need"
     test "$max" = max || test "$((max-used))" -ge "$need"
     events=$(awk '$1=="oom" || $1=="oom_kill" {printf "%s,", $2}' "$path/memory.events.local")
     ancestors="$ancestors $path:$events"
     test "$path" != /sys/fs/cgroup || break
     path=$(dirname "$path")
 done
+stage=counter-and-identity-recheck
 read_events() { awk '$1=="max"{m=$2} $1=="oom"{o=$2} $1=="oom_kill"{k=$2} $1=="oom_group_kill"{g=$2} END{print m+0,o+0,k+0,g+0}' "$1"; }
 leaf=$(read_events /proc/self/fd/8); parent=$(read_events /proc/self/fd/7)
 set -- $leaf; lm=$1; lo=$2; lk=$3; lg=$4
@@ -231,7 +241,7 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
             .unwrap();
         let evidence = std::thread::scope(|scope| {
             let observer = scope.spawn(|| {
-                fixture_command(
+                let observed = fixture_command(
                     "docker",
                     &[
                         "--context",
@@ -256,7 +266,16 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
                     SupervisionLimits::new(16384, 16384, Duration::from_secs(90)).unwrap(),
                     CancellationToken::default(),
                 )
-                .unwrap()
+                .unwrap();
+                if observed.termination != SupervisedTermination::Natural
+                    || observed.process != (NativeProcessTermination::Exit { exit_code: 0 })
+                {
+                    eprintln!(
+                        "OOM observer failed: {}",
+                        String::from_utf8_lossy(&observed.stderr)
+                    );
+                }
+                observed
             });
             let armed = String::from_utf8(command(
                 "docker",
