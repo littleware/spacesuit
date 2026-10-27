@@ -978,6 +978,62 @@ image before teardown. Intent validation passed in 46.897 s; release Clippy
 passed in 4.39 s, the release rebuild took 69 s, and all 148 provider unit tests
 passed in 2.11 s (18 installed tests ignored). The complete rerun remains required.
 
+The complete added-node repeat on `ac04637` **passed in 193.30 s**. The new
+node's waiting sandbox first reported the required missing-profile refusal.
+Without a DaemonSet UID, generation or template change, its installed Engine
+then prepared the exact profile and that same Pod started with UID 1000,
+user-namespace remapping, seccomp filtering and no mounted service-account token.
+The Engine executable digest matched. Exact Pod removal, per-node cleanup,
+namespace removal and temporary-node deletion all passed; the independent check
+restored every original node/namespace/PV identity, absent profiles and empty
+shared storage. No external intervention was used in this passing run. Trusted
+current-head full specification validation passed in 47.724 s. All 24 runtime
+and three provider selections now have passing final attempts; earlier failures
+remain recorded. Updated-image and worker-loss verification still follow.
+
+The updated-image native selection
+`installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal`
+**passed in 468.07 s**. It used the recorded OS-inventory Engine/base pins and
+rebuilt `ca259e4...` Controller. Default and Strong registration, independently
+checked useful work, workspace sandboxing and retained restart passed, followed
+by complete public uninstall and the independent exact baseline. Imported
+manifest identities matched their immutable local candidates; the archive and
+private native-check directory were removed. The notice-only Hub passed the
+earlier byte/inventory checks but is not instantiated by this live selection.
+Worker-loss recovery remains the final automatic selection.
+
+The complete K21 worker-loss selection
+`installation::live_tests::model::controller_loss::worker::registered_model_recovers_after_fenced_worker_death`
+**passed in 596.34 s**. An independent old writer survived the control partition,
+and no successor appeared under uncertainty. Exact cold-stop evidence and ordinary
+Node/Pod release preceded automatic recovery on the other worker. Disk/package
+state and original thread history survived; a fresh model edit passed independent
+tests without replay. The worker rejoined and public uninstall completed. The
+independent baseline permitted exactly that worker's observed Node UID replacement
+and preserved every other original identity, with absent profiles and empty
+shared storage on all three nodes.
+
+All 29 selected remaining automatic journeys now have passing final results:
+24 runtime selections, three provider selections, the updated-image native check
+and worker-loss recovery. Earlier failed attempts remain recorded above. This
+completes this automatic continuation, while the corrected owner Desktop/phone
+K09 sequence remains explicitly deferred. Existing Windows qualification retains
+its original candidate attribution; no fresh Windows execution or G12 acceptance
+is inferred from this native ARM64 campaign. The separate direct-Docker issue and
+the reported advisory performance-goal miss retain their earlier scope.
+
+Ownership-checked automatic-cell cleanup removed its three node containers,
+builder/cache, network, 15 volumes and 16 temporary images, including the
+disposable 0.163.0 reference. All four task-loaded filesystem modules were
+unloaded after their reference counts reached zero. The original four containers,
+three images and three networks were preserved alongside K09's three nodes,
+14 volumes and six required/support images. The five temporary production
+overlays were reversed in dependency order; only harness evidence remained
+modified. K09 still retained its original task, Pod and zero restart count, and
+no timed Desktop interruption had been started. Its compiled observer, original
+CLI, private connection state and minimal cleanup identities remain necessary
+until the owner completes the deferred sequence.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
