@@ -502,6 +502,26 @@ and traversable notice-directory checks. The superseded images and every
 inspection container were removed. The production Dockerfiles already copy these
 files as root; no further product change was needed.
 
+A subsequent Syft scan enabled its documented
+[upstream Go license lookup](https://oss.anchore.com/docs/capabilities/go/) against
+the final notice-only base and Controller pins. Their complete ordered layers
+matched Docker inspection again. The base scan populated licenses for 292 of 293
+packages, resolving 164 previously blank Go-module entries. Its remaining
+`github.com/cli/cli/v2` entry reports `v2.102.0+dirty`; the binary's recorded
+revision points to the upstream
+[MIT license](https://github.com/cli/cli/blob/fc4b137cdef0a6bd28fd461b7cf9c84a5812a8cd/LICENSE).
+Supplier modifications were not compared to that upstream revision. The
+Controller populated eight of nine entries; its remaining Docker CLI entry lacks
+a scanner version, but binary build metadata and the retained source notice agree
+on 29.9.0 / `f415da838bed6a0e12ca6cb86ba198fdac6beb9c`. Its image license matches
+the exact upstream
+[Apache-2.0 license](https://github.com/docker/cli/blob/f415da838bed6a0e12ca6cb86ba198fdac6beb9c/LICENSE),
+apart from possible trailing whitespace in connector rendering. These explicit
+attributions supplement the scanner output; they do not establish complete
+public-release source compliance. Both scans passed in 21.62/1.49 s. Only concise
+results and hashes are retained; the scanner, downloaded cache, raw catalogs and
+inspection container were removed.
+
 | Notice-only image | Immutable digest (`sha256:`) |
 | --- | --- |
 | Engine | `82e70e60e2a869a20ac32042d4a35fe97d7f0b796f227e7beef221cd3c07fc08` |
@@ -573,6 +593,15 @@ and exact limitation-notice assertions. Its intent passed full validation in
 build (84.49 s including the test), and amended full specification validation
 (64.790 s validator time) passed. Complete API/Engine-loss selections are repeated
 with separate logs.
+
+The complete API-loss repeat **passed in 485.52 s** with both harness repairs.
+Real edits, steering, interruption and authenticated reconnect preserved the
+admitted boot; immutable independent tests passed during the outage. Exact
+authority refusal, degraded and restored public enforcement state, no replay,
+public removal and the independent full baseline all passed. The corresponding
+`registered_model_control_continues_during_engine_observation_loss` selection
+also **passed in 455.59 s**, including its distinct exact `Failed` / `RTC_RUNTIME`
+fresh refusal, useful work, restored enforcement and full cleanup.
 
 ## Final Mac completion follow-up (2026-10-26)
 
