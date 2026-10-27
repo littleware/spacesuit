@@ -5,8 +5,8 @@ use spacesuit_core::configuration::Digest;
 use spacesuit_core::host_control::AdmissionObservation;
 use spacesuit_provider_kubernetes::KubernetesRuntimeProvider;
 
-const NAME: &str = "wp026-k09-20261021";
-const INTERRUPT: &str = "set -eu\ncd /workspace\ncase \"$1\" in desktop|phone) ;; *) exit 2 ;; esac\ntest ! -e \"$1-interrupt-started\"\nprintf '%s\\n' \"$$\" > \"$1-interrupt.pid\"\nprintf '%s\\n' \"$1\" > \"$1-interrupt-started\"\nsleep 120\nprintf '%s\\n' finished > \"$1-interrupt-finished\"\n";
+const NAME: &str = "wp026-k09-clients";
+const INTERRUPT: &str = "set -eu\ncd /workspace\ncase \"$1\" in desktop|phone) ;; *) exit 2 ;; esac\ntest ! -e \"$1-interrupt-started\"\nprintf '%s\\n' \"$$\" > \"$1-interrupt.pid\"\nsed 's/.*) //' /proc/$$/stat | awk '{print $20}' > \"$1-interrupt.start\"\nprintf '%s\\n' \"$1\" > \"$1-interrupt-started\"\nsleep 120\nprintf '%s\\n' finished > \"$1-interrupt-finished\"\n";
 
 fn record_path() -> PathBuf {
     PathBuf::from(setting("SPACESUIT_WP026_K09_DIRECTORY")).join("fixture.json")
@@ -173,7 +173,8 @@ fn prepare_desktop_phone_fixture() {
         assert!(
             String::from_utf8(exec(&project, &["cat", "/workspace/total.sh"], true))
                 .unwrap()
-                .contains("# k09-native")
+                .lines()
+                .any(|line| line.trim() == "# k09-native")
         );
         let after = update::connection(&admin, &project, &environment);
         assert_eq!(identity(&mut provider, &after), before);
@@ -192,19 +193,19 @@ fn prepare_desktop_phone_fixture() {
             "K09 prepared: actual native continuation, immutable tests and unchanged environment/thread passed; Desktop and phone pending"
         );
     }));
-    if result.is_err() {
+    if let Err(failure) = result {
         if record.exists() {
             eprintln!(
                 "K09 preparation failed; recorded owned environment retained for diagnosis, not ready for manual acceptance"
             );
-            std::panic::resume_unwind(result.unwrap_err());
+            std::panic::resume_unwind(failure);
         }
         if load(&store, &project).unwrap().is_some() {
             assert_eq!(remove_command(&project, &["--yes"])["complete"], true);
         }
         assert_eq!(object_identities(&["get", "nodes,namespaces,pv"]), original);
         assert_profiles_removed(&original);
-        std::panic::resume_unwind(result.unwrap_err());
+        std::panic::resume_unwind(failure);
     }
 }
 
@@ -229,8 +230,15 @@ fn verify_desktop_phone_fixture() {
         AdmissionObservation::Healthy
     );
     check_tests(&project);
-    for stage in ["native", "desktop", "phone", "desktop-reconnect"] {
+    for stage in [
+        "native",
+        "desktop",
+        "desktop-reconnect",
+        "phone",
+        "phone-reconnect",
+    ] {
         let file = format!("/workspace/{stage}-proof");
+        let marker = format!("# k09-{stage}");
         assert_eq!(
             exec(&project, &["cat", &file], true),
             format!("{stage}\n").as_bytes()
@@ -238,7 +246,8 @@ fn verify_desktop_phone_fixture() {
         assert!(
             String::from_utf8(exec(&project, &["cat", "/workspace/total.sh"], true))
                 .unwrap()
-                .contains(&format!("# k09-{stage}"))
+                .lines()
+                .any(|line| line.trim() == marker)
         );
     }
     assert_eq!(
@@ -254,17 +263,17 @@ fn verify_desktop_phone_fixture() {
         &["test", "!", "-e", "/workspace/desktop-interrupt-finished"],
         true,
     );
-    // The owner deferred phone interruption on 2026-10-21. Its failed marker
-    // check also prevented the conditional post-reconnect edit in this run.
-    let phone_command_finished = exec(
+    // Check the original shell's lifetime, not merely absence of its delayed
+    // completion marker. A reused PID or an exited zombie is not a live command.
+    exec(
         &project,
         &[
             "sh",
             "-c",
-            "if test -e /workspace/phone-interrupt-finished; then printf yes; else printf no; fi",
+            "set -eu; pid=$(cat /workspace/desktop-interrupt.pid); start=$(cat /workspace/desktop-interrupt.start); if test -e /proc/$pid/stat; then current=$(sed 's/.*) //' /proc/$pid/stat); state=$(printf '%s' \"$current\" | awk '{print $1}'); ticks=$(printf '%s' \"$current\" | awk '{print $20}'); test \"$ticks\" != \"$start\" || test \"$state\" = Z || test \"$state\" = X; fi",
         ],
         true,
-    ) == b"yes";
+    );
     let thread = baseline["threadId"].as_str().unwrap();
     let tunnel = crate::RemoteTunnel::start(
         provider,
@@ -276,14 +285,14 @@ fn verify_desktop_phone_fixture() {
     let mut client = Client::connect(&tunnel, thread);
     let turns = client.turns(thread);
     let prior = baseline["turnHistory"].as_array().unwrap();
-    assert_eq!(turns.len(), prior.len() + 6);
+    assert_eq!(turns.len(), prior.len() + 5);
     assert_eq!(&turns[..prior.len()], prior.as_slice());
     for (offset, status) in [
         (0, "completed"),
         (1, "interrupted"),
         (2, "completed"),
         (3, "completed"),
-        (5, "completed"),
+        (4, "completed"),
     ] {
         assert_eq!(turns[prior.len() + offset][1], status);
     }
@@ -296,8 +305,8 @@ fn verify_desktop_phone_fixture() {
     let receipt = json!({"state":"independent-checks-passed-owner-ui-report-required","threadId":thread,"turnHistory":turns,
         "identityPreserved":true,"claimsPreserved":true,"immutableTestsPassed":true,
         "requiredUsefulEditsPassed":true,"desktopInterruptionPassed":true,
-        "phoneInterruption":{"status":"deferred-by-owner","turnStatus":turns[prior.len()+4][1],"commandFinished":phone_command_finished},
-        "phoneReconnect":"same-thread follow-up observed; conditional edit not executed after failed interruption check"});
+        "phoneInterruption":{"status":"deferred-by-owner","executed":false},
+        "phoneReconnect":"same-thread distinct edit and independent test passed"});
     std::fs::write(
         record_path().with_file_name("verification.json"),
         serde_json::to_vec_pretty(&receipt).unwrap(),

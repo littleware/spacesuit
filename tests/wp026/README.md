@@ -1,5 +1,257 @@
 # WP-026 qualification harness transfer
 
+## Retained Mac Desktop and phone procedure
+
+The existing `model::manual_k09` preparation and observer are available on macOS
+as well as Windows. Preparation retains one owned environment and first proves
+an actual native Codex edit on its upstream thread. Keep its private `fixture.json`
+until verification and cleanup finish. The record supplies `desktopSshHost`,
+`threadId`, workspace and exact resource identities; never publish its contents.
+
+With that fixture prepared, perform these actual client actions in order. Do not
+create a new task or environment between steps. Each edit prompt includes a test;
+the observer reruns that test and checks its unchanged digest independently.
+
+1. In Codex Desktop, connect using the recorded SSH host, open `/workspace`, and
+   select the existing recorded task. Send:
+   `Append '# k09-desktop' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop followed by a newline to desktop-proof. Do not change the tests or interrupt.sh.`
+2. After completion, send:
+   `Run sh /workspace/interrupt.sh desktop as one foreground command and wait for it. Do not run other commands or edit files.`
+   Once the command is running, use Desktop's Stop/Interrupt control before its
+   120-second sleep finishes. This must interrupt that turn, not queue a request.
+3. Disconnect and reconnect the same Desktop SSH connection, reopen the same
+   task, and send:
+   `Append '# k09-desktop-reconnect' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop-reconnect followed by a newline to desktop-reconnect-proof. Do not change the tests or interrupt.sh.`
+4. Run the candidate's `spacesuit remote pair --registered-project
+   wp026-k09-clients` in a private terminal. Follow any official sign-in step and
+   enter its short-lived pairing code in the phone's Remote device-pairing screen.
+   Keep codes out of agent prompts, reports and public channels. Select this
+   environment's project and the same existing task on the phone, then send:
+   `Append '# k09-phone' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly phone followed by a newline to phone-proof. Do not change the tests or interrupt.sh.`
+5. Close and reopen the phone's Remote view, select the same task, and send:
+   `Append '# k09-phone-reconnect' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly phone-reconnect followed by a newline to phone-reconnect-proof. Do not change the tests or interrupt.sh.`
+
+Record actual Desktop and phone app versions and which actions completed. Run
+`installation::live_tests::model::manual_k09::verify_desktop_phone_fixture`
+with the same private inputs. It requires all five new turns, one interrupted
+Desktop turn, distinct proof bytes and edits, immutable tests, the interrupted
+shell's absence, one upstream task and unchanged environment/storage identities.
+The owner-deferred phone interruption is not executed or inferred. The independent
+receipt still needs the owner's actual UI report before K09 acceptance. Afterwards,
+remove the fixture through the public runtime-removal command and independently
+compare the original cluster and native-registration baselines.
+
+The final Mac observer adaptation compiled with Rust 1.94.1 in release mode and
+passed runtime test-target Clippy with warnings denied (17.73 s), focused formatting
+and `git diff --check`. The existing 16 performance-helper unit checks passed.
+Trusted full specification validation passed before implementation (71.349 s) and
+after the observer amendment (54.022 s), against harness base
+`1cec60b7ca0ef014f70081f9e4a5112daf646502` and the unchanged accepted enforcement
+root. The existing Windows-only error handling required a direct `if let Err`
+pattern when first exposed to Mac Clippy. These source checks do not establish
+the actual Desktop/phone observations recorded below.
+
+The final marker check compares complete comment lines, so a reconnect marker
+cannot satisfy the original edit assertion. Its focused formatting check,
+warnings-denied runtime test Clippy (16.97 s) and release test build (2 min 52 s)
+passed.
+
+## Final Mac completion follow-up (2026-10-26)
+
+PRs #211 and #212 were merged before this continuation. Runtime verification uses
+production `f400b717c1cdce12d3c907bd00ac1a1f310c83ca`, with release artifacts built
+locally using Rust 1.94.1. The harness is based on
+`1cec60b7ca0ef014f70081f9e4a5112daf646502`, with the Mac K09 observer adaptation
+in PR #214. Testing overlays from production are excluded from that harness PR.
+The separate production PR #213 corrects the public-content revision after the
+WP-026 CLI guide changed: the unchanged five content tests and trusted full
+specification validation now pass. Earlier failures below remain historical
+results, not current passes.
+
+The recreated native ARM64 cell keeps OrbStack 2.2.5, Docker 29.8.2, k3d 5.9.0,
+K3s 1.36.5+k3s1 and containerd 2.3.4-k3s1.36. The shared VM reports ten CPUs and
+8,392,671,232 bytes RAM. The three nodes retain the same shared eight-CPU set,
+four-CPU quota each and 2/3/3-GiB hard memory limits; shared host capacity is not
+additive. The kernel is `7.2.12-orbstack-00394-gbecdd6130068` on ARM64. All four
+candidate images are native ARM64, built from production Dockerfiles at the
+recorded revision, imported locally and selected by immutable digest:
+
+| Artifact | Digest |
+| --- | --- |
+| Controller | `sha256:0ceee73f0416b3093686bdc13d3760ae46c509c239f7f3e627d0b7aa8a84dbc0` |
+| Engine | `sha256:dba175a78a0ba10866a5586e8c22bee9cb28fd09ebd4f631ebeffa95932214ce` |
+| Hub | `sha256:26310d59ef9ed377fdb75dd52a7b13e9202a6b948c112f9a32598004d9b584e2` |
+| Base | `sha256:0a42909e0b34a7222889c458d7e9ed4d1d49165037e9677a32d0148004eacbc5` |
+
+Managed Linux and native Mac Codex are official 0.164.0, the latest stable release
+at build time. The Linux ARM64 archive digest is
+`sha256:5918add6c7e9cf1e14a9af1b4c0f4bf1d24a43903faac26df5dc4c019ea91bd5`;
+the native Mac archive digest is
+`sha256:aa8299c169d80111aac05543ad2621c9bdbedb9bc252c905fe3f5a5baf9a4142`.
+The build worker was stopped before measurement. No hosted workflow was run.
+
+The complete existing K25 entry point was selected:
+
+```sh
+cargo test --locked --release -j2 -p spacesuit-runtime --lib \
+  installation::live_tests::performance::cached_strong_launch_clients_and_resource_measurements \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+The complete command **passed in 2,464.85 s**, including first-request public
+uninstall, exact original node/namespace/PV identities and removed node profiles.
+An independent check confirmed no PVCs, ready schedulable nodes and empty owned
+shared storage on all three nodes. Native connection files were absent. The task
+removed the remaining empty Spacesuit SSH Include only after proving that the
+resulting bytes exactly matched the original configuration's SHA-256.
+
+The four latency series each completed 20 sequential observations. Quantiles
+use the existing nearest-rank method; the table reports milliseconds. Each warm
+start independently checked useful file work, a fresh boot and preserved storage.
+Attachment observations target the already ready environment. Native Codex
+completion requires its actual status card, exact thread/host and editable
+composer; SSH completion requires an authenticated file-test exit; status requires
+the exact environment receipt. The commands and boundary definitions remain in
+`performance.rs`.
+
+| Series | Count | p50 ms | p95 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: |
+| Warm launch and checked useful work | 20 | 5,567.951 | 5,905.803 | 6,006.015 |
+| Native Codex attachment | 20 | 1,014.287 | 1,086.152 | 1,101.371 |
+| Saved-alias SSH shell/file test | 20 | 117.875 | 155.798 | 160.800 |
+| Status | 20 | 67.009 | 81.957 | 88.058 |
+
+All four p95 values meet their advisory targets. Every warm start exceeds the
+separate 2–3-second goal. First provisioning was 13,176.455 ms; claim creation to
+observed Bound was an upper bound of 3,419.320 ms with 250-ms polls and maximum
+75.325-ms observation commands. Seed timestamps had one-second resolution and
+reported zero elapsed; that does not establish zero seed latency. HostPath storage
+has no separate attachment operation. The matched bare-Pod create-to-ready and
+independent shell check took 613.768 ms, one observation. Remote first pull was
+outside this locally cached qualification. T002 retains the earlier shared Docker
+qualification; this run does not repeat or relabel it as current Mac execution.
+API exchange counts were unavailable. Phase timings are overlapping observations,
+not additive critical-path durations, and this candidate-only run is not a matched
+before/after optimization comparison.
+
+Across those same 20 starts, observed phase p95 values were: pending launch
+5,546.073 ms, provider realization 2,272.454 ms, admission 1,656.949 ms, policy
+network readiness 996.774 ms, SSH readiness 755.088 ms and primary-Pod readiness
+538.253 ms. The retained seed-template completion check was 0.001 ms at p95.
+These intervals overlap and do not identify a single exclusive cause for the
+remaining 2–3-second goal miss.
+
+Both resource windows passed: idle elapsed 602.489 s; active elapsed 603.180 s
+with 116 completed public exec/file-edit/status rounds. The two exact Hub/Controller
+containers, six other Spacesuit containers, two infrastructure Pod containers and
+three node container roots were observed separately. No target/container identity,
+readiness or restart count changed. CPU values sum the observed per-target counter
+interval averages; cached duplicate readings do not become zero-CPU samples.
+
+| Window / group | CPU samples / RSS snapshots | CPU / RSS coverage s | CPU p95 cores | Maximum RSS bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Idle Hub + Controller | 37 / 117 | 580 / 593 | 0.015820 | 44,322,816 |
+| Idle other Spacesuit | 33 / 115 | 577 / 577 | 0.266999 | 2,420,248,576 |
+| Idle infrastructure Pods | 37 / 115 | 571 / 571 | 0.006697 | 26,374,144 |
+| Idle cluster outside Pods | 59 / 116 | 590 / 590 | 0.214493 | 744,656,896 |
+| Active Hub + Controller | 36 / 114 | 573 / 573 | 0.020022 | 44,322,816 |
+| Active other Spacesuit | 35 / 115 | 565 / 582 | 0.128239 | 309,501,952 |
+| Active infrastructure Pods | 37 / 114 | 575 / 575 | 0.002952 | 26,046,464 |
+| Active cluster outside Pods | 57 / 112 | 590 / 590 | 0.236611 | 745,799,680 |
+
+The idle Hub/Controller p95 CPU and maximum RSS meet the unchanged 0.25-core and
+1-GiB bounds. CPU counter intervals range from 10 to 34 seconds across groups;
+telemetry coverage is the observed coverage, not the full elapsed window. Four
+unaligned non-Pod snapshots in the active window were excluded. Cluster values
+subtract aggregate Pods from independently verified disjoint node-container
+cgroups and include K3s/containerd. Shared Docker VM and Mac host overhead remain
+unmeasured. The active workload exercised the Controller; the Hub could remain
+idle. Default-mode latency distributions and public artifact delivery were not
+measured by this Strong-primary campaign.
+
+The raw direct-Docker cancellation regression was also rerun against this base:
+`native_docker_foundation_preserves_the_local_workspace` failed in 4.03 s because
+a timed-out/cancelled raw Docker exec left its remote process running. Its owned
+container was removed and absence checked. The plan explicitly excludes Docker
+cancellation from the WP-026 native Kubernetes cancellation qualification; this
+known failure remains disclosed and no fallback wrapper was added.
+
+The final `model::manual_k09::prepare_desktop_phone_fixture` command passed in
+130.29 s. It retained one owned environment, proved an actual native Codex edit
+and independent immutable tests on the existing upstream task, and preserved
+process/storage identities. A separate authenticated SSH invocation through the
+saved Desktop alias reran the tests successfully. The actual Desktop/phone UI
+actions were subsequently completed by the owner, who reported that all manual
+tests were done. Preparation and SSH success are not substitutes for that report
+or the independent assertions. The owner confirmed Desktop 26.1021.31345 and
+iPhone app 1.2026.286. The installed Desktop build was 21828 on macOS 27.0.1
+(26A434); the iOS version was not recorded.
+
+The final independent observer was invoked directly from the already built
+release test executable:
+
+```sh
+"$CARGO_TARGET_DIR/release/deps/spacesuit_runtime-550738055f0d643f" \
+  installation::live_tests::model::manual_k09::verify_desktop_phone_fixture \
+  --ignored --exact --nocapture --test-threads=1
+```
+
+It **failed in 1.76 s**, at the full-line edit-marker assertion in
+`manual_k09.rs:246`. Before that failure, the current environment/process and
+storage identities, healthy admission, immutable test/script digests and
+independent workspace tests passed. The assertion did not identify the stage;
+the retained log does not distinguish a missing edit from a comment-format
+mismatch. Later proof/history assertions were not reached, and no successful
+verification receipt was written. The owner's report records completed actions,
+not an independent all-assertions PASS.
+
+A separate read-only observation had already established the Desktop interruption
+result: the upstream turn was `interrupted`, but its shell command completed with
+exit code 0 after 119,856 ms and created `desktop-interrupt-finished`. The command
+was launched through `exec_command` with `yield_time_ms: 1000`; the abort event
+arrived about seven seconds after launch. The reconnect proof was written about
+56 seconds after launch, before the delayed completion marker. Thus the Stop
+action reached the upstream turn, while the yielded terminal continued running.
+The same observed history also contained completed Desktop edit/reconnect and
+first-phone turns. It was captured before the final owner report and does not
+independently establish the later phone reconnect.
+
+The official [Codex 0.164.0 protocol source](https://github.com/openai/codex/blob/rust-v0.164.0/codex-rs/protocol/src/protocol.rs#L622-L635)
+defines turn interruption as preserving background terminals, with a separate
+operation for terminating them. That is consistent with the recorded yielded
+command, but it neither satisfies the current stopped-command assertion nor
+establishes a Spacesuit transport defect. No terminal-kill fallback, altered
+history, erased marker or weakened acceptance assertion was introduced. Further
+client connection attempts stopped at the owner's request. K09 remains failed or
+unproven at the stated boundaries; no K09, T005–T008 or G12 completion is claimed.
+
+Trusted full specification validation at harness revision
+`e5485212d374a71c28ab908377efe69704947c9a` passed in 47.701 s with the unchanged
+accepted enforcement root. The later closeout changes only this concise evidence.
+The genuine K23 version transition and a native AMD64 cell remain unperformed;
+equal-version checks or emulation do not qualify them. The image builder and its
+cache were removed after measurement.
+
+Final public removal used
+`spacesuit remove runtime wp026-k09-clients --yes --format json` and returned
+`complete: true` on the first request. Independent checks restored the exact
+original node/namespace/PV identities, found no PVCs or node security profiles,
+confirmed ready schedulable nodes and empty owned shared storage, and verified
+that native connection files were absent. Removing only the empty owned SSH
+Include restored the original configuration hash.
+
+The disposable k3d cluster, its recorded volumes, seven task-added images and
+builder cache were removed. Docker returned to the exact baseline of four
+containers, three images, three networks, zero volumes and zero build cache;
+the existing OrbStack context was preserved. Ownership-checked native journals
+and k3d host files, copied authentication, downloaded toolchains, build caches,
+raw evidence and generated specification files were removed. Both task temporary
+directories are gone; about 9 GiB became available during closeout. The original
+user checkout remained clean at `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`.
+Only concise evidence and reviewed source changes are retained in Git. The
+owner-managed saved Desktop SSH entry can now be removed from Settings >
+Connections; its removal is not independently confirmed by this task.
+
 This branch carries the recovered WP-026 harness source for the remaining Mac validation.
 The owner requested this separate source branch on 2026-10-25. Keep it separate
 from product `main`.

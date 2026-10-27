@@ -34,6 +34,17 @@ edits, concise evidence, four native candidate images and one disposable k3d cel
 no new product process, dependency, interface or retained store. Remove downloaded
 tooling, client profiles, images, credentials and raw outputs after verification.
 
+The final Mac continuation enables the existing K09 retained fixture and
+independent observer on macOS. Require distinguishable Desktop and phone edits,
+both reconnect edits, unchanged immutable tests and environment/thread identities,
+and a Desktop interruption whose command has stopped. The observer must not require
+the deferred phone interruption or encode a historical failed phone result as a
+current observation. Keep the fixture until actual client actions and independent
+verification finish; protocol setup alone does not qualify either UI. Use the
+existing harness files and concise evidence only. Complete the outstanding K25
+latency series and idle/active resource windows under the unchanged qualification
+rules and lower-memory allocation.
+
 Owner correction (2026-10-26): preserve OrbStack's current lower memory allocation
 and remove the historical 16-GiB prerequisite from Mac qualification. Freeze the
 actual 2/3/3-GiB node limits, record shared-host resources, and adapt the existing
