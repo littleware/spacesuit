@@ -66,6 +66,13 @@ runtime harness, then repeat the full running-store and image-seed assertions.
 Remove any preserved filler, mount and loop device only under their exact recorded
 identities and confirmed writer quiescence, then use public runtime removal.
 
+The corrected fill reached the running-store write assertion, whose expected
+failure returned no ENOSPC marker. Add a small nonzero-exit output control and
+closed failure-stage diagnostics to that existing storage fixture so command
+admission and the actual write boundary can be distinguished. Keep raw diagnostics
+and private content out of reports, preserve the required ENOSPC, durable-work,
+identity and cleanup assertions, and rerun the case before judging product behavior.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
