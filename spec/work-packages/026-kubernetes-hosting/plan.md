@@ -120,6 +120,28 @@ Validate this intent, lint and rebuild the runtime harness, then repeat the comp
 drift/recovery case and independent public cleanup. Preserve the failed attempt
 and resume its original public removal before rerunning.
 
+The complete drift repeat reached confirmed stopping but failed its compound
+Controller-reopen proof comparison. Keep the exact comparison and add bounded
+field-equality diagnostics for its admission and public proof, without printing
+private values, so any retention defect can be distinguished from an observation
+refresh before changing behavior or assertions.
+
+The group-OOM fixture's fixed four-GiB workload cannot reach its own limit within
+a three-GiB worker. Apply the acceptance fixture's temporary 2/5/1-GiB distribution
+within the existing eight-GiB total, with exact owned node/container identities,
+one temporary scheduling taint and saved original limits. Check current usage
+before shrinking, preserve recovery state on incomplete cleanup, and restore the
+original caps and taints after public removal. Its bounded independent witness
+must check zero workload swap allowance/use and sufficient host/ancestor headroom;
+host-wide swap availability alone does not invalidate a no-swap workload. Preserve
+the finite allocator, exact original cgroup, group-OOM evidence and all unchanged
+ancestor counters. Allow the canonical service-detection quiet interval between
+read-only recovery requests, retaining the original 300-second recovery bound,
+fresh-admission, durable-data and same-thread assertions. This changes only the
+existing OOM harness, the direct fixture intent and concise evidence, plus a
+disposable local execution wrapper; no product limit, process or dependency
+changes. Validate the intent, lint/rebuild and execute the complete case.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production

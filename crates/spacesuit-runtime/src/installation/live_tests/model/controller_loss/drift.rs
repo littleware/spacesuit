@@ -398,9 +398,38 @@ fn run(network: &str) {
             .unwrap();
         wait_ready(&fixture.client, &fixture.deployment).unwrap();
         halted(fixture, &current);
+        let reopened = api::inspect(&administration, &project, &environment);
+        let public_reopened = status(&project, &environment);
+        if reopened != stopped || public_reopened != quiesced {
+            let before = serde_json::to_value(&stopped).unwrap();
+            let after = serde_json::to_value(&reopened).unwrap();
+            for field in [
+                "/context",
+                "/binding",
+                "/observation",
+                "/verifiedAt",
+                "/observedAt",
+                "/quiescence/request",
+                "/quiescence/cutoffProgramDigest",
+                "/quiescence/proof/state",
+                "/quiescence/proof/completedAt",
+                "/quiescence/proof/originProofs/0/evidenceId",
+                "/quiescence/proof/originProofs/0/observedAt",
+            ] {
+                eprintln!(
+                    "K35 reopen admission {field} unchanged={}",
+                    before.pointer(field) == after.pointer(field)
+                );
+            }
+            for (field, value) in quiesced.as_object().unwrap() {
+                eprintln!(
+                    "K35 reopen public {field} unchanged={}",
+                    public_reopened.get(field) == Some(value)
+                );
+            }
+        }
         assert!(
-            api::inspect(&administration, &project, &environment) == stopped
-                && status(&project, &environment) == quiesced,
+            reopened == stopped && public_reopened == quiesced,
             "Controller reopen lost the retained cutoff or halt proof"
         );
         command(&cli, &launch, true);

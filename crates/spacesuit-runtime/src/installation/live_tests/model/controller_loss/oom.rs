@@ -16,13 +16,16 @@ case "$cg" in /kubepods/*) ;; *) exit 1;; esac
 cg="/sys/fs/cgroup$cg"; pod=$(dirname "$cg")
 case "$(basename "$pod")" in "pod$uid") ;; *) exit 1;; esac
 exec 9<"$cg"; exec 8<"$cg/memory.events.local"; exec 7<"$pod/memory.events.local"
+exec 6<"$cg/memory.swap.current"
 limit=4294967296
 test "$(cat "$cg/memory.max")" = "$limit"
 test "$(cat "$pod/memory.max")" = "$limit"
 test "$(cat "$cg/memory.oom.group")" = 1
 test "$(cat "$cg/memory.swap.max")" = 0
-test "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" = 0
+test "$(cat /proc/self/fd/6)" = 0
 current=$(cat "$cg/memory.current"); need=$((limit-current+536870912))
+available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+test "$((available*1024))" -ge "$need"
 ancestors=''; path=$(dirname "$pod")
 while :; do
     max=$(cat "$path/memory.max"); used=$(cat "$path/memory.current")
@@ -52,6 +55,7 @@ for attempt in $(seq 1 1200); do
     if test "$1" -gt "$pm" && test "$2" -gt "$po"; then hit=true; fi
     if test "$kills" -gt "$lk" && { test "$groups" -gt "$lg" || test "$4" -gt "$pg"; }; then
         test "$hit" = true
+        test "$(cat /proc/self/fd/6)" = 0
         for entry in $ancestors; do
             path=$(printf '%s' "$entry" | cut -d: -f1)
             expected=$(printf '%s' "$entry" | cut -d: -f2)
@@ -341,8 +345,22 @@ exit 1"#,
         });
         assert!(node_observation(&selected.node_name)["metadata"]["uid"] == node_uid);
         // Observation only: no launch/exec/reconnect may rescue the killed boot.
+        let recovery_quiet = Duration::from_secs(
+            include_str!(
+                "../../../../../../../spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md"
+            )
+            .lines()
+            .find_map(|line| line.strip_prefix("retained_service_detection_quiet_seconds:"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap(),
+        );
+        assert!(!recovery_quiet.is_zero());
         let deadline = Instant::now() + Duration::from_secs(300);
         let restored = loop {
+            // Owner requests reset service detection's quiet interval.
+            std::thread::sleep(recovery_quiet + Duration::from_millis(100));
             assert!(
                 Instant::now() < deadline,
                 "automatic OOM recovery did not complete"
@@ -363,7 +381,6 @@ exit 1"#,
             {
                 break *connection;
             }
-            std::thread::sleep(Duration::from_millis(250));
         };
         let after = identity(&mut provider, &restored);
         assert!(

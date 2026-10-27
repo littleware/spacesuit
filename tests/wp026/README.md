@@ -619,7 +619,8 @@ polling ended; that later proof does not turn the original timeout into a pass.
 The first public removal was incomplete. Resuming its original saved request
 **passed in 178.13 s**, followed by the independent exact baseline checks.
 
-The harness now derives the security quiet interval from SPEC-HOST-CONTROL-009
+The harness now derives the security quiet interval from
+SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
 and leaves it, plus 100 ms, between drift observations. The existing 300-second
 bound, full stopped-origin/cutoff proof and recovery assertions remain. The later
 reply-loss step now uses the existing create-new, flushed private-file helper on
@@ -630,6 +631,32 @@ release Clippy passed in 14.05 s and the release harness rebuilt in 80.49 s.
 Amended full specification validation passed in 47.152 s against `e9ccac4` with
 these local amendments and the unchanged enforcement root. The complete live
 repeat remains separate from these source checks.
+
+That second drift run **failed in 638.11 s** after reporting `quiesced` at
+5.638 seconds. Exact cutoff/stopped-origin assertions passed, but the compound
+admission/public-proof equality after Controller reopen failed. Public removal
+and the independent exact baseline passed. The unchanged equality now reports
+only field-equality booleans before failure; it prints no private proof values.
+
+The pending group-OOM check retains the production four-GiB environment limit.
+Its disposable wrapper validates the recorded automatic-cell containers and Node
+identities, temporarily redistributes the same eight-GiB node total to 2/5/1 GiB,
+and reserves the smaller worker with one exact scheduling taint. It checks current
+usage before shrinking and restores original memory/swap caps and taints after
+public removal and independent baseline verification; incomplete cleanup preserves
+its recovery record. OrbStack's allocation and the separate K09 cell remain fixed.
+The kernel witness checks zero swap allowance and observed use in the exact
+workload, sufficient host/ancestor headroom, group-OOM counters and unchanged
+ancestor OOM counters. Host-wide swap availability alone is no longer rejected.
+Read-only recovery requests leave the canonical service-detection quiet interval;
+the existing 300-second deadline and all recovery assertions remain.
+
+Initial intent validation caught an abbreviated specification ID in this evidence
+text; the full canonical ID corrected it. Full OOM intent validation then passed
+in 46.862 s, and reopen diagnostic intent passed in 46.016 s. Release Clippy
+passed in 15.37 s, the release test binary rebuilt in 79.75 s, and full amended
+validation passed in 47.585 s against `e699c3f` plus these amendments, with the
+unchanged enforcement root. The live OOM result remains pending.
 
 ## Final Mac completion follow-up (2026-10-26)
 
