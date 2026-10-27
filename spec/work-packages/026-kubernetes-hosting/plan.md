@@ -241,6 +241,26 @@ changes on a separate main-targeted PR and harness adapters/evidence on the
 dedicated harness branch. Reuse earlier passing assertions only after impact
 review; preserve original failures and incomplete claims.
 
+The added-node fixture failed at an unlabelled Docker setup command, then its
+drop guard removed the new node even though per-node teardown was incomplete.
+Give the existing image import and node checks closed stage names without raw
+command output. Preserve the exact new node whenever installation cleanup is
+uncertain so recovery can still inspect and finish its original effects. Keep
+the missing-profile refusal, automatic preparation, unchanged DaemonSet and
+exact cleanup assertions. This bounded harness correction changes the existing
+node fixture, this plan and concise evidence only; validate intent, lint and
+rebuild before repeating the case. Recover the earlier provider-only fixture
+only after proving completed cleanup on its exact surviving nodes, no writers
+or claims, and absence of its exclusively owned removed node.
+The repeat exposed k3d inheriting a memory cap and injecting a synthetic
+`/proc/meminfo` bind even without a creation-time memory flag. On the exact
+newly owned node, verify that k3d-specific read-only bind and unmount only that
+synthetic file before qualification. Retain and read back the two-CPU, 2-GiB
+cgroup cap, and verify the live mount is absent; sandbox/user-namespace and
+profile assertions remain unchanged. On an earlier setup failure, deliver the
+already-verified Controller cleanup image before the existing per-node removal,
+preserving the installation and node if either delivery or removal is uncertain.
+
 Begin with the remaining T005 native/editor and security assertions. Continue
 later qualification only under the existing automatic prerequisite rules; missing
 real-client inputs remain visible. Independent focused diagnostics may use the

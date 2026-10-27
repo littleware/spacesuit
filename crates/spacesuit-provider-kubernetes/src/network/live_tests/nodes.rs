@@ -4,6 +4,10 @@ use super::*;
 use k8s_openapi::api::core::v1::Node;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
+fn node_command(stage: &str, arguments: &[&str]) -> String {
+    private_command(stage, arguments, zeroize::Zeroizing::new(Vec::new())).to_string()
+}
+
 fn k3d(arguments: &[&str]) {
     fixture_command(
         "k3d",
@@ -21,6 +25,7 @@ struct AddedNode {
     name: String,
     container_id: String,
     uid: crate::ObjectUid,
+    preserve: bool,
 }
 
 impl AddedNode {
@@ -40,15 +45,18 @@ impl AddedNode {
             "--timeout",
             "120s",
         ]);
-        let ids = command(&[
-            "--context",
-            &context,
-            "ps",
-            "-aq",
-            "--no-trunc",
-            "--filter",
-            &format!("label={label}"),
-        ]);
+        let ids = node_command(
+            "find owned added node",
+            &[
+                "--context",
+                &context,
+                "ps",
+                "-aq",
+                "--no-trunc",
+                "--filter",
+                &format!("label={label}"),
+            ],
+        );
         let ids = ids.lines().collect::<Vec<_>>();
         assert_eq!(
             ids.len(),
@@ -56,14 +64,17 @@ impl AddedNode {
             "one exclusively owned fixture node is required"
         );
         let container_id = ids[0].to_owned();
-        let name = command(&[
-            "--context",
-            &context,
-            "inspect",
-            "--format",
-            "{{.Name}}",
-            &container_id,
-        ]);
+        let name = node_command(
+            "read added node name",
+            &[
+                "--context",
+                &context,
+                "inspect",
+                "--format",
+                "{{.Name}}",
+                &container_id,
+            ],
+        );
         let name = name.trim().trim_start_matches('/').to_owned();
         let api: Api<Node> = Api::all(client.api.clone());
         let node = client
@@ -77,33 +88,92 @@ impl AddedNode {
             name,
             container_id,
             uid,
+            preserve: false,
         };
-        // Bound the exact new node before qualification work. Applying limits
-        // after creation avoids k3d's synthetic /proc/meminfo bind on macOS.
-        command(&[
-            "--context",
-            &owned.context,
-            "update",
-            "--cpus",
-            "2",
-            "--memory",
-            "2g",
-            "--memory-swap",
-            "4g",
-            &owned.container_id,
-        ]);
-        let limits: serde_json::Value = serde_json::from_str(&command(&[
-            "--context",
-            &owned.context,
-            "inspect",
-            "--format",
-            "{{json .HostConfig}}",
-            &owned.container_id,
-        ]))
+        // Bound the exact new node before qualification work. k3d may also
+        // inherit a cap and synthetic meminfo mount from its template node.
+        node_command(
+            "bound added node resources",
+            &[
+                "--context",
+                &owned.context,
+                "update",
+                "--cpus",
+                "2",
+                "--memory",
+                "2g",
+                "--memory-swap",
+                "4g",
+                &owned.container_id,
+            ],
+        );
+        let limits: serde_json::Value = serde_json::from_str(&node_command(
+            "verify added node limits",
+            &[
+                "--context",
+                &owned.context,
+                "inspect",
+                "--format",
+                "{{json .HostConfig}}",
+                &owned.container_id,
+            ],
+        ))
         .unwrap();
         assert_eq!(limits["NanoCpus"], 2_000_000_000u64);
         assert_eq!(limits["Memory"], 2 * 1024 * 1024 * 1024u64);
         assert_eq!(limits["MemorySwap"], 4 * 1024 * 1024 * 1024u64);
+        let mounts: Vec<serde_json::Value> = serde_json::from_str(&node_command(
+            "inspect added node fixture mounts",
+            &[
+                "--context",
+                &owned.context,
+                "inspect",
+                "--format",
+                "{{json .Mounts}}",
+                &owned.container_id,
+            ],
+        ))
+        .unwrap();
+        let synthetic = mounts
+            .iter()
+            .filter(|mount| mount["Destination"] == "/proc/meminfo")
+            .collect::<Vec<_>>();
+        assert!(synthetic.len() <= 1);
+        if let Some(mount) = synthetic.first() {
+            assert_eq!(mount["Type"], "bind");
+            assert_eq!(mount["RW"], false);
+            assert!(
+                mount["Source"]
+                    .as_str()
+                    .unwrap()
+                    .replace('\\', "/")
+                    .ends_with(&format!("/.{}/meminfo", owned.name))
+            );
+            node_command(
+                "remove owned k3d synthetic meminfo mount",
+                &[
+                    "--context",
+                    &owned.context,
+                    "exec",
+                    &owned.container_id,
+                    "sh",
+                    "-ec",
+                    "awk '$5 == \"/proc/meminfo\" { n++ } END { exit n != 1 }' /proc/self/mountinfo; umount /proc/meminfo",
+                ],
+            );
+        }
+        node_command(
+            "verify added node has an unmasked proc filesystem",
+            &[
+                "--context",
+                &owned.context,
+                "exec",
+                &owned.container_id,
+                "sh",
+                "-ec",
+                "awk '$5 == \"/proc/meminfo\" { found=1 } END { exit found }' /proc/self/mountinfo",
+            ],
+        );
         owned
     }
 
@@ -112,15 +182,18 @@ impl AddedNode {
     fn import(&self, images: &[&ImagePin]) {
         let mut tags = Vec::new();
         for image in images {
-            let value: serde_json::Value = serde_json::from_str(&command(&[
-                "--context",
-                &self.context,
-                "image",
-                "inspect",
-                "--format",
-                r#"{"id":{{json .Id}},"tags":{{json .RepoTags}}}"#,
-                image.as_str(),
-            ]))
+            let value: serde_json::Value = serde_json::from_str(&node_command(
+                "inspect candidate image before added-node import",
+                &[
+                    "--context",
+                    &self.context,
+                    "image",
+                    "inspect",
+                    "--format",
+                    r#"{"id":{{json .Id}},"tags":{{json .RepoTags}}}"#,
+                    image.as_str(),
+                ],
+            ))
             .unwrap();
             assert_eq!(
                 value["id"].as_str(),
@@ -140,32 +213,38 @@ impl AddedNode {
         args.extend(tags.iter().map(String::as_str));
         k3d(&args);
         for (image, tag) in images.iter().zip(tags) {
-            command(&[
-                "--context",
-                &self.context,
-                "exec",
-                &self.container_id,
-                "ctr",
-                "-n",
-                "k8s.io",
-                "images",
-                "tag",
-                "--force",
-                &format!("docker.io/library/{tag}"),
-                image.as_str(),
-            ]);
+            node_command(
+                "bind imported added-node image pin",
+                &[
+                    "--context",
+                    &self.context,
+                    "exec",
+                    &self.container_id,
+                    "ctr",
+                    "-n",
+                    "k8s.io",
+                    "images",
+                    "tag",
+                    "--force",
+                    &format!("docker.io/library/{tag}"),
+                    image.as_str(),
+                ],
+            );
         }
     }
 
     fn remove(&mut self) {
-        let identity = command(&[
-            "--context",
-            &self.context,
-            "inspect",
-            "--format",
-            "{{.Id}}",
-            &self.name,
-        ]);
+        let identity = node_command(
+            "verify added node before removal",
+            &[
+                "--context",
+                &self.context,
+                "inspect",
+                "--format",
+                "{{.Id}}",
+                &self.name,
+            ],
+        );
         assert_eq!(
             identity.trim(),
             self.container_id,
@@ -203,14 +282,17 @@ impl AddedNode {
                 .is_none()
         );
         assert!(
-            command(&[
-                "--context",
-                &self.context,
-                "ps",
-                "-aq",
-                "--filter",
-                &format!("id={}", self.container_id)
-            ])
+            node_command(
+                "confirm added node container removal",
+                &[
+                    "--context",
+                    &self.context,
+                    "ps",
+                    "-aq",
+                    "--filter",
+                    &format!("id={}", self.container_id)
+                ]
+            )
             .trim()
             .is_empty()
         );
@@ -220,6 +302,10 @@ impl AddedNode {
 
 impl Drop for AddedNode {
     fn drop(&mut self) {
+        if self.preserve && !self.container_id.is_empty() {
+            eprintln!("exact added node retained because installation teardown is incomplete");
+            return;
+        }
         if !self.container_id.is_empty()
             && catch_unwind(AssertUnwindSafe(|| self.remove())).is_err()
         {
@@ -253,6 +339,7 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
         )
         .unwrap();
     let mut node = AddedNode::create(&client, &deployment.runtime_id, context, cluster);
+    node.preserve = true;
     let mut sandbox_uid = None;
     let checked = catch_unwind(AssertUnwindSafe(|| {
         assert!(
@@ -276,16 +363,19 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
             "{}/spacesuit/codex.json",
             deployment.network_engine.profile_directory
         );
-        command(&[
-            "--context",
-            &node.context,
-            "exec",
-            &node.container_id,
-            "test",
-            "!",
-            "-e",
-            &profile_path,
-        ]);
+        node_command(
+            "require absent added-node profile before engine import",
+            &[
+                "--context",
+                &node.context,
+                "exec",
+                &node.container_id,
+                "test",
+                "!",
+                "-e",
+                &profile_path,
+            ],
+        );
         assert!(
             client
                 .network_engine_on_node(&deployment, &node.name)
@@ -387,14 +477,17 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
             );
             thread::sleep(Duration::from_millis(500));
         };
-        let installed = command(&[
-            "--context",
-            &node.context,
-            "exec",
-            &node.container_id,
-            "cat",
-            &profile_path,
-        ]);
+        let installed = node_command(
+            "read automatically installed added-node profile",
+            &[
+                "--context",
+                &node.context,
+                "exec",
+                &node.container_id,
+                "cat",
+                &profile_path,
+            ],
+        );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&installed).unwrap(),
             serde_json::from_str::<serde_json::Value>(&facts.profile).unwrap()
@@ -468,6 +561,11 @@ fn installed_engine_prepares_added_node_and_unblocks_waiting_sandbox() {
                     );
                     thread::sleep(Duration::from_millis(200));
                 }
+            }
+            if checked.is_err() {
+                // A failed check may precede image delivery; cleanup still
+                // needs the exact Controller image on the exclusively owned node.
+                node.import(&[&deployment.images.controller]);
             }
             let targets = client.node_removal_targets(&deployment)?;
             client.set_installation_removing(&deployment, true)?;

@@ -932,6 +932,52 @@ The release provider harness rebuilt in 96 s; all 148 provider unit tests passed
 with zero failures and 18 installed tests ignored (2.10 s). The complete installed
 package repeat remains required.
 
+The complete provider-level K23 repeat on `63a2e72` **passed in 313.30 s**.
+It refused activation with a running process, rejected invalid archive bytes,
+staged the real newer official package without changing the running runtime,
+then activated 0.164.0 after quiescence in the same Pod. The installed tool,
+workspace and Codex-home markers survived; replay preserved the new process.
+Installation removal and the independent exact baseline passed. This is physical
+package-path evidence; the separate full Default/Strong journeys above establish
+actual model work and thread continuation. Trusted current-head full specification
+validation passed in 47.151 s.
+
+The complete K20 provider resource-bound selection **passed in 465.28 s** on
+the same candidate and unchanged OrbStack allocation. Its two-CPU quota produced
+150 throttling events while bounded work still computed 500500 correctly.
+The primary's 64-MiB `/run` and 256-MiB `/tmp`, and the Engine's 16-MiB mounted
+tmpfs, each reached actual ENOSPC and recovered. Fresh protection read-back,
+useful work and the original boot/storage identities survived every stimulus.
+Exact installation removal and the independent cluster/profile/storage baseline
+passed. Mounted-tmpfs evidence does not claim an ephemeral-storage guarantee.
+
+The first added-node selection **failed in 187.87 s** at an unlabelled Docker
+setup command. Its subsequent node-file teardown remained incomplete, but the
+old fixture drop guard removed the fourth node. The harness now labels its
+individual setup commands without printing raw output and preserves the exact
+added node if installation teardown is uncertain. The earlier provider-only
+fixture was recovered only after independently proving all three original node
+UIDs, successful cleanup init containers owned by the exact DaemonSet, no writers,
+claims or volumes, absent profiles and empty shared storage, and absence of the
+exclusively labelled fourth node. UID/resource-version guarded workload stopping
+and namespace deletion restored the independent exact baseline. No native
+registration or Controller removal journal existed for this provider-only case.
+Full intent validation passed in 46.992 s and provider release test-target Clippy
+passed with warnings denied in 10.31 s; the full installed repeat remains required.
+
+The diagnostic rebuild passed all 148 provider unit tests (2.10 s; 18 ignored).
+Its added-node repeat **failed in 330.78 s**: the new node inherited k3d's
+synthetic `/proc/meminfo` bind, and the sandbox's actual proc mount failed with
+`operation not permitted` before reaching the missing-profile check. The
+verified Controller image was delivered to that exact node after the behavioral
+failure so the original provider teardown could finish; independent baseline
+checks then passed. The fixture now verifies and unmounts only that node's
+k3d-specific synthetic file, retains its two-CPU/2-GiB cgroup cap, and checks
+that the live mount is absent. Earlier setup failures also deliver the cleanup
+image before teardown. Intent validation passed in 46.897 s; release Clippy
+passed in 4.39 s, the release rebuild took 69 s, and all 148 provider unit tests
+passed in 2.11 s (18 installed tests ignored). The complete rerun remains required.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses
