@@ -518,24 +518,26 @@ pub(super) struct Strong {
 
 impl Strong {
     pub(super) fn new(fixture: &InstalledFixture, node: &str) -> Self {
-        let raw = Fixtures::docker(&["exec", node, "nslookup", "-type=A", "host.docker.internal"]);
-        let hosts: std::collections::BTreeSet<Ipv4Addr> = raw
-            .lines()
-            .skip_while(|line| !line.starts_with("Name:"))
-            .filter_map(|line| line.strip_prefix("Address:")?.trim().parse().ok())
-            .collect();
-        assert_eq!(
-            hosts.len(),
-            1,
-            "one existing host-service IPv4 route required"
-        );
-        let host = *hosts.first().unwrap();
+        let host = if let Ok(address) = std::env::var("SPACESUIT_K8S_TEST_HOST_SERVICE_IPV4") {
+            address.parse::<Ipv4Addr>().expect("explicit host-service IPv4 address")
+        } else {
+            let raw = Fixtures::docker(&["exec", node, "nslookup", "-type=A", "host.docker.internal"]);
+            let hosts: std::collections::BTreeSet<Ipv4Addr> = raw
+                .lines()
+                .skip_while(|line| !line.starts_with("Name:"))
+                .filter_map(|line| line.strip_prefix("Address:")?.trim().parse().ok())
+                .collect();
+            assert_eq!(hosts.len(), 1, "one existing host-service IPv4 route required");
+            *hosts.first().unwrap()
+        };
         let network = &fixture.deployment.network;
         assert!(
             !host.is_loopback()
                 && !host.is_unspecified()
                 && !host.is_multicast()
                 && !host.is_broadcast()
+                && host.octets()[0] != 0,
+            "host-service address must be outside protected ranges; select a reachable Mac interface with SPACESUIT_K8S_TEST_HOST_SERVICE_IPV4"
         );
         assert!(
             !network

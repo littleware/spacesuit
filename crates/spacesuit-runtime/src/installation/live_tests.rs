@@ -7,7 +7,7 @@ mod git_remote;
 #[cfg(target_os = "macos")]
 mod mac;
 mod model;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod performance;
 mod quota;
 mod storage;

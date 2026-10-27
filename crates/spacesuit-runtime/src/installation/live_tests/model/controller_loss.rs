@@ -640,7 +640,7 @@ pub(super) fn witness(fixture: &InstalledFixture, current: &Connection, script: 
     output.stdout
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(in crate::installation::live_tests) fn assert_no_hosting_tokens(
     fixture: &InstalledFixture,
     project: &Id,

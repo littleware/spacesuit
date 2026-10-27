@@ -74,6 +74,13 @@ not qualify ARM64 hosting or macOS clients. Evidence reuse remains assertion-lev
 under the rules below, and a historical reference cell is never an architecture
 allowlist.
 
+Owner correction (2026-10-26): run the Mac cell with OrbStack's existing lower
+memory allocation. The historical 16-GiB fixture is not a qualification minimum.
+Freeze and record the actual shared-host resources and node limits (this campaign:
+8 GiB total node limits, split 2 GiB server and 3 GiB per agent), and report measured
+performance against that configuration. Do not reject a run solely for using less
+memory. Required behavior, exact cleanup and product CPU/RSS bounds are unchanged.
+
 Qualify one selected candidate and reference cell. Earlier passing assertions may
 be reused when retained evidence and a recorded impact review establish that the
 exercised behavior, dependencies, assertions and relevant artifact, client and

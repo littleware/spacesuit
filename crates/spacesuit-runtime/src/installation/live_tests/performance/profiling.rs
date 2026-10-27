@@ -176,6 +176,7 @@ fn invocation_range(bytes: &[u8], result: &Value) -> Result<[f64; 2], &'static s
     Ok(range)
 }
 
+#[cfg(windows)]
 pub(super) fn native_timing(bytes: &[u8], result: &Value) {
     let [before_min, before_max] = match invocation_range(bytes, result) {
         Ok(range) => range,

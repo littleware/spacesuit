@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-17'
+updated: '2026-10-26'
 category: operability
 derived_from: [HLR-PLATFORM-011]
 applies_to:
@@ -45,8 +45,15 @@ file seed or refresh. Queues, buffers, scratch storage and retained state are bo
 ## Applicability and measurement
 
 Use the frozen local k3d cell, cached images, healthy storage, API RTT at most
-50 ms, one server and two schedulable agents sharing a recorded 8-vCPU/16-GiB
-allocation. Record exact versions and resources. Ordinary development and profiling
+50 ms, and one server and two schedulable agents sharing eight allocated CPUs
+and a recorded memory allocation. Record exact versions, enforced node limits
+and shared-host resources. The original 16-GiB allocation is a historical
+configuration, not a minimum memory requirement. The owner-selected Mac cell
+uses OrbStack's existing lower memory allocation; lower available resources alone cannot fail qualification.
+Keep the selected allocation stable within each measurement series and report
+results against it. Useful-work, ownership, security and product CPU/RSS bounds
+remain required; timing targets retain their advisory meaning.
+Ordinary development and profiling
 follow WP-026's
 [ordinary feedback guidance](../../../../work-packages/026-kubernetes-hosting/acceptance.md#ordinary-development-and-profiling).
 Take representative observations proportionate to the decision they support,

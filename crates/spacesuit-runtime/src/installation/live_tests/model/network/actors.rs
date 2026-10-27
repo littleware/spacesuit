@@ -303,10 +303,14 @@ fn hub_command(
         route.project_id.as_str() == env.project.as_str()
             && route.environment_id.as_str() == env.environment.as_str()
     );
+    assert_eq!(
+        route.environment_generation, env.current.environment_generation,
+        "Hub route retained an obsolete environment generation"
+    );
     assert!(
-        route.environment_generation == env.current.environment_generation
-            && route.app_server_instance_id.as_str()
-                == env.current.process.app_server_instance_id.as_str()
+        route.app_server_instance_id.as_str()
+            == env.current.process.app_server_instance_id.as_str(),
+        "Hub route selected a different app-server instance"
     );
     let hub = client
         .select_pod(

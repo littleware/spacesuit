@@ -4,7 +4,7 @@
 //! K11 observes closed exact-Pod replacement despite persistent startup tampering.
 //! K23 adds Controller-owned idle activation and managed app-server continuation.
 use super::*;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod client_journeys;
 pub(super) mod controller_loss;
 mod external_kubernetes;

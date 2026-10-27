@@ -89,6 +89,7 @@ local, untracked setup file. The common inputs are:
 | `SPACESUIT_K8S_CONTROLLER_IMAGE`, `SPACESUIT_K8S_ENGINE_IMAGE`, `SPACESUIT_K8S_HUB_IMAGE`, `SPACESUIT_K8S_NETWORK_TEST_IMAGE` | Imported candidate image pins |
 | `SPACESUIT_RUNTIME_CONTROLLER_IMAGE`, `SPACESUIT_NETWORK_ENGINE_IMAGE`, `SPACESUIT_RADIO_HUB_IMAGE`, `SPACESUIT_BASE_IMAGE` | Public CLI image-selection inputs used by setup cases |
 | `SPACESUIT_K8S_CODEX_AUTH_FILE` | Local owner-selected authentication file; never commit its contents |
+| `SPACESUIT_K8S_TEST_HOST_SERVICE_IPV4` | Optional explicit reachable host-interface address for Strong protocol listeners; required when the container engine's host alias falls in a protected range |
 
 Individual cases additionally require replacement/upgrade pins, the official
 Codex package and its digest, Git fixture images, actual client locations or
@@ -465,3 +466,295 @@ matched its original SHA-256. The original checkout stayed clean at
 `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`. Private tools, copied credentials,
 build outputs, generated views and raw logs are disposable and are removed
 after final PR validation; only source and concise evidence are retained.
+
+## Remaining Mac campaign (2026-10-26)
+
+This continuation uses production `6923c017f3dfd4700c783d3bef5aae2777625e69`
+plus the bounded Radio route repair at
+`32483f9b9fddeb50f2dc460284ffcc3a3f2c846e` (production PR #211).
+Harness baseline is `875dbe299d10b6a526dd8217daef7c6854fe7f28`; the first
+adapter/resource amendment is `7994aa20b244f73ea43b237c0ac119cdb5756d05`.
+Production changes are temporary testing overlays in this checkout and are not
+part of its harness PR. The original checkout remains untouched.
+
+The native ARM64 Mac, OrbStack, Docker, k3d, K3s, kernel and containerd versions
+are the same as recorded above. The owner-selected cell uses eight shared CPUs,
+with a four-CPU quota per node, and **2/3/3 GiB hard node memory limits**. The
+OrbStack VM reports ten CPUs and 8,392,671,232 memory bytes; its allocation was
+not increased. Nodes allow an additional swap allocation equal to their memory
+limits. The control plane is tainted; the two agents are schedulable. One owned
+shared volume backs local-path storage; the API is loopback-bound. Lower memory
+is accepted under the owner's canonical correction, with behavior, isolation,
+cleanup and product CPU/RSS assertions unchanged.
+
+Both managed Linux and native Mac Codex are official **0.164.0**; the Linux
+package digest remains `5918add6c7e9cf1e14a9af1b4c0f4bf1d24a43903faac26df5dc4c019ea91bd5`.
+VS Code remains 1.143.1 ARM64 (`e646868227c3e3a9e3f24277c8c7220be42c0be7`),
+with Remote SSH 0.128.0. Rust is 1.94.1, kubectl 1.36.5, and the disposable Mac
+PTY adapter uses `pyte==0.8.2`. Complete production Dockerfiles supplied current
+OS packages and the latest stable official Codex selected at build time.
+
+All pins below are native ARM64 under `docker.io/library/`:
+
+| Image | Digest |
+| --- | --- |
+| `wp026-remaining-controller` | `sha256:8a613807c7f41a179acd107b15b8f740466ea0ff58c65263810576b22e85c054` |
+| `wp026-remaining-engine` | `sha256:2c2ce142952a6c684e0f429cf8e98e3bede12dd16e0cad5a79a2e1337d64c688` |
+| `wp026-remaining-hub` | `sha256:c5d36cc2958747fc8692c55df49b4e9342b7031c3d0da31d95fca53c729b5822` |
+| `wp026-remaining-base` | `sha256:ef013c5a484b2a93ab18502922f7d861293cfaf2c30e91a03a931c1f39f0d81a` |
+
+The initial Controller/engine used production `6923c017`, respectively
+`sha256:c53fe1d3b5397f8dd12f36cb66b79239b8da0e6936386064b57365d6ba586b35`
+and `sha256:efde5feaea03ec75d1e3695e4caa81bc9acdf023488184dbaaffe20a948a95f3`.
+Hub and base did not change when the route repair was rebuilt.
+
+Live selections use this command with the exact case below, alone and serially:
+
+```sh
+cargo test --locked -j 2 -p spacesuit-runtime --lib '<case>' -- --ignored --exact --nocapture --test-threads=1
+```
+
+| Case under `installation::live_tests::model::network::` | Observation |
+| --- | --- |
+| `registered_launch_refreshes_hub_after_retained_restart` before repair | FAIL, 204.10 s: the Hub retained environment generation 1 while the running environment was generation 2. Initial public removal was incomplete; resuming the same removal returned `complete:true`, followed by independent exact baseline verification. |
+| Same focused case on `32483f9` | PASS, 386.27 s: authenticated Hub SSH before/after relocation, retained compute/generation reuse and exact cleanup. |
+| `registered_default_network_boundaries_survive_peer_relocation` on `32483f9` | Both complete K15 packet placements passed with positive controls and unchanged destination/admission identities. Owner/Hub TCP boundaries and both VS Code edits/reconnects passed. The combined case FAILED after 879.15 s at the added Mac `/status` observation; exact cleanup passed. This is assertion-level K15 evidence, not a combined-case PASS. |
+| `registered_native_radio_client_readiness_after_relocation` after restoring the K10 ordering | Both native headless turns on one thread, both VS Code edits/reconnects, owner/Hub SSH security, default-off K29 denials, unchanged histories/identities/claims, and later native `/status` passed (1,686.940 ms, one sample). The combined case FAILED after 288.28 s because the first public uninstall reported incomplete environment removal. |
+
+The first Default attempt selected the VS Code shell launcher instead of its JS
+CLI and failed before installation. After correcting that input, the original
+candidate passed phase A but failed phase B on the stale Hub route (501.54 s,
+cleanup passed). The focused reproduction above isolated the product defect.
+
+The Mac `/status` adapter initially required the configured UUID footer again
+after the new status card replaced it. It now retains the initial identity
+observation and requires a newly rendered exact Session/Directory card plus the
+current settled composer, matching the Windows adapter's boundary. A focused
+native-client attempt then passed this real UI observation in 1,861.136 ms,
+without forced cleanup, but its later second headless resume exited 1 before
+upstream events (combined case FAIL, 579.48 s). This single readiness observation
+is not a K25 distribution. The extra interactive observation has been moved
+after the canonical two-headless-command sequence; no assertion was removed.
+The canonical ordering passed the focused recheck; this does not establish the
+cause of the earlier exit after an intervening interactive attachment.
+The original uninstall was resumed with `spacesuit remove runtime
+wp026-default-network --yes --format json` and returned `complete:true`.
+Independent checks restored the original node/namespace identities and scheduling,
+with no PV/PVC or shared-storage contents. This closes resource cleanup without
+converting the first-attempt uninstall failure into a passing combined test.
+
+Local production checks passed: 98 runtime lifecycle tests, 47 CLI runtime tests
+(two live tests ignored), the augmented route regression, affected runtime/CLI
+all-target/all-feature Clippy with warnings denied, workspace formatting and
+whitespace checks. Trusted specification validation passed on `32483f9` in
+44.752 s with the unchanged enforcement root. Harness checks passed 300
+provider/runtime unit tests, 16 performance-helper tests, test-target Clippy,
+Python syntax and trusted validation on `7994aa2`. Updated harness source
+`9f642faea4b6b1a8d96e00746ed49c8a61a32a32` passed test compilation (11.45 s),
+provider/runtime test-target Clippy with warnings denied (11.24 s), shell syntax
+and DNS-result boundary checks, and trusted specification validation (45.125 s).
+The release harness rebuilt successfully in 2m 54s before timing work. The trusted
+validator used the same harness base and unchanged enforcement root; later
+evidence-only edits do not change those tested sources or canonical artifacts.
+
+The actual Slack web client in the owner-selected test workspace drove
+`installation::live_tests::model::client_journeys::online_slack_and_native_continuation`:
+**PASS, 919.71 s**, including public uninstall and exact cleanup. This duration
+includes browser interaction and is not a latency measurement. Actual top-level
+and threaded messages, the Steer modal, Interrupt button and file upload were
+used; no RPC replaced a user action. The independent observer verified:
+
+- Useful baseline work, native Codex continuation, a steer within the same active
+  turn, exact interruption without a later turn or sentinel write, and attachment
+  value 43 written correctly while the immutable sum tests kept their digest
+  `sha256:30c3d620bc68ee83c8ade255312d931d3195a1221e11ad2bd741d33f2c213354`.
+- A full browser reload retained the same Slack thread and history. Replacing the
+  Hub preserved the Controller, compute, workspace, claims and upstream thread.
+  Slack completed useful work before any native launch/exec could repair it;
+  observed admission was healthy with only the verified Hub binding changed.
+- Normal and applied-config native exec plus a further actual native continuation
+  passed after Hub recovery. The final seven-turn history contained six completed
+  turns and the one deliberately interrupted turn. Both native clients exited
+  without forced cleanup. Their continuation-ready observations were 1,408.170
+  and 1,480.228 ms, one sample each, not fresh-status/K25 distributions.
+
+The harness's final cleanup checks and an independent namespace/node/PV identity
+comparison both passed. The fixture was not retained for manual checks. Slack
+channel cleanup remains owner-managed under the existing exception; channel
+deletion is not claimed. Desktop and phone observations remain separate.
+
+The same actual Slack client drove
+`installation::live_tests::model::client_journeys::strong_slack_and_native_continue_after_hub_replacement`:
+**PASS, 1,067.04 s**, including public uninstall, node-profile cleanup and an
+independent exact node/namespace/PV baseline comparison. Slack completed useful
+work after Hub replacement before native repair was possible. Admission stayed
+healthy, only the Hub binding changed, and normal/applied-config native exec plus
+actual interactive continuation passed on the same original thread. Its three
+turns completed; the native continuation-ready observation was 1,559.579 ms,
+without forced cleanup (one observation, not a K25 distribution).
+
+The Slack App Home New task form selected the Strong project and Fresh
+environment, then created the requested session. After refreshing Home, Open task
+opened its separate Slack thread. One real message implemented and tested the
+sum script and wrote the Fresh proof. The independent observer reran the immutable
+sum cases, verified the exact proof bytes, a distinct environment and upstream
+thread with one completed turn, UID 1000, all five capability sets empty,
+`NoNewPrivs=1`, a nonzero user-namespace mapping and no sudo. Original work,
+admission identity and retained claims were preserved. No fixture was retained;
+the existing owner-managed Slack-channel exception still applies.
+
+The first
+`installation::live_tests::model::network::registered_strong_network_protocols_survive_rebinding_and_fresh_start`
+run **FAILED, 581.59 s**, with public uninstall and independent exact cleanup
+passing. The first user-origin matrix passed authority but falsely reported
+UDP/TCP DNS and normalized-name results before failing at the CNAME connection.
+The shell helper's failed nonempty check was masked inside command
+substitution, producing an invalid empty-address TCP attempt. The helper now
+propagates DNS failures and rejects empty/raw destination answers explicitly;
+a bounded follow-up DNS diagnostic does not retry or satisfy the assertion.
+The diagnostic repeat failed after 393.94 s at the first synthetic lookup; its
+listener cleanup also stopped on an uncertain process observation. Reinspection
+confirmed the earlier listener processes absent and fenced the remaining pair by
+PID, start time and network namespace before using the original stop procedure.
+The exact listener records, metadata address and UID-selected control Pod were
+then removed. A premature uninstall while that Pod was terminating correctly
+refused the foreign fixture; cleanup resumed after its absence was established.
+
+Independent upstream DNS inspection identified the fixture error: OrbStack's
+`host.docker.internal` resolved to `0.250.250.254`. The product rejects the entire
+reserved `0.0.0.0/8` range. No passing DNS evidence is claimed from either run.
+The harness now accepts an explicitly selected host-interface IPv4 address and
+rejects reserved host inputs before the matrix. A real echo roundtrip from the
+neutral Pod verified the selected Mac LAN interface. The product's destination
+protections are unchanged; complete Strong network qualification still requires
+a passing matrix and cleanup.
+
+With the corrected host input and harness `9f642fa`, all three Strong protocol
+phases passed: user, owner, hook and Codex origins each completed 24 selected
+checks per phase, with positive controls, unchanged destination bindings and
+independently inspected admission. The combined run **FAILED, 1,290.01 s** during
+public uninstall. The peer workload and claim were absent, while its owned
+Services and ConfigMaps remained; the precise provider error was not retained.
+Resuming the original `spacesuit remove runtime wp026-strong-network --yes
+--format json` request completed, followed by an independent exact node,
+namespace and PV baseline comparison and schedulable-node check. Native listener,
+DNS-zone and control-Pod cleanup completed. These are passing protocol assertions
+and recovered cleanup, not a combined-case PASS.
+
+Source review identified a concrete read/delete race, independently reproduced by
+an adapter regression: Kubernetes garbage collection can remove an owned object
+after its exact read, so DELETE returns 404/409. Production
+`9a1a9c6cea489878ef382e87d4476155a3006514` now performs one fresh authenticated exact
+read after those definite rejections. Only confirmed absence under unchanged
+Namespace bindings succeeds. Present/foreign objects, changed ownership or
+Namespace, failed reads and uncertain mutation replies still fail; DELETE is not
+retried. This fixes the reproduced edge case without claiming it explains the
+earlier installed failure. The regression failed before repair; afterwards all
+147 provider unit tests passed (six live tests ignored, 2.48 s), Clippy with
+warnings denied passed (10.99 s), and trusted full validation passed before code
+on `5a26ae8` (43.618 s) and after code on `9a1a9c6` (69.308 s), using the unchanged
+enforcement root. All checks were local.
+
+The rebuilt ARM64 Controller and engine use the complete production Dockerfile
+at `9a1a9c6`, with respective manifest digests
+`sha256:5febdfe96edf9a16eeed9f5b41575baec03314e271c81b090546d59d0856ae97`
+and `sha256:ab15066d1b4e4d1826e787c57628a37c3a2b25d0eb0e39c8a8bdde2141415499`.
+Hub/base pins are unchanged. The native release CLI and test binary were built
+from harness `9f642fa` with the recorded production overlays; file comparison
+confirmed the CLI's production source matches `9a1a9c6`, with only test wiring,
+test implementations and dev-dependency declarations differing. This deletion
+change does not alter the earlier useful-work, client, network or admission
+assertions; their original candidate identities and outcomes remain above.
+
+Focused release feedback uses the rebuilt candidate, the same lower-memory cell,
+and this command with the exact selected case:
+
+```sh
+cargo test --locked --release -j2 -p spacesuit-runtime --lib '<case>' -- --ignored --exact --nocapture --test-threads=1
+```
+
+The native release CLI built in 3m 12s and the release harness in 2m 52s. Builds
+finished and the owned builder was stopped before measurement. No full K25,
+endurance, model-turn or CPU/RSS distribution claim follows from these samples.
+
+`installation::live_tests::performance::architecture::focused_release_running_paths_and_startup_breakdown`
+**PASS, 456.79 s** on `9a1a9c6`. Setup took 167,191.629 ms; one first Strong public
+launch took 14,902.918 ms. Three subsequent unchanged-running observations were:
+
+| Checked operation | Round 1 (ms) | Round 2 (ms) | Round 3 (ms) |
+| --- | ---: | ---: | ---: |
+| Public local exec | 103.330 | 72.332 | 70.437 |
+| Fresh saved-alias SSH | 155.464 | 111.455 | 149.893 |
+| Ordinary status | 73.624 | 64.797 | 58.014 |
+
+Every round independently preserved Pod/container/process/storage identity. After
+the timed paths, saved SSH completed checked file work with the Codex child
+deliberately drained and the Controller stopped; the same admitted boot and
+generation remained, with no restarted child. Public uninstall passed on its
+first request; cleanup took 240,719.135 ms. The harness and a separate comparison
+both restored the exact node/namespace/PV baseline and node scheduling. These are
+individual samples, not a percentile claim or a completed qualification matrix.
+
+`installation::live_tests::performance::architecture::focused_release_async_native_handoff`
+**PASS, 394.25 s** on the same candidate. The actual native CLI performed both
+registrations and launches, with the exact-image registry lookup arrangement
+allowed by the plan. It did not create an environment or claim at registration;
+the prepared native key was reused. The arrangement proves no public-registry
+availability or latency. Measurements start at each fresh launch, except the
+separately timed registration:
+
+| Observation | Sample 1 (ms) | Sample 2 (ms) |
+| --- | ---: | ---: |
+| Registration | 480.883 | 617.016 |
+| Workspace-ready public return | 6,821.356 | 6,246.074 |
+| Checked useful shell work | 6,899.478 | 6,314.418 |
+| Checked saved-alias SSH ready | 7,764.474 | 7,245.146 |
+| Full readiness observed | 8,057.370 | 7,455.249 |
+
+One retained restart returned workspace-ready in 2,211.062 ms, completed checked
+useful work in 2,318.388 ms and reached observed full readiness in 3,147.046 ms.
+Workspace, Codex state, installed root files and exact claim identities were
+preserved. These are cumulative launch boundaries, not standalone client-attachment
+latencies. Public uninstall succeeded on its first request. Both the harness and
+the independent final check restored the original node/namespace/PV identities,
+found no PVCs, confirmed schedulable nodes and empty shared storage on all nodes.
+
+### Outstanding qualification after this continuation
+
+- Actual Mac Desktop/phone observations remain unproven; the existing owner
+  report and phone-interruption deferral retain their original scope. No new
+  manual client result is inferred from native CLI or Slack success.
+- A genuine K23 Codex version transition remains unproven on this native ARM64
+  candidate. The official latest release was rechecked as `rust-v0.164.0`, published
+  2026-10-23, matching the installed package. No compliant older ARM64 installation
+  was available; equal-version activation is not an update test.
+- Current native AMD64 execution, full K25 distributions/resource/endurance
+  coverage, complete dependent T005–T008 acceptance and G12 remain open.
+  The original incomplete combined journeys retain their recorded outcomes;
+  the two passing cleanup runs do not prove the precise cause of prior failures.
+- The separately recorded raw Docker exec-cancellation failure and pre-existing
+  public-content manifest mismatch were not changed by this bounded Mac campaign.
+
+Production changes remain in PR #211 (`runtime_control.rs`, Kubernetes resource
+`effects.rs`/`tests.rs`, the direct contract testcase, and WP-026/resource-policy
+artifacts). PR #212 changes only existing live-test adapters and cases, the Mac
+terminal helper, network fixture/probe, performance collection, direct campaign
+and resource-policy artifacts, and this concise record. The temporary production
+overlays were reversed after the final run; none is included in the harness PR.
+
+Final local cleanup passed. The owned k3d cell, builder and cache, five containers,
+15 volumes, 12 candidate/support images and cluster network were removed using
+their recorded identities. Docker again exactly matched the original four
+containers, three images, three networks and zero volumes, with zero build cache.
+The owned node `meminfo` files were absent, SSH configuration matched its original
+SHA-256, and the five completed test-installation journals, task locks and empty
+native registration directory were removed. The original checkout remained clean
+at `409555e7c30ec52845ec6beb59ac6e2e0c39f7e1`.
+
+Both task temporary roots were removed, including roughly 15 GiB of downloaded
+clients/toolchains, build outputs, registry fixture, raw logs and copied
+credentials. Task-owned ignored specification tooling installations and generated views were
+removed from both checkouts. Free space after removal was 165.09 GiB (165.52 GiB
+at the initial inventory); unrelated files and the owner's authenticated Slack
+session were preserved. Only source and concise evidence remain in the primary
+chat checkout. Slack channel cleanup retains its existing owner-managed exception.
