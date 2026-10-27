@@ -164,6 +164,26 @@ Public removal and the independent exact cluster baseline comparison passed.
 The native continuation's single readiness observation was 1,432.618 ms; it is
 not a latency distribution or a new K25 campaign.
 
+The complete Strong selection
+`installation::live_tests::model::strong::registered_strong_model_work_continues_after_next_start_update`
+with the same flags **passed in 936.71 s**. Verified 0.164.0 staging left the
+running release unchanged until the next start. The same thread completed three
+independently tested edits through activation, retained stop/start and closed Pod
+replacement. Claims, installed package, four fsynced markers and protected
+requirements survived. Changed and removed requirements applied only on restart.
+Public removal and the independent exact node/namespace/PV baseline passed.
+
+The following corrupted-package selection failed in 58.09 s during installation,
+before any tamper assertion: the packet positive control reported failure.
+Its attempted public removal could not select a Controller because setup had not
+created one. Fresh credential-free probes subsequently passed all nine hosting-API
+and nine external-HTTPS requests across the same three nodes, with the same image
+and five-second request limit. This does not establish the original failure's
+cause. The harness recovery helper resumes only an explicitly selected existing
+incomplete installation through the production setup owner, preserves its runtime
+and namespace identities, and then uses public removal. It does not bypass
+qualification or count the failed tamper attempt as a pass.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
@@ -174,6 +194,38 @@ preserve the automatic preparation, sandbox and unchanged-DaemonSet assertions.
 The amended provider passed release Clippy with warnings denied (4.01 s), the
 release test build (70 s), and all 147 ordinary provider tests (2.26 s; 18 live
 cases ignored). Its live added-node result remains pending at this checkpoint.
+
+The four immutable candidate images were inspected with official native
+[Syft 1.55.0](https://github.com/anchore/syft/releases/tag/v1.55.0), whose archive
+matched both GitHub's asset digest and the official checksum list. The commands
+were `syft scan docker:<pin> --platform linux/arm64 --parallelism 2 --output
+syft-json=<temporary-file>`. Every scan retained the selected pin and matched the
+complete ordered image layers to local Docker inspection. Docker archive manifest
+conversion changes the scanner's manifest digest; it is not the original OCI pin.
+
+| Image | Cataloged packages | Files under `/usr/share/licenses` |
+| --- | ---: | ---: |
+| Controller | 9 | 119 |
+| Engine | 50 | 4 |
+| Hub | 30 | 3 |
+| Base | 293 | 9 |
+
+All four carry nonempty project, third-party and Rust-library notices; project
+license bytes match the repository and generated notices contain no unresolved
+copyright placeholder. The base's Codex source/release/package identity and its
+project, Bubblewrap and WezTerm notice files match the selected official package.
+The first notice check expected a semantic version where `SOURCE.json` records a
+release tag; correcting that inspection input made the exact tag check pass.
+Inspection containers were removed immediately.
+
+The image catalogs do not identify every dependency inside stripped Rust
+executables. A separate `syft scan dir:<production-checkout> --select-catalogers
+rust` inventoried all 361 locked workspace packages; this is a declared dependency
+superset, including development and other-platform packages, not a per-binary
+inventory. `cargo metadata --locked --format-version 1` found 271 declared MSRVs,
+none above the workspace's Rust 1.94 floor. Some binary Go-module records lack a
+declared license field, so catalog presence alone is not a complete license verdict.
+These are bounded artifact checks, not full K32 or public-release acceptance.
 
 ## Final Mac completion follow-up (2026-10-26)
 

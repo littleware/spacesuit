@@ -704,6 +704,75 @@ fn installed_fixture(name: &str, radio: bool) -> InstalledFixture {
     installed_fixture_with_quota(name, radio, None)
 }
 
+#[test]
+#[ignore = "requires the explicitly named incomplete owned fixture and its original imported image pins"]
+fn resume_incomplete_fixture_setup_and_remove() {
+    let name = Id::new(setting("SPACESUIT_WP026_INCOMPLETE_FIXTURE")).unwrap();
+    assert!(name.as_str().starts_with("wp026-"));
+    let store = OperationsStore::for_current_user().unwrap();
+    let before = load(&store, &name)
+        .unwrap()
+        .expect("existing setup required");
+    assert!(!before.ready && before.removal.is_none());
+    assert_eq!(
+        before.connection.context,
+        setting("SPACESUIT_K8S_TEST_CONTEXT")
+    );
+    assert_eq!(
+        before.connection.kubeconfig_file,
+        setting("SPACESUIT_K8S_TEST_KUBECONFIG")
+    );
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    let selected = before.deployment.as_ref().unwrap();
+    assert_eq!(
+        selected.images.controller.as_str(),
+        setting("SPACESUIT_K8S_CONTROLLER_IMAGE")
+    );
+    assert_eq!(
+        selected.network_engine.image.as_str(),
+        setting("SPACESUIT_K8S_ENGINE_IMAGE")
+    );
+    if let Some(hub) = &selected.images.hub {
+        assert_eq!(hub.as_str(), setting("SPACESUIT_K8S_HUB_IMAGE"));
+    }
+    // Reuse the production setup/resumption owner. Only anonymous registry
+    // discovery is supplied by the already verified private candidate pins.
+    let resumed = add_with_image_resolver(
+        &store,
+        RuntimeAdd {
+            name: name.clone(),
+            kubeconfig: PathBuf::from(&before.connection.kubeconfig_file),
+            context: Some(before.connection.context.clone()),
+            radio: selected.radio_enabled,
+            controller_image: setting("SPACESUIT_K8S_CONTROLLER_IMAGE"),
+            engine_image: setting("SPACESUIT_K8S_ENGINE_IMAGE"),
+            hub_image: setting("SPACESUIT_K8S_HUB_IMAGE"),
+            qualification_image: setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE"),
+        },
+        |stage| eprintln!("incomplete fixture recovery: {stage:?}"),
+        |reference, _architecture| ImagePin::new(reference).map_err(Into::into),
+    )
+    .unwrap();
+    assert!(resumed.ready);
+    assert_eq!(resumed.connection.runtime_id, before.connection.runtime_id);
+    assert_eq!(resumed.system, before.system);
+    assert_eq!(resumed.workload, before.workload);
+    assert_eq!(resumed.engine, before.engine);
+    assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+}
+
 fn installed_fixture_with_quota(
     name: &str,
     radio: bool,
