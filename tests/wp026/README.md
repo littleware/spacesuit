@@ -339,7 +339,21 @@ serving and Engine paths are unchanged, so their recorded immutable pins are reu
 The already-completed leftover probe was independently bound to its original UID,
 namespace UID and exact container, removed by ordinary UID/version-fenced deletion,
 and observed absent before resuming the original setup and public cleanup. That
-recovery result remains pending; it does not replace any failed qualification result.
+recovery **passed in 262.98 s**, preserving the original installation identity and
+image pins. Independent checks confirmed exact original node/namespace/PV
+identities, absent node profiles and empty shared storage. It does not replace
+any failed qualification result.
+
+The complete partial-creation quota repeat with the repaired native setup code
+**passed in 392.74 s** (392.76 s including the read-only diagnostic wrapper).
+Harness execution uses `c9dbca8` plus the production overlay at `f76c94c`; the
+Controller remains the `0755862` artifact because serving code is unchanged.
+One raced reservation, exact uncertain replay, retained claims after Controller
+reopen and denied observation, public exact removal, released admission and fresh
+durable useful work all passed. Public removal and independent original cluster,
+node-profile and shared-storage checks passed. The previous 344.25-second removal
+failure did not recur, so the armed failure snapshot was not taken; its cause
+remains unproven rather than attributed to the host-only qualification repair.
 
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
