@@ -389,6 +389,25 @@ all completed. Independent cluster, absent-profile and empty-storage checks pass
 The bounded intent passed full validation (46.832 s); the repaired harness passed
 warnings-denied release Clippy (17.20 s) and full validation (53.698 s).
 
+With the filler repair, the next complete attempt **failed in 324.82 s** at the
+expected workload ENOSPC marker, which was empty. Automatic exact cleanup passed.
+A bounded diagnostic amendment adds a nonzero-exit output control and named
+write stages while retaining the assertions. That run **failed in 311.18 s**:
+the nonzero control passed, but the full-store command returned
+`OPS_PROVIDER_CONTRACT_MISMATCH` before emitting a write-stage marker. Its exact
+cleanup also passed. The diagnostic intent passed full validation (45.743 s),
+followed by release Clippy (17.27 s), build (173 s) and full validation (52.538 s).
+
+The subsequent read-only capture repeat **passed in 313.65 s** (313.70 s including
+the wrapper), using harness `87b7f0a` with that diagnostic amendment and the same
+`f76c94c` production overlay. The real write exposed ENOSPC without success,
+preserved the prior durable marker, boot, process and claims, and allowed new
+fsynced work after exact filler removal. Public retained/full removal, ordinary
+unmount/loop detach, cap-file deletion and independent original cluster/profile/
+shared-storage checks passed. The earlier execution rejection did not recur;
+no failure snapshot was taken and its cause remains unproven. Controller/Hub
+full-storage and the remaining recovery cases follow this passing baseline.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
