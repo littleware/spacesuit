@@ -304,6 +304,43 @@ checking the original identities and every existing binding. Subsequent exact
 snapshot, replay, reopen, failed-observation and quota assertions are unchanged;
 the complete repaired live result remains pending.
 
+The quota fixture repair at `a2f870a` passed release Clippy (13.56 s), rebuilt in
+80 s and passed trusted full validation (53.822 s). Its next run **failed in
+344.25 s** after preserving exact claims through Controller reopen and failed API
+observation: public removal still returned `Uncertain` after permissions were
+restored. Runtime removal and independent baseline cleanup passed. That later
+removal failure remains under investigation; it is not explained by the earlier
+snapshot correction or claimed fixed by the K18 result.
+
+A read-only diagnostic repeat **failed in 190.06 s** during initial installation
+packet protection, before reaching the quota assertion. Ordinary uninstall refused
+the unfinished installation because its Controller did not yet exist. Resuming the
+same installation **failed in 189.59 s** when its qualification container was
+already stopped. Exact Pod/container observation showed normal completion. The
+probe's completion marker can stop its primary before exec's final identity check,
+so cleanup must use the existing independent termination proof instead of treating
+that exec reply as the proof. This explains the reproduced cleanup race; the
+earlier packet-protection failure remains separately recorded.
+
+Production `f76c94c55810196109041067b1228755821a8246` retains the marker result,
+observes the exact original Pod UID and container termination, and only then
+performs the unchanged network retirement and UID/version-fenced deletion. A
+focused typed-API regression failed before the repair with `TargetMismatch`
+(0.01 s); afterwards all 148 provider tests passed (2.10 s; 18 live cases ignored),
+as did warnings-denied Clippy (9.76 s) and focused formatting. Full specification
+validation passed before implementation at `87896b7` (45.485 s) and afterwards
+(76.456 s). Existing packet checks now distinguish program installation, hosting
+API denial and allowed HTTPS failures using static bounded details; their order
+and required outcomes are unchanged.
+
+The native CLI rebuilt in 81 s and the runtime harness in 78 s. Impact review found
+installation qualification's production caller in native setup; the Controller's
+serving and Engine paths are unchanged, so their recorded immutable pins are reused.
+The already-completed leftover probe was independently bound to its original UID,
+namespace UID and exact container, removed by ordinary UID/version-fenced deletion,
+and observed absent before resuming the original setup and public cleanup. That
+recovery result remains pending; it does not replace any failed qualification result.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file
