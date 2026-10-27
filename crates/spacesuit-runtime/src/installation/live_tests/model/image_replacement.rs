@@ -227,6 +227,13 @@ sync -f /home/developer/.codex
         cap.fill();
         // Native public selection requires an anonymously available image.
         // Only this prepared registration boundary uses the private imported pin.
+        prepared.image_root_layout = Some(
+            crate::installation::inspect_image_root_layout(
+                &successor,
+                fixture.deployment.architecture(),
+            )
+            .unwrap(),
+        );
         prepared.image = successor.clone();
         prepared
             .validate(&fixture.runtime.runtime_id, &fixture.runtime.target)
@@ -546,13 +553,16 @@ sync -f /home/developer/.codex
                 ],
                 true,
             );
-            let (selected, _) =
-                crate::native_kubernetes::prepare_project_with_image_resolver::<
-                    Box<dyn std::error::Error>,
-                >(root, configuration.clone(), &fixture.runtime, false, |_, _architecture| {
-                    ImagePin::new(image.as_str()).map_err(Into::into)
-                })
-                .unwrap();
+            let (selected, _) = crate::native_kubernetes::prepare_project_with_image_resolver::<
+                Box<dyn std::error::Error>,
+            >(
+                root,
+                configuration.clone(),
+                &fixture.runtime,
+                false,
+                |_, _architecture| ImagePin::new(image.as_str()).map_err(Into::into),
+            )
+            .unwrap();
             assert!(
                 selected.authentication.is_some(),
                 "selected Codex sign-in is unavailable"

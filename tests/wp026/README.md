@@ -806,6 +806,16 @@ exact claims and the same upstream thread. Independent edits/tests, retained
 Hub credential and Controller binding checks, public removal and the independent
 exact baseline passed.
 
+The first current-candidate image-replacement selection **failed in 313.66 s**
+when registration rejected a successor image paired with the previous image's
+root-layout binding. It failed before replacement began. Both public removal
+phases, capped-disk teardown and the independent exact baseline passed. The
+fixture now inspects the exact successor through the existing native image-layout
+function and refreshes that binding alongside its image. Production validation
+and all replacement, interrupted-seed, retained-data and replay assertions remain.
+Full intent validation passed in 46.178 s; runtime release test-target Clippy
+passed with warnings denied in 16.98 s. The complete live repeat remains required.
+
 ## Final Mac completion follow-up (2026-10-26)
 
 PRs #211 and #212 were merged before this continuation. Runtime verification uses

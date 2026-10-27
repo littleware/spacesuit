@@ -175,6 +175,17 @@ independent old-writer evidence, exact cold stop/Node release, fresh admission,
 single-writer, durable-work, same-thread, rejoin and cleanup assertions. This is
 a bounded change to the existing worker harness and concise evidence only.
 
+The image-replacement fixture changed its prepared image while retaining the
+previous image's root-layout binding, so current production validation refused
+the mismatched registration before replacement began. Inspect the exact selected
+successor through the existing native image-layout function and update that
+binding alongside the fixture's image. Preserve production validation and all
+ENOSPC, interrupted-seed, original-operation replay, retained-volume, useful-work
+and cleanup assertions. This bounded harness correction changes the existing
+image-replacement case and concise evidence only, with no production, dependency,
+interface or retained-process change. Validate the intent, lint and rebuild the
+runtime harness, then rerun the complete case and independent baseline check.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
