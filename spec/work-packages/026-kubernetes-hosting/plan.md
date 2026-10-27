@@ -61,6 +61,22 @@ dependency, process or evidence store. Validate before implementation; run provi
 lint/tests, rebuild affected candidates, and verify installed setup, cleanup and
 the outstanding quota case. Keep the earlier failures and harness evidence separate.
 
+The K32 local artifact check reproduced the release workflow's missing Engine
+OS source inventory. Preserve each final image's original APK installed database
+alongside one shared static source-reference document under its existing notices
+directory. Use the current build stages and supplier metadata without adding a
+runtime tool, generator, dependency or service. The bounded production footprint
+is the three image Dockerfiles, that small metadata document and this plan;
+the four inventories total less than 400 KiB on the current ARM64 candidate.
+Validate before implementation. Verify copied inventory bytes against each
+image's actual package database, source-reference links and notice readability,
+then rerun the existing Engine artifact command locally. For the current live
+campaign, apply only those notice files over the immutable candidate parents and
+prove all existing layers and runtime configuration are preserved. Record new
+artifact identities separately; no package, executable, client or behavior change
+is authorized by this metadata correction. Keep complete license-review claims
+bounded by the actual evidence and retain source-reference limitations.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
