@@ -173,7 +173,8 @@ fn prepare_desktop_phone_fixture() {
         assert!(
             String::from_utf8(exec(&project, &["cat", "/workspace/total.sh"], true))
                 .unwrap()
-                .contains("# k09-native")
+                .lines()
+                .any(|line| line.trim() == "# k09-native")
         );
         let after = update::connection(&admin, &project, &environment);
         assert_eq!(identity(&mut provider, &after), before);
@@ -237,6 +238,7 @@ fn verify_desktop_phone_fixture() {
         "phone-reconnect",
     ] {
         let file = format!("/workspace/{stage}-proof");
+        let marker = format!("# k09-{stage}");
         assert_eq!(
             exec(&project, &["cat", &file], true),
             format!("{stage}\n").as_bytes()
@@ -244,7 +246,8 @@ fn verify_desktop_phone_fixture() {
         assert!(
             String::from_utf8(exec(&project, &["cat", "/workspace/total.sh"], true))
                 .unwrap()
-                .contains(&format!("# k09-{stage}"))
+                .lines()
+                .any(|line| line.trim() == marker)
         );
     }
     assert_eq!(

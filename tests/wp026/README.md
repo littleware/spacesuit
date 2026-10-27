@@ -51,6 +51,141 @@ root. The existing Windows-only error handling required a direct `if let Err`
 pattern when first exposed to Mac Clippy. These source checks do not establish
 the pending actual Desktop/phone observations.
 
+The final marker check compares complete comment lines, so a reconnect marker
+cannot satisfy the original edit assertion. Its focused formatting check,
+warnings-denied runtime test Clippy (16.97 s) and release test build (2 min 52 s)
+passed.
+
+## Final Mac completion follow-up (2026-10-26)
+
+PRs #211 and #212 were merged before this continuation. Runtime verification uses
+production `f400b717c1cdce12d3c907bd00ac1a1f310c83ca`, with release artifacts built
+locally using Rust 1.94.1. The harness is based on
+`1cec60b7ca0ef014f70081f9e4a5112daf646502`, with the Mac K09 observer adaptation
+in PR #214. Testing overlays from production are excluded from that harness PR.
+The separate production PR #213 corrects the public-content revision after the
+WP-026 CLI guide changed: the unchanged five content tests and trusted full
+specification validation now pass. Earlier failures below remain historical
+results, not current passes.
+
+The recreated native ARM64 cell keeps OrbStack 2.2.5, Docker 29.8.2, k3d 5.9.0,
+K3s 1.36.5+k3s1 and containerd 2.3.4-k3s1.36. The shared VM reports ten CPUs and
+8,392,671,232 bytes RAM. The three nodes retain the same shared eight-CPU set,
+four-CPU quota each and 2/3/3-GiB hard memory limits; shared host capacity is not
+additive. The kernel is `7.2.12-orbstack-00394-gbecdd6130068` on ARM64. All four
+candidate images are native ARM64, built from production Dockerfiles at the
+recorded revision, imported locally and selected by immutable digest:
+
+| Artifact | Digest |
+| --- | --- |
+| Controller | `sha256:0ceee73f0416b3093686bdc13d3760ae46c509c239f7f3e627d0b7aa8a84dbc0` |
+| Engine | `sha256:dba175a78a0ba10866a5586e8c22bee9cb28fd09ebd4f631ebeffa95932214ce` |
+| Hub | `sha256:26310d59ef9ed377fdb75dd52a7b13e9202a6b948c112f9a32598004d9b584e2` |
+| Base | `sha256:0a42909e0b34a7222889c458d7e9ed4d1d49165037e9677a32d0148004eacbc5` |
+
+Managed Linux and native Mac Codex are official 0.164.0, the latest stable release
+at build time. The Linux ARM64 archive digest is
+`sha256:5918add6c7e9cf1e14a9af1b4c0f4bf1d24a43903faac26df5dc4c019ea91bd5`;
+the native Mac archive digest is
+`sha256:aa8299c169d80111aac05543ad2621c9bdbedb9bc252c905fe3f5a5baf9a4142`.
+The build worker was stopped before measurement. No hosted workflow was run.
+
+The complete existing K25 entry point was selected:
+
+```sh
+cargo test --locked --release -j2 -p spacesuit-runtime --lib \
+  installation::live_tests::performance::cached_strong_launch_clients_and_resource_measurements \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+The complete command **passed in 2,464.85 s**, including first-request public
+uninstall, exact original node/namespace/PV identities and removed node profiles.
+An independent check confirmed no PVCs, ready schedulable nodes and empty owned
+shared storage on all three nodes. Native connection files were absent. The task
+removed the remaining empty Spacesuit SSH Include only after proving that the
+resulting bytes exactly matched the original configuration's SHA-256.
+
+The four latency series each completed 20 sequential observations. Quantiles
+use the existing nearest-rank method; the table reports milliseconds. Each warm
+start independently checked useful file work, a fresh boot and preserved storage.
+Attachment observations target the already ready environment. Native Codex
+completion requires its actual status card, exact thread/host and editable
+composer; SSH completion requires an authenticated file-test exit; status requires
+the exact environment receipt. The commands and boundary definitions remain in
+`performance.rs`.
+
+| Series | Count | p50 ms | p95 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: |
+| Warm launch and checked useful work | 20 | 5,567.951 | 5,905.803 | 6,006.015 |
+| Native Codex attachment | 20 | 1,014.287 | 1,086.152 | 1,101.371 |
+| Saved-alias SSH shell/file test | 20 | 117.875 | 155.798 | 160.800 |
+| Status | 20 | 67.009 | 81.957 | 88.058 |
+
+All four p95 values meet their advisory targets. Every warm start exceeds the
+separate 2–3-second goal. First provisioning was 13,176.455 ms; claim creation to
+observed Bound was an upper bound of 3,419.320 ms with 250-ms polls and maximum
+75.325-ms observation commands. Seed timestamps had one-second resolution and
+reported zero elapsed; that does not establish zero seed latency. HostPath storage
+has no separate attachment operation. The matched bare-Pod create-to-ready and
+independent shell check took 613.768 ms, one observation. Remote first pull was
+outside this locally cached qualification. T002 retains the earlier shared Docker
+qualification; this run does not repeat or relabel it as current Mac execution.
+API exchange counts were unavailable. Phase timings are overlapping observations,
+not additive critical-path durations, and this candidate-only run is not a matched
+before/after optimization comparison.
+
+Across those same 20 starts, observed phase p95 values were: pending launch
+5,546.073 ms, provider realization 2,272.454 ms, admission 1,656.949 ms, policy
+network readiness 996.774 ms, SSH readiness 755.088 ms and primary-Pod readiness
+538.253 ms. The retained seed-template completion check was 0.001 ms at p95.
+These intervals overlap and do not identify a single exclusive cause for the
+remaining 2–3-second goal miss.
+
+Both resource windows passed: idle elapsed 602.489 s; active elapsed 603.180 s
+with 116 completed public exec/file-edit/status rounds. The two exact Hub/Controller
+containers, six other Spacesuit containers, two infrastructure Pod containers and
+three node container roots were observed separately. No target/container identity,
+readiness or restart count changed. CPU values sum the observed per-target counter
+interval averages; cached duplicate readings do not become zero-CPU samples.
+
+| Window / group | CPU samples / RSS snapshots | CPU / RSS coverage s | CPU p95 cores | Maximum RSS bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Idle Hub + Controller | 37 / 117 | 580 / 593 | 0.015820 | 44,322,816 |
+| Idle other Spacesuit | 33 / 115 | 577 / 577 | 0.266999 | 2,420,248,576 |
+| Idle infrastructure Pods | 37 / 115 | 571 / 571 | 0.006697 | 26,374,144 |
+| Idle cluster outside Pods | 59 / 116 | 590 / 590 | 0.214493 | 744,656,896 |
+| Active Hub + Controller | 36 / 114 | 573 / 573 | 0.020022 | 44,322,816 |
+| Active other Spacesuit | 35 / 115 | 565 / 582 | 0.128239 | 309,501,952 |
+| Active infrastructure Pods | 37 / 114 | 575 / 575 | 0.002952 | 26,046,464 |
+| Active cluster outside Pods | 57 / 112 | 590 / 590 | 0.236611 | 745,799,680 |
+
+The idle Hub/Controller p95 CPU and maximum RSS meet the unchanged 0.25-core and
+1-GiB bounds. CPU counter intervals range from 10 to 34 seconds across groups;
+telemetry coverage is the observed coverage, not the full elapsed window. Four
+unaligned non-Pod snapshots in the active window were excluded. Cluster values
+subtract aggregate Pods from independently verified disjoint node-container
+cgroups and include K3s/containerd. Shared Docker VM and Mac host overhead remain
+unmeasured. The active workload exercised the Controller; the Hub could remain
+idle. Default-mode latency distributions and public artifact delivery were not
+measured by this Strong-primary campaign.
+
+The raw direct-Docker cancellation regression was also rerun against this base:
+`native_docker_foundation_preserves_the_local_workspace` failed in 4.03 s because
+a timed-out/cancelled raw Docker exec left its remote process running. Its owned
+container was removed and absence checked. The plan explicitly excludes Docker
+cancellation from the WP-026 native Kubernetes cancellation qualification; this
+known failure remains disclosed and no fallback wrapper was added.
+
+The final `model::manual_k09::prepare_desktop_phone_fixture` command passed in
+130.29 s. It retained one owned environment, proved an actual native Codex edit
+and independent immutable tests on the existing upstream task, and preserved
+process/storage identities. A separate authenticated SSH invocation through the
+saved Desktop alias reran the tests successfully. The actual Desktop/phone UI
+observations remain pending; preparation and SSH success do not establish them.
+The image builder and its cache were removed after measurement. The fixture and
+its required tools remain temporarily available until client verification and
+public cleanup finish.
+
 This branch carries the recovered WP-026 harness source for the remaining Mac validation.
 The owner requested this separate source branch on 2026-10-25. Keep it separate
 from product `main`.
