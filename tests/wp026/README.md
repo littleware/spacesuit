@@ -287,6 +287,23 @@ namespace and PV identities, absent node profiles and empty shared storage on al
 three owned nodes. This resolves the reproduced partial-creation cleanup failure.
 Full harness validation also passed at evidence revision `8c30c58` (47.018 s).
 
+K20 `quota::native_launch_race_and_retained_quota_release` **passed in 396.51 s**
+on that same candidate: concurrent native launches obeyed total/running limits
+of two/one, retained stops held total capacity, exact removals released capacity,
+and subsequent useful work passed. Public cleanup and the runner's independent
+cluster/profile/shared-storage baseline passed before the next selection.
+
+`quota::partial_creation_keeps_quota_until_observed_exact_removal` then **failed
+in 343.68 s** because its frozen claim snapshot captured the new PVC with no volume
+name. The same claim subsequently acquired its normal volume binding; namespace,
+name and UID were unchanged. This is a fixture timing error, not observed claim
+replacement. Public runtime removal and independent exact cluster, node-profile
+and shared-storage cleanup passed. Bounded intent `a09bb9e` passed full validation
+(45.769 s). The harness now waits up to 90 seconds for volume assignment while
+checking the original identities and every existing binding. Subsequent exact
+snapshot, replay, reopen, failed-observation and quota assertions are unchanged;
+the complete repaired live result remains pending.
+
 Review of the remaining added-node harness found namespace-only teardown would
 leave profiles on the original nodes. That existing case now records its check
 Pod UID, removes and observes that exact Pod, and uses the provider's node-file

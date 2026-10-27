@@ -68,8 +68,10 @@ pub(super) fn register(fixture: &InstalledFixture, project: &Id, administration:
     .unwrap();
     let root = std::env::current_dir().unwrap();
     let image = ContainerImage::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).unwrap();
-    let image_root_layout = (!configuration.network_control_enabled())
-        .then(|| crate::installation::inspect_image_root_layout(&image, fixture.deployment.architecture()).unwrap());
+    let image_root_layout = (!configuration.network_control_enabled()).then(|| {
+        crate::installation::inspect_image_root_layout(&image, fixture.deployment.architecture())
+            .unwrap()
+    });
     // Only synthetic inputs cross this boundary; no sign-in or checkout is read.
     let prepared = crate::PreparedProject {
         prepared_input_reference: Some(crate::PreparedProject::new_input_reference().unwrap()),
@@ -524,8 +526,34 @@ fn partial_creation_keeps_quota_until_observed_exact_removal() {
         for kind in ["StatefulSet", "PersistentVolumeClaim", "Service"] {
             assert_eq!(created.iter().filter(|item| item[0] == kind).count(), 1);
         }
-        let partial_claims = claim_snapshot(&fixture);
+        let mut partial_claims = claim_snapshot(&fixture);
         assert_eq!(partial_claims.len(), baseline_claims.len() + 1);
+        // Provisioning can assign a volume after the denied creation settles.
+        // Freeze the durable binding only after that ordinary transition, while
+        // preserving every original claim and any already assigned volume.
+        let binding_deadline = Instant::now() + Duration::from_secs(90);
+        while partial_claims.iter().any(|claim| {
+            claim["volume"]
+                .as_str()
+                .is_none_or(|volume| volume.is_empty())
+        }) {
+            assert!(
+                Instant::now() < binding_deadline,
+                "partial PVC volume assignment did not settle"
+            );
+            std::thread::sleep(Duration::from_millis(250));
+            let observed = claim_snapshot(&fixture);
+            assert_eq!(observed.len(), partial_claims.len());
+            for (current, previous) in observed.iter().zip(&partial_claims) {
+                for key in ["namespace", "name", "uid"] {
+                    assert_eq!(current[key], previous[key]);
+                }
+                if !previous["volume"].is_null() {
+                    assert_eq!(current["volume"], previous["volume"]);
+                }
+            }
+            partial_claims = observed;
+        }
         let workloads = kubectl(&["get", "statefulsets", "-n", namespace]);
         assert_eq!(workloads["items"].as_array().unwrap().len(), 1);
         assert_eq!(workloads["items"][0]["spec"]["replicas"], 0);
