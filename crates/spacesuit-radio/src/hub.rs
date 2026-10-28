@@ -13433,7 +13433,7 @@ mod tests {
 
     #[test]
     fn lifecycle_ingress_is_durable_before_provider_acknowledgement() {
-        for (cached_generation, ready) in [(1, true), (5, false)] {
+        for (cached_generation, ready) in [(1, true), (5, true), (1, false), (5, false)] {
             let test_name = "lifecycle-durable-before-ack";
             let config = config(test_name);
             let mut runtime = HubRuntime::open(&config).unwrap();
@@ -13470,7 +13470,7 @@ mod tests {
                     ),
                     controller_capability_revision: Some(
                         controller_environment_capability_revision(
-                            &controller_environment_capability(&environment, &profile, true),
+                            &controller_environment_capability(&environment, &profile, ready),
                         )
                         .unwrap(),
                     ),
@@ -13478,7 +13478,7 @@ mod tests {
                     action: HubLifecycleAction::Stop,
                     environment_id: Some(environment.environment_id.clone()),
                 };
-            let mut capability = controller_environment_capability(&environment, &profile, true);
+            let mut capability = controller_environment_capability(&environment, &profile, ready);
             capability.environment_generation = 3;
             capability.app_server_process_generation = 3;
             let acknowledged = std::cell::Cell::new(false);
