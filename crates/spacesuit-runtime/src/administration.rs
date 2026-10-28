@@ -303,6 +303,25 @@ impl KubernetesControllerAdministration {
         }
         let response: RuntimeControllerControlResponse = serde_json::from_slice(&result.stdout)
             .map_err(|_| HostControlError::partial_state())?;
+        #[cfg(test)]
+        if let RuntimeControllerControlResponse::Runtime { receipt } = &response
+            && matches!(receipt.as_ref(), spacesuit_core::runtime_control::RuntimeControllerRemoteReceipt::Retained(receipt) if receipt.error_code.is_some())
+        {
+            // Retain bounded provider phase metadata for a failed installed
+            // fixture without logging its request, credentials or response body.
+            for line in String::from_utf8_lossy(&result.stderr)
+                .lines()
+                .filter(|line| {
+                    line.starts_with("spacesuit-phase ")
+                        || line.starts_with("spacesuit-diagnostic ")
+                })
+                .take(160)
+            {
+                if line.len() <= 1024 {
+                    eprintln!("failed-controller-request {line}");
+                }
+            }
+        }
         let failed = matches!(response, RuntimeControllerControlResponse::Failed { .. });
         if result.exit_code.is_none() || failed == (result.exit_code == Some(0)) {
             return Err(HostControlError::partial_state());
