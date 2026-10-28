@@ -64,6 +64,22 @@ corrected harness branch. Reconcile the broader selection rationale with accepte
 assertion-level reuse before requiring further repeats. Do not infer
 T005–T008/G12 acceptance or reopen the accepted Mac manual-client closeout.
 
+The owner directs a bounded repair and rerun of only the failed Windows checks:
+native continuation, live inputs, Default native/editor networking and Strong
+network rebinding. Compare each with the completed Mac assertion and fixture
+record. Kubernetes Strong restart is in scope under IFC-HOST-CONTROL-RUNTIME-002;
+the deferred WP-023 restriction concerns Docker-native remote Strong restart.
+Diagnose the unexplained settings-lock and restart/removal failures from the
+retained evidence and exact owned fixture before changing assertions. Repair the
+Windows console adapter and editor input, and use existing unique fixture IDs
+to avoid reusing pre-existing native SSH identities. Preserve current native
+files before execution and compare their bytes afterward. No replacement key
+can restore a lost identity. Retain the original failed removal request and
+ownership/quiescence checks; do not force-delete uncertain resources. Reuse the
+same bounded cell and artifacts, run focused checks for harness changes and the
+four failed installed selections, and preserve all prior passing results.
+No new service, interface, dependency or parallel verification campaign is added.
+
 ## Connected-client authority correction (2026-10-27)
 
 Owner direction: "If we are connected, any client can command an environment."
