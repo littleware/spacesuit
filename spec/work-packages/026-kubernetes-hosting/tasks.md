@@ -5,7 +5,7 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-27'
+updated: '2026-10-28'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
@@ -22,8 +22,9 @@ and Radio paths. Prove useful commands before/after reconnect with divergent
 observations, retain authentication and bounded operations, and prevent automatic
 replay of uncertain commands. Keep production and harness changes separate.
 Status: the canonical correction and existing-component implementation are
-complete. The plan records local verification separately from installed runtime
-qualification; no existing manual-client result is reopened.
+complete. The plan now records both local checks and corrected-build installed
+service recovery, useful commands from clients with divergent observations and
+control-loss continuation. No existing manual-client result is reopened.
 
 ### Retained-service follow-up (2026-10-25)
 
@@ -37,11 +38,12 @@ validation before code, then focused behavioral/provider checks and review; reco
 commands and results in the plan and open a new PR. Leave installed artifacts and
 running environments unchanged. Live measurements and G12 remain unproven.
 
-Status: implementation and scoped local validation complete, with commands and
-results in the plan. Earlier full document validation is reused. SSH-only repair,
-live measurements and G12 remain open. The counter-contract difference is superseded
-by the owner's connected-client correction, whose implementation is tracked above.
-Installation and running-environment changes were not performed.
+Status: implementation, local validation and the corrected-build installed
+service-recovery measurement are complete. Automatic service replacement and
+retained useful work passed without client observation agreement. The plan
+distinguishes the bounded detector observation from the earlier complete K25
+campaign. SSH-only repair remains explicitly deferred and G12 remains unaccepted.
+The superseded process-only counter rule is not an acceptance condition.
 
 Owner correction (2026-10-25): ARM64 and AMD64 are both required, selected from
 native backend facts. The Windows test cell never limits product architecture.
@@ -53,10 +55,12 @@ native ARM64 checks on OrbStack. Record absent native evidence explicitly; no
 package or release gate becomes accepted through this correction alone.
 
 The architecture implementation and focused regression checks are complete.
-Native ARM64 direct-OrbStack and local-k3d normal/Strong checks, retained restart
-and exact cleanup passed. Current native AMD64 execution and the complete Mac
-client/qualification matrix remain pending. The plan records the broad test-run
-limitations; detailed evidence remains local. T008/G12/G2/G9 are not accepted.
+Native ARM64 direct-OrbStack and local-k3d normal/Strong checks, retained restart,
+the required Mac client/qualification work and exact cleanup passed. Corrected
+native Windows checks also passed. The native AMD64 installed continuation is
+tracked under T008; its remaining result is not supplied by emulation or unit
+tests. The plan records the evidence limits; detailed records remain in the
+separate harness. G12/G2/G9 are not accepted.
 
 Owner-directed bounded launch-feedback follow-up (2026-10-23): validate the
 direct FR-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
@@ -186,7 +190,7 @@ requirements. K08 continues to qualify interruption through actual Slack.
   1. Use registered runtime selection with no per-command runtime flag. Implement cancellable API exec/SSH forwarding with binary I/O, status/EOF, TTY resize, backpressure and credential rotation. Reuse Hub/session protocols. Complete actual CLI, Desktop, VS Code, Slack and phone verification through the execution modes named in acceptance.
 - Definition of done:
   - K08-K10/K29 and the Slack assertions in K06 prove useful same-environment and same-thread work through the required real clients. Missing required automation or owner-manual evidence is BLOCKED.
-- Status: in progress. Available Windows automatic client assertions have passing local evidence. Owner-run K09 Desktop/phone work on the selected Kubernetes candidate and independent identity, test and Desktop-interruption checks passed under the phone-interruption deferral; the observed phone limitation is retained. Public cleanup restored the exact cluster baseline and removed node profiles and native registrations. Owner removal of the reused Desktop entry and the required macOS cell remain pending. No offline or second-physical-Windows campaign remains. Detailed records and original failures stay local.
+- Status: complete for the approved private-candidate client scope under the plan's assertion-level impact review. The Windows reference results, required Mac native/Slack/editor work and accepted owner K09 Desktop/phone results are recorded with their original attribution. The corrected Desktop edit, actual Stop and reconnect passed independent checks; phone edit/reconnect remains PASS, owner-reported. Current native commands and interruption/reconnect passed on the corrected build. Public cleanup removed the native SSH/endpoint/Desktop declarations and restored the exact cluster and profile baseline. Phone interruption remains explicitly deferred; no repeated Desktop/phone, offline or second-physical-Windows campaign is required. Full candidate closure and the G12 verdict remain with T008.
 
 ### T006 - Complete strong-mode admission and policy services
 - Depends on: [T005]
@@ -222,7 +226,7 @@ requirements. K08 continues to qualify interruption through actual Slack.
      with public uninstall and independent exact cleanup; preserve all manual gates.
 - Definition of done:
   - K33-K34 and strong-mode assertions in K07/K11/K15/K17/K23/K31 pass; launch contains no packet probes and every allowed protocol remains usable.
-- Status: in progress. Automatic Strong security/protocol, update and actual Slack Fresh assertions have passing local evidence, including exact cleanup. T005 client dependencies and complete frozen-cell acceptance remain pending. Detailed candidate identities and results stay local.
+- Status: complete for the approved private-candidate Strong scope under the plan's assertion-level impact review. The complete security/protocol, genuine next-start update, tamper refusal and actual Slack Fresh assertions passed with exact cleanup. T005's accepted client results are incorporated. Current Strong control-loss checks passed on the corrected build. Detailed original identities and failures remain in the separate harness; full candidate closure and G12 remain with T008.
 
 ### T007 - Qualify recovery, security and operations
 Owner-authorized asynchronous-launch follow-on (2026-10-19): reconcile the normal
@@ -328,7 +332,7 @@ with exact cleanup. Preserve the earlier failed attempts and all unaccepted gate
      repeat the release reconnect observation without claiming startup completion.
 - Definition of done:
   - K12/K18-K25/K27/K30-K31/K35 and remaining security assertions pass with visible uncertainty and no manual node recovery or force deletion.
-- Status: in progress. Available automatic recovery, resource-limit, credential, upgrade/rollback, Docker and cleanup assertions have passing local evidence under the reuse rules. T005/T006 dependencies and full frozen-cell acceptance still require the remaining client evidence. Earlier unexplained failures remain disclosed for final acceptance. Signed delivery is deferred to public-release preparation; no G12 PASS is claimed.
+- Status: complete for the approved private-candidate operational scope under the plan's assertion-level impact review. Recovery, resource-limit, credential, genuine update, compatible upgrade/rollback, Docker and exact cleanup assertions have passing evidence. The corrected build additionally passed installed automatic service repair and Controller/Hub/API/engine loss without losing admitted work or replaying turns. The complete earlier K25 measurements retain their original candidate attribution and advisory warm-start miss. Earlier failures remain disclosed; SSH-only repair and signed/public delivery retain their explicit deferrals. Full candidate closure and G12 remain with T008.
 
 ### T008 - Run complete release acceptance
 
@@ -357,6 +361,6 @@ The repair is implemented and affected-path qualification is retained locally.
      Report the combined safety/performance result and its identities, plus measured
      physical requests and phase durations alongside supported timing distributions;
      preserve partial-window qualifications and remove temporary instrumentation.
-- Status: in progress. Machine-automatable Windows work is complete under the evidence-reuse rules. K09 Desktop/phone observations, independent checks and public runtime cleanup passed under the owner-approved deferral. Owner removal of the reused Desktop entry, the required macOS cell and the owner's final bounded G12 verdict remain pending. Detailed checks, artifact identities, historical limitations and cleanup receipts stay local. No complete frozen-cell PASS or G12 acceptance is recorded.
+- Status: in progress. The required Mac campaign, accepted Desktop/phone results, corrected-build recovery/control checks, direct-OrbStack checks and current native Windows workspace/CLI checks are complete. Candidate artifact checks and the assertion-level impact review are recorded in the plan and separate harness. The native AMD64 installed continuation remains pending; no Windows/AMD64 installed PASS is inferred from the Mac or Windows unit tests. After that result and final trusted validation, only the owner's bounded G12 verdict remains for this private-candidate scope. Existing public-release, phone-interruption and SSH-only-repair deferrals remain explicit. No G12 acceptance is recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.

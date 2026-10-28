@@ -80,6 +80,61 @@ manual K09 Desktop and phone results remain accepted. The harness is excluded
 from this production change. Temporary toolchains, caches and raw logs are
 disposable; only this concise record is retained in the canonical tree.
 
+## Corrected-build verification (2026-10-28)
+
+PR #217 is merged as `5521022c7593149980bde58b4b9c59ae97229c24`, with an
+identical tree to reviewed head `deb0ae2c67aa91f60bfa737f639b898f5e907a9b`.
+The corrected native ARM64 CLI and all four production images were rebuilt from
+that revision with official Codex 0.165.0 and current OS packages. Detailed
+immutable identities, commands, original failures, assertion-level evidence reuse
+and cleanup receipts stay in [harness PR #218](https://github.com/littleware/spacesuit/pull/218),
+targeting `feature/wp026-mac-validation-harness`; its fixture and workflow are
+excluded from main. This production follow-up changes only canonical status.
+
+Seven complete installed Kubernetes selections passed on the existing 8-GiB
+OrbStack cell: native model edit/restart/Pod replacement (688.296 s), automatic
+service recovery and connected clients (495.051 s), Controller loss (508.905 s),
+Hub loss (389.858 s), API observation loss (480.995 s), engine observation loss
+(426.411 s), and Controller-absence authority refusal (450.902 s). Each completed
+public uninstall and exact original node/namespace/PV and profile checks.
+
+The service check observed 70.059 seconds of healthy reuse and automatic service
+replacement 51.964 seconds after the eligible service-absence fault. The same
+compute, storage, SSH identity and thread survived; clients carrying earlier and
+later observations each completed a real edit and independent tests without
+observation agreement or uncertain replay. The separate metadata-only detector
+measurement records observed request totals and makes no full K25/CPU claim.
+
+Three existing direct-OrbStack selections passed against the corrected base:
+development/restrictive workspace and nested sandbox (5.673 s), exact runtime
+security (1.079 s), and the verified managed app-server transport (3.079 s).
+Each restored its exact Docker baseline. Candidate checks cover immutable/native
+identities, exact installed APK/SPDX inventories, reproduced workspace notices,
+original upstream notices/source references, MSRV and image-layer content scans.
+The five public-content tests passed. These are private-candidate checks, not
+the separate public-distribution or full WP-017/G9 release verdict.
+
+Native Windows Server 2025 checks of the same production revision passed 1,515
+tests with zero failures and 34 ignored; its native CLI reports Windows-AMD64.
+The native AMD64 installed continuation below remains pending at this checkpoint.
+Full trusted production validation passed in 58.976 seconds before this
+evidence-only amendment; final committed-source validation follows its completion.
+
+The recorded impact review reuses unchanged installation, ownership, security,
+packet, update, resource and real-client assertions with their original artifact
+attribution. The genuine 0.163.0-to-0.164.0 update and complete `f400b71` K25
+campaign are not relabelled as new 0.165.0 execution. Desktop and phone results
+remain accepted; the owner is not asked to repeat them. The warm-start goal miss
+remains advisory. Phone interruption, SSH-only service repair, public distribution/
+signing and enabled-collaboration acceptance retain their explicit deferrals.
+G12 still requires the owner's bounded verdict after automatic closure.
+
+Mac cleanup restored the exact original Docker inventory (four containers,
+three images, three networks, zero volumes), all thirty original native-state
+file hashes and the SSH configuration. The owned cluster, builder/cache,
+fifteen volumes, seven images, toolchains and compiled outputs were removed.
+Only temporary validation/evidence scratch remains until the final PR checks.
+
 ## Native Windows/AMD64 continuation (2026-10-28)
 
 The owner's request to complete the remaining automatic verification after PR
