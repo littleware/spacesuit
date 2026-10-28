@@ -90,6 +90,14 @@ presence on that endpoint and absence on the peer before removal. Keep credentia
 host-key, forwarding and destination checks. Repeat the existing native Radio/client
 selection, reusing the completed packet assertions; add no new fixture or case.
 
+The owner approves this alignment while preserving completed Mac evidence. Keep
+its historical refusal result attributed to the pre-PR-217 contract and mark that
+single expectation superseded; retain the unaffected packet, SSH, editor, useful-work
+and cleanup observations. The corrected-build Mac service check already proves
+commands with differing app-server/generation observations, but did not repeat the
+peer-valued observation assertion. The focused Windows operation check supplies
+that current shared-boundary evidence without reopening the Mac campaign.
+
 ## Connected-client authority correction (2026-10-27)
 
 Owner direction: "If we are connected, any client can command an environment."

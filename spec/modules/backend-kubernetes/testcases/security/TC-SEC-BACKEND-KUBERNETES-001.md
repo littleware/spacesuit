@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-20'
+updated: '2026-10-28'
 level: security
 verifies: [FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-005-ISOLATION, NFR-PLATFORM-SEC-004, IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
 spec_refs: [SPEC-BACKEND-KUBERNETES-001-HOSTING, SPEC-BACKEND-KUBERNETES-002-STRONG-NETWORK]
@@ -260,13 +260,16 @@ without adding a separate denial-of-service or full security campaign.
 For default-off K29, submit a valid exact-current-environment readiness registration
 and require refusal at the unconfigured collaboration gate without new collaboration
 state or broader authority. Hold the healthy authenticated SSH route, credential,
-host pin and protocol fixed, submit the other fixture environment's actual session
-identity, and require handshake refusal before upstream or file operations. Then
-prove the exact authorized identity succeeds over that same route. Compare inactive
-collaboration state and environment,
-boot, process, storage and routing identities. Use the same-thread native continuation
-in TC-ACC-BACKEND-KUBERNETES-001 to prove useful work survives. Status alone,
-malformed input or optional-feature absence does not satisfy these denials.
+host pin and protocol fixed, submit the other fixture environment's identity as
+client observations, and require acceptance with the actual authenticated endpoint's
+identity under IFC-ENVIRONMENT-RADIO-SESSION-001. Issue one small owned file operation
+through that session; independently verify its effect in the authenticated environment
+and its absence in the peer, then remove it. Prove a client reporting the actual
+endpoint's observations also succeeds over the same route. Compare inactive
+collaboration state and environment, boot, process, storage and routing identities.
+Use the same-thread native continuation in TC-ACC-BACKEND-KUBERNETES-001 to prove
+useful work survives. Status alone, malformed input or optional-feature absence
+does not prove the disabled gate or fixed operation destination.
 
 Required cases: [K02](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k02), [K04](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k04), [K14](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k14), [K15](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k15), [K16](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k16), [K17](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k17), [K20](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k20), [K22](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k22), [K29](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k29), [K30](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k30), [K33](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k33), [K34](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k34), [K35](../../../../work-packages/026-kubernetes-hosting/acceptance.md#k35).
 
