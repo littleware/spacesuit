@@ -56,6 +56,7 @@ is the merged production revision; the new service fixture is committed as
 | `controller_loss::registered_model_control_continues_during_hub_loss` | PASS, 389.858 s. Admitted native control remains usable during Hub absence; restored Hub and retained identities pass. |
 | `controller_loss::registered_model_control_continues_during_api_observation_loss` | PASS, 480.995 s. Real model control continues with API observation unavailable; restoration and exact cleanup pass. |
 | `controller_loss::registered_model_control_continues_during_engine_observation_loss` | PASS, 426.411 s. Denying only the Controller's engine exec preserves admitted work, immutable tests, steering, interruption and reconnect; exact Role restoration and cleanup pass. |
+| `controller_loss::registered_controller_absence_refuses_new_authority` | PASS, 450.902 s. Existing admitted work continues while new authority is refused; restoration, unchanged inputs/credentials and exact public cleanup pass. |
 
 The service fixture observed 70.059 s of healthy idle without changing the
 managed process. It then used the supervisor's existing graceful service stop
@@ -110,13 +111,31 @@ real native model work and installed admission are checked anew.
 | K06/K08/K10 remote Fresh, actual Slack continuation, VS Code edits/reconnect; K29 default-off | Reuse the recorded real-client observations below for unchanged UI adapters, remote transports, identities and independent work. Fresh/idempotency and default-off rules are unchanged. The amended session, signed-control and Hub recovery boundaries receive current deterministic coverage; no new Slack or editor UI execution is claimed. Enabled collaboration is not advertised by this verdict. |
 | K11/K13/K16/K18/K20–K24/K28/K30: replacement, uncertainty, inputs, failure cleanup, limits, worker recovery, credentials, updates/rollback, external access and exact ownership | Reuse the complete final selections in the remaining automatic Mac campaign and the original Windows qualification. Those implementations and assertions are unchanged by #217; their original images and Codex versions remain explicit. In particular, the genuine 0.163.0→0.164.0 update evidence is not relabelled as a newly executed 0.165.0 transition. Current native work/restart verifies the new installed package separately. |
 | K14/K15/K17/K33/K34/K35 authentication, admission, privilege and packet boundaries | Reuse the recorded complete security/protocol journeys for unchanged provider/network enforcement. Current setup/admission, native sandbox, observation-loss and exact-identity checks supplement that evidence. Removing client observation agreement does not remove authentication, actual endpoint/turn checks, physical boot admission or enforcement. |
-| K25 timing/resource limits | Reuse the complete `f400b71` campaign below on the same 8-GiB OrbStack cell: unchanged lifecycle, enforcement, resource limits and measurement boundaries. Preserve the original measured distributions and OS/Codex payload attribution; do not call them a new 0.165.0 benchmark. The 2–3-second warm-start goal remains missed and advisory. The new 70-second detector observation is a separate bounded measurement. |
+| K25 timing/resource limits | Reuse the complete `f400b71` campaign below on the same 8-GiB OrbStack cell. The intervening runtime changes concern incomplete-workspace retries, confirmed drift stopping, removal and installation qualification; they add no provider call to the healthy timed paths. Enforcement, resource limits and measurement boundaries remain the same. Preserve the original measured distributions and OS/Codex payload attribution; do not call them a new 0.165.0 benchmark. The 2–3-second warm-start goal remains missed and advisory. The new 70-second detector observation is a separate bounded measurement. |
 | K31 shared implementation and direct Docker behavior; K32 candidate artifacts | Provider/lifecycle code remains shared and unchanged; current direct-OrbStack smoke results are recorded separately. Artifact identity, installed-package inventory, notices/source references, MSRV and content checks below apply to the new ARM64 images. Public distribution/signing and the full WP-017/G9 release review remain separately deferred. |
 
 The original Windows evidence remains evidence from its recorded reference cell.
 The fresh native Windows Server/AMD64 continuation is explicitly narrower than a
 new Windows 10 Desktop campaign. Neither historical success nor a rebuilt image
 alone constitutes fresh execution of every acceptance assertion.
+
+Three existing direct-OrbStack checks ran against the corrected base digest with
+`SPACESUIT_WP005_DOCKER_PRODUCT=orbstack`, explicitly selected context/image inputs,
+and the release `docker_foundation_smoke` executable with
+`<case> --exact --ignored --nocapture --test-threads=1`:
+
+| Selection | Result |
+| --- | --- |
+| `native_development_policy_supports_workspace_and_retained_docker_default` | PASS, 5.673 s; development/restrictive workspace and nested-sandbox assertions. |
+| `native_docker_realizes_and_inspects_exact_runtime_security` | PASS, 1.079 s; exact requested runtime security and inspection. |
+| `native_docker_runs_one_verified_app_server_through_authenticated_loopback` | PASS, 3.079 s; official 0.165.0 identity and authenticated managed transport. This is not a model edit or GUI claim. |
+
+The test binary built with `cargo test --locked --release -j2
+-p spacesuit-provider-docker --test docker_foundation_smoke --no-run` in
+138.114 s. Each individual run restored its exact Docker container/image/network/
+volume baseline. No direct raw-Docker exec-cancellation assertion is included;
+its separately recorded limitation remains outside WP-026's Kubernetes
+cancellation scope.
 
 ### Artifact and source checks
 
@@ -200,7 +219,36 @@ case. That case uses synthetic credentials to check Default/Strong registration,
 real file work, nested sandboxing, retained restart and public removal. It is
 not an authenticated model-chat or new Desktop/phone observation. No owner
 credentials are uploaded, no packages/cache artifacts are published, and cleanup
-is an unconditional job step. Results are pending until the jobs complete.
+is an unconditional job step.
+
+The Windows job passed on native Windows Server 2025, OS build 10.0.26100,
+Rust 1.94.1 and `x86_64-pc-windows-msvc`: **1,515 passed, zero failed, 34 ignored**
+across 35 result groups. The ignored installed tests are not counted as fresh
+execution. Its exact command was `cargo test --locked --workspace --all-features
+-j2 -- --test-threads=2`. Compilation took 13m 59s; the native CLI subsequently
+reported `revision=5521022c7593149980bde58b4b9c59ae97229c24 target=Windows-Amd64`.
+Generated-output cleanup passed. The AMD64 installed job remains pending.
+
+### Corrected Mac cleanup
+
+After all seven Kubernetes selections passed, an independent check restored
+the exact original Node/namespace/PV inventory, found zero PVCs, absent installed
+profiles and empty shared storage on all three nodes. The task-owned cluster,
+builder/cache, fifteen volumes and seven images were removed in 3.144 s.
+Docker returned exactly to its original four containers, three images, three
+networks and zero volumes; default Docker and Kubernetes contexts remained
+`orbstack`.
+
+All thirty original native-state files and the SSH configuration match their
+initial hashes. Six pre-existing journals retained their exact original prefixes;
+only this campaign's appended completed-uninstall records were removed, after
+checking the runtime-name-derived paths and original prefix hashes. One wholly
+task-owned journal was deleted. No unrelated state was discarded.
+The local native binaries, toolchains, build targets, Cargo caches and download
+directories were then removed (2,965,466,478 apparent bytes). Host free space
+returned to approximately 162 GiB. Only the small validation/evidence scratch
+needed to finish the PR records remains temporarily; it is removed after final
+validation.
 
 ## Current manual-client closeout (2026-10-27)
 
