@@ -1,5 +1,60 @@
 # WP-026 qualification harness transfer
 
+## Current manual-client closeout (2026-10-27)
+
+The owner-manual Desktop and phone checklist is **complete**. The corrected
+Desktop sequence passed independent checks; the phone edit/test and reconnect
+are **PASS, owner-reported**, accepted from the owner's earlier repeated tests.
+The owner explicitly requested successful completion without another phone rerun.
+
+The Desktop actions used another computer's real Codex Desktop client, paired
+directly with the retained environment through Remote. The initial edit, actual
+Stop action and reconnect edit completed on the same upstream task. The fixture
+still used production `7ee2e4bf5eed7d83ad65b74fb33cb21e83c685bb` and the immutable
+ARM64 image pins in the October 26 fixture-repair record below; these observations
+are not attributed to the later production candidate in PR #216.
+
+The retained release helper
+`installation::live_tests::model::manual_k09::begin_desktop_interruption`, selected
+with `--ignored --exact --nocapture --test-threads=1`, passed in 0.97 s. Before
+starting the foreground command it verified the complete original identity,
+claims, Desktop proof and prepared history plus exactly one completed Desktop
+turn. After the owner pressed Stop, read-only native checks proved the original
+PID/start-tick command had stopped without its completion marker. The exact turn's
+upstream record contains `turn_aborted` with reason `interrupted`.
+
+After the reconnect edit, independent native checks passed for all three exact
+proof files and comment markers (native, Desktop and Desktop reconnect), unchanged
+test and interruption scripts, and `sh /workspace/test_total.sh`. The prepared
+history is unchanged and its three new turns are exactly completed, interrupted,
+completed, including the recorded foreground-interruption turn. The original
+ready Pod/container, zero restarts and exact storage-claim identities remained
+unchanged. The final closeout repeated these 17 checks successfully before removal.
+
+The owner's previously reported client versions remain Desktop 26.1021.31345 and
+iPhone 1.2026.286; they were not remeasured on the separately paired devices in
+this closeout. The full combined Desktop/phone observer was not rerun on this
+retained fixture, and no fresh combined automated PASS is claimed. The earlier
+observer failure and its evidence limits remain below. Phone interruption remains
+owner-deferred. Closing the manual checklist does not itself establish G12 or
+fresh Windows execution.
+
+Cleanup used `spacesuit remove runtime wp026-k09-clients --yes --format json`.
+The first caller timed out after 180 seconds; resuming the same public removal
+completed successfully in 15.93 s. Independent checks restored the exact original
+Node/namespace/PV inventory, removed all three node profiles, and confirmed that
+the native SSH alias, endpoint and Desktop declaration were absent. Deleting the
+owned k3d cluster took 1.08 s. Its 14 volumes and six retained images were removed
+under recorded ownership checks, restoring the original Docker baseline exactly:
+four containers, three images, three networks and zero volumes. Remaining K09
+tools, private receipts, kubeconfig and temporary socket files were then deleted
+(106.2 MiB of host files); the final host observation showed 162.65 GiB free.
+
+This closeout changes only the existing harness report. Whitespace checks passed;
+canonical specification and code trees are unchanged from `03507d5`, whose trusted
+full specification validation passed in 45.518 s. No build or hosted workflow was
+rerun for the evidence-only amendment. Production fixes remain separate in #216.
+
 ## Retained Mac Desktop and phone procedure
 
 The existing `model::manual_k09` preparation and observer are available on macOS
@@ -111,8 +166,9 @@ Both focused observer regression tests passed. Runtime release test-target Clipp
 passed with warnings denied (33.77 s), as did focused formatting and
 `git diff --check`. Trusted full validation of the bounded intent passed in
 45.767 s against the harness base and the unchanged accepted enforcement root.
-The prepared fixture is retained only for the remaining actual UI checks and
-independent observer; public removal and exact baseline comparison follow them.
+At this checkpoint the prepared fixture was retained for the remaining actual UI
+checks and independent observer. The current manual-client closeout above records
+the later owner acceptance and public removal with exact baseline comparison.
 
 ## Remaining automatic Mac campaign (2026-10-26)
 
@@ -1016,8 +1072,9 @@ shared storage on all three nodes.
 All 29 selected remaining automatic journeys now have passing final results:
 24 runtime selections, three provider selections, the updated-image native check
 and worker-loss recovery. Earlier failed attempts remain recorded above. This
-completes this automatic continuation, while the corrected owner Desktop/phone
-K09 sequence remains explicitly deferred. Existing Windows qualification retains
+completed the automatic continuation; at that checkpoint the corrected owner
+Desktop/phone K09 sequence was deferred. The current manual-client closeout above
+records its later disposition. Existing Windows qualification retains
 its original candidate attribution; no fresh Windows execution or G12 acceptance
 is inferred from this native ARM64 campaign. The separate direct-Docker issue and
 the reported advisory performance-goal miss retain their earlier scope.
