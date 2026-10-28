@@ -106,8 +106,22 @@ jobs:
       - name: Create the owned native Kubernetes cell
         run: |
           set -euo pipefail
+          # This runner's mostly preinstalled root disk is shared by all nodes.
+          # Keep real disk, inode and memory reserves without reserving 15% of it.
+          cat > "$SPACESUIT_K8S_TEST_ROOT/kubelet.conf" <<'YAML'
+          apiVersion: kubelet.config.k8s.io/v1beta1
+          kind: KubeletConfiguration
+          evictionHard:
+            memory.available: "100Mi"
+            nodefs.available: "2Gi"
+            imagefs.available: "2Gi"
+            nodefs.inodesFree: "5%"
+            imagefs.inodesFree: "5%"
+          imageGCHighThresholdPercent: 95
+          imageGCLowThresholdPercent: 93
+          YAML
           docker volume create wp026-native-shared
-          k3d cluster create spacesuit-native-amd64 --servers 1 --agents 2 --image rancher/k3s:v1.36.5-k3s1 --api-port 127.0.0.1:0 --no-lb --kubeconfig-update-default=false --kubeconfig-switch-context=false --volume 'wp026-native-shared:/var/lib/spacesuit-shared@all' --k3s-arg '--disable=traefik,servicelb,metrics-server@server:0' --k3s-arg '--disable-network-policy@server:0' --wait --timeout 180s
+          k3d cluster create spacesuit-native-amd64 --servers 1 --agents 2 --image rancher/k3s:v1.36.5-k3s1 --api-port 127.0.0.1:0 --no-lb --kubeconfig-update-default=false --kubeconfig-switch-context=false --volume 'wp026-native-shared:/var/lib/spacesuit-shared@all' --volume "$SPACESUIT_K8S_TEST_ROOT/kubelet.conf:/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/10-wp026-native.conf:ro@all" --k3s-arg '--disable=traefik,servicelb,metrics-server@server:0' --k3s-arg '--disable-network-policy@server:0' --wait --timeout 180s
           k3d kubeconfig get spacesuit-native-amd64 > "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
           port=$(docker inspect k3d-spacesuit-native-amd64-server-0 | jq -er '.[0].NetworkSettings.Ports["6443/tcp"][0].HostPort')
@@ -120,6 +134,9 @@ jobs:
           kubectl wait --for=condition=Ready node --all --timeout=180s
           kubectl taint node k3d-spacesuit-native-amd64-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule
           kubectl get nodes -o wide
+          for node in server-0 agent-0 agent-1; do
+            kubectl --request-timeout=15s get --raw "/api/v1/nodes/k3d-spacesuit-native-amd64-$node/proxy/configz" | jq -e '.kubeletconfig | .evictionHard == {"memory.available":"100Mi","nodefs.available":"2Gi","imagefs.available":"2Gi","nodefs.inodesFree":"5%","imagefs.inodesFree":"5%"} and .imageGCHighThresholdPercent == 95 and .imageGCLowThresholdPercent == 93'
+          done
           kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/baseline.json"
       - name: Verify native shared-storage prerequisites before compilation
         run: |
@@ -167,12 +184,13 @@ jobs:
         run: |
           set -euo pipefail
           # Resolve the base's remote release metadata first, so an unavailable
-          # public endpoint cannot waste builds of the other three images.
-          for role in base controller engine hub; do
+          # public endpoint cannot waste the other required image builds.
+          # The same-source native Hub build already passed in run 40759909834;
+          # this radio-disabled installed case does not use a Hub image.
+          for role in base controller engine; do
             case "$role" in
               controller) file=images/runtime-controller/Dockerfile; target=runtime ;;
               engine) file=images/runtime-controller/Dockerfile; target=network-engine ;;
-              hub) file=images/radio-hub/Dockerfile; target=runtime ;;
               base) file=images/base/Dockerfile; target=runtime ;;
             esac
             docker buildx build --builder wp026-native --platform linux/amd64 --load --provenance=false --sbom=false --metadata-file "$SPACESUIT_K8S_TEST_ROOT/$role-build.json" --build-arg "CODEX_RELEASE=$CODEX_RELEASE" --file "$file" --target "$target" --tag "wp026-native-$role:verification" .
@@ -183,8 +201,8 @@ jobs:
       - name: Import exact native image identities
         run: |
           set -euo pipefail
-          k3d image import --cluster spacesuit-native-amd64 wp026-native-controller:verification wp026-native-engine:verification wp026-native-hub:verification wp026-native-base:verification
-          for role in controller engine hub base; do
+          k3d image import --cluster spacesuit-native-amd64 wp026-native-controller:verification wp026-native-engine:verification wp026-native-base:verification
+          for role in controller engine base; do
             source="docker.io/library/wp026-native-$role:verification"
             digest=$(docker exec k3d-spacesuit-native-amd64-server-0 ctr --namespace k8s.io images ls | awk -v image="$source" '$1 == image { print $3 }')
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -203,7 +221,7 @@ jobs:
           done
           # Imported node-local identities are sufficient for the installed test.
           # Release only this job's host image copies before test compilation.
-          docker image rm wp026-native-controller:verification wp026-native-engine:verification wp026-native-hub:verification wp026-native-base:verification
+          docker image rm wp026-native-controller:verification wp026-native-engine:verification wp026-native-base:verification
           df -h /
           ssh-keygen -q -t ed25519 -N '' -f "$SPACESUIT_K8S_TEST_ROOT/id_ed25519"
       - name: Prove native Default and Strong work, sandboxing, restart and removal
@@ -213,6 +231,20 @@ jobs:
           # this host test driver to keep its temporary storage bounded.
           cargo test --locked -j2 -p spacesuit-runtime --lib --no-run
           df -h /
+          kubectl wait --for=condition=DiskPressure=false node --all --timeout=420s
+          kubectl wait --for=condition=MemoryPressure=false node --all --timeout=120s
+          for node in server-0 agent-0 agent-1; do
+            kubectl --request-timeout=15s get --raw "/api/v1/nodes/k3d-spacesuit-native-amd64-$node/proxy/stats/summary" | jq -e '{nodeFs:.node.fs,imageFs:.node.runtime.imageFs} | select(.nodeFs.availableBytes > 2147483648)'
+            for role in controller engine base; do
+              case "$role" in
+                controller) expected=$SPACESUIT_K8S_TEST_CONTROLLER_IMAGE ;;
+                engine) expected=$SPACESUIT_K8S_TEST_ENGINE_IMAGE ;;
+                base) expected=$SPACESUIT_K8S_TEST_IMAGE ;;
+              esac
+              actual=$(docker exec "k3d-spacesuit-native-amd64-$node" ctr --namespace k8s.io images ls | awk -v image="$expected" '$1 == image { print $3 }')
+              test "$actual" = "${expected##*@}"
+            done
+          done
           kubectl get nodes -o json | jq '[.items[] | {name:.metadata.name,conditions:[.status.conditions[] | select(.type == "Ready" or .type == "DiskPressure" or .type == "MemoryPressure") | {type,status,reason}]}]'
           cargo test --locked -j2 -p spacesuit-runtime --lib installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal -- --exact --ignored --nocapture --test-threads=1
           kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/after.json"

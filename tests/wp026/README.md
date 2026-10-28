@@ -283,6 +283,38 @@ free space are recorded immediately before the installed test, with bounded
 provisioner/event diagnostics on failure. The original native installed failure
 remains visible until the retry establishes an outcome.
 
+
+The full retry in [run 40759909834]([historical workflow run])
+built/imported all four images and compiled the ordinary host test driver in
+3m 15s, but failed the same provisioning wait after 301.01 s. This time the
+bounded diagnostics established **DiskPressure=True on all three nodes**, with
+no memory pressure. The storage helper and all three Engine Pods were Evicted;
+warning events explicitly identify DiskPressure. Available root space was
+6.4 GiB after import and approximately 11 GiB before/after the failed test.
+The public removal helper again could not inventory the not-yet-installed
+Controller; runner-owned fixture/image/volume cleanup passed. This is a failed
+installed attempt, not successful product uninstall. Its diagnostics establish
+this attempt's cause; they do not reconstruct the earlier omitted events.
+
+The private runner fixture now uses a kubelet drop-in with a 2-GiB free-space
+reserve for node/image filesystems, preserving the 100-MiB memory and 5% inode
+reserves. Image garbage collection uses 95%/93% high/low thresholds on the
+preinstalled host disk. These are supported [K3s kubelet configuration](https://docs.k3s.io/installation/configuration#kubelet-configuration-files)
+and [Kubernetes eviction settings](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
+The workflow verifies their actual read-back on all nodes before compilation,
+then requires cleared disk/memory pressure, more than 2 GiB available and every
+exact imported image identity immediately before the unchanged installed case.
+CPU/memory limits, product configuration, image recipes and assertions are
+unchanged; no broad disk cleanup or eviction disablement is used.
+
+The native Hub image already built and passed architecture/version-build checks
+from the same frozen source in run 40759909834, with manifest
+`sha256:a1a46eda262cea751b1119de6077790a226ee2ad3a2766b497d638e3a45dcbd4`.
+The next retry rebuilds only Base, Controller and Engine, which are required by
+the existing radio-disabled installed selection. The Hub build evidence retains
+that original identity and is not a newly executed Hub journey. No additional
+Windows run or hosted Hub rebuild is needed for this fixture-only repair.
+
 ### Corrected Mac cleanup
 
 After all seven Kubernetes selections passed, an independent check restored
