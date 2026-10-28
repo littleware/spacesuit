@@ -49,12 +49,6 @@ from product commits at the owner's direction. Product source, ordinary focused
 regression tests and canonical test intent remain versioned. This storage rule
 does not waive an assertion or establish a case, task or G12 PASS.
 
-Owner exception (2026-10-25): preserve the recovered harness sources and their
-test-only compile wiring on `feature/wp026-mac-validation-harness`, separately
-from `main`, for the remaining Mac validation. Keep credentials, live state,
-detailed receipts and build artifacts local. Source transfer and compilation do
-not qualify the Mac cell or change the evidence-reuse requirements below.
-
 Record each run's candidate commit, immutable image digests, actual Codex/client
 versions, Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and
 storage. New image builds always select the latest official Codex release and
@@ -89,15 +83,6 @@ Freeze and record the actual shared-host resources and node limits (this campaig
 8 GiB total node limits, split 2 GiB server and 3 GiB per agent), and report measured
 performance against that configuration. Do not reject a run solely for using less
 memory. Required behavior, exact cleanup and product CPU/RSS bounds are unchanged.
-
-For the group-OOM stimulus only, redistribute that same eight-GiB node budget to
-2/5/1 GiB so the canonical four-GiB environment can exhaust its own limit before
-an ancestor. Keep the one-GiB worker unschedulable for this case, verify actual
-headroom before allocation, and restore the exact 2/3/3-GiB limits and scheduling
-after public removal. Do not change OrbStack's allocation or the separate retained
-K09 cell. Host swap is not a fixture rejection when the exact workload cgroup's
-swap maximum and observed swap use are zero; keep the kernel group-OOM and
-unchanged ancestor-OOM counter assertions.
 
 Qualify one selected candidate and reference cell. Earlier passing assertions may
 be reused when retained evidence and a recorded impact review establish that the
@@ -202,7 +187,7 @@ remove only its owned fixture resources before the next independent case.
 
 <a id="k01"></a>
 
-## K01 â€” Set up the cluster automatically
+## K01 — Set up the cluster automatically
 
 Run `spacesuit runtime add` against the bounded local k3d fixture. It creates
 and binds three private namespaces, discovers address facts, prepares suitable
@@ -217,7 +202,7 @@ effective syscall policy with Docker's common definition.
 
 <a id="k02"></a>
 
-## K02 â€” Reject an invalid target or prerequisite
+## K02 — Reject an invalid target or prerequisite
 
 Exercise wrong runtime/context and same-name replacement of each namespace,
 including replacement between identity read and mutation. Test denied reads,
@@ -232,7 +217,7 @@ read outage under its installed rules; refuse new admission.
 
 <a id="k03"></a>
 
-## K03 â€” Repeat setup and control the optional Hub
+## K03 — Repeat setup and control the optional Hub
 
 Repeat setup and compare state, ownership and object UIDs. Reconcile only owned
 resources. With Radio absent, create no Hub resources; when provisioned, stop/start
@@ -242,7 +227,7 @@ Radio supplies its declared image, claim, private credentials and automatic TLS.
 
 <a id="k04"></a>
 
-## K04 â€” Register and use a default environment
+## K04 — Register and use a default environment
 
 Use a project file naming its runtime and a published available image. Register
 with machine-local connection details and confirm that no environment is created.
@@ -257,7 +242,7 @@ governing network rules. K07/K11/K21 prove package and filesystem persistence.
 
 <a id="k05"></a>
 
-## K05 â€” Reuse the launch and perform useful work
+## K05 — Reuse the launch and perform useful work
 
 Use a tiny Python repository with total.py returning an incorrect sum and an
 independent unittest that fails. Through the official Codex client, request a fix;
@@ -277,7 +262,7 @@ restart behavior. Useful readiness still requires the actual process and session
 
 <a id="k06"></a>
 
-## K06 â€” Preserve Fresh occupancy replay and concurrency
+## K06 — Preserve Fresh occupancy replay and concurrency
 
 Native `spacesuit launch` selects `default` when `--session` is omitted and the
 named session when it is supplied. It creates an absent environment and reuses an
@@ -294,7 +279,7 @@ create an environment.
 
 <a id="k07"></a>
 
-## K07 â€” Retain the filesystem and task through stop and start
+## K07 — Retain the filesystem and task through stop and start
 
 Install a package with sudo and fsync separate markers under /usr, /etc, home
 and /workspace. Stop the environment, restart the Controller and wait beyond an
@@ -308,7 +293,7 @@ stated limits.
 
 <a id="k08"></a>
 
-## K08 â€” Continue the same task from Slack
+## K08 — Continue the same task from Slack
 
 Through real Slack,
 continue the same task, inspect changed code and run the test independently.
@@ -318,7 +303,7 @@ through it without losing environment work or depending on a native bridge.
 
 <a id="k09"></a>
 
-## K09 â€” Continue the same thread from native clients and phone
+## K09 — Continue the same thread from native clients and phone
 
 Use actual Desktop/native clients and the actual paired phone Remote client.
 The owner removed the requirement for a second physical Windows computer on
@@ -337,7 +322,7 @@ actual Slack interruption requirement.
 
 <a id="k10"></a>
 
-## K10 â€” Edit and test through VS Code SSH
+## K10 — Edit and test through VS Code SSH
 
 Open the existing environment through real VS Code Remote SSH and the private
 SSH proxy, using VS Code's extension test runner. Save an edit in `/workspace`,
@@ -356,7 +341,7 @@ No separate offline-originating-client repetition is required.
 
 <a id="k11"></a>
 
-## K11 â€” Replace the primary Pod and preserve installed tools
+## K11 — Replace the primary Pod and preserve installed tools
 
 Create K07's package and four fsynced markers, then delete only the exact primary
 Pod using its UID. Observe a new closed Pod on the same environment disk, automatic
@@ -374,7 +359,7 @@ disk or discarding acknowledged state.
 
 <a id="k12"></a>
 
-## K12 â€” Recover Hub and Controller independently
+## K12 — Recover Hub and Controller independently
 
 On both Docker and Kubernetes, restart the Controller and lose engine/inspector
 observation independently while a real agent edits and tests. Through each required
@@ -393,7 +378,7 @@ protection drift; no test claims communication through a transport that is down.
 
 <a id="k13"></a>
 
-## K13 â€” Recover lost replies without replaying uncertain work
+## K13 — Recover lost replies without replaying uncertain work
 
 Interrupt API replies before/after create, delete, exec, upload and turn completion.
 Reconcile lifecycle effects by their original operation/UID rather than retrying
@@ -404,7 +389,7 @@ that an interrupted live turn migrated transparently.
 
 <a id="k14"></a>
 
-## K14 â€” Separate credentials and API authority
+## K14 — Separate credentials and API authority
 
 Use synthetic secrets and authenticated API requests. Environment, policy, helper,
 Hub and engine have no hosting API token. The Controller can read exactly the
@@ -421,7 +406,7 @@ credentials and denied effects as well as generated roles. Preserve foreign cana
 
 <a id="k15"></a>
 
-## K15 â€” Enforce baseline network and peer isolation
+## K15 — Enforce baseline network and peer isolation
 
 With CNI NetworkPolicy enforcement disabled, run positive-control traffic and
 denied traffic from the runtime user, default sudo, project hooks, Codex/app-server
@@ -434,7 +419,7 @@ alter/bypass rules; denied IPv6 has an actual reachable positive control.
 
 <a id="k16"></a>
 
-## K16 â€” Honor automatic copy live and authentication bindings
+## K16 — Honor automatic copy live and authentication bindings
 
 Register declared copy/live file and directory inputs, RO/RW access and selected
 authentication. The product derives exact source bindings without a mapping file.
@@ -450,7 +435,7 @@ concurrent authentication renewal with private credentials.
 
 <a id="k17"></a>
 
-## K17 â€” Reject incompatible requests with an exact reason
+## K17 — Reject incompatible requests with an exact reason
 
 At registration, exercise incompatible requests expressible through the public
 project contract, including container-engine access and selected Codex endpoints.
@@ -467,7 +452,7 @@ Logical IDs/session names retain the shared accepted grammar.
 
 <a id="k18"></a>
 
-## K18 â€” Clean partial failures by original ownership
+## K18 — Clean partial failures by original ownership
 
 Inject pull, claim/provisioning, scheduling, filesystem preparation, network,
 shared setup and private clone failures at successive creation boundaries. Report
@@ -479,7 +464,7 @@ unknown, never absent. No orphan helper or unprotected executable Pod remains.
 
 <a id="k19"></a>
 
-## K19 â€” Survive API and provider outages
+## K19 — Survive API and provider outages
 
 Interrupt hosting API, Slack, model and package endpoints independently. Existing
 work follows its dependency semantics without restart storms or blind replay.
@@ -490,7 +475,7 @@ update service cannot break the current verified runtime.
 
 <a id="k20"></a>
 
-## K20 â€” Enforce quotas resources and full storage
+## K20 — Enforce quotas resources and full storage
 
 Set total/running quotas to two/one and race requests, including partial/uncertain
 creations. Prove atomic reservations and exact release. Exercise CPU/memory bounds,
@@ -500,7 +485,7 @@ and keep unsafe boots closed. Measure bounded queue/output/scratch behavior.
 
 <a id="k21"></a>
 
-## K21 â€” Recover node death automatically and block partitions
+## K21 — Recover node death automatically and block partitions
 
 First partition one fixture worker's control path while an independent witness
 shows the old writer still running. Refuse a successor and expose uncertainty.
@@ -516,7 +501,7 @@ taint cannot substitute.
 
 <a id="k22"></a>
 
-## K22 â€” Renew and revoke private credentials automatically
+## K22 — Renew and revoke private credentials automatically
 
 Drive certificate expiry/renewal through the product's automatic path. New coherent
 material becomes active without editing Secrets or restarting services by hand.
@@ -531,7 +516,7 @@ private redaction without exposing real values; running work remains protected.
 
 <a id="k23"></a>
 
-## K23 â€” Activate Codex updates with preserved tools and task
+## K23 — Activate Codex updates with preserved tools and task
 
 Install a tool with sudo and start a real default task. While busy or activity is
 unknown, stage the verified update once and defer activation. At observed idle,
@@ -555,7 +540,7 @@ it invalidates the earlier token and requires fresh final observations.
 
 <a id="k24"></a>
 
-## K24 â€” Upgrade and roll back compatible system state
+## K24 — Upgrade and roll back compatible system state
 
 Upgrade immutable Controller/Hub artifacts with a supported state version; healthy
 environments and their disks stay intact. Verify same-thread useful continuation.
@@ -566,7 +551,7 @@ the accepted environment/volume lifetime rules.
 
 <a id="k25"></a>
 
-## K25 â€” Measure launch latency and resource budgets
+## K25 — Measure launch latency and resource budgets
 
 Use the ordinary development and profiling guidance for feedback measurements.
 Collect representative observations for the affected paths; report actual counts
@@ -583,7 +568,7 @@ series and controls belong to an explicitly requested qualification campaign.
 
 Report against non-blocking p95 targets of start 15 s, Codex-client attachment 6 s,
 SSH-shell attachment 6 s, and status 1 s, with each attachment target assessed
-independently. Report every launch against the 2â€“3 s goal as well. A latency target
+independently. Report every launch against the 2–3 s goal as well. A latency target
 miss alone does not fail K25; required measurement, automation and useful-work
 evidence remain acceptance conditions. Report first pull, first provisioning and
 storage attach separately. For the owner-selected private qualification on
@@ -646,7 +631,7 @@ G12 completion claim and requires no Controller, CLI, base-package or Codex upgr
 
 <a id="k27"></a>
 
-## K27 â€” Completely uninstall or explicitly retain installation state
+## K27 — Completely uninstall or explicitly retain installation state
 
 Run `spacesuit remove runtime NAME` through its exact preview and confirmation.
 Include all installation-owned environments and persistent data. Verify the full
@@ -664,7 +649,7 @@ what is retained. Reconcile ownership and enforce one writer before service star
 
 <a id="k28"></a>
 
-## K28 â€” Preserve selected external Kubernetes access
+## K28 — Preserve selected external Kubernetes access
 
 Use one separate bounded target cluster with a synthetic ConfigMap namespace.
 Project-selected credentials permit only that declared external scope. Real Codex
@@ -674,7 +659,7 @@ Never reuse hosting authority as project authority; remove only owned fixtures.
 
 <a id="k29"></a>
 
-## K29 â€” Preserve optional collaboration authorization
+## K29 — Preserve optional collaboration authorization
 
 Collaboration is off by default. Submit a valid collaboration-environment readiness
 registration for the exact current environment and require refusal at the
@@ -692,7 +677,7 @@ absence cannot skip the required default-off denial assertions.
 
 <a id="k30"></a>
 
-## K30 â€” Remove only exact owned resources and environment storage
+## K30 — Remove only exact owned resources and environment storage
 
 Preview selected resources, confirm ordinary removal and inspect exact identities.
 Only environment removal deletes its StatefulSet; Kubernetes claim ownership with
@@ -705,7 +690,7 @@ Check all canaries, helpers, streams, quota reservations and selected resource a
 
 <a id="k31"></a>
 
-## K31 â€” Prove shared implementation and Docker behavior
+## K31 — Prove shared implementation and Docker behavior
 
 Run the common real-backend lifecycle/configuration conformance suite for Docker
 and Kubernetes, including registration, Fresh, setup, replay, retention, recreation,
@@ -722,7 +707,7 @@ conformance command; no passing result is inferred from schema validation.
 
 <a id="k32"></a>
 
-## K32 â€” Qualify candidate artifacts and freeze support claims
+## K32 — Qualify candidate artifacts and freeze support claims
 
 Verify immutable image identities, SBOMs/licenses, dependency/MSRV bounds,
 installation instructions and clean secret/public-content scans. Public image
@@ -737,7 +722,7 @@ production-HA qualification from containerized workers.
 
 <a id="k33"></a>
 
-## K33 â€” Admit strong work from current read-back
+## K33 — Admit strong work from current read-back
 
 Register a compatible strong project. Trace environment and policy-Pod creation,
 delivery of the environment address to the policy services, primary startup, both
@@ -759,7 +744,7 @@ no-escalation authority, Codex work with forced bypass, real edit/test and real 
 
 <a id="k34"></a>
 
-## K34 â€” Prove allowed servers ports and protocols
+## K34 — Prove allowed servers ports and protocols
 
 Use reachable positive controls and actual packets for runtime user, hooks,
 Codex/app-server tools with forced bypass and owner exec. Connections reach only servers
@@ -775,7 +760,7 @@ end to end. Grants cannot change while running; stop and fresh start applies a c
 
 <a id="k35"></a>
 
-## K35 â€” Verify drift loss exact binding and bounded cleanup
+## K35 — Verify drift loss exact binding and bounded cleanup
 
 Apply/inspect/remove one environment and one exact namespace per request. Other
 environments keep their rules. Test environment and policy targets, all stale
