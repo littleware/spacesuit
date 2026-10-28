@@ -116,7 +116,24 @@ the separate public-distribution or full WP-017/G9 release verdict.
 
 Native Windows Server 2025 checks of the same production revision passed 1,515
 tests with zero failures and 34 ignored; its native CLI reports Windows-AMD64.
-The native AMD64 installed continuation below remains pending at this checkpoint.
+The native AMD64 installed continuation is still unproven. All four native images
+built successfully, but the installed attempt in run 40759909834 failed its
+shared-claim wait after 301.01 seconds. Bounded diagnostics showed DiskPressure
+on all three nodes, no memory pressure, and eviction of the storage helper and
+Engine Pods. Runner cleanup passed; the public removal helper could not inventory
+the Controller that had not yet been installed. No public-uninstall PASS is
+claimed for that failed attempt.
+
+The separate harness repair keeps explicit 2-GiB disk reserves and the existing
+memory/inode protections, verifies actual kubelet configuration, waits for cleared
+pressure and checks imported identities immediately before the unchanged case.
+It reuses the same-source successful native Hub build, because the installed
+selection uses only Base, Controller and Engine. Local workflow and trusted
+validation passed at harness `7c6239b` (44.629 seconds). GitHub refused to start
+[run 40767027803]([historical workflow run])
+because of an account payment or spending-limit problem. No runner or test was
+started. The repair's native execution therefore remains blocked by hosted-runner
+availability, not supplied by emulation, a fixture edit or previous successes.
 Full trusted production validation passed in 58.976 seconds before this
 evidence-only amendment; final committed-source validation follows its completion.
 
@@ -133,7 +150,10 @@ Mac cleanup restored the exact original Docker inventory (four containers,
 three images, three networks, zero volumes), all thirty original native-state
 file hashes and the SSH configuration. The owned cluster, builder/cache,
 fifteen volumes, seven images, toolchains and compiled outputs were removed.
-Only temporary validation/evidence scratch remains until the final PR checks.
+Completed generated validation views and logs were also removed (130,902,660
+bytes). The remaining small validation tooling and temporary harness checkout
+are disposable; final validation and cleanup receipts belong in the companion
+PRs. No task-owned Mac cluster, image, build cache or compiled output is retained.
 
 ## Native Windows/AMD64 continuation (2026-10-28)
 
@@ -147,7 +167,12 @@ rule; do not repeat the Mac campaign in hosted jobs.
 
 Keep this validation workflow on the harness branch. Its expected footprint is
 one workflow file, existing production tests, four disposable AMD64 images and
-one temporary three-node k3d fixture on the Linux runner. Use the same official
+one temporary three-node k3d fixture on the Linux runner. After the native Hub
+build passes, a radio-disabled installed retry rebuilds only the three images it
+actually uses and preserves the original Hub build attribution. The runner's
+private kubelet disk reserves may be set in absolute units for its preinstalled
+host filesystem, with actual read-back, preserved memory/inode protection and
+healthy-node/image-presence checks before product execution. Use the same official
 Codex 0.165.0 release selected for the corrected Mac build, synthetic credentials
 only, bounded jobs and no uploaded packages or build caches. Remove the owned
 cluster, volumes, builder and temporary files when the job finishes. Record the

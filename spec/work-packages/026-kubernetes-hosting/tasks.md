@@ -58,8 +58,10 @@ The architecture implementation and focused regression checks are complete.
 Native ARM64 direct-OrbStack and local-k3d normal/Strong checks, retained restart,
 the required Mac client/qualification work and exact cleanup passed. Corrected
 native Windows checks also passed. The native AMD64 installed continuation is
-tracked under T008; its remaining result is not supplied by emulation or unit
-tests. The plan records the evidence limits; detailed records remain in the
+tracked under T008. Its latest installed attempt failed under confirmed fixture
+disk pressure; the fixture repair passed local validation, but GitHub refused the
+retry before runner allocation because of an account payment or spending-limit
+problem. Its remaining native result is not supplied by emulation or unit tests. The plan records the evidence limits; detailed records remain in the
 separate harness. G12/G2/G9 are not accepted.
 
 Owner-directed bounded launch-feedback follow-up (2026-10-23): validate the
@@ -361,6 +363,6 @@ The repair is implemented and affected-path qualification is retained locally.
      Report the combined safety/performance result and its identities, plus measured
      physical requests and phase durations alongside supported timing distributions;
      preserve partial-window qualifications and remove temporary instrumentation.
-- Status: in progress. The required Mac campaign, accepted Desktop/phone results, corrected-build recovery/control checks, direct-OrbStack checks and current native Windows workspace/CLI checks are complete. Candidate artifact checks and the assertion-level impact review are recorded in the plan and separate harness. The native AMD64 installed continuation remains pending; no Windows/AMD64 installed PASS is inferred from the Mac or Windows unit tests. After that result and final trusted validation, only the owner's bounded G12 verdict remains for this private-candidate scope. Existing public-release, phone-interruption and SSH-only-repair deferrals remain explicit. No G12 acceptance is recorded.
+- Status: in progress. The required Mac campaign, accepted Desktop/phone results, corrected-build recovery/control checks, direct-OrbStack checks and current native Windows workspace/CLI checks are complete. Candidate artifact checks and the assertion-level impact review are recorded in the plan and separate harness. The native AMD64 installed continuation remains blocked: its disk-pressure fixture repair is committed and locally validated, but GitHub rejected the retry before runner allocation because of an account payment or spending-limit problem. No Windows/AMD64 installed PASS is inferred from the Mac or Windows unit tests. The unchanged native case must pass after hosted execution is available. After that result and trusted validation, only the owner's bounded G12 verdict remains for this private-candidate scope. Existing public-release, phone-interruption and SSH-only-repair deferrals remain explicit. No G12 acceptance is recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.
