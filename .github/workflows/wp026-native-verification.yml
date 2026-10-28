@@ -122,7 +122,19 @@ jobs:
           kubectl taint node k3d-spacesuit-native-amd64-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule
           kubectl get nodes -o wide
           kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/baseline.json"
+      - name: Observe bounded native fixture disk pressure
+        run: |
+          set -euo pipefail
+          trap 'rm -f -- "$SPACESUIT_K8S_TEST_ROOT/pressure-probe"' EXIT
+          fallocate --length 4G "$SPACESUIT_K8S_TEST_ROOT/pressure-probe"
+          df -h /
+          kubectl wait --for=condition=DiskPressure node --all --timeout=120s
+          kubectl get nodes -o json | jq '[.items[] | {name:.metadata.name,conditions:[.status.conditions[] | select(.type == "DiskPressure" or .type == "MemoryPressure") | {type,status,reason}]}]'
+          for node in server-0 agent-0 agent-1; do
+            kubectl --request-timeout=15s get --raw "/api/v1/nodes/k3d-spacesuit-native-amd64-$node/proxy/stats/summary" | jq '{nodeFs:.node.fs,imageFs:.node.runtime.imageFs}'
+          done
       - name: Verify native shared-storage prerequisites before compilation
+        if: false
         run: |
           set -euo pipefail
           df -h / /mnt

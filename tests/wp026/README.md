@@ -257,6 +257,15 @@ so the storage cause is not yet established. A short native storage preflight
 and bounded failure diagnostics are being added before expensive compilation.
 The installed result remains pending; these failures are not counted as passes.
 
+The storage-only [run 40756870083]([historical workflow run])
+passed on a fresh native cell: the RWX claim bound after 110.042 s, its hostPath
+was visible on all three nodes, and the original ConfigMap and exact
+node/namespace/PV inventory were restored before successful runner cleanup.
+No product image or test build ran. The root filesystem had about 12 GiB free
+of 72 GiB after node creation, and `/mnt` is on that same filesystem. A bounded
+four-GiB disposable pressure probe now checks the resource-pressure hypothesis;
+it is not an installed product acceptance result.
+
 ### Corrected Mac cleanup
 
 After all seven Kubernetes selections passed, an independent check restored
