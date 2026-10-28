@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -46,10 +46,11 @@ another name. An archived channel that cannot be restored SHALL report the
 required owner action instead of creating a differently named channel.
 
 Every route SHALL bind immutable provider installation, channel, conversation,
-thread, and owner identifiers to one registered project, environment,
-environment generation, app-server identity, accepted plan fingerprint, agent
-driver, and fenced Radio-local writer lease. Container and pod identifiers are observations,
-not route identity. Codex/app-server storage plus the bounded Hub journal SHALL
+thread, and owner identifiers to one registered project, environment, app-server
+and agent driver. Runtime generations, cached plan fingerprints and driver
+observations SHALL NOT impose an additional permission on a connected client.
+The Radio-local writer lease serializes its own journal. Container and pod
+identifiers are observations, not route identity. Codex/app-server storage plus the bounded Hub journal SHALL
 be authoritative; the provider SHALL remain a human-visible projection.
 
 The Radio lease SHALL serialize only Hub commands, events, and interactions in
@@ -78,19 +79,20 @@ And subsequent replies continue only that exact thread
 ### AC-2: Ambiguous, reused, or cross-routed conversation
 
 ```gherkin
-Given a conversation is already attached or any provider project environment generation app-server plan or owner identity is ambiguous
+Given a conversation is already attached or its provider project environment app-server or owner destination is ambiguous
 When an event or route mutation attempts to use it
 Then Radio rejects it before starting resuming or steering a Codex turn
 And no event can fall through to another project environment or thread
 ```
 
-### AC-3: Environment or plan drift
+### AC-3: Connected commands across changed observations
 
 ```gherkin
-Given a route names an accepted plan fingerprint and environment generation
-When the plan changes or the environment is replaced without exact retained-state reconciliation
-Then the route admits no new message steering attachment or control
-And requires verified same-environment recovery or an explicit new selection
+Given an authenticated client is connected to its selected environment
+When its cached environment process plan or driver observations differ from the endpoint
+Then messages steering attachments and controls proceed under current effective permissions
+And no local metadata repair or lifecycle synchronization is required
+And uncertain previously dispatched work is reconciled without automatic replay
 ```
 
 ### AC-4: Client-neutral same-thread continuity
@@ -121,7 +123,7 @@ And Spacesuit does not claim to enumerate evict exclude or prevent reconnect of 
 
 ## Error handling
 
-- Identity mismatch, stale generation or Radio lease, reused conversation, and plan
+- Provider identity mismatch, an invalid Radio writer lease, reused conversation, and plan
   drift fail closed without an alternate route.
 - Provider unavailability leaves no partially authorized route. A durable Hub
   ingress record precedes provider acknowledgement.
@@ -131,19 +133,20 @@ And Spacesuit does not claim to enumerate evict exclude or prevent reconnect of 
 1. Slack Connect, shared channel, renamed channel, renamed user, and recycled display name.
 2. Two Hub processes contend for one installation store and only one Radio writer fence wins.
 3. A provider event predates channel registration or arrives after detachment.
-4. Environment replacement retains exact volumes and advances generation.
-5. A stored thread reference names another environment, app-server, or generation.
+4. Environment replacement retains exact volumes and permits connected clients
+   to command it without matching cached lifecycle observations.
+5. A stored thread reference names another actual environment, app-server or thread destination.
 6. Two projects receive simultaneous events with identical provider-local timestamps.
 
 ## Observability evidence
 
-- Logs: `error.code` (the existing typed error's `code` field) from typed Radio failures and sanitized binding/generation agreement verdicts.
+- Logs: `error.code` (the existing typed error's `code` field) from typed Radio failures and sanitized authentication, destination and outcome verdicts.
 - Metrics: `cross_route_dispatch_count` counts dispatches observed by the negative route-binding probes.
   These are measurements derived by the existing tests and qualification
   records; no production telemetry exporter is required.
 
 - Redacted route records, registration receipts, provider high-water cursors,
-  generation and Radio lease fences, client-admission and continuity
+  runtime observations and Radio journal fences, client-admission and continuity
   observations, and
   cross-route rejection outcomes.
 

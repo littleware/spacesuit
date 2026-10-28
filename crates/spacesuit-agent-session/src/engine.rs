@@ -65,12 +65,8 @@ impl<P: AppServerPort> SessionEngine<P> {
             ));
         }
         hello.expected_identity.validate()?;
-        if hello.expected_identity != self.identity {
-            return Err(protocol_error(
-                SessionErrorCode::Identity,
-                "session route identity does not match",
-            ));
-        }
+        // SSH authentication selects this endpoint and its fixed app-server and
+        // file roots. Cached client observations neither redirect nor deny it.
         let accepted = SessionAccepted {
             kind: crate::protocol::AcceptedKind::SessionAccepted,
             contract_version: CONTRACT_VERSION.to_owned(),

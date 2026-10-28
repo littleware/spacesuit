@@ -29,8 +29,10 @@ automated_by: []
 
 1. Submit events from the wrong installation, workspace, app, user, channel,
    conversation, provider attachment, project, environment, app-server, Codex
-   thread, shared channel, bot, stale environment generation, stale cursor,
-   stale lease, and recycled display identity.
+   thread, shared channel, bot, stale cursor,
+   stale lease, and recycled display identity. Separately verify that older or
+   newer cached lifecycle observations do not reject a valid owner's commands
+   on the authenticated environment connection.
 2. Submit edits, deletions, reactions, quoted commands, Slack markup, model-
    authored action JSON, and a message that requests every forbidden outer
    policy, route, mount, secret, backend, lifecycle, destructive, and approval
@@ -40,14 +42,15 @@ automated_by: []
    arguments, each control with one or more attachments, and `cancel` with a
    missing, unknown, stale, or cross-thread job ID.
 4. Race a valid named-job cancel with completion and a later thread generation.
-5. Change the accepted plan fingerprint and attempt to reuse the provider
-   attachment. Attempt to create or redirect a route using ordinary Slack
+5. Change the cached plan fingerprint and successfully command the connected
+   environment under its effective permissions. Attempt to create or redirect a route using ordinary Slack
    pair/bind-looking text and require zero route mutation.
 6. Present one Hub-authored inner-approval action and one G8R-qualified
    question modal. Attempt each response as the wrong user and thread, from
    model-authored Block Kit, by copying the label into ordinary text, with a
    forged/replayed/expired signed correlation, after a fence change, and after
-   plan drift. Attempt an approval that would add every forbidden outer grant.
+   a change to actual permissions. Also prove a cached plan fingerprint alone
+   does not invalidate a still-pending request. Attempt an approval that would add every forbidden outer grant.
 
 ## Expected results
 
@@ -64,18 +67,18 @@ automated_by: []
   pair/bind ceremony grants a route. Message and exact Codex status need no
   caller-supplied generation; status never substitutes Hub/provider/session
   health; steer/interrupt resolve the exact active turn
-  and lease, cancel resolves the exact named job, and plan drift blocks new
-  work until explicit local registration repair.
+  and lease, cancel resolves the exact named job, and cached plan or lifecycle
+  observations never require local registration repair before new work.
 - Only a provider-signed interaction from the exact route owner with the current
   Hub-authored signed correlation can answer a pending app-server
-  request. It is single-use, plan- and fence-bound, and no approval may widen
+  request. It is single-use and journal-fence-bound, and no approval may widen
   outer authority. Ordinary text and model output remain non-authoritative.
 
 ## Test data
 
 - Identity cross-product, shared-channel fixtures, hostile markup/prompts,
   every forbidden command class, signed-interaction forgery/replay cases,
-  stale generations, and plan revisions.
+  mismatched lifecycle observations for positive command cases, and plan revisions.
 
 ## Evidence / observability
 

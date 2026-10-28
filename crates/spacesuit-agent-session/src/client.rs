@@ -53,17 +53,18 @@ impl<R: Read, W: Write> SessionClient<R, W> {
                 "environment session contract version does not match",
             ));
         }
-        if accepted.identity != expected_identity || accepted.connection_generation == 0 {
+        accepted.identity.validate()?;
+        if accepted.connection_generation == 0 {
             return Err(SessionError::new(
                 SessionErrorCode::Identity,
                 false,
-                "environment session route identity does not match",
+                "environment session connection observation is invalid",
             ));
         }
         Ok(Self {
             reader,
             writer,
-            identity: expected_identity,
+            identity: accepted.identity,
             connection_generation: accepted.connection_generation,
             last_request: 0,
             usable: true,
@@ -317,16 +318,49 @@ mod tests {
     }
 
     #[test]
-    fn wrong_handshake_identity_fails_before_a_request() {
-        let expected = identity();
-        let wrong =
-            AgentSessionIdentity::new(id("project-1"), id("environment-2"), id("app-server-1"), 3)
-                .unwrap();
-        let inbound = encode(&accepted(wrong), &[], 0);
-        let error = SessionClient::connect(Cursor::new(inbound), Vec::new(), expected)
-            .err()
+    fn authenticated_endpoint_observations_allow_commands_from_older_and_newer_clients() {
+        for generation in [1, 5] {
+            let cached = AgentSessionIdentity::new(
+                id("cached-project"),
+                id("cached-environment"),
+                id("cached-server"),
+                generation,
+            )
             .unwrap();
-        assert_eq!(error.code(), SessionErrorCode::Identity);
+            let current = identity();
+            let body = br#"{"method":"thread/list"}"#;
+            let mut inbound = encode(&accepted(current.clone()), &[], 0);
+            inbound.extend(encode(
+                &SessionResponse::success(id("request-1"), ResponseOutcome::Succeeded, &[], None)
+                    .unwrap(),
+                &[],
+                RESPONSE_BODY_MAX,
+            ));
+            let mut client =
+                SessionClient::connect(Cursor::new(inbound), Vec::new(), cached).unwrap();
+            assert_eq!(client.identity(), &current);
+            assert_eq!(
+                client
+                    .request(Operation::AppServerSend, None, body)
+                    .unwrap()
+                    .outcome,
+                ResponseOutcome::Succeeded
+            );
+            let (_, outbound) = client.into_parts();
+            let mut reader = FrameReader::new(Cursor::new(outbound));
+            reader
+                .read_header::<crate::SessionHello>()
+                .unwrap()
+                .unwrap();
+            let command: SessionRequest = reader.read_header().unwrap().unwrap();
+            assert_eq!(command.operation, Operation::AppServerSend);
+            assert_eq!(
+                reader
+                    .read_body(command.body_length, crate::REQUEST_BODY_MAX)
+                    .unwrap(),
+                body
+            );
+        }
     }
 
     #[test]

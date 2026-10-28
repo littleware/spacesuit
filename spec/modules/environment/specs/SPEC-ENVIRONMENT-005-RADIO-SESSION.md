@@ -25,8 +25,9 @@ private control network. The authorized-key entry forces this binary and
 disables forwarding, PTY, agent forwarding, X11, and caller-selected commands.
 No additional public or host-published listener is introduced.
 
-The endpoint validates the expected contract version and returns the immutable
-route identity selected when the restricted credential was provisioned. It
+The endpoint validates the supported contract version and returns the route
+observations supplied by its forced command. Cached client observations do not
+authorize or restrict this already authenticated connection. It
 then multiplexes bounded official app-server frames and the existing owned
 attachment/result operations over one framed byte stream.
 
@@ -49,8 +50,13 @@ attachment/result operations over one framed byte stream.
    cannot replace them.
 3. The Hub connects through the environment's private control network. SSH
    authenticates the credential before the binary starts.
-4. The endpoint and Hub exchange a versioned handshake. The Hub compares every
-   returned identity with its trusted route before sending a frame or bytes.
+4. The endpoint and Hub exchange a versioned handshake. The authenticated
+   transport selects the destination. Accept older or newer cached lifecycle
+   observations and use the connected endpoint's returned observations. Neither
+   endpoint compares generation numbers or cached identity to permit commands.
+   Keep the existing wire fields as observations for supported peers; they are
+   not a synchronization protocol or authority. Caller text cannot redirect the
+   endpoint's configured app-server or file roots.
 5. App-server send/poll operations connect only to the exact existing official
    app-server Unix socket. The endpoint does not start a second app-server.
    Resolve the controller-authored socket path, including an upstream-created
@@ -111,7 +117,8 @@ uncertain exchange remain.
 ## Error handling and recovery
 
 - Authentication and forced-command failures expose no session protocol.
-- Wrong version/identity/generation closes before upstream or filesystem work.
+- Unsupported wire versions close before upstream or filesystem work. Historical
+  identity or generation disagreement does not close an authenticated session.
 - Truncated, extra, malformed, oversized, or digest-mismatched input closes the
   affected request and removes any partial owned file.
 - Transport loss is retryable. Reconnect creates a new transport generation and

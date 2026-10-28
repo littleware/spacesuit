@@ -7,12 +7,12 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-08'
-version: 5.0.0
+updated: '2026-10-27'
+version: 6.0.0
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: 4.x
+breaking_change_from: 5.x
 deprecation_date: null
 ---
 
@@ -50,9 +50,11 @@ The transport authentication and forced command select one
 
 ### Invariants
 
-- INV-1: Version, project, environment, app-server, and positive environment
-  generation match the Hub's trusted route before any upstream frame or file
-  operation.
+- INV-1: Authentication and the supported wire protocol permit operations on
+  the connected environment. Project, environment, app-server and generation
+  fields report observations; differences from a client's saved observations
+  do not refuse connection, reconnect or commands. The authenticated transport
+  and fixed forced command choose the destination, never message content.
 - INV-2: One unique restricted credential reaches only one environment
   endpoint on its private control network. It grants no caller-selected shell,
   forwarding, PTY, lifecycle, runtime, or cross-environment operation.
@@ -120,7 +122,7 @@ The transport authentication and forced command select one
 | Code | Meaning | Retryable |
 | --- | --- | --- |
 | `SES_AUTH` | Restricted transport authentication failed. | No |
-| `SES_IDENTITY` | Route identity or generation does not match. | No |
+| `SES_IDENTITY` | Session observation fields are malformed. Cached observation differences are accepted. | No |
 | `SES_VERSION` | Contract version is unsupported. | No |
 | `SES_FRAME` | Framing, JSON, body length, or operation is invalid. | No |
 | `SES_CONFLICT` | A request sequence is older, skipped, or reused with changed content. | No |
@@ -129,6 +131,17 @@ The transport authentication and forced command select one
 | `SES_LIMIT` | A frozen frame/file/count/aggregate bound was exceeded. | No |
 
 ## Compatibility notes
+
+Revision 6 applies the owner's connected-client authority correction. It removes
+the requirement to match cached identity or generation observations after transport
+authentication. The existing v3 wire fields and operation shapes remain readable;
+the endpoint returns its observations and the client uses them without an age or
+ordering condition. The endpoint's configured socket and file roots remain fixed.
+Update the session endpoint and Hub implementation to remove their old rejection
+checks; no stored generation edit, migration store, new protocol negotiation or
+client handoff is required. Older binaries may retain the superseded checks and
+are not evidence that this correction is implemented. Verify commands with both
+older and newer saved observations and repeat after reconnect.
 
 Revision 5 makes file trust provider-specific while preserving wire `3.0.0`.
 Kubernetes's protected supervisor/session process stays non-root and treats

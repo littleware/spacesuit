@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-003-AUTHORITY, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -23,8 +23,9 @@ Radio SHALL use a native Rust app-server client in the installation-scoped
 Radio Hub to control the exact version-qualified official `codex app-server`
 inside a selected running environment. The normalized Codex operations SHALL
 conform to `IFC-RADIO-AGENT-DRIVER-001` and SHALL traverse only the authenticated
-bounded `IFC-ENVIRONMENT-RADIO-SESSION-001` endpoint for that exact project,
-environment, app-server, and positive environment generation. Radio SHALL
+bounded `IFC-ENVIRONMENT-RADIO-SESSION-001` endpoint for the connected environment.
+Radio SHALL NOT require its saved environment or process generations to match
+the runtime before dispatching a command on an authenticated connection. Radio SHALL
 preserve app-server thread state plus the bounded Hub journal as authoritative
 and support start, fork, resume, exact Codex status, model and effort catalog
 and selection, native steer, interruption, bounded attachment input, progress,
@@ -62,8 +63,9 @@ and pending server requests. The first valid server-request response accepted
 by the app-server SHALL win, and its `serverRequest/resolved` event SHALL invalidate every
 remaining Hub interaction for that request. The Radio lease governs only
 Radio-local commands, events, and interactions. Client presence is not a
-conflict; stale project, environment generation, app-server process, thread,
-turn, request, or signed-correlation identity is.
+conflict, and neither client nor environment age creates one. The connected
+app-server resolves thread, turn and request references from its current state;
+provider authentication and signed-correlation validation still apply.
 
 A valid correlated app-server rejection of an exact thread read or resume
 SHALL fail that conversation without treating the healthy shared environment
@@ -184,14 +186,15 @@ And transport loss or malformed responses retain the existing environment-sessio
 - Unsupported required capability or session transport blocks G1R. Runtime failure
   reports a typed terminal result and preserves the last accepted opaque
   thread reference and journal boundary.
-- A forged, replayed, stale, wrong-owner, wrong-plan, or wrong-fence
+- A forged, replayed, already-resolved, wrong-owner, or wrong-fence
   server-request answer returns `RAD_DRIVER_AUTHORITY`. An unaccepted
   `requestUserInput` returns `RAD_DRIVER_UNSUPPORTED`, ends the turn, and leaves
   any later owner message as a normal explicit new/resumed turn.
 - A stale control target never applies to a later turn.
-- A stale project, environment generation, app-server process, thread, turn,
-  request, or signed correlation returns a typed conflict without dispatch.
-  Client connection or reconnect is not itself a conflict.
+- A wrong destination, actual thread/turn/request, forged or expired signed
+  correlation returns a typed conflict without dispatch. Cached project/runtime
+  observations are not permissions and cannot redirect the authenticated endpoint.
+  Client age, environment age, connection or reconnect is not a conflict.
 - Cancelling an undispatched Radio job requires no driver operation. Cancelling
   an active Radio job uses the same accepted upstream interrupt operation and
   records a distinct Radio job outcome; Spacesuit never invents a second

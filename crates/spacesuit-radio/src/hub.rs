@@ -1888,20 +1888,6 @@ fn hub_resume_context(
                 "Slack resume environment is unavailable",
             )
         })?;
-    if existing_reservation.as_ref().is_some_and(|attachment| {
-        !matches!(
-            attachment.target,
-            HubAttachmentTarget::Reserved {
-                environment_route_generation,
-            } if environment_route_generation == environment.route_generation
-        )
-    }) {
-        return Err(radio_error(
-            RadioErrorCode::Conflict,
-            false,
-            "Slack resume environment reservation is stale",
-        ));
-    }
     if let Some(route) = known_thread {
         if route.environment_id != environment.environment_id {
             return Err(radio_error(
@@ -1915,13 +1901,6 @@ fn hub_resume_context(
                 RadioErrorCode::InvalidState,
                 false,
                 "Codex thread is not active",
-            ));
-        }
-        if route.environment_route_generation != environment.route_generation {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "Codex thread route generation is stale",
             ));
         }
     }
@@ -2205,18 +2184,13 @@ fn binding_for_attachment_with_readiness(
             )
         })?;
     let (codex_thread_ref, radio_fence) = match &attachment.target {
-        HubAttachmentTarget::Reserved {
-            environment_route_generation,
-        } if *environment_route_generation == environment.route_generation => {
-            (None, RadioFence::new(1)?)
-        }
+        HubAttachmentTarget::Reserved { .. } => (None, RadioFence::new(1)?),
         HubAttachmentTarget::Attached { codex_thread_id } => {
             let thread = state
                 .thread(codex_thread_id)
                 .filter(|thread| {
                     thread.project_id == attachment.project_id
                         && thread.environment_id == attachment.environment_id
-                        && thread.environment_route_generation == environment.route_generation
                 })
                 .ok_or_else(|| {
                     radio_error(
@@ -2229,13 +2203,6 @@ fn binding_for_attachment_with_readiness(
                 Some(OpaqueRef::new(thread.codex_thread_id.as_str().to_owned())?),
                 thread.radio_fence,
             )
-        }
-        HubAttachmentTarget::Reserved { .. } => {
-            return Err(radio_error(
-                RadioErrorCode::Binding,
-                false,
-                "Slack attachment reservation is stale",
-            ));
         }
     };
     RadioBinding::new(
@@ -2356,7 +2323,6 @@ impl ContentKeyStore for HubContentKeyStore {
 #[cfg(unix)]
 pub struct HubRadioService {
     provider_attachment_id: RadioId,
-    environment_route_generation: u64,
     service: RadioService<NativeCodexDriver, HubSlackRoutePort>,
     settings_view: Option<SettingsViewTarget>,
 }
@@ -2420,7 +2386,9 @@ fn settings_binding(
         || !service.has_current_pending_route(state)
         || !core.workload_admission_open()
         || core.thread_lifecycle().is_terminal()
-        || core.binding() != &binding
+        || !core
+            .binding()
+            .same_route_across_runtime_replacement(&binding)
         || core.thread_generation() != thread.thread_generation
     {
         return Err(settings_unavailable());
@@ -2585,7 +2553,6 @@ impl HubRadioService {
                 .environment_id,
         );
         let provider_attachment_id = self.provider_attachment_id.clone();
-        let environment_route_generation = self.environment_route_generation;
         let before_delivery = |controller: &RadioController<NativeCodexDriver>,
                                provider: &mut HubSlackRoutePort,
                                output: &[ProviderOutboundEnvelope]| {
@@ -2593,7 +2560,6 @@ impl HubRadioService {
                 state,
                 store,
                 &provider_attachment_id,
-                environment_route_generation,
                 controller,
                 provider,
                 !output.is_empty(),
@@ -2635,7 +2601,6 @@ impl HubRadioService {
         }
         self.service.provider_mut().notification_context = None;
         let provider_attachment_id = self.provider_attachment_id.clone();
-        let environment_route_generation = self.environment_route_generation;
         let environment_id = self
             .service
             .controller()
@@ -2653,7 +2618,6 @@ impl HubRadioService {
                 state,
                 store,
                 &provider_attachment_id,
-                environment_route_generation,
                 controller,
                 provider,
                 !output.is_empty(),
@@ -2931,10 +2895,13 @@ impl HubRadioService {
     ) -> bool {
         state
             .environment(&expected.target.environment_id)
-            .is_some_and(|environment| {
-                environment.route_generation == self.environment_route_generation
-            })
-            && self.service.controller().core().binding() == expected
+            .is_some_and(|environment| environment.project_id == expected.target.project_id)
+            && self
+                .service
+                .controller()
+                .core()
+                .binding()
+                .same_route_across_runtime_replacement(expected)
             && &self.service.provider().owner_user_id == owner_user_id
     }
 
@@ -2943,9 +2910,7 @@ impl HubRadioService {
         state
             .environment(&controller.core().binding().target.environment_id)
             .is_some_and(|environment| {
-                self.environment_route_generation == environment.route_generation
-                    && controller.driver().route_binding().agent_session_id
-                        == environment.session.credential_ref
+                environment.project_id == controller.core().binding().target.project_id
             })
     }
 
@@ -2970,7 +2935,6 @@ fn prepare_hub_delivery(
     state: &mut HubState,
     store: &dyn HubStateAccess,
     provider_attachment_id: &RadioId,
-    environment_route_generation: u64,
     controller: &RadioController<NativeCodexDriver>,
     provider: &mut HubSlackRoutePort,
     has_output: bool,
@@ -3003,27 +2967,17 @@ fn prepare_hub_delivery(
     let expected = persisted_attachment_binding_with_readiness(state, attachment, false)?;
     let (_, owner) = hub_route_notifications(state, provider_attachment_id)?;
     let project = state.project(&attachment.project_id).ok_or_else(mismatch)?;
-    let environment = state
-        .environment(&attachment.environment_id)
-        .ok_or_else(mismatch)?;
     let driver_route = controller.driver().route_binding();
-    if binding != &expected
+    if !binding.same_route_across_runtime_replacement(&expected)
         || provider.provider_attachment_id != *provider_attachment_id
         || provider.owner_user_id != owner
         || binding.owner_user_id != owner
         || !project.authorized_principals.contains(&owner)
-        || environment.route_generation != environment_route_generation
         || driver_route.driver_route_id != binding.binding_id
         || driver_route.project_id != binding.target.project_id
         || driver_route.environment_id != binding.target.environment_id
-        || driver_route.environment_generation != binding.target.environment_generation
-        || driver_route.agent_session_id != environment.session.credential_ref
         || driver_route.agent_session_connection_generation == 0
         || driver_route.app_server_instance_id != binding.target.stable_app_server_id
-        || driver_route.app_server_process_generation
-            != binding.target.app_server_process_generation
-        || driver_route.plan_fingerprint != binding.target.plan_fingerprint
-        || driver_route.driver_compatibility_digest != binding.target.driver_compatibility_key
     {
         return Err(mismatch());
     }
@@ -3228,11 +3182,7 @@ fn open_hub_radio_service_with_recovery(
             environment.project_id == attachment.project_id
                 && (recovery_observed_at.is_some()
                     || state.environment_ready(&attachment.environment_id))
-                && environment.environment_generation == binding.target.environment_generation
                 && environment.app_server_instance_id == binding.target.stable_app_server_id
-                && environment.app_server_process_generation
-                    == binding.target.app_server_process_generation
-                && environment.plan_fingerprint == binding.target.plan_fingerprint
         })
         .ok_or_else(|| {
             radio_error(
@@ -3241,13 +3191,6 @@ fn open_hub_radio_service_with_recovery(
                 "Hub Radio binding does not match its environment route",
             )
         })?;
-    if environment.driver_compatibility.digest()? != binding.target.driver_compatibility_key {
-        return Err(radio_error(
-            RadioErrorCode::PlanDrift,
-            false,
-            "Hub Radio binding does not match driver compatibility",
-        ));
-    }
 
     let controller_root = state_root
         .join("controllers")
@@ -3379,7 +3322,6 @@ fn open_hub_radio_service_with_recovery(
     controller.set_enabled(state.mode().enabled())?;
     Ok(HubRadioService {
         provider_attachment_id: binding.binding_id,
-        environment_route_generation: environment.route_generation,
         service: RadioService::new(controller, provider)?,
         settings_view: None,
     })
@@ -4203,31 +4145,8 @@ impl HubLiveSlack {
                     )?;
                     return Ok(());
                 };
-                let capability_revision = capability.revision()?;
-                if delivery
-                    .expected_environment_generation
-                    .is_some_and(|generation| {
-                        Some(generation) != capability.environment_generation()
-                    })
-                    || delivery
-                        .expected_app_server_process_generation
-                        .is_some_and(|generation| {
-                            Some(generation) != capability.app_server_process_generation()
-                        })
-                    || delivery
-                        .controller_capability_revision
-                        .as_ref()
-                        .is_some_and(|revision| revision != &capability_revision)
-                {
-                    self.reject_lifecycle_delivery(
-                        &runtime.state,
-                        &project,
-                        &delivery,
-                        observed_at,
-                        "The Runtime Controller registration changed. Refresh Mission Control and retry.",
-                    )?;
-                    return Ok(());
-                }
+                // Resolve the command against fresh Controller facts. Cached UI
+                // observations do not require a refresh before an owner can act.
                 let job_id = match accept_lifecycle_ingress(
                     runtime,
                     &project,
@@ -7513,6 +7432,31 @@ where
     let job_id = job.job_id.clone();
     let environment_id = job.environment_id.clone();
     let mut next = runtime.state.clone();
+    if next.lifecycle_job(&job_id).is_none()
+        && let HubLifecycleCapability::Registered(current) = capability
+        && let Some(mut route) = next.environment(&environment_id).cloned()
+        && (route.environment_generation != current.environment_generation
+            || route.app_server_process_generation != current.app_server_process_generation)
+    {
+        // Refresh observations from the authenticated Controller in this same
+        // commit. This does not change SSH authority or make an unavailable
+        // environment ready, and an in-flight operation is never rewritten.
+        let ready = next.environment_ready(&environment_id);
+        let previous = route.route_generation;
+        route.route_generation = previous.checked_add(1).ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Hub route revision is exhausted",
+            )
+        })?;
+        route.environment_generation = current.environment_generation;
+        route.app_server_process_generation = current.app_server_process_generation;
+        next.bind_environment(Some(previous), route)?;
+        if !ready {
+            next.mark_environment_unavailable(&project.project_id, &environment_id, previous + 1)?;
+        }
+    }
     if next.accept_lifecycle_job(job)? {
         if matches!(
             delivery.action,
@@ -8955,13 +8899,11 @@ fn mission_control_lifecycle_claim(
 
 #[cfg(unix)]
 fn environment_control_claims(
-    state: &HubState,
     registration: &HubProviderRegistration,
     project: &HubProjectRoute,
     environment: &HubEnvironmentRoute,
     owner_user_id: &RadioId,
 ) -> Result<Vec<u8>, RadioError> {
-    let driver_compatibility = environment.driver_compatibility.digest()?;
     serde_json::to_vec(&json!({
         "providerRegistrationId": &registration.provider_registration_id,
         "providerKind": &registration.provider_kind,
@@ -8973,13 +8915,7 @@ fn environment_control_claims(
         "conversationId": &project.conversation_id,
         "ownerUserId": owner_user_id,
         "environmentId": &environment.environment_id,
-        "environmentRouteGeneration": environment.route_generation,
-        "environmentGeneration": environment.environment_generation,
         "appServerInstanceId": &environment.app_server_instance_id,
-        "appServerProcessGeneration": environment.app_server_process_generation,
-        "planFingerprint": &environment.plan_fingerprint,
-        "driverCompatibility": driver_compatibility,
-        "lifecycle": mission_control_lifecycle_claim(state, &environment.environment_id)?,
     }))
     .map_err(|_| {
         radio_error(
@@ -8999,8 +8935,6 @@ fn controller_capability_for_environment<'a>(
         capability.runtime_id == snapshot.runtime_id
             && capability.project_id.as_str() == environment.project_id.as_str()
             && capability.environment_id.as_str() == environment.environment_id.as_str()
-            && capability.environment_generation == environment.environment_generation
-            && capability.app_server_process_generation == environment.app_server_process_generation
     })
 }
 
@@ -9067,7 +9001,6 @@ fn controller_environment_capability_revision(
 
 #[cfg(unix)]
 fn environment_lifecycle_claims(
-    state: &HubState,
     registration: &HubProviderRegistration,
     project: &HubProjectRoute,
     environment: &HubEnvironmentRoute,
@@ -9075,10 +9008,10 @@ fn environment_lifecycle_claims(
     owner_user_id: &RadioId,
 ) -> Result<Vec<u8>, RadioError> {
     let environment_claims =
-        environment_control_claims(state, registration, project, environment, owner_user_id)?;
+        environment_control_claims(registration, project, environment, owner_user_id)?;
     serde_json::to_vec(&json!({
         "environmentClaims": Digest::of_bytes(&environment_claims),
-        "controllerCapabilityRevision": controller_environment_capability_revision(capability)?,
+        "runtimeId": &capability.runtime_id,
         "runtimeControllerContractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
     }))
     .map_err(|_| {
@@ -9092,7 +9025,6 @@ fn environment_lifecycle_claims(
 
 #[cfg(unix)]
 fn environment_chooser_correlation(
-    state: &HubState,
     key: &MissionControlCorrelationKey,
     registration: &HubProviderRegistration,
     project: &HubProjectRoute,
@@ -9103,7 +9035,7 @@ fn environment_chooser_correlation(
     key.issue(
         MissionControlCorrelationPurpose::Environment,
         MissionControlStaticAction::SelectEnvironment,
-        &environment_control_claims(state, registration, project, environment, owner_user_id)?,
+        &environment_control_claims(registration, project, environment, owner_user_id)?,
         observed_at,
     )
 }
@@ -9251,14 +9183,10 @@ fn authorize_mission_control_environment_target(
                 && (!require_ready || state.environment_ready(&environment.environment_id))
         }) {
             let (claims, lifecycle_capability) = match action {
-                MissionControlStaticAction::SelectEnvironment => environment_control_claims(
-                    state,
-                    registration,
-                    project,
-                    environment,
-                    owner_user_id,
-                )
-                .map(|claims| (claims, None))?,
+                MissionControlStaticAction::SelectEnvironment => {
+                    environment_control_claims(registration, project, environment, owner_user_id)
+                        .map(|claims| (claims, None))?
+                }
                 MissionControlStaticAction::StopEnvironment
                 | MissionControlStaticAction::RestartEnvironment
                 | MissionControlStaticAction::DeleteEnvironment => {
@@ -9285,7 +9213,6 @@ fn authorize_mission_control_environment_target(
                         continue;
                     }
                     let claims = environment_lifecycle_claims(
-                        state,
                         registration,
                         project,
                         environment,
@@ -9389,10 +9316,7 @@ fn agent_control_claims(
         })?;
     let environment = state
         .environment(&attachment.environment_id)
-        .filter(|environment| {
-            environment.project_id == attachment.project_id
-                && environment.route_generation == thread.environment_route_generation
-        })
+        .filter(|environment| environment.project_id == attachment.project_id)
         .ok_or_else(|| {
             radio_error(
                 RadioErrorCode::Binding,
@@ -9414,7 +9338,6 @@ fn agent_control_claims(
             "Mission Control attachment route is crossed",
         ));
     }
-    let driver_compatibility = environment.driver_compatibility.digest()?;
     serde_json::to_vec(&json!({
         "providerRegistrationId": &registration.provider_registration_id,
         "providerKind": &registration.provider_kind,
@@ -9426,24 +9349,20 @@ fn agent_control_claims(
         "conversationId": &project.conversation_id,
         "ownerUserId": &registration.owner_user_id,
         "environmentId": &environment.environment_id,
-        "environmentRouteGeneration": environment.route_generation,
-        "environmentGeneration": environment.environment_generation,
         "appServerInstanceId": &environment.app_server_instance_id,
-        "appServerProcessGeneration": environment.app_server_process_generation,
-        "planFingerprint": &environment.plan_fingerprint,
-        "driverCompatibility": driver_compatibility,
-        "environmentLifecycle": mission_control_lifecycle_claim(state, &environment.environment_id)?,
         "providerAttachmentId": &attachment.provider_attachment_id,
         "providerThreadId": &attachment.provider_thread_id,
         "attachmentPrincipalId": &attachment.principal_id,
         "attachmentTarget": &attachment.target,
         "codexThreadId": &thread.codex_thread_id,
-        "threadRouteGeneration": thread.route_generation,
-        "threadGeneration": thread.thread_generation,
-        "radioFence": thread.radio_fence.generation(),
-        "threadLifecycle": thread.lifecycle,
     }))
-    .map_err(|_| radio_error(RadioErrorCode::Authority, false, "Mission Control route claim cannot be encoded"))
+    .map_err(|_| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Mission Control route claim cannot be encoded",
+        )
+    })
 }
 
 #[cfg(unix)]
@@ -9644,7 +9563,9 @@ fn authorize_mission_control_agent_control_with_key(
         if thread.driver_route_id != provider_attachment_id
             || thread.thread_generation != core.thread_generation()
             || thread.radio_fence != binding.radio_fence
-            || core.binding() != &binding
+            || !core
+                .binding()
+                .same_route_across_runtime_replacement(&binding)
         {
             return Err(radio_error(
                 RadioErrorCode::StaleTurn,
@@ -9794,7 +9715,6 @@ fn mission_control_snapshot(
                                     (Some(environment), Some(capability))
                                         if !lifecycle_busy => {
                                         let lifecycle_claims = environment_lifecycle_claims(
-                                            state,
                                             registration,
                                             project,
                                             environment,
@@ -9847,7 +9767,6 @@ fn mission_control_snapshot(
                                     .environment(&environment_id)
                                     .map(|environment| {
                                         environment_chooser_correlation(
-                                            state,
                                             key,
                                             registration,
                                             project,
@@ -13514,83 +13433,117 @@ mod tests {
 
     #[test]
     fn lifecycle_ingress_is_durable_before_provider_acknowledgement() {
-        let test_name = "lifecycle-durable-before-ack";
-        let config = config(test_name);
-        let mut runtime = HubRuntime::open(&config).unwrap();
-        let project = project();
-        let environment = environment();
-        let profile = lifecycle_capability(1);
-        let mut next = runtime.state.clone();
-        next.local_enable();
-        next.register_provider(provider()).unwrap();
-        next.register_project(project.clone()).unwrap();
-        next.bind_environment(None, environment.clone()).unwrap();
-        runtime.commit(next).unwrap();
+        for (cached_generation, ready) in [(1, true), (5, true), (1, false), (5, false)] {
+            let test_name = "lifecycle-durable-before-ack";
+            let config = config(test_name);
+            let mut runtime = HubRuntime::open(&config).unwrap();
+            let project = project();
+            let mut environment = environment();
+            environment.environment_generation = cached_generation;
+            environment.app_server_process_generation = cached_generation;
+            let profile = lifecycle_capability(1);
+            let mut next = runtime.state.clone();
+            next.local_enable();
+            next.register_provider(provider()).unwrap();
+            next.register_project(project.clone()).unwrap();
+            next.bind_environment(None, environment.clone()).unwrap();
+            if !ready {
+                next.mark_environment_unavailable(
+                    &project.project_id,
+                    &environment.environment_id,
+                    1,
+                )
+                .unwrap();
+            }
+            runtime.commit(next).unwrap();
 
-        let delivery = SlackHubLifecycleDelivery {
-            delivery_id: RadioId::new("delivery-durable-before-ack").unwrap(),
-            job_id: RadioId::new("job-durable-before-ack").unwrap(),
-            provider_thread_id: RadioId::new("thread-durable-before-ack").unwrap(),
-            principal_id: RadioId::new("owner-1").unwrap(),
-            is_new_root: true,
-            expected_environment_generation: Some(environment.environment_generation),
-            expected_app_server_process_generation: Some(environment.app_server_process_generation),
-            controller_capability_revision: Some(
-                controller_environment_capability_revision(&controller_environment_capability(
-                    &environment,
-                    &profile,
-                    true,
-                ))
-                .unwrap(),
-            ),
-            content_digest: Digest::of_text("durable-before-ack"),
-            action: HubLifecycleAction::Stop,
-            environment_id: Some(environment.environment_id.clone()),
-        };
-        let capability = controller_environment_capability(&environment, &profile, true);
-        let acknowledged = std::cell::Cell::new(false);
-        let job_id = accept_lifecycle_ingress(
-            &mut runtime,
-            &project,
-            &HubLifecycleCapability::Registered(capability.clone()),
-            &delivery,
-            |durable| {
-                let persisted = durable.store.read().unwrap().unwrap();
-                assert!(persisted.lifecycle_job(&delivery.job_id).is_some());
-                assert!(!persisted.environment_ready(&environment.environment_id));
-                assert!(!durable.state.environment_ready(&environment.environment_id));
-                acknowledged.set(true);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(acknowledged.get());
-        assert_eq!(job_id, delivery.job_id);
+            let delivery =
+                SlackHubLifecycleDelivery {
+                    delivery_id: RadioId::new("delivery-durable-before-ack").unwrap(),
+                    job_id: RadioId::new("job-durable-before-ack").unwrap(),
+                    provider_thread_id: RadioId::new("thread-durable-before-ack").unwrap(),
+                    principal_id: RadioId::new("owner-1").unwrap(),
+                    is_new_root: true,
+                    expected_environment_generation: Some(environment.environment_generation),
+                    expected_app_server_process_generation: Some(
+                        environment.app_server_process_generation,
+                    ),
+                    controller_capability_revision: Some(
+                        controller_environment_capability_revision(
+                            &controller_environment_capability(&environment, &profile, ready),
+                        )
+                        .unwrap(),
+                    ),
+                    content_digest: Digest::of_text("durable-before-ack"),
+                    action: HubLifecycleAction::Stop,
+                    environment_id: Some(environment.environment_id.clone()),
+                };
+            let mut capability = controller_environment_capability(&environment, &profile, ready);
+            capability.environment_generation = 3;
+            capability.app_server_process_generation = 3;
+            let acknowledged = std::cell::Cell::new(false);
+            let job_id = accept_lifecycle_ingress(
+                &mut runtime,
+                &project,
+                &HubLifecycleCapability::Registered(capability.clone()),
+                &delivery,
+                |durable| {
+                    let persisted = durable.store.read().unwrap().unwrap();
+                    let request = persisted
+                        .lifecycle_job(&delivery.job_id)
+                        .unwrap()
+                        .mutation_request()
+                        .unwrap();
+                    assert_eq!(request.expected_environment_generation, Some(3));
+                    assert_eq!(
+                        persisted
+                            .lifecycle_job(&delivery.job_id)
+                            .unwrap()
+                            .expected_app_server_process_generation,
+                        Some(3)
+                    );
+                    assert_eq!(
+                        persisted
+                            .environment(&environment.environment_id)
+                            .unwrap()
+                            .environment_generation,
+                        3
+                    );
+                    assert!(!persisted.environment_ready(&environment.environment_id));
+                    assert!(!durable.state.environment_ready(&environment.environment_id));
+                    acknowledged.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(acknowledged.get());
+            assert_eq!(job_id, delivery.job_id);
 
-        let duplicate_acknowledged = std::cell::Cell::new(false);
-        accept_lifecycle_ingress(
-            &mut runtime,
-            &project,
-            &HubLifecycleCapability::Registered(capability.clone()),
-            &delivery,
-            |durable| {
-                let persisted = durable.store.read().unwrap().unwrap();
-                assert_eq!(
-                    persisted
-                        .lifecycle_jobs()
-                        .filter(|job| job.job_id == delivery.job_id)
-                        .count(),
-                    1
-                );
-                duplicate_acknowledged.set(true);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(duplicate_acknowledged.get());
+            let duplicate_acknowledged = std::cell::Cell::new(false);
+            accept_lifecycle_ingress(
+                &mut runtime,
+                &project,
+                &HubLifecycleCapability::Registered(capability.clone()),
+                &delivery,
+                |durable| {
+                    let persisted = durable.store.read().unwrap().unwrap();
+                    assert_eq!(
+                        persisted
+                            .lifecycle_jobs()
+                            .filter(|job| job.job_id == delivery.job_id)
+                            .count(),
+                        1
+                    );
+                    duplicate_acknowledged.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(duplicate_acknowledged.get());
 
-        drop(runtime);
-        fs::remove_dir_all(root(test_name)).unwrap();
+            drop(runtime);
+            fs::remove_dir_all(root(test_name)).unwrap();
+        }
     }
 
     #[test]
@@ -15475,7 +15428,7 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_controls_bind_action_and_current_capability() {
+    fn lifecycle_controls_keep_action_and_permissions_without_cached_revision_agreement() {
         let mut state = HubState::new();
         state.local_enable();
         let provider = provider();
@@ -15681,7 +15634,9 @@ mod tests {
         );
 
         controller_capability.environments[0].profile_generation = 2;
-        for stale in [
+        controller_capability.environments[0].environment_generation = 3;
+        controller_capability.environments[0].app_server_process_generation = 3;
+        for retained in [
             request(HubLifecycleAction::Stop, stop.clone(), "stale-stop"),
             request(HubLifecycleAction::Delete, delete, "stale-delete"),
             request(
@@ -15695,10 +15650,10 @@ mod tests {
                     &state,
                     &key,
                     Some(&controller_capability),
-                    &stale,
+                    &retained,
                     &observed_at,
                 )
-                .is_err()
+                .is_ok()
             );
         }
 
@@ -15716,11 +15671,23 @@ mod tests {
         )
         .unwrap();
         let refreshed_environment = &refreshed.projects[0].environments[0];
-        assert_ne!(refreshed_environment.stop_correlation.as_ref(), Some(&stop));
-        assert_ne!(
-            refreshed_environment.restart_correlation.as_ref(),
-            Some(&restart)
-        );
+        assert!(refreshed_environment.stop_correlation.is_some());
+        assert!(refreshed_environment.restart_correlation.is_some());
+        for (action, correlation) in [
+            (HubLifecycleAction::Stop, stop),
+            (HubLifecycleAction::Restart, restart),
+        ] {
+            assert!(
+                authorize_mission_control_lifecycle_control(
+                    &state,
+                    &key,
+                    Some(&refreshed_controller_capability),
+                    &request(action, correlation, "retained-view"),
+                    &observed_at,
+                )
+                .is_ok()
+            );
+        }
     }
 
     #[test]
@@ -16212,7 +16179,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_chooser_exposes_only_ready_routes_and_rejects_forged_stale_or_crossed_owner() {
+    fn environment_chooser_preserves_current_owner_authority_across_observation_refresh() {
         let mut state = HubState::new();
         state.local_enable();
         state.register_provider(provider()).unwrap();
@@ -16318,14 +16285,14 @@ mod tests {
                 &request.launcher_correlation,
                 &observed_at,
             )
-            .unwrap_err()
-            .code,
-            RadioErrorCode::Authority
+            .unwrap()
+            .environment_id,
+            RadioId::new("environment-2").unwrap()
         );
     }
 
     #[test]
-    fn static_mission_control_tokens_bind_action_owner_provider_and_current_route_fences() {
+    fn static_mission_control_tokens_bind_action_owner_and_destination_across_reconnect() {
         let mut state = HubState::new();
         state.local_enable();
         state.register_provider(provider()).unwrap();
@@ -16453,6 +16420,18 @@ mod tests {
         )
         .unwrap();
         state.bind_environment(Some(1), advanced).unwrap();
+        // A later turn or replacement Radio writer does not invalidate an
+        // authenticated read-only control for this same selected task.
+        let mut saved = serde_json::to_value(&state).unwrap();
+        let route = saved["threads"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        route["threadGeneration"] = json!(3);
+        route["radioFence"] = json!(2);
+        state = serde_json::from_value(saved).unwrap();
         assert!(
             authorize_mission_control_agent_control_with_key(
                 &state,
@@ -16461,7 +16440,7 @@ mod tests {
                 &exact,
                 &observed_at,
             )
-            .is_err()
+            .is_ok()
         );
     }
 
@@ -16648,7 +16627,6 @@ mod tests {
             .unwrap();
         let service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
-            environment_route_generation: 1,
             service: RadioService::new(controller, port).unwrap(),
             settings_view: None,
         };
@@ -20053,7 +20031,6 @@ mod tests {
             .unwrap();
         let service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
-            environment_route_generation: environment().route_generation,
             service: RadioService::new(controller, provider_port).unwrap(),
             settings_view: None,
         };
@@ -21594,7 +21571,6 @@ mod tests {
             .unwrap();
         let mut service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
-            environment_route_generation: 1,
             service: RadioService::new(controller, port).unwrap(),
             settings_view: None,
         };
@@ -21808,7 +21784,6 @@ mod tests {
             .provider(&project.provider_registration_id)
             .unwrap();
         let correlation = environment_chooser_correlation(
-            &runtime.state,
             &runtime.mission_control_correlations,
             registration,
             &project,
@@ -22178,7 +22153,6 @@ mod tests {
                             &mut state,
                             &store,
                             &attachment_id,
-                            1,
                             controller,
                             provider,
                             !pending.is_empty(),
@@ -22212,7 +22186,6 @@ mod tests {
                         &mut state,
                         &store,
                         &attachment_id,
-                        1,
                         controller,
                         provider,
                         !pending.is_empty(),
@@ -22258,7 +22231,6 @@ mod tests {
             &mut state,
             &store,
             &attachment_id,
-            1,
             &controller,
             &mut port,
             true,
@@ -22281,7 +22253,6 @@ mod tests {
                 &mut labeled,
                 &store,
                 &attachment_id,
-                1,
                 &controller,
                 &mut port,
                 true,
@@ -22291,6 +22262,31 @@ mod tests {
                 port.notification_context.as_ref().unwrap().project.as_ref(),
                 expected
             );
+        }
+        for (pointer, changed) in [
+            ("/environments/environment-1/routeGeneration", json!(2)),
+            (
+                "/environments/environment-1/session/credentialRef",
+                json!("session-other"),
+            ),
+            (
+                "/environments/environment-1/appServerProcessGeneration",
+                json!(2),
+            ),
+        ] {
+            let mut value = serde_json::to_value(&state).unwrap();
+            *value.pointer_mut(pointer).unwrap() = changed;
+            let mut refreshed: HubState = serde_json::from_value(value).unwrap();
+            prepare_hub_delivery(
+                &mut refreshed,
+                &store,
+                &attachment_id,
+                &controller,
+                &mut port,
+                true,
+            )
+            .unwrap();
+            assert!(port.notification_context.is_some());
         }
         for (pointer, changed) in [
             ("/providers/provider-1/ownerUserId", json!("owner-other")),
@@ -22310,15 +22306,6 @@ mod tests {
                 "/attachments/attachment-control-1/projectId",
                 json!("project-other"),
             ),
-            ("/environments/environment-1/routeGeneration", json!(2)),
-            (
-                "/environments/environment-1/session/credentialRef",
-                json!("session-other"),
-            ),
-            (
-                "/environments/environment-1/appServerProcessGeneration",
-                json!(2),
-            ),
             ("/threads/codex-thread-control-1/threadGeneration", json!(3)),
             ("/threads/codex-thread-control-1/radioFence", json!(2)),
         ] {
@@ -22326,7 +22313,6 @@ mod tests {
                 &mut state,
                 &store,
                 &attachment_id,
-                1,
                 &controller,
                 &mut port,
                 true,
@@ -22342,7 +22328,6 @@ mod tests {
                     &mut crossed,
                     &store,
                     &attachment_id,
-                    1,
                     &controller,
                     &mut port,
                     true,
@@ -22356,7 +22341,6 @@ mod tests {
             &mut state,
             &store,
             &attachment_id,
-            1,
             &controller,
             &mut port,
             true,
@@ -22368,7 +22352,6 @@ mod tests {
                 &mut state,
                 &store,
                 &attachment_id,
-                1,
                 &controller,
                 &mut port,
                 true,
@@ -22381,7 +22364,6 @@ mod tests {
             &mut state,
             &store,
             &attachment_id,
-            1,
             &controller,
             &mut port,
             true,
@@ -22421,7 +22403,6 @@ mod tests {
 
         let mut hub_service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
-            environment_route_generation: 1,
             service: RadioService::new(controller, port).unwrap(),
             settings_view: None,
         };
@@ -22561,7 +22542,6 @@ mod tests {
             attachment_id.clone(),
             HubRadioService {
                 provider_attachment_id: attachment_id.clone(),
-                environment_route_generation: environment.route_generation,
                 service: RadioService::new(controller, port).unwrap(),
                 settings_view: None,
             },
@@ -22843,7 +22823,6 @@ mod tests {
             .unwrap();
         let service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
-            environment_route_generation: environment.route_generation,
             service: RadioService::new(controller, provider_port).unwrap(),
             settings_view: None,
         };

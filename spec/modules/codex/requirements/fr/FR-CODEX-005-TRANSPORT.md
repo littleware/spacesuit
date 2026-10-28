@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001]
@@ -21,8 +21,8 @@ applies_nfr: [NFR-PLATFORM-PERF-001, NFR-PLATFORM-SEC-001]
 
 The system SHALL run exactly one pinned app-server in the primary environment
 container. The installation-scoped Radio Hub SHALL reach that existing
-app-server only through the selected environment's private authenticated,
-generation-fenced session. The session SHALL expose documented app-server
+app-server only through the selected environment's private authenticated
+session. The session SHALL expose documented app-server
 frames and bounded attachment/result operations only. When Remote is enabled,
 the app-server SHALL also use an authenticated backend raw tunnel to a
 WebSocket published only on host loopback. Codex Desktop SHALL retain its
@@ -33,12 +33,22 @@ pass-through unless locally known and negotiated platforms plus a
 source/schema-qualified absolute-path value select one explicit bidirectional
 mapping. Version identity alone SHALL NOT select or reject translation. The
 shim SHALL change no non-path content and SHALL retain no frame or value.
-Ordinary loss SHALL reconcile the exact environment/session/app-server
-generations and reconnect that exact thread and pair without uncertain replay.
+Any connected authenticated client SHALL be able to command the environment
+to which it is connected. Client age, environment age, a service restart,
+replacement compute, and differences between recorded environment or process
+generations SHALL NOT prevent connection, reconnection or command dispatch.
+This owner correction applies equally to Radio and official clients. The
+authenticated transport selects the environment; cached lifecycle observations
+do not grant or withhold command authority. The system SHALL NOT introduce an
+epoch, lease or replacement token that recreates this synchronization requirement.
+Ordinary loss SHALL reconnect to the selected environment and resume the retained
+thread through current app-server state without uncertain replay.
 During Controller/engine observation loss, ADR-013 SHALL preserve authenticated
 remote control and reconnect to the same independently protected admitted boot on
-both backends, using existing credentials and unchanged authority. Unknown or
-replaced identity SHALL be refused. Observed protection drift SHALL cut traffic,
+both backends, using existing credentials and unchanged authority. Authentication
+failure SHALL be refused. Admission of compute and enforcement of its configured
+network policy remain the runtime's responsibility, independent of client age.
+Observed protection drift SHALL cut traffic,
 disconnect clients and halt compute. No host harness, second-server,
 second-container or sidecar fallback is permitted.
 
@@ -100,6 +110,18 @@ And the app-server accepts or rejects operations from its active-turn pending-re
 And no app-server process or environment generation is replaced
 ```
 
+### AC-5: Connected clients need no lifecycle synchronization
+
+```gherkin
+Given authorized clients retain different environment and process observations
+And each can authenticate a connection to the selected running environment
+When each client sends a supported command before and after service or compute replacement
+Then the command reaches the app-server on its authenticated connection
+And the app-server resolves the requested thread turn or pending request from its current state
+And no generation comparison client handoff or manual record repair blocks the command
+And reconnect does not automatically replay an uncertain command
+```
+
 ## Data requirements
 
 - Inputs: Fixed environment/session/thread IDs and generations, canonical
@@ -110,20 +132,21 @@ And no app-server process or environment generation is replaced
 - Outputs: Discriminated authenticated environment-session, authenticated
   WebSocket, or Desktop SSH transport handle, optional bound host-loopback endpoint, connection state, same-thread
   reconnect record, and closure or enforcement-block outcome.
-- Validation rules: the Radio Hub authenticates the exact environment session
-  and current generations; that session is private and exposes no shell,
+- Validation rules: the Radio Hub authenticates the environment session;
+  recorded lifecycle generations are observations, not connection or command
+  preconditions; that session is private and exposes no shell,
   forwarding, provider credential, or lifecycle operation; WebSocket
   authenticates every connection and the backend raw tunnel publishes only on
   host loopback; Desktop uses environment-terminated key-authenticated SSH and
   the official proxy; all use the same app-server/thread; raw
   frames are not persisted; the bounded path-metadata boundary changes only a
   recognized mapped path selected by handshake and content;
-  reconnect only the same pair, stable app-server identity, and thread;
+  reconnect to the selected environment and read its current app-server thread;
   do not use connected-client presence as an admission input;
   let documented app-server turn, request, and target state arbitrate operations;
   bind Radio-originated mutation to the current Radio fence;
-  every process generation is positive and strictly increases without
-  overlap; refuse unknown or replaced identity and enforce ADR-013 continuation
+  require no ordering or equality between client and runtime lifecycle observations;
+  enforce ADR-013 continuation
   and drift closure without inferring fresh verification from a historical receipt.
 
 ## Error handling
