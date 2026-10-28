@@ -80,6 +80,16 @@ same bounded cell and artifacts, run focused checks for harness changes and the
 four failed installed selections, and preserve all prior passing results.
 No new service, interface, dependency or parallel verification campaign is added.
 
+The Default repeat passed both packet placements and editor edits, then exposed
+an obsolete harness expectation that peer-valued client observations deny a
+session. IFC-ENVIRONMENT-RADIO-SESSION-001 now requires the authenticated endpoint
+to remain authoritative while accepting differing observations. Update only the
+existing network actor helper: compare its returned identity with the independent
+fixture binding and issue one small owned result-drop operation, verifying its
+presence on that endpoint and absence on the peer before removal. Keep credential,
+host-key, forwarding and destination checks. Repeat the existing native Radio/client
+selection, reusing the completed packet assertions; add no new fixture or case.
+
 ## Connected-client authority correction (2026-10-27)
 
 Owner direction: "If we are connected, any client can command an environment."
