@@ -68,11 +68,12 @@ and changes to running environments remain outside this amendment.
 Docker's ordinary `unless-stopped` policy owns compute restart. The existing
 Controller recovery loop repairs missing registered app-server services and
 restores SSH in freshly inspected, owned, running default-allow compute. Preserve
-host keys, workspace/history and healthy processes; one restored successor
-advances only the existing process generation. Independent SSH-only recovery is
+host keys, workspace/history and healthy processes. Counter arithmetic is not
+an acceptance condition for service recovery or client reconnect. Independent SSH-only recovery is
 deferred; presence of the app-server does not establish SSH health. Explicit
-compute stops remain stopped. The WP-026 plan records the pre-existing generation
-implementation gap, which this detector amendment does not resolve.
+compute stops remain stopped. The owner's 2026-10-27 correction removes the
+former process-only counter requirement; prove the restored service and useful
+client commands instead of enforcing that bookkeeping distinction.
 
 ### Cadence and independent security monitoring
 

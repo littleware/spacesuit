@@ -216,13 +216,22 @@ pub(super) fn check(
             })
         },
     )?;
-    if result.result.state != NetworkEngineState::Installed
-        || reachable(client, deployment, selected, &api, true)?
-        || !reachable(client, deployment, selected, "https://example.com", false)?
-    {
+    if result.result.state != NetworkEngineState::Installed {
         return Err(failed(
             KubernetesReason::AdmissionFailed,
-            "installation packet protection did not pass",
+            "installation packet program is not installed",
+        ));
+    }
+    if reachable(client, deployment, selected, &api, true)? {
+        return Err(failed(
+            KubernetesReason::AdmissionFailed,
+            "installation hosting API remained reachable",
+        ));
+    }
+    if !reachable(client, deployment, selected, "https://example.com", false)? {
+        return Err(failed(
+            KubernetesReason::AdmissionFailed,
+            "installation allowed HTTPS control failed",
         ));
     }
     Ok(())

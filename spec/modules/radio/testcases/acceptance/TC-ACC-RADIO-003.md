@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-23'
+updated: '2026-10-27'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -82,7 +82,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
 - Native pagination reaches every eligible project/environment/task under the
   existing limits and revalidates changed selections. No 100-option truncation
   or display-name fallback is permitted. Starting, unavailable, cancelled,
-  failed and wrong-generation destinations reject early messages without
+  failed and wrong actual destinations reject early messages without
   automatically executing them after readiness.
 - Inject crashes before/after the Ready reply and before/after its durable
   timestamp commit. Prove its exact authenticated bot/app/root/marker and
@@ -216,7 +216,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    attachment-acquisition delivery batch. Change a title or task status while
    an event is pending: current labels may refresh, but the reason still
    describes the original event. Missing labels are explicitly unavailable;
-   cross-project/attachment/session/thread/generation/fence drift cannot use
+   cross-project/attachment/thread/journal-fence changes cannot use
    another route's context or expose raw identifiers.
    Exercise 80/96-scalar label and 240-raw/1,000-escaped-scalar context bounds,
    Unicode, truncation, mention/markup injection and native block limits.
@@ -284,8 +284,9 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    full signed correlations fit the existing button bound, and Home retains
    its current row/block budget and controls.
    Recheck owner, provider attachment, project, environment/session/app-server,
-   generation, thread, turn, request kind/identity, plan, Radio writer fence,
-   capability and expiry at both launcher and submission. Tamper with each
+   thread, turn, request kind/identity, Radio writer fence, effective capability
+   and expiry at both launcher and submission. Differing cached runtime/plan
+   observations remain positive command cases, including older signed views. Tamper with each
    applicable identity or change it between stages and prove rejection before
    dispatch. Verify forged model-authored controls remain inert.
    Resolve a request through an official client before Home opening and again
@@ -348,9 +349,9 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    input and exact controls, and first-response-wins pending-request resolution.
    For displacement, reconnect the displaced client and verify it resumes the
    same thread and accepted state on the same app-server process. Reject only a
-   changed process or generation, wrong thread, stale turn or request, stale
-   Radio fence, or stale signed correlation before mutation; never reject
-   client presence or reconnect itself. Make no claim that Spacesuit can
+   wrong actual thread, resolved turn or request, wrong Radio journal fence,
+   or forged/expired signed correlation before mutation; never reject
+   client age, runtime age, cached lifecycle differences, presence or reconnect itself. Make no claim that Spacesuit can
    enumerate, evict, exclude, or prevent reconnect by official clients.
    Include ordinary repeated native launch with unchanged inputs, both with and
    without `--connect`, during an active Radio turn. Verify the accepted plan,
@@ -479,7 +480,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
 With two owned environments in one project, open Delete for one exact
 environment and inspect the separate permanent workspace/Codex-history
 confirmation. Cancel once and prove zero effects. Confirm a fresh valid control;
-prove exact owner/capability/generation checks, visible pending state, no
+prove exact owner/current-capability checks with differing cached revisions, visible pending state, no
 conflicting lifecycle admission and actual Hub route I/O release before
 cleanup. Active, archived, deleted and unavailable tasks do not delay deletion;
 no task read/resume, completion or provider delivery is required.

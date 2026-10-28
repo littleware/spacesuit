@@ -51,8 +51,9 @@ automated_by: []
    thread reconnect on the same app-server process. During co-subscription, race turn
    input and exact controls while proving one active turn, then race two valid
    responses to one pending request and verify only the first app-server-
-   accepted response has an effect. Separately inject a changed app-server
-   process or environment generation, wrong thread, stale turn or request,
+   accepted response has an effect. Separately change app-server process and
+   environment observations in both directions; authenticated reconnect and
+   useful commands must succeed without counter synchronization. Exercise wrong thread, stale turn or request,
    stale Radio fence, and stale signed correlation.
    Crash before and after persisting, presenting, and resolving a native server
    request, then replay its Slack interaction after restart.
@@ -93,8 +94,9 @@ automated_by: []
   Missing terminal/active proof remains visibly uncertain without replay.
   Include refreshed plan and driver-compatibility observations on the verified
   same route: the proven dispatched turn remains observable and its terminal
-  result is delivered. Other waiting work must not inherit refreshed authority;
-  reject its dispatch and retain the original durable state.
+  result is delivered. Queued and attachment-pending work continues under
+  current effective permissions without requiring cached plan, compatibility
+  or lifecycle observations to match. Uncertain dispatched work is not replayed.
 
 - On a ready shared environment, make a retained thread read/resume return a
   valid correlated upstream rejection while another task remains usable.
@@ -114,7 +116,7 @@ automated_by: []
   partial or duplicate normalization and dispatch. The immediate receipt,
   pending acquisition, visible failure, and cancellation retain one stable job
   ID even when no driver command is created.
-- Retry reuses stable IDs; stale controls never reach a later generation;
+- Retry reuses stable IDs; the connected app-server resolves actual control targets;
   ambiguous gaps and expired work stop visibly rather than execute.
 - Provider presentation may be duplicated, but agent work is not; pending
   final delivery remains durable and visible until terminal disposition.

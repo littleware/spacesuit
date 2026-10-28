@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-09-08'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -67,8 +67,10 @@ a complete command or diff preview when that information is unavailable.
 
 Opening a request SHALL neither answer nor consume it. Both opening and
 submission SHALL validate the exact owner, provider attachment, project,
-environment generation, app-server, thread, turn, pending request, plan, Radio
-writer fence, capability and Radio interaction expiry. The app-server remains
+environment destination, app-server, thread, turn, pending request, Radio
+writer fence, effective permissions and Radio interaction expiry. Cached
+environment/process generations, plan fingerprints and capability revisions
+SHALL NOT require synchronization before a connected client can act. The app-server remains
 authoritative for the first accepted response, including a response from an
 official client. Home rendering, modal handling and display reconstruction
 SHALL use only current core authority and SHALL NOT extend or reissue existing
@@ -104,7 +106,8 @@ The confirmation SHALL identify the project and selected environment and state
 that its workspace, Codex history and all tasks in that environment will be
 permanently removed. Opening or cancelling confirmation SHALL have no effect.
 Confirmation and dispatch SHALL revalidate the current owner, signed opaque
-scope, generations and capability. Pending Delete SHALL remain visible and
+scope and current capability, deriving runtime request observations from the
+Controller without requiring the view to carry matching revisions. Pending Delete SHALL remain visible and
 exclude conflicting environment actions. Deleted SHALL require authoritative
 full cleanup; failures or uncertainty SHALL stay visible. Other environments
 and the project registration SHALL remain.
@@ -182,7 +185,8 @@ And exact-task recovery is available without reconstructing content from Slack h
 - Outputs: one owner-scoped dashboard projection and exact project/environment/
   thread drill targets; no second mutable project or transcript registry.
 - Validation rules: every action carries a signed opaque correlation to the
-  exact current target and generation; stale cards cannot mutate current work;
+  selected target and action; authenticated older views remain usable under
+  current permissions and actual pending-request/turn semantics;
   pagination never changes identity or ordering semantics.
 
 ## Error handling

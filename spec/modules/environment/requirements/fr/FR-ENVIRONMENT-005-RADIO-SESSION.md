@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-10-03'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-003-RUNTIME]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -19,9 +19,12 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 
 ## Requirement statement
 
-Each Radio-enabled environment SHALL expose one private authenticated session
-that binds the expected project, environment, app-server, and generation
-before accepting traffic. It SHALL relay only bounded official app-server
+Each Radio-enabled environment SHALL expose one private authenticated session.
+The authenticated transport and forced command select the connected environment;
+the client's cached project, environment, app-server or generation observations
+SHALL NOT be an additional permission check. Every connected authorized client
+SHALL be able to command that environment, irrespective of client or environment
+age. It SHALL relay only bounded official app-server
 frames and the exact attachment/result operations required by Radio. It SHALL
 hold no provider credential, runtime credential, lifecycle API, arbitrary
 shell API, or route to another environment.
@@ -42,19 +45,26 @@ authority. IFC-ENVIRONMENT-RADIO-SESSION-001 revision 4 retains wire version
 ### AC-1: Exact authenticated session
 
 ```gherkin
-Given the Hub has the current private credential and expected identity for one running environment
+Given the Hub has an authorized private credential for one running environment
 When it opens the restricted session and presents the expected contract version
 Then the endpoint returns the exact project environment app-server and generation identity
 And app-server frames and bounded file operations become available
 ```
 
-### AC-2: Wrong route or generation
+### AC-2: Authentication and connected-client authority
 
 ```gherkin
-Given a credential identity generation target path or contract version is wrong stale or ambiguous
+Given a credential target path or contract version is invalid
 When a session is attempted
 Then it fails before app-server traffic or file mutation
 And it cannot fall back to another environment shell or path
+
+Given a client authenticates to an environment using a supported session protocol
+And its saved environment or process observations differ from that endpoint
+When it sends a supported command on that connection
+Then the endpoint executes it against its configured app-server
+And cached identity or generation differences do not refuse that command
+And message content cannot change the transport-selected destination
 ```
 
 ### AC-3: Bounded files
@@ -98,13 +108,13 @@ And no other file operation or app-server command is replayed
 
 ## Error handling
 
-Identity, generation, authentication, framing, size, digest, path, app-server,
+Authentication, framing, size, digest, path, app-server,
 and storage failures are typed and reveal no content. Retryability distinguishes
 transport loss from invalid authority or input.
 
 ## Edge cases to test
 
-1. Stale generation reconnect and simultaneous connection attempts.
+1. Reconnect with older and newer cached observations and simultaneous authorized clients.
 2. Truncated, oversized, invalid-JSON, and unexpected binary frames.
 3. Symlink, traversal, case collision, byte-change, and storage exhaustion.
 4. Endpoint or app-server restart between an acknowledged request and result.

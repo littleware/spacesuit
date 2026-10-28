@@ -155,9 +155,10 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
     interrupt across all current connections. The Radio lease does not
     represent an official-client connection, and Spacesuit does not claim to
     enumerate, evict, exclude, or prevent reconnect of official clients. Reject
-    only stale or mismatched project, environment generation, app-server
-    process, thread, turn, request, fence, or signed-correlation identity before
-    app-server mutation; client presence is not a conflict.
+    invalid provider authentication or signed correlation before dispatch.
+    Cached environment or process observations do not reject commands on an
+    authenticated connection. The connected app-server resolves actual thread,
+    turn and request targets; client presence or age is not a conflict.
 10. Preserve each documented native app-server request as one pending request
      bound to the exact project, environment generation, thread, turn, plan,
      Radio writer fence, and expiry. Only Hub-authored fixed UI with a signed opaque
@@ -195,8 +196,9 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
     expiry branches. Provider presentation separately progresses through
     `delivery-pending -> delivered | delivery-failed`. Agent completion and
     provider delivery remain distinct.
-15. On Hub or session restart, reconcile by stable route, job, command,
-    environment/app-server/thread generation, and Radio writer fence before dispatch.
+15. On Hub or session restart, reconcile stable route, job and command outcomes
+    against the connected app-server's authoritative thread state. Environment
+    and process generation agreement is not a dispatch condition.
     Provider delivery is at least once; internal dispatch is idempotent and
     causes at most one Codex turn. Never claim end-to-end exactly once and never
     replay an uncertain active turn automatically. Reconcile the exact retained
@@ -206,10 +208,12 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
     authorization. Advancing runtime observations alone does not establish a
     failed or interrupted turn. Invalidate superseded pending interactions;
     recovery itself never sends an interrupt.
-    A refreshed plan or driver observation does not revoke observation of the
-    exact already-dispatched turn proven by the authoritative app-server.
-    Recover that turn and its result without replay. This exception grants no
-    authority to other queued, attachment-pending or uncertain commands.
+    Refreshed plan, driver or lifecycle observations do not revoke connected
+    command authority, including queued and attachment-pending work. Apply
+    current authentication and effective permissions when dispatching; equality
+    with cached observations is not a permission check. Recover already-
+    dispatched work and its result without replay; uncertainty still requires
+    authoritative outcome reconciliation.
     If a dispatched start/continuation lacks a saved turn reference, an exact
     `userMessage.clientId` matching its durable command ID in one unique turn
     of the already-retained native thread proves that turn's ownership. Recover
@@ -307,7 +311,7 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
 ## Error handling
 
 - Stable `RAD_*` codes distinguish disabled, identity, route, authority,
-  stale-generation, plan-drift, Radio lease, stale turn or request, queue,
+  Radio lease, stale turn or request, queue,
   expiry, session, driver, attachment, provider, controller,
   reconciliation-gap, and delivery failures.
 - Retry is bounded and preserves one idempotency identity. Mismatched retry or
@@ -322,11 +326,11 @@ supplied on the provider wire. Unsupported records fail without rewriting work.
   worker observation/quiescence, Controller deregistration, Hub record/artifact/
   SSH removal, and local lifecycle finalization; an exact retry converges from
   every boundary.
-- Recovery compares the durable route/job/command/thread/generation/fence tuple
-  before retrying and keeps undelivered terminal outcomes visible until
+- Recovery reconciles the durable route/job/command/thread outcome through the
+  authenticated connection and keeps undelivered terminal outcomes visible until
   delivered or explicitly expired.
 - Exact compute replacement reuses the same retained workspace and complete
-  Codex volumes for one `EnvironmentId`, advances its generation, reconnects
+  Codex volumes for one `EnvironmentId`, reconnects
   the route, and resumes the exact upstream thread. Live movement between two
   independent running environments and shared writable `CODEX_HOME` are not
   supported.

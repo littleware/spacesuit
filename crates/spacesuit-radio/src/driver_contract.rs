@@ -1745,7 +1745,7 @@ mod tests {
     }
 
     #[test]
-    fn route_binding_has_only_generation_fenced_driver_identity() {
+    fn route_binding_serializes_destination_and_runtime_observations() {
         let value = serde_json::to_value(route()).unwrap();
         assert_eq!(value["driverRouteId"], "route-1");
         assert_eq!(value["environmentGeneration"], 3);

@@ -49,12 +49,6 @@ from product commits at the owner's direction. Product source, ordinary focused
 regression tests and canonical test intent remain versioned. This storage rule
 does not waive an assertion or establish a case, task or G12 PASS.
 
-Owner exception (2026-10-25): preserve the recovered harness sources and their
-test-only compile wiring on `feature/wp026-mac-validation-harness`, separately
-from `main`, for the remaining Mac validation. Keep credentials, live state,
-detailed receipts and build artifacts local. Source transfer and compilation do
-not qualify the Mac cell or change the evidence-reuse requirements below.
-
 Record each run's candidate commit, immutable image digests, actual Codex/client
 versions, Kubernetes 1.36 patch, k3d/K3s/runtime/kernel versions, address facts and
 storage. New image builds always select the latest official Codex release and
@@ -89,15 +83,6 @@ Freeze and record the actual shared-host resources and node limits (this campaig
 8 GiB total node limits, split 2 GiB server and 3 GiB per agent), and report measured
 performance against that configuration. Do not reject a run solely for using less
 memory. Required behavior, exact cleanup and product CPU/RSS bounds are unchanged.
-
-For the group-OOM stimulus only, redistribute that same eight-GiB node budget to
-2/5/1 GiB so the canonical four-GiB environment can exhaust its own limit before
-an ancestor. Keep the one-GiB worker unschedulable for this case, verify actual
-headroom before allocation, and restore the exact 2/3/3-GiB limits and scheduling
-after public removal. Do not change OrbStack's allocation or the separate retained
-K09 cell. Host swap is not a fixture rejection when the exact workload cgroup's
-swap maximum and observed swap use are zero; keep the kernel group-OOM and
-unchanged ancestor-OOM counter assertions.
 
 Qualify one selected candidate and reference cell. Earlier passing assertions may
 be reused when retained evidence and a recorded impact review establish that the

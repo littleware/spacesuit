@@ -185,10 +185,13 @@ impl KubernetesRuntimeProvider {
                 .iter()
                 .filter(|handle| handle.kind != ResourceKind::Pod)
             {
-                self.client.delete_resource(&self.deployment, handle)?;
+                let outcome = self.client.delete_resource(&self.deployment, handle)?;
                 changed = true;
+                if outcome == DeletionOutcome::Pending {
+                    self.wait_resource_absent(handle)?;
+                }
             }
-            // Pending ordinary GC stays visible to the shared Delete operation.
+            // Confirm the entire creation inventory after ordinary deletion.
             if self
                 .creation_handles(project, instance, effects)?
                 .is_empty()

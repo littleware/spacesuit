@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-09-28'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -233,16 +233,18 @@ And every exact retry converges without crossing the second environment or insta
   ready/unavailable state, fenced Radio writer ownership, worker-quiescence
   receipt, and exact cleanup identity/receipts.
 - Validation rules: display names never identify targets; project,
-  environment, workspace, app-server, Codex thread, provider attachment, SSH,
-  generation, and Radio lease IDs are immutable and cross-checked on every action.
+  environment, workspace, app-server, Codex thread and provider attachment
+  identify the intended destination. Authentication and effective permissions
+  authorize commands. Cached runtime generations and plan/driver observations
+  do not impose another connected-client gate.
 
 ## Error handling
 
-- Registration, target, plan, generation, port, Radio lease, provider, and
-  Controller-capability conflicts fail closed before model input or mutation.
-- Stop, relaunch, or removal with stale route, environment, credential, or
-  profile generation fails before runtime or cross-store mutation; a matching
-  already-absent record is an idempotent outcome rather than adoption.
+- Registration, destination, port, Radio journal lease, provider and actual
+  capability conflicts fail before model input or mutation. Lifecycle commands
+  resolve current owned Controller facts automatically; a cached revision does
+  not require owner repair. In-flight effects retain their own journal and
+  ownership checks. A matching already-absent record is an idempotent outcome.
 - Failure of one project, environment, or thread never stops, rebinds, or
   changes another unless the owner invokes a separately authorized aggregate
   action.

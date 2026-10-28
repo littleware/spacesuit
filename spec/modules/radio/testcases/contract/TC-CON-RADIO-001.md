@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-07'
+updated: '2026-10-27'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -93,10 +93,10 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    crossed command/binding shape. Validate compatibility records
    containing the Radio-Hub native Rust client, exact runtime/generated-schema
    digests, and no SDK fields. Handshake the environment session with the same
-   trusted project/environment/app-server/generation identity, then exercise
+   observations and with different older/newer cached observations, then exercise
    only `app-server-send`, `app-server-poll`, bounded attachment staging/removal,
    and bounded result-drop prepare/collect/removal. Reject wrong credentials,
-   versions, identities, generations, lengths, digests, request-ID reuse with
+   unsupported versions, lengths, digests, request-ID reuse with
    changed content, arbitrary paths, shell, PTY, forwarding, lifecycle, and
    cross-environment operations. Verify the Hub route holds only its provider
    and environment-session authorities, exposes no lifecycle operation, and
@@ -106,7 +106,7 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    capability-gated request-user-input events carry the exact turn target and
    pending request ref, and that no driver cancel exists. Round-trip exact
    inner-approval and question response commands. Reject forged, replayed,
-   stale, wrong-owner, wrong-plan, and wrong-Radio-fence responses; reject any
+   resolved, wrong-owner, and wrong-Radio-fence responses; reject any
    approval that could widen outer authority. Drive ordinary factory capability
    negotiation through native feature discovery; a test-only capability override
    is insufficient. Preserve descriptions and custom-answer allowance through
@@ -125,7 +125,8 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    and invalidation of every later Hub correlation on
    `serverRequest/resolved`.
    Under displacement, validate reconnect and exact-thread read/resume on the
-   same app-server process. Reject changed process or generation, wrong thread,
+   same app-server process and after service replacement. Accept changed process
+   or environment observations without manual synchronization. Reject wrong thread,
    stale turn, stale request, stale Radio fence, and stale signed correlation;
    do not reject client presence or reconnect. Make no connected-client
    enumeration, eviction, exclusion, or reconnection-prevention assertion.

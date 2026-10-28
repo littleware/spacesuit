@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-03'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-007]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
@@ -155,13 +155,13 @@ When the Hub presents fixed Block Kit actions or a modal in the attached convers
 Then the interaction carries a signed opaque correlation and no model-authored action identifier
 And only the exact route owner's Slack-signed response can produce the normalized pending-request action
 
-Given a forged copied stale replayed wrong-owner wrong-thread wrong-plan or wrong-fence interaction
+Given a forged replayed expired wrong-owner wrong-thread or wrong-fence interaction
 When the adapter or Hub validates it
 Then it is rejected visibly and no app-server response is sent
 
 Given one exact Codex turn is active in the attached thread
 When the owner selects the fixed Steer or Interrupt control
-Then the signed single-use interaction resolves only that active turn plan and fence
+Then the signed single-use interaction resolves only that active turn and journal fence
 And steer collects bounded text in a Hub-authored modal while interrupt accepts no caller text
 And stale forged replayed wrong-owner or terminal-turn controls perform no Codex action
 ```

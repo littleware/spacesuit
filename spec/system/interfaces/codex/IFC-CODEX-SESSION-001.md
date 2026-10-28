@@ -7,16 +7,24 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
-version: 10.0.1
+updated: '2026-10-27'
+version: 11.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 9.x
+breaking_change_from: 10.x
 deprecation_date: null
 ---
 
 # IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
+
+## Connected-client compatibility correction
+
+Revision 11 removes cached lifecycle agreement from client connection authority.
+Existing wire and saved observation formats remain readable. Deploy the corrected
+components; no client generation entry, reconciliation ceremony or new protocol
+is required. Actual authentication, supported operations and effective permissions
+remain mandatory.
 
 ## Associated contract files
 
@@ -95,7 +103,7 @@ fingerprint and requires all affected interface reviews.
   MCP, shell, Git, and subagent execution. Its exact binary and version are
   verified against either the image baseline or the managed installed package.
 - INV-6: Radio reaches the existing app-server only through the selected
-  environment's private authenticated generation-fenced session. That endpoint
+  environment's private authenticated session under FR-CODEX-005-TRANSPORT. That endpoint
   exposes documented app-server frames and bounded attachment/result
   operations, not a general listener or forwarding path. CLI Remote retains its
   authenticated host-loopback WebSocket path. Desktop reaches the same
@@ -192,7 +200,7 @@ fingerprint and requires all affected interface reviews.
 | `CDX_PAIR_MISMATCH` | An asset, host cell, shared architecture, or compatibility record contradicts the canonical compatibility-pair key or image identity. | No |
 | `CDX_INCOMPATIBLE` | Initialization or a required operation fails for the observed client/runtime tuple. | No for that tuple |
 | `CDX_TRANSPORT_LOST` | The opaque protected transport disconnected. | Yes for the authenticated same boot while verified or eligible for ADR-013 continuation |
-| `CDX_SESSION_STALE` | The environment, authenticated session, or app-server generation no longer matches the route. | After exact route reconciliation |
+| `CDX_SESSION_STALE` | Historical record code; cached lifecycle differences no longer deny connection or commands. | Not emitted for connected-client commands |
 | `CDX_ENFORCEMENT_BLOCKED` | Identity or protection requires closed admission. | Only after current unchanged-plan admission inspection/comparison |
 | `CDX_UNSUPPORTED_ARGUMENT` | A documented protected or incompatible argument combination was supplied. | No |
 

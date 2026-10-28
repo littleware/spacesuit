@@ -154,6 +154,15 @@ pub struct TargetedControl {
     pub radio_fence: RadioFence,
 }
 
+impl TargetedControl {
+    pub(crate) fn same_turn(&self, other: &Self) -> bool {
+        self.radio_job_id == other.radio_job_id
+            && self.turn_ref == other.turn_ref
+            && self.turn_generation == other.turn_generation
+            && self.radio_fence == other.radio_fence
+    }
+}
+
 impl From<&ActiveTurn> for TargetedControl {
     fn from(turn: &ActiveTurn) -> Self {
         Self {
@@ -1105,13 +1114,6 @@ impl RadioCore {
     }
 
     fn authorize_workload_admission(&self) -> Result<(), RadioError> {
-        if self.current_plan_fingerprint != self.binding.target.plan_fingerprint {
-            return Err(RadioError::new(
-                RadioErrorCode::PlanDrift,
-                false,
-                "Radio binding does not match the current resolved plan",
-            ));
-        }
         if !self.enforcement_healthy {
             return Err(RadioError::new(
                 RadioErrorCode::Authority,
@@ -1189,14 +1191,11 @@ impl RadioCore {
                 "no exact active Codex turn exists",
             )
         })?;
-        if turn.radio_fence != self.binding.radio_fence
-            || turn.app_server_process_generation
-                != self.binding.target.app_server_process_generation
-        {
+        if turn.radio_fence != self.binding.radio_fence {
             return Err(RadioError::new(
                 RadioErrorCode::StaleTurn,
                 false,
-                "active Codex turn generation is stale",
+                "active Codex turn belongs to another Radio writer",
             ));
         }
         Ok(turn.into())
@@ -1255,10 +1254,7 @@ impl RadioCore {
                 "interactive response correlation expired",
             ));
         }
-        if pending.kind != expected_kind
-            || pending.plan_fingerprint != self.current_plan_fingerprint
-            || pending.radio_fence != self.binding.radio_fence
-        {
+        if pending.kind != expected_kind || pending.radio_fence != self.binding.radio_fence {
             return Err(RadioError::new(
                 RadioErrorCode::Authority,
                 false,
@@ -1266,7 +1262,7 @@ impl RadioCore {
             ));
         }
         let target = self.exact_active_turn()?;
-        if target != pending.target {
+        if !target.same_turn(&pending.target) {
             return Err(RadioError::new(
                 RadioErrorCode::StaleTurn,
                 false,
@@ -1289,9 +1285,7 @@ impl RadioCore {
         };
         let mut seen = BTreeSet::new();
         for pending in self.pending_interactions.values().filter(|pending| {
-            pending.target == target
-                && pending.plan_fingerprint == self.current_plan_fingerprint
-                && pending.radio_fence == self.binding.radio_fence
+            pending.target.same_turn(&target) && pending.radio_fence == self.binding.radio_fence
         }) {
             let Some(request_ref) = pending.driver_request_ref.as_ref() else {
                 continue;
@@ -1742,7 +1736,6 @@ impl RadioCore {
                 active.radio_job_id.is_none()
                     && active.turn_ref == turn.turn_ref
                     && active.turn_generation == turn.turn_generation
-                    && active.app_server_process_generation == turn.app_server_process_generation
                     && active.radio_fence == turn.radio_fence
                     && self.binding.codex_thread_ref.as_ref() == Some(&thread_ref)
             })
@@ -1753,7 +1746,7 @@ impl RadioCore {
             self.register_active_turn(turn)?;
             let adopted_target = self.exact_active_turn()?;
             for pending in self.pending_interactions.values_mut() {
-                if pending.target == observed_target {
+                if pending.target.same_turn(&observed_target) {
                     pending.target = adopted_target.clone();
                 }
             }
@@ -1792,8 +1785,6 @@ impl RadioCore {
     ) -> Result<bool, RadioError> {
         if turn.radio_job_id.is_some()
             || turn.radio_fence != self.binding.radio_fence
-            || turn.app_server_process_generation
-                != self.binding.target.app_server_process_generation
             || turn.turn_generation == 0
             || self
                 .binding
@@ -1810,7 +1801,6 @@ impl RadioCore {
         if let Some(active) = self.active_turn.as_ref() {
             if active.turn_ref == turn.turn_ref
                 && active.turn_generation == turn.turn_generation
-                && active.app_server_process_generation == turn.app_server_process_generation
                 && active.radio_fence == turn.radio_fence
             {
                 return Ok(false);
@@ -1843,8 +1833,6 @@ impl RadioCore {
 
     fn register_active_turn(&mut self, turn: ActiveTurn) -> Result<(), RadioError> {
         if turn.radio_fence != self.binding.radio_fence
-            || turn.app_server_process_generation
-                != self.binding.target.app_server_process_generation
             || turn.turn_generation == 0
             || self.active_turn.is_some()
         {
@@ -2295,9 +2283,8 @@ impl RadioCore {
             && self.next_driver_sequence == 0
     }
 
-    /// Rebind durable Radio state to a replacement realization of the same
-    /// logical environment. An exact retry is idempotent; a real rebase must
-    /// never move generations backward and requires quiescent driver state.
+    /// Refresh observations of the authenticated runtime without changing
+    /// command authority or replaying work. An exact retry is idempotent.
     pub fn rebase_runtime_target(
         &mut self,
         target: LocalBindingTarget,
@@ -2321,15 +2308,6 @@ impl RadioCore {
         }
         if current == &target {
             return Ok(false);
-        }
-        if target.environment_generation < current.environment_generation
-            || target.app_server_process_generation < current.app_server_process_generation
-        {
-            return Err(RadioError::new(
-                RadioErrorCode::DriverConflict,
-                false,
-                "replacement runtime generations moved backward or crossed",
-            ));
         }
         let retained_active = confirmed_turn.is_some_and(|confirmed| {
             self.active_turn.as_ref().is_some_and(|active| {
@@ -2356,16 +2334,14 @@ impl RadioCore {
                 "recovered command does not match dispatched work",
             ));
         }
-        let retained = retained_active || recovered_job.is_some();
-        if !self.is_quiescent_for_environment_restart() && !retained {
+        if confirmed_turn.is_some() && !retained_active && recovered_job.is_none() {
             return Err(RadioError::new(
                 RadioErrorCode::DriverConflict,
                 false,
-                "runtime generations cannot advance while driver work is active",
+                "confirmed turn does not match retained or recovered work",
             ));
         }
         let plan_changed = current.plan_fingerprint != target.plan_fingerprint;
-        self.validate_runtime_authorization(&target, retained, recovered_job)?;
         if plan_changed {
             self.current_plan_fingerprint = target.plan_fingerprint.clone();
         }
@@ -2378,39 +2354,6 @@ impl RadioCore {
         }
         self.binding.target = target;
         Ok(true)
-    }
-
-    fn validate_runtime_authorization(
-        &self,
-        target: &LocalBindingTarget,
-        retained: bool,
-        recovered_job: Option<&RadioId>,
-    ) -> Result<(), RadioError> {
-        let current = &self.binding.target;
-        let authorization_changed = current.plan_fingerprint != target.plan_fingerprint
-            || current.driver_compatibility_key != target.driver_compatibility_key;
-        // Observing a proven existing turn grants no authority to dispatch a
-        // different waiting command under the refreshed runtime observations.
-        let retained_job = self
-            .active_turn
-            .as_ref()
-            .filter(|_| retained)
-            .and_then(|turn| turn.radio_job_id.as_ref())
-            .or(recovered_job);
-        if authorization_changed
-            && ((self.active_turn.is_some() && !retained)
-                || self
-                    .jobs
-                    .values()
-                    .any(|job| !job.state.is_terminal() && Some(&job.job_id) != retained_job))
-        {
-            return Err(RadioError::new(
-                RadioErrorCode::PlanDrift,
-                false,
-                "runtime authorization cannot change while admitted work is waiting",
-            ));
-        }
-        Ok(())
     }
 
     pub fn advance_app_server_process_generation(
@@ -2603,8 +2546,6 @@ impl RadioCore {
         if let Some(turn) = &snapshot.active_turn {
             if turn.turn_generation == 0
                 || turn.radio_fence != snapshot.binding.radio_fence
-                || turn.app_server_process_generation
-                    != snapshot.binding.target.app_server_process_generation
                 || turn.radio_job_id.as_ref().is_some_and(|job_id| {
                     jobs.get(job_id).is_none_or(|job| {
                         !matches!(job.state, JobState::Running | JobState::CancelRequested)
@@ -2675,8 +2616,9 @@ impl RadioCore {
         let mut pending_interactions = BTreeMap::new();
         for record in snapshot.pending_interactions {
             if record.value.radio_fence != snapshot.binding.radio_fence
-                || record.value.plan_fingerprint != snapshot.current_plan_fingerprint
-                || active_interaction_target.as_ref() != Some(&record.value.target)
+                || active_interaction_target
+                    .as_ref()
+                    .is_none_or(|active| !active.same_turn(&record.value.target))
                 || matches!(
                     record.value.kind,
                     PendingInteractionKind::InnerApproval
@@ -2836,10 +2778,7 @@ impl RadioCore {
 
     #[must_use]
     pub fn workload_admission_open(&self) -> bool {
-        self.enabled
-            && self.enforcement_healthy
-            && !self.reconciliation_gap
-            && self.current_plan_fingerprint == self.binding.target.plan_fingerprint
+        self.enabled && self.enforcement_healthy && !self.reconciliation_gap
     }
 
     #[must_use]
@@ -3731,10 +3670,7 @@ mod tests {
             |core| core.enabled = false,
             |core| core.enforcement_healthy = false,
             |core| core.reconciliation_gap = true,
-            |core| core.current_plan_fingerprint = Digest::of_text("changed-plan"),
-            |core| core.binding.target.plan_fingerprint = Digest::of_text("changed-binding-plan"),
             |core| core.binding.radio_fence = RadioFence::new(2).unwrap(),
-            |core| core.binding.target.app_server_process_generation = 2,
             |core| core.active_turn = None,
             |core| core.active_turn.as_mut().unwrap().turn_generation = 2,
             |core| {
@@ -3747,13 +3683,6 @@ mod tests {
                     .next()
                     .unwrap()
                     .driver_request_ref = None
-            },
-            |core| {
-                core.pending_interactions
-                    .values_mut()
-                    .next()
-                    .unwrap()
-                    .plan_fingerprint = Digest::of_text("stale-plan")
             },
             |core| {
                 core.pending_interactions
@@ -3793,6 +3722,41 @@ mod tests {
                 "mutation {index}"
             );
             assert_eq!(changed.pending_interactions.len(), 1);
+        }
+    }
+
+    #[test]
+    fn pending_approval_survives_different_cached_runtime_and_plan_observations() {
+        for process in [1, 5] {
+            let (mut core, approval, _, at) = home_pending_core();
+            core.binding.target.environment_generation = process;
+            core.binding.target.app_server_process_generation = process;
+            core.current_plan_fingerprint = Digest::of_text("current-plan");
+            core.binding.target.plan_fingerprint = Digest::of_text("cached-plan");
+            let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+            assert!(
+                restored
+                    .authorized_pending_owner_interaction(
+                        &approval,
+                        super::PendingOwnerRequestKind::Approval,
+                        &at,
+                    )
+                    .is_some()
+            );
+            assert!(matches!(
+                restored
+                    .ingest(envelope(
+                        "answer",
+                        "answer-message",
+                        at.as_str(),
+                        InboundAction::InnerApprovalResponse {
+                            interaction_correlation_ref: approval,
+                            decision: ApprovalDecision::Deny,
+                        },
+                    ))
+                    .unwrap(),
+                IngestDisposition::Accepted { .. }
+            ));
         }
     }
 
@@ -3879,7 +3843,7 @@ mod tests {
 
     // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: attention follows unresolved requests.
     #[test]
-    fn pending_attention_survives_control_expiry_but_clears_on_resolution_or_drift() {
+    fn pending_attention_survives_observation_changes_but_clears_on_resolution() {
         let mut core = RadioCore::new(binding());
         core.register_observed_turn(
             OpaqueRef::new("attention-thread").unwrap(),
@@ -3934,10 +3898,7 @@ mod tests {
             }
         );
         restored.current_plan_fingerprint = Digest::of_text("changed-plan");
-        assert_eq!(
-            restored.pending_owner_requests(),
-            super::PendingOwnerRequests::default()
-        );
+        assert_eq!(restored.pending_owner_requests().approvals, 1);
         core.reconciliation_gap = true;
         assert_eq!(
             core.pending_owner_requests(),
@@ -3999,7 +3960,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_drift_and_unhealthy_enforcement_close_workload_admission() {
+    fn current_permissions_apply_independently_of_cached_plan_observations() {
         let mut core = RadioCore::new(binding());
         core.set_current_plan_fingerprint(Digest::of_text("changed"));
         assert!(matches!(
@@ -4010,8 +3971,7 @@ mod tests {
                 message("blocked"),
             ))
             .unwrap(),
-            IngestDisposition::Rejected { error, .. }
-                if error.code == RadioErrorCode::PlanDrift
+            IngestDisposition::Accepted { .. }
         ));
         assert!(
             core.ingest(envelope(
@@ -4064,7 +4024,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_generation_rebase_is_forward_idempotent_and_quiescent() {
+    fn runtime_observations_refresh_in_either_direction_without_replaying_work() {
         let mut core = RadioCore::new(binding());
         let original = core.binding().target.clone();
         let mut restarted = original.clone();
@@ -4088,10 +4048,8 @@ mod tests {
 
         let mut stale = refreshed.clone();
         stale.environment_generation = 1;
-        assert_eq!(
-            core.rebase_runtime_target(stale).unwrap_err().code,
-            RadioErrorCode::DriverConflict
-        );
+        assert!(core.rebase_runtime_target(stale).unwrap());
+        assert_eq!(core.binding().target.environment_generation, 1);
 
         let mut wrong_target = refreshed.clone();
         wrong_target.stable_app_server_id = id("other-app-server");
@@ -4111,15 +4069,15 @@ mod tests {
         let mut next = refreshed;
         next.environment_generation = 3;
         next.app_server_process_generation = 3;
-        assert_eq!(
-            core.rebase_runtime_target(next).unwrap_err().code,
-            RadioErrorCode::DriverConflict
-        );
-        assert_eq!(core.binding().target.app_server_process_generation, 2);
+        assert!(core.rebase_runtime_target(next).unwrap());
+        assert_eq!(core.binding().target.app_server_process_generation, 3);
+        assert_eq!(core.job(&id("job-1")).unwrap().state, JobState::Dispatched);
+        assert!(core.job(&id("job-1")).unwrap().command_id.is_none());
+        assert!(core.take_next_queued().is_none());
     }
 
     #[test]
-    fn reconnect_rebases_only_the_confirmed_turn_without_authorizing_waiting_work() {
+    fn reconnect_preserves_proven_work_and_queued_input_across_changed_observations() {
         // TC-INT-RADIO-001: exact active proof preserves work and retires old controls.
         let mut core = RadioCore::new(binding());
         core.ingest(envelope(
@@ -4173,15 +4131,18 @@ mod tests {
                 message("queued work"),
             ))
             .unwrap();
-        let waiting_before = waiting.snapshot_bytes().unwrap();
-        assert_eq!(
+        assert!(
             waiting
-                .rebase_runtime_target_after_reconnect(replacement.clone(), Some(&confirmed), None)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::PlanDrift
+                .rebase_runtime_target_after_reconnect(replacement.clone(), Some(&confirmed), None,)
+                .unwrap()
         );
-        assert_eq!(waiting.snapshot_bytes().unwrap(), waiting_before);
+        assert_eq!(
+            waiting.job(&id("job-waiting")).unwrap().state,
+            JobState::Queued
+        );
+        assert_eq!(waiting.active_turn().unwrap().turn_ref, confirmed.turn_ref);
+        waiting.finish_active_turn(JobState::Succeeded).unwrap();
+        assert_eq!(waiting.take_next_queued(), Some(id("job-waiting")));
         assert!(
             core.rebase_runtime_target_after_reconnect(replacement, Some(&confirmed), None)
                 .unwrap()
@@ -4195,7 +4156,7 @@ mod tests {
     }
 
     #[test]
-    fn authorization_refresh_rejects_queued_and_attachment_pending_work() {
+    fn observation_refresh_preserves_queued_and_attachment_pending_work() {
         let mut refreshed = binding().target;
         refreshed.plan_fingerprint = Digest::of_text("plan-2");
         refreshed.driver_compatibility_key = Digest::of_text("driver-2");
@@ -4209,15 +4170,8 @@ mod tests {
                 message("run under the admitted plan"),
             ))
             .unwrap();
-        let queued_before = queued.snapshot_bytes().unwrap();
-        assert_eq!(
-            queued
-                .rebase_runtime_target(refreshed.clone())
-                .unwrap_err()
-                .code,
-            RadioErrorCode::PlanDrift
-        );
-        assert_eq!(queued.snapshot_bytes().unwrap(), queued_before);
+        assert!(queued.rebase_runtime_target(refreshed.clone()).unwrap());
+        assert_eq!(queued.take_next_queued(), Some(id("job-queued")));
 
         let mut attachment_pending = RadioCore::new(binding());
         assert!(matches!(
@@ -4226,28 +4180,29 @@ mod tests {
                 .unwrap(),
             super::AttachmentIntentDisposition::Pending { .. }
         ));
-        let attachment_before = attachment_pending.snapshot_bytes().unwrap();
+        assert!(attachment_pending.rebase_runtime_target(refreshed).unwrap());
         assert_eq!(
             attachment_pending
-                .rebase_runtime_target(refreshed)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::PlanDrift
+                .job(&attachment_intent().job_id)
+                .unwrap()
+                .state,
+            JobState::AttachmentPending
         );
-        assert_eq!(
-            attachment_pending.snapshot_bytes().unwrap(),
-            attachment_before
+        assert!(
+            RadioCore::restore(&attachment_pending.snapshot_bytes().unwrap())
+                .unwrap()
+                .workload_admission_open()
         );
     }
 
     #[test]
-    fn generation_only_rebase_preserves_detected_plan_drift_with_queued_work() {
+    fn changed_cached_plan_does_not_gate_queued_work_after_runtime_refresh() {
         let mut core = RadioCore::new(binding());
         core.ingest(envelope(
             "job-queued",
             "message-queued",
             "2026-08-23T18:00:00Z",
-            message("remain fenced after plan drift"),
+            message("continue after observations change"),
         ))
         .unwrap();
         let drifted_plan = Digest::of_text("plan-2");
@@ -4259,8 +4214,8 @@ mod tests {
         assert!(core.rebase_runtime_target(restarted).unwrap());
 
         assert_eq!(core.current_plan_fingerprint, drifted_plan);
-        assert!(!core.workload_admission_open());
-        assert_eq!(core.job(&id("job-queued")).unwrap().state, JobState::Queued);
+        assert!(core.workload_admission_open());
+        assert_eq!(core.take_next_queued(), Some(id("job-queued")));
     }
 
     #[test]
