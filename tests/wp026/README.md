@@ -1,5 +1,15 @@
 # WP-026 qualification harness transfer
 
+## Current Windows candidate (2026-10-28)
+
+The [Windows qualification report](windows-final.md) records the `5521022c`
+production candidate: native AMD64 lifecycle and public removal selections passed,
+but later client/input checks failed and Strong peer restart returned `RTC_RUNTIME`.
+Public uninstall could not complete from that state. The independent cleanup
+check stopped the campaign; the owned nodes are stopped with state preserved.
+Required remaining Windows assertions and G12 are unproven. The report also
+records the pre-existing fixture SSH files removed by public test cleanup.
+
 ## Current manual-client closeout (2026-10-27)
 
 The owner-manual Desktop and phone checklist is **complete**. The corrected

@@ -229,7 +229,12 @@ impl Environment {
             receipt.outcome == RuntimeControllerOutcome::Restarted
                 && receipt.running == Some(true)
                 && receipt.environment_generation
-                    == self.current.environment_generation.checked_add(1)
+                    == self.current.environment_generation.checked_add(1),
+            "peer restart receipt: outcome={:?}, running={:?}, generation={:?}, previous_generation={}",
+            receipt.outcome,
+            receipt.running,
+            receipt.environment_generation,
+            self.current.environment_generation,
         );
         let current = update::connection(&admin, &self.project, &self.environment);
         assert!(Some(current.environment_generation) == receipt.environment_generation);

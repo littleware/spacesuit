@@ -214,6 +214,7 @@ pub(super) fn model_command(project: &Id, thread: Option<&str>, prompt: &str) ->
     started.expect("actual upstream thread identity")
 }
 
+#[track_caller]
 pub(super) fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
     let output_limit = MODEL_OUTPUT_BYTES.to_string();
     let mut args = vec![

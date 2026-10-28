@@ -47,6 +47,17 @@ Live service recovery/overhead, complete K32 supply-chain coverage and the final
 owner G12 verdict still require their own evidence. A passing Windows subset
 cannot close those requirements.
 
+Windows execution checkpoint (2026-10-28): candidate `5521022c` passed the native
+AMD64 lifecycle and public removal selections. Later native continuation and
+live-input checks failed. Strong networking passed its first packet placement,
+then peer restart returned `RTC_RUNTIME`; public uninstall remained incomplete
+on two explicit resumptions. The independent cleanup check stopped subsequent
+selections. The owned nodes are stopped with state retained for repair. The
+separate harness report records exact outcomes, unexecuted assertions, bounded
+adapter repairs and native-file preservation exceptions. This checkpoint is FAIL,
+not complete Windows qualification or T005–T008/G12 acceptance. Preserve the
+earlier accepted Mac manual-client closeout.
+
 ## Connected-client authority correction (2026-10-27)
 
 Owner direction: "If we are connected, any client can command an environment."
