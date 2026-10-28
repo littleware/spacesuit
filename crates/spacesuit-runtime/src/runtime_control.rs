@@ -7015,6 +7015,65 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         Ok(Some((receipt, connection)))
     }
 
+    /// An ordinary retry has its own public receipt, but cannot replace the
+    /// physical identity of an unfinished, journalled workspace operation.
+    fn workspace_launch_request(
+        &self,
+        request: &spacesuit_core::runtime_control::CreateFreshRequest,
+        instance: &EnvironmentInstanceId,
+        environment: &Id,
+        rebuild: bool,
+    ) -> Result<spacesuit_core::runtime_control::CreateFreshRequest, HostControlError> {
+        let Some(progress) = self
+            .backend
+            .state
+            .physical_effect
+            .as_ref()
+            .filter(|progress| progress.resources.environment_id() == environment)
+        else {
+            return Ok(request.clone());
+        };
+        for original in self
+            .controller
+            .runtime_launch_attempts(&request.project_id, instance)
+        {
+            let effect = spacesuit_core::backend::effect_identity(
+                &spacesuit_core::backend::launch_operation_id(&original)?,
+                "ensure-workspace",
+            )?;
+            if effect
+                != (
+                    progress.operation_id.clone(),
+                    progress.idempotency_key.clone(),
+                )
+            {
+                continue;
+            }
+            let outcome = self
+                .controller
+                .fresh_receipt(&original.idempotency_key)?
+                .outcome;
+            if !matches!(
+                outcome,
+                spacesuit_core::runtime_control::FreshOutcome::Pending
+                    | spacesuit_core::runtime_control::FreshOutcome::Uncertain
+            ) {
+                continue;
+            }
+            let mut selected = request.clone();
+            selected.idempotency_key = original.idempotency_key.clone();
+            if selected != original
+                || (rebuild && original.idempotency_key != request.idempotency_key)
+            {
+                return Err(HostControlError::invalid(
+                    "unfinished workspace operation must be recovered with its original launch inputs before changing them",
+                ));
+            }
+            return Ok(original);
+        }
+        Ok(request.clone())
+    }
+
     fn launch_registered_project(
         &mut self,
         request: &spacesuit_core::runtime_control::CreateFreshRequest,
@@ -7220,8 +7279,10 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         } else {
             selection.image
         };
+        let workspace_request =
+            self.workspace_launch_request(request, instance, environment_id, launch.rebuild)?;
         let ensure_effect = spacesuit_core::backend::effect_identity(
-            &spacesuit_core::backend::launch_operation_id(request)?,
+            &spacesuit_core::backend::launch_operation_id(&workspace_request)?,
             "ensure-workspace",
         )?;
         if let Some(progress) = self
@@ -7240,8 +7301,8 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             ensure.prior = Some(progress.resources.clone());
         }
         let operation = RuntimeEffect {
-            operation_id: spacesuit_core::backend::launch_operation_id(request)?,
-            idempotency_key: request.idempotency_key.clone(),
+            operation_id: spacesuit_core::backend::launch_operation_id(&workspace_request)?,
+            idempotency_key: workspace_request.idempotency_key.clone(),
             plan: &project.plan,
             staged_runtime: prior
                 .filter(|entry| {
@@ -9354,6 +9415,7 @@ mod tests {
         hub_attachment_missing: bool,
         hub_route: Option<serde_json::Value>,
         calls: Vec<&'static str>,
+        workspace_effects: Vec<(Id, Id)>,
         environments: BTreeMap<Id, DockerResourceSet>,
         app_servers: BTreeMap<Id, AppServerProcess>,
         fail_next_inspect: bool,
@@ -10384,6 +10446,9 @@ mod tests {
                 input.configuration.network_control_enabled()
             );
             state.calls.push("realize");
+            state
+                .workspace_effects
+                .push((effect.operation_id.clone(), effect.idempotency_key.clone()));
             let envelope = spacesuit_core::backend::ProviderRequestEnvelope::new(
                 spacesuit_core::backend::ProviderKind::Docker,
                 if input.prior.is_some() {
@@ -14161,6 +14226,75 @@ mod tests {
             .environments
             .insert(resources.environment_id.clone(), resources);
         (launch, release)
+    }
+
+    #[test]
+    fn native_launch_retry_preserves_recorded_workspace_operation_after_reopen() {
+        for changed_inputs in [false, true] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            let (launch, _) = cached_native_launch(&mut service, &fake);
+            let original = launch.request().unwrap();
+            let effect = spacesuit_core::backend::effect_identity(
+                &spacesuit_core::backend::launch_operation_id(&original).unwrap(),
+                "ensure-workspace",
+            )
+            .unwrap();
+            service.launch_prepared(launch.clone()).unwrap();
+            let (failed, _) = service.execute_pending_runtime_launch().unwrap().unwrap();
+            assert_eq!(
+                failed.outcome,
+                spacesuit_core::runtime_control::FreshOutcome::Uncertain
+            );
+            let environment = failed.environment_id.as_ref().unwrap();
+            service.backend.state.physical_effect = Some(PhysicalEffectProgress {
+                operation_id: effect.0.clone(),
+                idempotency_key: effect.1.clone(),
+                resources: fake.lock().unwrap().environments[environment].clone(),
+            });
+            service.backend.store.save(&service.backend.state).unwrap();
+            drop(service);
+            let mut service = open_recovery_service(&root, &fake);
+            let mut retry = launch;
+            retry.idempotency_key = Id::new("ordinary-launch-retry").unwrap();
+            if changed_inputs {
+                retry.project.image =
+                    ContainerImage::new(format!("fixture@sha256:{}", "b".repeat(64))).unwrap();
+            }
+            service.launch_prepared(retry.clone()).unwrap();
+            fake.lock().unwrap().workspace_effects.clear();
+            let (retried, _) = service.execute_pending_runtime_launch().unwrap().unwrap();
+            assert_eq!(retried.idempotency_key, retry.idempotency_key);
+            assert_eq!(
+                service
+                    .controller
+                    .fresh_receipt(&original.idempotency_key)
+                    .unwrap(),
+                &failed
+            );
+            let effects = fake.lock().unwrap().workspace_effects.clone();
+            if changed_inputs {
+                assert!(effects.is_empty());
+                assert!(
+                    retried
+                        .diagnostic
+                        .as_deref()
+                        .unwrap()
+                        .contains("unfinished workspace operation")
+                );
+            } else {
+                assert_eq!(effects, vec![effect]);
+                // The existing protocol fixture stops after workspace realization.
+                assert!(
+                    retried
+                        .diagnostic
+                        .as_deref()
+                        .unwrap()
+                        .contains("register-remote-project")
+                );
+            }
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

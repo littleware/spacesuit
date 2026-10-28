@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-26'
+updated: '2026-10-27'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -36,6 +36,92 @@ validation in 56.859 s with the unchanged accepted enforcement root.
 
 ## Remaining Mac verification campaign (2026-10-26)
 
+The K18 Mac continuation exposed an immediate absence check after deleting
+non-Pod resources from an unfinished creation. Reuse the existing bounded,
+UID-checked deletion wait for pending deletions in the Kubernetes provider's
+partial-creation cleanup path. Keep the original journal, ownership, quotas and
+uncertainty on timeout or failed observation; add no retry protocol or new
+interface. The expected production footprint is that existing cleanup function
+and this plan note. Run focused provider validation and the unchanged installed
+K18 failure/cleanup journey with a locally inspectable, cluster-unavailable
+image input. Rebuild the affected native CLI and Controller, retain unaffected
+image pins, and keep fixture inputs and execution evidence in the harness PR.
+
+The continued installation checks exposed a cleanup race: writing the probe's
+completion marker can terminate its primary container before the exec reply is
+validated. Retain the marker command result, but resolve cleanup only from the
+existing bounded observation of the original Pod UID and container termination.
+Do not replay the command or accept failed/unknown observation as termination.
+Keep exact network retirement and UID-fenced Pod/claim deletion. Split the existing
+packet-protection failure into static bounded details for installation state,
+hosting-API denial and allowed HTTPS reachability, preserving probe order, checks
+and fail-closed behavior. This bounded production repair affects the existing
+qualification cleanup/check functions and this plan, with no new interface,
+dependency, process or evidence store. Validate before implementation; run provider
+lint/tests, rebuild affected candidates, and verify installed setup, cleanup and
+the outstanding quota case. Keep the earlier failures and harness evidence separate.
+
+The K32 local artifact check reproduced the release workflow's missing Engine
+OS source inventory. Preserve each final image's original APK installed database
+alongside one shared static source-reference document under its existing notices
+directory. Use the current build stages and supplier metadata without adding a
+runtime tool, generator, dependency or service. The bounded production footprint
+is the three image Dockerfiles, that small metadata document and this plan;
+the four inventories total less than 400 KiB on the current ARM64 candidate.
+Validate before implementation. Verify copied inventory bytes against each
+image's actual package database, source-reference links and notice readability,
+then rerun the existing Engine artifact command locally. For the current live
+campaign, apply only those notice files over the immutable candidate parents and
+prove all existing layers and runtime configuration are preserved. Record new
+artifact identities separately; no package, executable, client or behavior change
+is authorized by this metadata correction. Keep complete license-review claims
+bounded by the actual evidence and retain source-reference limitations.
+
+The installed drift journey confirmed drop-all and stopped compute, but reopening
+the Controller replaced the retained successful halt proof with fresh timestamps
+and an evidence identity from a repeated absence observation. Preserve the first
+confirmed stopped proof for the same validated quiescence request and admission
+binding when subsequent observations reconfirm that stop. Continue upgrading an
+unverified proof when halt evidence first arrives; do not bypass any current
+ownership, absence, zero-replica, cutoff or state validation. A fresh admitted
+boot retains its existing separate admission path. This bounded production repair
+touches the existing Kubernetes quiescence recorder, its focused regression and
+this plan, without an interface, dependency, process or store change. Validate
+the intent, reproduce the proof-replacement regression, run provider tests/lint,
+rebuild the affected Controller and native binaries, and repeat the complete
+installed drift/reopen/recovery assertions. Keep harness changes and evidence in
+the separate harness PR.
+
+Validation on `02115514` plus this bounded amendment: trusted intent validation
+passed in 45.813 s. The selected halt-proof regression failed before the repair
+(one test, 0.01 s), then all 148 provider unit tests passed (2.51 s; six live cases
+ignored). Provider test-target Clippy passed with warnings denied (13.40 s).
+Trusted amended full validation passed in 49.966 s with the unchanged enforcement
+root, and formatting/whitespace checks passed. Installed proof retention and
+complete recovery still require the rebuilt candidate's live rerun.
+
+The Mac K11 interrupted replacement timed out after changing the retained
+StatefulSet's intent. Its next ordinary launch used a new physical operation,
+which could not reconcile that recorded partial replacement. Reuse the original
+ensure-workspace identity only when existing durable physical progress matches
+an admitted launch attempt for the same environment and unchanged public launch
+inputs. Keep exact transport receipts unchanged, reject changed inputs while
+that effect is unresolved, and retain all provider UID, ownership, intent and
+template checks. This repair uses the existing Controller history and backend
+progress record; it adds no interface, store, process or dependency. Add focused
+reopen/retry and changed-input regressions, validate locally, rebuild the affected
+Controller, and verify recovery of the retained failed fixture before repeating
+the complete K11 journey. Keep harness corrections and results in its own PR.
+
+This amendment passed trusted intent validation on `c90f935` in 46.067 s.
+The retry/reopen regression reproduced the changed physical effect identity
+before the repair and passed afterward (1.10 s). Workspace formatting and
+all-target/all-feature Clippy passed; the complete workspace/all-feature run
+passed 1,659 tests with 32 ignored using the established two test threads. An
+earlier unconstrained-parallel run hit the runtime-settings lock in a separate
+core cleanup test; retain that failure. Trusted amended validation passed in
+46.564 s. Installed recovery and complete K11 remain to be run with the new image.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
@@ -52,6 +138,17 @@ checks, preserving assertions and cleanup. Expect a small set of test-only sourc
 edits, concise evidence, four native candidate images and one disposable k3d cell;
 no new product process, dependency, interface or retained store. Remove downloaded
 tooling, client profiles, images, credentials and raw outputs after verification.
+
+The owner approved one disposable official Codex 0.163.0 ARM64 reference image
+on 2026-10-26 for K23's real update to the current 0.164.0 candidate. Use the
+existing Default and Strong update journeys and preserve every update, useful
+work, identity and cleanup assertion. Keep the corrected K09 fixture intact
+while its owner UI steps are deferred; a separate temporary three-node cell
+isolates disruptive automatic checks without raising OrbStack's memory allocation.
+Both cells retain 2/3/3-GiB per-node limits on the same shared host. No new test
+service, product dependency or retained evidence store is introduced. Remove the
+automatic cell and reference image after those checks, and remove K09 after its
+owner actions and independent verification finish.
 
 Owner correction (2026-10-26): preserve OrbStack's current lower memory allocation
 and remove the historical 16-GiB prerequisite from Mac qualification. Freeze the
