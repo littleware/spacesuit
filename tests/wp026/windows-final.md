@@ -7,11 +7,40 @@ the separate `a92a6a21` harness with that production tree. Production executable
 and images are built from a clean archive of the production candidate; the test
 wiring and private fixture helpers remain separate.
 
-**Verdict: FAIL; Windows qualification is not complete.** Two installed selections
-passed. The native continuation and live-input selections failed, and the Strong
-network selection reached a confirmed `RTC_RUNTIME` restart failure followed by
-incomplete public uninstall. The independent cleanup check stopped the remaining
-queue. Required unexecuted assertions remain BLOCKED, not reused as passing.
+**Native Windows/AMD64 checks: PASS. Broader installed campaign: incomplete,
+with failed attempts.** The Windows source suite and native Default/Strong
+registration/work/restart/removal check passed. Those are the narrow native
+checks selected in the newer harness plan described below. Public removal also
+passed. The broader native continuation and live-input selections failed, and
+the Strong network selection returned `RTC_RUNTIME` on restart followed by
+incomplete public uninstall. The independent cleanup check stopped that queue.
+These observations do not establish a Windows regression or invalidate earlier
+accepted evidence. They remain unresolved; no aggregate G12 acceptance is claimed.
+
+## Harness lineage review (2026-10-28)
+
+After the owner questioned the harness selection, an exact tree comparison
+confirmed that the installed cases used the published PR #215 harness at
+`a92a6a21`. Integrating production through `2df70ac6` changed none of its
+`installation/live_tests` files. The model/update, live-input, network and fixture
+files used in the failed attempts are also unchanged in
+`codex/wp026-corrected-harness` at `4773fa8d`. That newer branch adds a service-repair
+selection and corrects Controller/Hub-loss interruption setup; those later
+selections were not reached by this campaign. It does not contain a replacement
+for the failed model, input or network cases.
+
+The newer branch's `740f70dd` plan selects Windows source checks and the existing
+native AMD64 registration/work/restart/removal test for its native continuation.
+Both have already passed locally here against the same frozen production
+`5521022c`. Its hosted workflow is not needed to duplicate these local results.
+The broader selection table below was a proposed impact rationale, not a completed
+assertion-level reuse decision. It should not make every planned repeat a new
+qualification obligation or reopen accepted Mac or earlier Windows results.
+
+The Windows continuation adapter mismatch and incorrect local editor path are
+specific harness/input findings. The settings-lock and restart/uninstall
+observations still need diagnosis before attributing them to a product defect.
+Keep their failed records separate from the passing narrow native verification.
 
 ## Scope and evidence rules
 
@@ -52,8 +81,8 @@ version is not substituted for a client observation. The native client is Codex
 
 All four production images have Linux AMD64 architecture and the exact production
 revision label. They were built locally from production Dockerfiles and imported
-into the owned cell. The campaign's build worker was stopped before performance
-measurement; the other Docker workloads remain running.
+into the owned cell. The campaign's build worker was stopped after image builds.
+K25 performance measurement was not executed.
 
 | Artifact | Immutable digest |
 | --- | --- |
@@ -144,6 +173,10 @@ repairs completed before the cleanup block. Full harness formatting still has
 pre-existing differences in transferred files; production formatting and the
 changed continuation file's formatting passed. Whitespace checks passed.
 
+The final release harness passed all 159 ordinary tests, with 61 installed tests
+ignored, in 25.32 s. Trusted full agent-profile validation of `fb659d25` against
+production `5521022c` passed in 421.997 s with the same enforcement root.
+
 The original restart journal records provider and terminal failure. Its retained
 receipt confirms that the failure was substantive, rather than merely the
 generation comparison in the harness assertion. Uninstall entered its normal
@@ -158,6 +191,11 @@ cell. Exact node/container identities were checked before stopping its three
 Docker nodes. Both workers exited 143; the server reached Docker's 30-second stop
 limit and exited 137. Their storage and bounded failure summary remain local for
 repair. This is preservation of a failed fixture, not successful cleanup.
+The task-owned idle image-import helper is also stopped. Both private Slack
+channels created by this attempt were checked against their recorded IDs, names,
+creator and creation times, then archived; independent API readback confirmed
+both archived states. Their removal from active use does not repair the retained
+Kubernetes installation.
 
 The final inventory found all 242 original Docker volumes and 12 of 13 original
 container IDs. The pre-existing Pulsar initializer had been recreated under its
@@ -171,7 +209,7 @@ baseline or reconstruct the original key identities by generating replacements.
 Before any continuation, protect remaining pre-existing fixture SSH files against
 the fixed-name harness cleanup. Production registration records remain unchanged.
 
-## Work still required
+## Open observations and planned selections
 
 Diagnose and repair the confirmed peer restart/uninstall failure while retaining
 its original request and resource identities. Restore the failed cell and prove
@@ -180,11 +218,12 @@ continuation with the corrected adapter, the live-input case with caller-locatio
 diagnostics, and Default networking with the verified VS Code CLI path. Repeat
 Strong networking through rebinding, fresh start and public removal.
 
-The stopped queue did not execute image-replacement interruption, Controller loss,
+The stopped broader queue did not execute image-replacement interruption, Controller loss,
 Hub loss, drift recovery, creation failures or Hub upgrade/rollback. The actual
 Slack client selections and K25 latency/resource campaign also remain unexecuted.
 The impact table above is a selection rationale, not a completed reuse approval
-or case-level PASS matrix. Complete that assertion-level disposition after the
-blocked selections; no K01–K35 aggregate, T005–T008 or G12 PASS is established.
+or case-level PASS matrix. Reconcile it with the accepted evidence and newer
+bounded continuation before requiring any further repeat. The narrow native
+verification passed; no K01–K35 aggregate, T005–T008 or G12 PASS is established.
 The separate complete K32 supply-chain and retained-service recovery/overhead
 requirements remain open. The accepted Mac Desktop/phone closeout is unchanged.

@@ -54,9 +54,15 @@ then peer restart returned `RTC_RUNTIME`; public uninstall remained incomplete
 on two explicit resumptions. The independent cleanup check stopped subsequent
 selections. The owned nodes are stopped with state retained for repair. The
 separate harness report records exact outcomes, unexecuted assertions, bounded
-adapter repairs and native-file preservation exceptions. This checkpoint is FAIL,
-not complete Windows qualification or T005–T008/G12 acceptance. Preserve the
-earlier accepted Mac manual-client closeout.
+adapter repairs and native-file preservation exceptions. The narrow Windows
+source checks and native AMD64 registration/work/restart/removal verification
+passed. The broader installed campaign remains incomplete with failed attempts;
+their causes are not established as Windows regressions. After the owner
+questioned the harness, exact comparison confirmed that the executed model,
+input and network cases match both the published Mac-tested harness and the newer
+corrected harness branch. Reconcile the broader selection rationale with accepted
+assertion-level reuse before requiring further repeats. Do not infer
+T005–T008/G12 acceptance or reopen the accepted Mac manual-client closeout.
 
 ## Connected-client authority correction (2026-10-27)
 

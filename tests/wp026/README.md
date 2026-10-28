@@ -3,11 +3,15 @@
 ## Current Windows candidate (2026-10-28)
 
 The [Windows qualification report](windows-final.md) records the `5521022c`
-production candidate: native AMD64 lifecycle and public removal selections passed,
-but later client/input checks failed and Strong peer restart returned `RTC_RUNTIME`.
+production candidate: Windows source checks, native AMD64 lifecycle and public
+removal selections passed. These cover the narrow native verification selected
+in the newer corrected harness plan. Broader client/input checks failed and
+Strong peer restart returned `RTC_RUNTIME`; their causes are not established as
+Windows regressions. The executed cases match the published Mac-tested harness.
 Public uninstall could not complete from that state. The independent cleanup
-check stopped the campaign; the owned nodes are stopped with state preserved.
-Required remaining Windows assertions and G12 are unproven. The report also
+check stopped the broader campaign; the owned nodes are stopped with state
+preserved. The broader planned repeats need an assertion-level reuse decision;
+they do not automatically reopen accepted evidence. G12 remains unproven. The report also
 records the pre-existing fixture SSH files removed by public test cleanup.
 
 ## Current manual-client closeout (2026-10-27)
