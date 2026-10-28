@@ -253,8 +253,8 @@ test compiled in 12m 06s, then installation qualification failed in 300.92 s
 waiting for its shared claim to provision. Its public removal helper also failed
 because the Controller had not been installed; the runner's unconditional
 cluster/image/volume cleanup passed. The original log omitted provisioner events,
-so the storage cause is not yet established. A short native storage preflight
-and bounded failure diagnostics are being added before expensive compilation.
+so the storage cause is not established. The corrected workflow includes a
+short native storage preflight and bounded failure diagnostics.
 The installed result remains pending; these failures are not counted as passes.
 
 The storage-only [run 40756870083]([historical workflow run])
@@ -263,8 +263,25 @@ was visible on all three nodes, and the original ConfigMap and exact
 node/namespace/PV inventory were restored before successful runner cleanup.
 No product image or test build ran. The root filesystem had about 12 GiB free
 of 72 GiB after node creation, and `/mnt` is on that same filesystem. A bounded
-four-GiB disposable pressure probe now checks the resource-pressure hypothesis;
-it is not an installed product acceptance result.
+four-GiB disposable pressure probe in
+[run 40758101705]([historical workflow run])
+did not produce DiskPressure within 120 seconds; its wait failed, all three
+nodes reported no disk or memory pressure, and its file and fixture were removed.
+It does not establish the original failure's cause or an acceptance result.
+
+The full retry keeps all four production release image builds and unchanged
+installed assertions. The storage preflight now waits for the actual provisioner
+and proves shared claim provisioning before compilation. After import and digest
+verification on every node, the workflow removes only its own host image copies.
+The native host test driver uses the ordinary test profile with
+`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0` and
+`CARGO_INCREMENTAL=0`; it compiles with `cargo test --locked -j2 -p
+spacesuit-runtime --lib --no-run`, then runs the exact ignored case without
+`--release`. This reduces temporary disk use; production image builds, resource
+limits, test behavior and all assertions remain unchanged. Node conditions and
+free space are recorded immediately before the installed test, with bounded
+provisioner/event diagnostics on failure. The original native installed failure
+remains visible until the retry establishes an outcome.
 
 ### Corrected Mac cleanup
 
