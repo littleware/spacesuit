@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-CODEX-001-PAIR, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-ENVIRONMENT-005-RADIO-SESSION]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -25,8 +25,9 @@ start, fork, resume, list/read/reconcile, status, model/effort catalog and
 selection, progress, final-result, attachment, native steer, and native
 interrupt capabilities to `IFC-RADIO-AGENT-DRIVER-001` through the native Rust
 client in the installation-scoped Radio Hub. Every Hub operation SHALL traverse
-the private authenticated generation-fenced `IFC-ENVIRONMENT-RADIO-SESSION-001`
-endpoint for that exact project, environment, app-server, and generation. When
+the private authenticated `IFC-ENVIRONMENT-RADIO-SESSION-001` endpoint for its
+connected environment. Cached lifecycle observations do not add a permission
+check; FR-CODEX-005-TRANSPORT governs old and new clients equally. When
 official Remote is enabled, it SHALL retain its authenticated host-loopback
 WebSocket path to the same app-server and thread. Codex Desktop's source-
 qualified built-in SSH flow and official proxy SHALL attach to that same app-
@@ -124,8 +125,8 @@ Then Radio denies it visibly or ends the exact turn as unsupported without hangi
 - Outputs: normalized accepted/progress/control/server-request/terminal events
   and opaque updated refs; no raw SDK or Codex protocol object.
 - Validation rules: one active turn per Codex thread; queued turns are not
-  injected into a live process; stale route/session/app-server/turn generations
-  fail closed; app-server thread state and the bounded Hub journal are
+  injected into a live process; cached environment or app-server generation
+  differences do not refuse dispatch; app-server thread state and the bounded Hub journal are
   authoritative and never reconstructed from Slack history; connected-client
   presence is not an admission input; the Hub client may resolve only a current
   request under the same plan and Radio fence.
@@ -149,7 +150,7 @@ Then Radio denies it visibly or ends the exact turn as unsupported without hangi
    both or cleanly displaces one, the displaced client can later reconnect,
    and current and stale operations are resolved from app-server turn/request
    state.
-5. The environment session identity or generation disagrees with the Hub route, or official Remote publishes beyond authenticated host loopback.
+5. Cached session observations disagree with the authenticated endpoint and commands still work; separately reject Remote publication beyond authenticated host loopback.
 6. Model text forges an approval action, a signed interaction is replayed, or an approval exceeds the outer plan.
 
 ## Observability evidence

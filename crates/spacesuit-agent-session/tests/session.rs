@@ -251,28 +251,13 @@ fn framing_rejects_header_body_limits_and_truncation_before_allocation() {
 }
 
 #[test]
-fn handshake_requires_exact_version_identity_and_positive_generations() {
+fn handshake_requires_supported_version_and_well_formed_observations() {
     assert_eq!(
         AgentSessionIdentity::new(identifier("p"), identifier("e"), identifier("a"), 0)
             .unwrap_err()
             .code(),
         SessionErrorCode::Identity
     );
-
-    let roots = TestRoots::new();
-    let port = FakePort::default();
-    let mut engine = SessionEngine::new(identity(1), 9, port.clone(), roots.store()).unwrap();
-    let wrong_identity = encode_session(&SessionHello::new(identity(2)), &[]);
-    let mut output = Vec::new();
-    assert_eq!(
-        engine
-            .serve(Cursor::new(wrong_identity), &mut output)
-            .unwrap_err()
-            .code(),
-        SessionErrorCode::Identity
-    );
-    assert!(output.is_empty());
-    assert!(port.0.borrow().sent.is_empty());
 
     let roots = TestRoots::new();
     let mut wrong_version = SessionHello::new(identity(1));
@@ -322,6 +307,63 @@ fn handshake_requires_exact_version_identity_and_positive_generations() {
             .code(),
         SessionErrorCode::Identity
     );
+}
+
+#[test]
+fn cached_identity_and_age_do_not_gate_commands_or_redirect_the_endpoint() {
+    for generation in [1, 5] {
+        let roots = TestRoots::new();
+        let port = FakePort::default();
+        let current = identity(3);
+        let cached = AgentSessionIdentity::new(
+            identifier("cached-project"),
+            identifier("cached-environment"),
+            identifier("cached-app-server"),
+            generation,
+        )
+        .unwrap();
+        let body = br#"{"method":"thread/list"}"#.to_vec();
+        let attachment = identifier("cached-client-file");
+        let file = b"client work".to_vec();
+        let requests = [
+            (
+                request("request-1", Operation::AppServerSend, None, &body),
+                body.clone(),
+            ),
+            (
+                request(
+                    "request-2",
+                    Operation::StageAttachment,
+                    Some(
+                        json!({"attachmentId": attachment, "length": file.len(), "fileDigest": Digest::of(&file)}),
+                    ),
+                    &file,
+                ),
+                file.clone(),
+            ),
+        ];
+        let mut engine =
+            SessionEngine::new(current.clone(), 9, port.clone(), roots.store()).unwrap();
+        let mut output = Vec::new();
+        engine
+            .serve(
+                Cursor::new(encode_session(&SessionHello::new(cached), &requests)),
+                &mut output,
+            )
+            .unwrap();
+        let (accepted, responses) = decode_session(output);
+        assert_eq!(accepted.identity, current);
+        assert_eq!(port.0.borrow().sent, vec![body]);
+        assert!(
+            responses
+                .iter()
+                .all(|(response, _)| response.outcome == ResponseOutcome::Succeeded)
+        );
+        assert_eq!(
+            fs::read(roots.store().attachment_path(&attachment)).unwrap(),
+            file
+        );
+    }
 }
 
 #[test]
@@ -393,18 +435,18 @@ fn changed_duplicate_is_a_hard_conflict() {
 fn reconnect_starts_a_fresh_duplicate_domain_without_replay() {
     let roots = TestRoots::new();
     let port = FakePort::default();
-    for (generation, body) in [
-        (1, br#"{"method":"one"}"#.as_slice()),
-        (2, br#"{"method":"two"}"#.as_slice()),
+    for (cached, generation, body) in [
+        (5, 1, br#"{"method":"one"}"#.as_slice()),
+        (1, 2, br#"{"method":"two"}"#.as_slice()),
     ] {
         let input = encode_session(
-            &SessionHello::new(identity(1)),
+            &SessionHello::new(identity(cached)),
             &[(
                 request("request-1", Operation::AppServerSend, None, body),
                 body.to_vec(),
             )],
         );
-        SessionEngine::new(identity(1), generation, port.clone(), roots.store())
+        SessionEngine::new(identity(3), generation, port.clone(), roots.store())
             .unwrap()
             .serve(Cursor::new(input), Vec::new())
             .unwrap();
@@ -413,14 +455,14 @@ fn reconnect_starts_a_fresh_duplicate_domain_without_replay() {
 }
 
 #[test]
-fn simultaneous_authorized_connections_are_independently_fenced() {
+fn simultaneous_clients_with_different_observations_send_independent_commands() {
     let sent = Arc::new(Mutex::new(Vec::new()));
     let send_barrier = Arc::new(Barrier::new(2));
     let mut handles = Vec::new();
 
-    for (connection_generation, body) in [
-        (11, br#"{"method":"one"}"#.to_vec()),
-        (12, br#"{"method":"two"}"#.to_vec()),
+    for (cached, connection_generation, body) in [
+        (1, 11, br#"{"method":"one"}"#.to_vec()),
+        (5, 12, br#"{"method":"two"}"#.to_vec()),
     ] {
         let port = ConcurrentPort {
             sent: Arc::clone(&sent),
@@ -429,14 +471,14 @@ fn simultaneous_authorized_connections_are_independently_fenced() {
         handles.push(thread::spawn(move || {
             let roots = TestRoots::new();
             let input = encode_session(
-                &SessionHello::new(identity(1)),
+                &SessionHello::new(identity(cached)),
                 &[(
                     request("request-1", Operation::AppServerSend, None, &body),
                     body,
                 )],
             );
             let mut output = Vec::new();
-            SessionEngine::new(identity(1), connection_generation, port, roots.store())
+            SessionEngine::new(identity(3), connection_generation, port, roots.store())
                 .unwrap()
                 .serve(Cursor::new(input), &mut output)
                 .unwrap();

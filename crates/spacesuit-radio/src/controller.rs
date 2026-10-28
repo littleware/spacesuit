@@ -415,17 +415,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 "replacement driver does not match the stable Radio target",
             ));
         }
-        if replacement.environment_generation < current.environment_generation
-            || replacement.app_server_process_generation < current.app_server_process_generation
-            || replacement != expected_binding.target
-        {
-            return Err(RadioError::new(
-                RadioErrorCode::DriverConflict,
-                false,
-                "replacement driver generations moved backward or crossed",
-            ));
-        }
-
         let mut controller = Self {
             core,
             state_store,
@@ -435,9 +424,8 @@ impl<D: CodexDriverPort> RadioController<D> {
             statusline: None,
             provider_capabilities: None,
         };
-        // Settle expired input under its original route before testing whether
-        // any still-admitted work prevents an authorization change. Each expiry
-        // commits with its own recoverable presentation, without driver work.
+        // Expiry commits with its own recoverable presentation, without driver
+        // work. Cached runtime observations do not revoke still-current input.
         let mut attention = controller.expire_pending_ingress(observed_at)?;
         let core = &mut controller.core;
         let persisted_active = core.active_turn().cloned();
@@ -808,11 +796,22 @@ impl<D: CodexDriverPort> RadioController<D> {
         {
             return Err(settings_authority_error());
         }
+        let binding = self.core.binding();
+        let destination = serde_json::json!({
+            "bindingId": binding.binding_id,
+            "provider": binding.provider,
+            "owner": binding.owner_user_id,
+            "conversation": binding.conversation_id,
+            "providerThread": binding.provider_thread_id,
+            "project": binding.target.project_id,
+            "environment": binding.target.environment_id,
+            "appServer": binding.target.stable_app_server_id,
+            "thread": binding.codex_thread_ref,
+            "writer": binding.radio_fence,
+        });
         let bytes = serde_json::to_vec(&(
             "spacesuit.native-settings/v2",
-            self.core.binding(),
-            self.driver.route_binding(),
-            self.core.thread_generation(),
+            destination,
             self.provider_capabilities
                 .as_ref()
                 .ok_or_else(settings_authority_error)?,
@@ -2920,11 +2919,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         if self
             .core
             .active_turn()
-            .map(crate::TargetedControl::from)
-            .as_ref()
-            != Some(expected)
-            || expected.app_server_process_generation
-                != self.core.binding().target.app_server_process_generation
+            .is_none_or(|active| !crate::TargetedControl::from(active).same_turn(expected))
             || expected.radio_fence != self.core.binding().radio_fence
             || expected.turn_generation != self.core.thread_generation()
             || self.core.binding().codex_thread_ref.is_none()
@@ -3087,11 +3082,7 @@ pub(crate) fn validate_controller_route(
     let target = &core.binding().target;
     if route.project_id != target.project_id
         || route.environment_id != target.environment_id
-        || route.environment_generation != target.environment_generation
         || route.app_server_instance_id != target.stable_app_server_id
-        || route.app_server_process_generation != target.app_server_process_generation
-        || route.plan_fingerprint != target.plan_fingerprint
-        || route.driver_compatibility_digest != target.driver_compatibility_key
     {
         Err(RadioError::new(
             RadioErrorCode::PlanDrift,
@@ -4295,22 +4286,12 @@ mod tests {
                 &replacement,
                 &expired,
             );
-            if retain_unexpired {
-                let error = match result {
-                    Ok(_) => panic!("current input must retain its original authorization"),
-                    Err(error) => error,
-                };
-                assert_eq!(error.code, RadioErrorCode::PlanDrift);
-                assert_eq!(calls.lock().unwrap().len(), 1);
-                assert!(calls.lock().unwrap()[0].recovery_command_id.is_none());
-            } else {
-                let (restored, attention) = result.unwrap();
-                assert_eq!(attention.len(), 1);
-                assert_eq!(restored.core.binding().target, replacement.target);
-                assert_eq!(calls.lock().unwrap().len(), 1);
-                assert!(calls.lock().unwrap()[0].recovery_command_id.is_none());
-                assert!(restored.core.active_turn().is_none());
-            }
+            let (restored, attention) = result.unwrap();
+            assert_eq!(attention.len(), 1);
+            assert_eq!(restored.core.binding().target, replacement.target);
+            assert_eq!(calls.lock().unwrap().len(), 1);
+            assert!(calls.lock().unwrap()[0].recovery_command_id.is_none());
+            assert!(restored.core.active_turn().is_none());
             let persisted = RadioStateStore::open(root.path().join("state"))
                 .unwrap()
                 .read()
@@ -4327,7 +4308,7 @@ mod tests {
                     persisted.job(&id("job-still-current")).unwrap().state,
                     JobState::Queued
                 );
-                assert_ne!(persisted.binding().target, replacement.target);
+                assert_eq!(persisted.binding().target, replacement.target);
             } else {
                 assert_eq!(persisted.binding().target, replacement.target);
             }
@@ -4571,7 +4552,7 @@ mod tests {
                 // Also exceeds ingress retention: rejection must not need its removed/expired content.
                 RadioTimestamp::new("2026-09-01T18:00:00Z").unwrap()
             } else {
-                controller.driver.route.agent_session_connection_generation += 1;
+                controller.driver.route.environment_id = id("different-environment");
                 timestamp()
             };
             let output = controller.pump(observed).unwrap();
@@ -4590,6 +4571,38 @@ mod tests {
             assert!(durable.pending_native_settings().is_none());
             assert_eq!(durable.native_settings_revision(), 1);
             assert_eq!(durable.pending_outbound().count(), 1);
+        }
+    }
+
+    #[test]
+    fn native_settings_dispatches_after_runtime_observations_change() {
+        for generation in [1, 5] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+            let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+            controller
+                .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+                .unwrap();
+            controller.driver.route.environment_generation = generation;
+            controller.driver.route.app_server_process_generation = generation;
+            controller.driver.route.agent_session_connection_generation = 9;
+            controller.driver.route.plan_fingerprint = Digest::of_text("current-plan");
+            controller.driver.route.driver_compatibility_digest = Digest::of_text("current-driver");
+            controller
+                .core
+                .set_current_plan_fingerprint(Digest::of_text("current-plan"));
+            controller.pump(timestamp()).unwrap();
+            assert_eq!(controller.driver.dispatched.len(), 1);
+            assert!(matches!(
+                controller.driver.dispatched[0].command,
+                DriverCommand::SetModel { .. }
+            ));
+            assert_eq!(
+                controller.core.job(&input.job_id).unwrap().state,
+                JobState::Succeeded
+            );
+            assert!(controller.core.pending_native_settings().is_none());
         }
     }
 
@@ -4787,26 +4800,38 @@ mod tests {
     }
 
     #[test]
-    fn controller_rejects_an_environment_generation_mismatch_before_writing_state() {
-        for (core_generation, driver_generation) in [(1, 2), (2, 1)] {
+    fn connected_controller_dispatches_with_older_and_newer_cached_observations() {
+        for (core_generation, driver_generation) in [(1, 3), (5, 3)] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
             let mut binding = binding();
             binding.target.environment_generation = core_generation;
+            binding.target.app_server_process_generation = core_generation;
             let mut driver = FakeDriver::new();
             driver.route.environment_generation = driver_generation;
-            let state_path = root.path().join("state");
-            let error = RadioController::create(
-                crate::RadioCore::new(binding),
-                RadioStateStore::open(&state_path).unwrap(),
+            driver.route.app_server_process_generation = driver_generation;
+            driver.route.plan_fingerprint = Digest::of_text("current-plan");
+            driver.route.driver_compatibility_digest = Digest::of_text("current-driver");
+            let mut controller = RadioController::create(
+                crate::RadioCore::new(binding.clone()),
+                RadioStateStore::open(root.path().join("state")).unwrap(),
                 EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
                 root.path().join("staging"),
                 driver,
             )
-            .err()
-            .expect("cross-generation controller must be rejected");
-            assert_eq!(error.code, RadioErrorCode::PlanDrift);
-            assert!(!state_path.exists());
+            .unwrap();
+            controller.ingest(ingress(&binding), timestamp()).unwrap();
+            let output = controller.pump(timestamp()).unwrap();
+            assert_eq!(controller.driver.dispatched.len(), 1);
+            assert_eq!(
+                controller.core.job(&id("job-1")).unwrap().state,
+                JobState::Succeeded
+            );
+            assert!(
+                output
+                    .iter()
+                    .any(|item| matches!(item.presentation, OutboundPresentation::Final { .. }))
+            );
         }
     }
 
@@ -5526,12 +5551,11 @@ mod tests {
     }
 
     #[test]
-    fn held_control_checks_every_persisted_target_field_before_io() {
+    fn held_control_checks_actual_turn_and_writer_before_io() {
         for (field, value) in [
             ("radioJobId", serde_json::json!("another-job")),
             ("turnRef", serde_json::json!("another-turn-reference")),
             ("turnGeneration", serde_json::json!(2)),
-            ("appServerProcessGeneration", serde_json::json!(2)),
             ("radioFence", serde_json::json!(2)),
         ] {
             let root = TestRoot::new();
@@ -7258,7 +7282,6 @@ mod tests {
                             .unwrap();
                     }
                     controller.state_store.write(&controller.core).unwrap();
-                    let before = controller.core.snapshot_bytes().unwrap();
                     drop(controller);
                     let mut expected = original;
                     let mut route = driver_route();
@@ -7315,22 +7338,6 @@ mod tests {
                         &expected,
                         &timestamp(),
                     );
-                    if refreshed && waiting {
-                        assert!(
-                            matches!(result, Err(error) if error.code == RadioErrorCode::PlanDrift)
-                        );
-                        assert_eq!(
-                            RadioStateStore::open(&state_path)
-                                .unwrap()
-                                .read()
-                                .unwrap()
-                                .unwrap()
-                                .snapshot_bytes()
-                                .unwrap(),
-                            before
-                        );
-                        continue;
-                    }
                     let (restored, output) = result.unwrap();
                     assert_eq!(
                         restored.core.job(&id("job-1")).unwrap().state,
@@ -7442,7 +7449,14 @@ mod tests {
 
     #[test]
     fn reconnect_preserves_a_proven_active_turn_across_runtime_observations() {
-        for (generation, refreshed) in [(1, false), (2, false), (1, true), (2, true)] {
+        for (recorded, generation, refreshed) in [
+            (1, 1, false),
+            (1, 2, false),
+            (1, 1, true),
+            (1, 2, true),
+            (5, 1, false),
+            (5, 1, true),
+        ] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
             let state_path = root.path().join("hub-restart-state");
@@ -7466,6 +7480,13 @@ mod tests {
                     opaque("upstream-approval-before-reconnect"),
                     RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
                 )
+                .unwrap();
+            let mut cached_target = controller.core.binding().target.clone();
+            cached_target.environment_generation = recorded;
+            cached_target.app_server_process_generation = recorded;
+            controller
+                .core
+                .rebase_runtime_target(cached_target)
                 .unwrap();
             controller.state_store.write(&controller.core).unwrap();
             assert_eq!(controller.core.pending_owner_requests().approvals, 1);
@@ -7510,7 +7531,11 @@ mod tests {
             assert_eq!(restored.core().active_turn(), Some(&active));
             assert_eq!(
                 restored.core().pending_owner_requests().approvals,
-                if generation == 1 && !refreshed { 1 } else { 0 }
+                if generation == recorded && !refreshed {
+                    1
+                } else {
+                    0
+                }
             );
             assert_eq!(restored.core().binding().target, expected_binding.target);
             assert_eq!(
@@ -7659,21 +7684,20 @@ mod tests {
         expected.target.plan_fingerprint = Digest::of_text("refreshed-plan");
         expected.target.driver_compatibility_key = Digest::of_text("refreshed-compatibility");
 
-        let mismatched_driver = replacement_driver_route(1, 1, 2);
-        let (driver, calls) = RestartDriver::new(mismatched_driver, false);
-        let error = match RadioController::restore_after_app_server_restart(
+        let observed_driver = replacement_driver_route(1, 1, 2);
+        let (driver, calls) = RestartDriver::new(observed_driver, false);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
             RadioStateStore::open(&state_path).unwrap(),
             EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
             &staging_path,
             driver,
             &expected,
             &timestamp(),
-        ) {
-            Ok(_) => panic!("mismatched current driver route was restored"),
-            Err(error) => error,
-        };
-        assert_eq!(error.code, RadioErrorCode::DriverConflict);
-        assert!(calls.lock().unwrap().is_empty());
+        )
+        .unwrap();
+        assert!(attention.is_empty());
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert!(restored.core.workload_admission_open());
 
         let mut current_driver = replacement_driver_route(1, 1, 2);
         current_driver.plan_fingerprint = expected.target.plan_fingerprint.clone();

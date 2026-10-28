@@ -5,21 +5,25 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-27'
+updated: '2026-10-28'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
-requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
-interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
+requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-002-REMOTE, FR-CODEX-006-CONTROL, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-003-AUTHORITY, FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-002-SLACK-SOCKET]
+interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 risk_level: high
 rollout_strategy: registered-runtime
 ---
 
 # Delivery plan
 
-## Final Windows/AMD64 qualification (2026-10-27)
+## Final Windows/AMD64 qualification (2026-10-28)
 
 The owner requests Windows/AMD64 qualification after production PR #216 and
-harness PR #215 merged. Freeze production `f4e26d32` and combine the separate
-`a92a6a21` harness with that production tree. Keep test wiring, adapters and
+harness PR #215 merged. The initial `f4e26d32` candidate passed native Windows
+workspace tests, trusted full specification validation, formatting and five
+public-content checks. Its release builds were interrupted before installed
+qualification began. PR #217 then advanced production to `5521022c`. Freeze that
+current candidate and combine the separate `a92a6a21` harness with its production
+tree; include the connected-client authority changes in the impact review. Keep test wiring, adapters and
 concise results on the harness branch. Review the earlier Windows assertions
 against changed source, native architecture, client, image and cell facts; reuse
 only applicable evidence with its original identity and execute affected or
@@ -37,9 +41,76 @@ qualification step. Keep raw output, credentials and build artifacts local.
 
 Run native Windows source checks, trusted specification validation and the
 selected installed journeys. Record changed-candidate applicability and missing
-assertions explicitly. The recorded service-generation contract gap, complete
-K32 supply-chain coverage and final owner G12 verdict remain separate outstanding
-items; a passing Windows subset cannot close those requirements.
+assertions explicitly. The connected-client correction below supersedes the
+process-only counter requirement; do not retain that difference as a defect.
+Live service recovery/overhead, complete K32 supply-chain coverage and the final
+owner G12 verdict still require their own evidence. A passing Windows subset
+cannot close those requirements.
+
+## Connected-client authority correction (2026-10-27)
+
+Owner direction: "If we are connected, any client can command an environment."
+This reiterates the earlier removal of client-age/lifecycle synchronization
+requirements. Remove environment/session/process generation agreement as a
+condition of connection, recovery or command dispatch, for Radio as well as
+official clients. The authenticated connection determines the destination.
+Do not substitute a boot-age check, epoch or other synchronized token. Current
+authentication, effective permissions, bounded operations, actual upstream
+thread/request semantics and uncertain-command no-replay remain applicable.
+
+Use the existing environment session, Radio driver and Hub recovery paths.
+Wire and saved-record observations may remain readable, but must not deny a
+connected client's command because observations differ or move backward.
+Remove the contradictory process-only service-recovery arithmetic requirement;
+prove restored services, retained work and usable client commands instead.
+The amended FR-CODEX-005/006, FR-ENVIRONMENT-005, FR-RADIO-004, session and driver
+IFCs, ADR-013/022 and direct contract/integration tests define this correction.
+
+The expected authored footprint is those direct canonical artifacts and the
+existing session handshake, Radio dispatch/recovery functions and their tests.
+No module boundary, process, dependency, persistent store or new synchronization
+protocol is introduced. Existing transport authentication selects the environment;
+inert client-supplied observations cannot redirect its socket or file roots.
+Full trusted canonical validation precedes implementation. Test older/newer
+observations in both directions, useful commands after reconnect, simultaneous
+clients, upstream target errors, authentication rejection, fixed destinations,
+bounded files and absence of uncertain replay. Run the affected Rust suites,
+formatting and lint locally; retain only concise outcomes. Keep any live
+qualification fixture/evidence changes in the separate harness PR and remove
+temporary tooling afterward. No existing manual-client result is reopened by
+this specification correction, and no new runtime success is claimed by editing it.
+
+Status: the correction is implemented in the existing session, Radio and Hub
+paths, including signed controls, Settings and lifecycle admission. The endpoint
+uses its authenticated connection; the Hub refreshes Controller observations
+automatically without reopening an unavailable route or rewriting an in-flight
+operation. No wire schema, saved format, process, dependency or store is added.
+
+Local verification on `2ef130d9b2dc81b241234b3319aa8066b7cf3352`, based on
+`f4e26d32770ddb97d5b9c6ed44fc5a88e26c02be`, used Rust 1.94.1 on native macOS
+ARM64. The initial canonical correction passed trusted full validation before
+implementation. The completed implementation passed:
+
+| Command | Outcome |
+|---|---|
+| `cargo test --locked --workspace --all-features --no-fail-fast -j2 -- --test-threads=2` | 1,661 passed, zero failed, 32 ignored across 35 test groups. Ignored cases provide no new evidence. |
+| `cargo clippy --locked --workspace --all-targets --all-features -j2 -- -D warnings` | Passed with no warnings, 24.01 s. |
+| `cargo fmt --all -- --check` and `git diff --check` | Passed. |
+| `python -B -m unittest discover -s tests -p 'test_*.py'` | Five public-content tests passed, 0.297 s; the checked content is unchanged by the final implementation. |
+| Base-extracted trusted bootstrap with the preceding base/head commits, explicit repository root and validated Git executable | Full agent-profile validation passed, 50.531 s, unchanged enforcement root `sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`. |
+
+Regression coverage sends useful commands with older and newer observations,
+reconnects to retained work without replay, permits concurrent authenticated
+clients, preserves queued input and pending approvals, and exercises Settings
+and lifecycle controls across observation changes. Authentication, actual
+destination/turn/request checks, bounded file operations, current enforcement,
+single-writer durability and uncertain-command no-replay remain covered.
+
+This is local implementation evidence. No new installed image, Windows/AMD64
+execution, live recovery timing or G12 result is claimed. Previously accepted
+manual K09 Desktop and phone results remain accepted. The harness is excluded
+from this production change. Temporary toolchains, caches and raw logs are
+disposable; only this concise record is retained in the canonical tree.
 
 ## Final Mac verification follow-up (2026-10-26)
 
@@ -487,12 +558,12 @@ Expected changes are the existing Controller scheduler/service, shared provider
 trait, Docker/Kubernetes observation helpers and focused tests in those modules.
 
 Independent SSH-only detection/repair is deferred. Preserve existing app-server
-recovery and accompanying SSH restoration. Preserve existing public receipt and
-generation behavior. The standing process-only generation requirement remains:
-existing repair currently advances the environment generation as required by its
-public Restarted receipt as well as the process generation. This pre-existing gap
-is outside the polling change and remains unresolved; no full service-contract
-conformance is claimed. Neither deferred gap is reported as resolved.
+recovery and accompanying SSH restoration. The detector amendment preserved
+existing public receipt and generation behavior. The owner's 2026-10-27 correction
+above supersedes the process-only counter requirement; that bookkeeping difference
+is not a recovery defect or an acceptance condition. Restored service behavior and
+the connected-client correction still require their own verification. SSH-only
+repair remains a distinct deferred behavior.
 
 Bind deterministic timing tests to the canonical parameters and examples. Verify
 healthy hints avoid full audits, failure hints receive fresh validation before

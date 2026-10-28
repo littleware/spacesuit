@@ -7,12 +7,12 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-07'
-version: 8.0.0
+updated: '2026-10-27'
+version: 9.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 7.x
+breaking_change_from: 8.x
 deprecation_date: null
 ---
 
@@ -81,9 +81,12 @@ are not members of this normalized contract.
   Commands/events use
   stable idempotency and strictly increasing sequences. Same identity/digest is
   idempotent; changed reuse is a hard conflict.
-- INV-7: Every command names current positive environment and app-server process
-  generations. Stale generations cannot cross exact compute/session/app-server
-  replacement and generations never overlap.
+- INV-7: Every connected authenticated client can command its connected
+  environment. A command's cached environment, session or app-server generation
+  is not permission and is not compared with the live route to admit dispatch.
+  Accept older and newer observations across reconnect and replacement. The
+  current authenticated connection determines the destination and the app-server
+  resolves the requested operation against its current thread/request state.
 - INV-8: Attachment inputs are immutable owned descriptors already transferred
   through the environment session. The driver cannot name host paths, provider
   URLs, arbitrary environment destinations, or result exports.
@@ -118,7 +121,7 @@ are not members of this normalized contract.
 | --- | --- | --- |
 | `RAD_DRIVER_INCOMPATIBLE` | Runtime/schema/corpus/session transport or required capability is not accepted. | No for that tuple |
 | `RAD_DRIVER_SESSION` | Exact environment session or Codex thread cannot be reached/started/resumed. | Depends on typed transport/upstream result |
-| `RAD_DRIVER_STALE_ENVIRONMENT` | Environment or app-server generation changed. | After exact route reconciliation |
+| `RAD_DRIVER_STALE_ENVIRONMENT` | Historical record code; generation differences no longer produce this rejection. | Not emitted for connected-client commands |
 | `RAD_DRIVER_STALE_TURN` | Control targets a non-current turn/generation. | No |
 | `RAD_DRIVER_UNSUPPORTED` | Official app-server lacks the requested operation. | No; owning gate fails if required |
 | `RAD_DRIVER_AUTHORITY` | A server-request response widens plan authority or misses the pending request. | No |
@@ -127,6 +130,17 @@ are not members of this normalized contract.
 | `RAD_DRIVER_TERMINAL` | Official turn ended with typed failure/interruption. | New owner turn where valid |
 
 ## Compatibility notes
+
+Version 9 removes lifecycle-observation matching from connected-client authority,
+as directed by the owner. Existing normalized records remain readable and keep
+their wire versions; their environment/session/process numbers are observations,
+not synchronization preconditions. The Hub, driver and session endpoint remove
+their old admission and backward-generation checks. Reconnect reads actual
+app-server state, preserves retained work and updates observations automatically.
+It does not require a data migration, matching counter values or a client handoff.
+Validate useful commands with mismatched saved observations in both directions,
+including service replacement and reconnect. Older implementations retain their
+old defects until updated; changing this contract alone does not prove a fix.
 
 Version 8 adds optional `choiceDetails` to normalized interactive questions.
 The shared schema keeps its existing bundle identifier; its route, thread and

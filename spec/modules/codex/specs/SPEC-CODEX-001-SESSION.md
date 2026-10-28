@@ -99,8 +99,8 @@ race with shutdown; recovery and an owner-visible update notice are required.
    to the exact compatibility tuple it certifies. The launch record has no independent pair
    reference that could disagree. Then start one app-server in the primary
    environment container. The installation-scoped Radio Hub reaches the
-   existing app-server only through that environment's private authenticated,
-   generation-fenced session. The session exposes only documented app-server
+   existing app-server only through that environment's private authenticated
+   session, without matching cached lifecycle observations. The session exposes only documented app-server
    frames and bounded attachment/result operations, with no provider or
    lifecycle credential, general shell, or forwarding API. The official native
    client independently reaches the controlled Unix-socket app-server's
@@ -296,7 +296,7 @@ race with shutdown; recovery and an owner-visible update notice are required.
   native host cells, cross-architecture harnesses, detached evidence, argument
   override, global installation mutation, client-presence admission, stale cross-surface control, host
   fallback, raw-frame exposure, or protocol rewriting.
-- Mitigations: private authenticated generation-fenced Radio session,
+- Mitigations: private authenticated Radio session with a fixed transport-selected destination,
   authenticated host loopback in WebSocket mode, key-authenticated
   environment-terminated Desktop SSH,
   source-qualified bootstrap suppression and official proxy use, opaque

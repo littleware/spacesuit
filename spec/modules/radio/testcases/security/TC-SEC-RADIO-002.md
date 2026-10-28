@@ -69,7 +69,8 @@ automated_by:
   unprivileged Hub; one pinned app-server and all model-generated tools remain
   inside the selected environment.
 - Radio opens only Hub-initiated Slack TLS connections. The environment Radio
-  session is private, authenticated, identity- and generation-bound, and
+  session is private and authenticated, selects its destination through the
+  restricted transport rather than cached client lifecycle observations, and
   exposes only its frozen bounded operations. No Radio public or LAN listener
   exists while Socket Mode is used.
 - Revocation/panic closes new Radio dispatch without widening authority or

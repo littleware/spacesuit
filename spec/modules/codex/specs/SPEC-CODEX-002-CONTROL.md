@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-07'
+updated: '2026-10-27'
 implements: [FR-CODEX-006-CONTROL, FR-RADIO-004-AGENT-DRIVER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 interfaces:
   provides: [IFC-RADIO-AGENT-DRIVER-001]
@@ -72,7 +72,9 @@ fail that optional path visibly while supported native clients remain usable.
    Codex runtime, and every model-generated tool remain in the environment; no
    Python or TypeScript SDK participates.
 3. The Hub reaches the existing app-server only through the exact private
-   authenticated generation-fenced environment session. That endpoint exposes
+   authenticated environment session. Its connected-client authority follows
+   FR-CODEX-005-TRANSPORT; cached lifecycle observations add no permission gate.
+   That endpoint exposes
    documented app-server frames plus bounded attachment/result operations and
    no general shell, forwarding, lifecycle, provider credential, or runtime
    credential. Official `codex --remote` independently uses its authenticated
@@ -162,16 +164,17 @@ fail that optional path visibly while supported native clients remain usable.
   thread failure, stale target, unsupported capability, idempotency conflict,
   server-request authority rejection, outer enforcement loss,
   and terminal upstream failure.
-- A stale control or uncertain retry cannot affect a later generation or
-  create a second turn.
+- The app-server resolves actual thread, turn and request references. Client or
+  environment age and lifecycle-observation differences do not reject a command
+  on an authenticated connection. An uncertain retry cannot create a second turn.
 
 ## Failure modes and recovery
 
 - Hub or session failure after upstream acceptance, lost event stream,
   environment/app-server replacement, runtime/schema mismatch, journal/thread
-  disagreement, and uncertain or stale cross-surface control require reconciliation
-  against the exact route, stored thread ref, environment/session/app-server
-  generations, and Radio fence before further Radio dispatch. Replacement compute
+  disagreement, and uncertain cross-surface control require reconciliation
+  through the connected app-server and stored thread reference. Cached lifecycle
+  generations do not authorize or block further dispatch. Replacement compute
   for the same environment uses retained workspace and complete Codex storage;
   an uncertain active turn is reported and never automatically replayed.
 

@@ -7,16 +7,23 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-07'
-version: 9.0.0
+updated: '2026-10-27'
+version: 10.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 8.x
+breaking_change_from: 9.x
 deprecation_date: null
 ---
 
 # IFC-RADIO-PROVIDER-001: Radio messaging-provider adapter
+
+## Connected-client compatibility correction
+
+Revision 10 applies FR-CODEX-005-TRANSPORT to provider controls. Existing wire
+records remain readable; runtime observations are not credentials. Deploy the
+updated Hub to remove the former comparison behavior. No client generation
+entry, record migration, synchronized token or new protocol is required.
 
 ## Associated contract files
 
@@ -132,9 +139,10 @@ foreign collision fails visibly. Provider message envelope versions are unchange
   logical-event key.
 - INV-11: Every interactive response is valid only for the exact provider
   tuple, route owner, project/environment/thread target, pending request or
-  active turn, plan, environment generation, Radio writer fence, capability
-  revision, expiry, and single-use disposition resolved from its signed opaque
-  correlation.
+  active turn, Radio writer fence, effective permissions, expiry and single-use
+  disposition resolved from its signed opaque correlation. Cached lifecycle,
+  plan and capability revisions do not gate connected commands; authorization
+  resolves the currently available capability automatically.
 - INV-12: Outbound presentations contain inert bounded content and fixed Hub
   templates only. They may present receipt, active-turn controls, progress,
   final, failure, exact Codex status, approvals, questions, Mission Control,
@@ -216,8 +224,8 @@ nullable bounded `optionDescriptions`. Its length equals the options length;
 Reject unknown versions and invalid shapes. Render all admitted descriptions
 with bounded inert text; exactly one explicit selection or permitted custom
 answer is required. Opening or dismissing a form sends no response. Do not
-include descriptions in signed answer metadata. Keep existing owner, route,
-generation, plan, expiry and single-use checks.
+include descriptions in signed answer metadata. Keep owner, destination, effective permission, expiry and single-use checks.
+Cached lifecycle and plan observations do not require synchronization.
 Ordinary work envelopes remain `5.0.0` and owner interactions remain `6.0.0`.
 Absent details retain byte-identical current serialization, saved digests and
 delivery identities. Deploy producer/consumer changes together and test retained
