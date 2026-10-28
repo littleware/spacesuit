@@ -470,7 +470,7 @@ fn model_work(include_update: bool) {
     let fixture = installed_fixture("wp026-model-command", false);
     let project = fixture
         .runtime
-        .bind_project(Id::new("wp026-model-selection").unwrap());
+        .bind_project(unique_id("wp026-model-selection").unwrap());
     assert!(
         fixture
             .store

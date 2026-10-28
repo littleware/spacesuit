@@ -654,8 +654,8 @@ fn network_journey(
     })
     .unwrap();
     let projects = [
-        Id::new("wp026-k15-subject").unwrap(),
-        Id::new("wp026-k15-peer").unwrap(),
+        unique_id("wp026-k15-subject").unwrap(),
+        unique_id("wp026-k15-peer").unwrap(),
     ];
     let store = OperationsStore::for_current_user().unwrap();
     assert!(load(&store, &name).unwrap().is_none());
