@@ -57,6 +57,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
+      STORAGE_PREFLIGHT_ONLY: 'true'
       SPACESUIT_K8S_TEST_ROOT: /tmp/spacesuit-native-amd64
       SPACESUIT_K8S_TEST_ARCHITECTURE: amd64
       SPACESUIT_K8S_TEST_CONTEXT: k3d-spacesuit-native-amd64
@@ -90,17 +91,19 @@ jobs:
           printf '%s  %s\n' "$checksum" "$SPACESUIT_K8S_TEST_ROOT/bin/kubectl" | sha256sum --check --strict
           chmod 700 "$SPACESUIT_K8S_TEST_ROOT/bin/"*
           echo "$SPACESUIT_K8S_TEST_ROOT/bin" >> "$GITHUB_PATH"
-          release=$(gh api repos/openai/codex/releases/latest --jq .tag_name)
-          test "$release" = rust-v0.165.0
-          printf 'CODEX_RELEASE=tags/%s\n' "$release" >> "$GITHUB_ENV"
-          # Check the Dockerfile's public API inputs before expensive builds.
-          # No token enters the image context, build arguments or image layers.
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --retry-max-time 90 --max-time 30 -o "$SPACESUIT_K8S_TEST_ROOT/public-release.json" "https://api.github.com/repos/openai/codex/releases/tags/$release"
-          test "$(jq -er .tag_name "$SPACESUIT_K8S_TEST_ROOT/public-release.json")" = "$release"
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --retry-max-time 90 --max-time 30 -o "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" "https://api.github.com/repos/openai/codex/commits/$release"
-          jq -e '.sha | test("^[0-9a-f]{40}$")' "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" >/dev/null
-          printf '[worker.oci]\n  max-parallelism = 1\n' > "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml"
-          docker buildx create --name wp026-native --driver docker-container --driver-opt memory=4g --driver-opt cpu-period=100000 --driver-opt cpu-quota=200000 --config "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml" --bootstrap
+          if test "$STORAGE_PREFLIGHT_ONLY" != true; then
+            release=$(gh api repos/openai/codex/releases/latest --jq .tag_name)
+            test "$release" = rust-v0.165.0
+            printf 'CODEX_RELEASE=tags/%s\n' "$release" >> "$GITHUB_ENV"
+            # Check the Dockerfile's public API inputs before expensive builds.
+            # No token enters the image context, build arguments or image layers.
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --retry-max-time 90 --max-time 30 -o "$SPACESUIT_K8S_TEST_ROOT/public-release.json" "https://api.github.com/repos/openai/codex/releases/tags/$release"
+            test "$(jq -er .tag_name "$SPACESUIT_K8S_TEST_ROOT/public-release.json")" = "$release"
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --retry-max-time 90 --max-time 30 -o "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" "https://api.github.com/repos/openai/codex/commits/$release"
+            jq -e '.sha | test("^[0-9a-f]{40}$")' "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" >/dev/null
+            printf '[worker.oci]\n  max-parallelism = 1\n' > "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml"
+            docker buildx create --name wp026-native --driver docker-container --driver-opt memory=4g --driver-opt cpu-period=100000 --driver-opt cpu-quota=200000 --config "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml" --bootstrap
+          fi
       - name: Create the owned native Kubernetes cell
         run: |
           set -euo pipefail
@@ -119,7 +122,49 @@ jobs:
           kubectl taint node k3d-spacesuit-native-amd64-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule
           kubectl get nodes -o wide
           kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/baseline.json"
+      - name: Verify native shared-storage prerequisites before compilation
+        run: |
+          set -euo pipefail
+          df -h / /mnt
+          docker info --format '{{.DockerRootDir}}'
+          kubectl -n kube-system rollout status deployment/local-path-provisioner --timeout=120s
+          kubectl -n kube-system get configmap local-path-config -o json > "$SPACESUIT_K8S_TEST_ROOT/storage-original.json"
+          jq -e '.data["config.json"] | fromjson | .nodePathMap | length > 0' "$SPACESUIT_K8S_TEST_ROOT/storage-original.json" >/dev/null
+          jq '.data["config.json"] | fromjson | .storageClassConfigs = {"local-path": {nodePathMap: .nodePathMap}, "wp026-storage-preflight": {nodePathMap: [], sharedFileSystemPath: "/var/lib/spacesuit-shared/preflight"}} | .nodePathMap = []' "$SPACESUIT_K8S_TEST_ROOT/storage-original.json" > "$SPACESUIT_K8S_TEST_ROOT/storage-preflight.json"
+          jq -n --slurpfile old "$SPACESUIT_K8S_TEST_ROOT/storage-original.json" --slurpfile config "$SPACESUIT_K8S_TEST_ROOT/storage-preflight.json" '{metadata: {uid: $old[0].metadata.uid, resourceVersion: $old[0].metadata.resourceVersion}, data: {"config.json": ($config[0] | tojson)}}' > "$SPACESUIT_K8S_TEST_ROOT/storage-patch.json"
+          kubectl -n kube-system patch configmap local-path-config --type=merge --patch-file "$SPACESUIT_K8S_TEST_ROOT/storage-patch.json"
+          kubectl create -f - <<'JSON'
+          {"apiVersion":"v1","kind":"List","items":[
+            {"apiVersion":"v1","kind":"Namespace","metadata":{"name":"wp026-storage-preflight"}},
+            {"apiVersion":"storage.k8s.io/v1","kind":"StorageClass","metadata":{"name":"wp026-storage-preflight","annotations":{"defaultVolumeType":"hostPath"}},"provisioner":"rancher.io/local-path","reclaimPolicy":"Delete","volumeBindingMode":"Immediate"},
+            {"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"probe","namespace":"wp026-storage-preflight"},"spec":{"storageClassName":"wp026-storage-preflight","accessModes":["ReadWriteMany"],"resources":{"requests":{"storage":"16Mi"}}}}
+          ]}
+          JSON
+          namespace_uid=$(kubectl get namespace wp026-storage-preflight -o jsonpath='{.metadata.uid}')
+          class_uid=$(kubectl get storageclass wp026-storage-preflight -o jsonpath='{.metadata.uid}')
+          claim_uid=$(kubectl -n wp026-storage-preflight get pvc probe -o jsonpath='{.metadata.uid}')
+          kubectl -n wp026-storage-preflight wait --for=jsonpath='{.status.phase}'=Bound pvc/probe --timeout=180s
+          volume=$(kubectl -n wp026-storage-preflight get pvc probe -o jsonpath='{.spec.volumeName}')
+          directory=$(kubectl get pv "$volume" -o jsonpath='{.spec.hostPath.path}')
+          [[ "$directory" == /var/lib/spacesuit-shared/preflight/pvc-* ]]
+          for node in server-0 agent-0 agent-1; do
+            docker exec "k3d-spacesuit-native-amd64-$node" test -d "$directory"
+          done
+          test "$(kubectl -n wp026-storage-preflight get pvc probe -o jsonpath='{.metadata.uid}')" = "$claim_uid"
+          kubectl -n wp026-storage-preflight delete pvc probe --wait --timeout=120s
+          kubectl wait --for=delete "pv/$volume" --timeout=120s
+          test "$(kubectl get namespace wp026-storage-preflight -o jsonpath='{.metadata.uid}')" = "$namespace_uid"
+          test "$(kubectl get storageclass wp026-storage-preflight -o jsonpath='{.metadata.uid}')" = "$class_uid"
+          kubectl delete namespace/wp026-storage-preflight storageclass/wp026-storage-preflight --wait --timeout=120s
+          kubectl -n kube-system get configmap local-path-config -o json > "$SPACESUIT_K8S_TEST_ROOT/storage-current.json"
+          jq -e --slurpfile old "$SPACESUIT_K8S_TEST_ROOT/storage-original.json" --slurpfile config "$SPACESUIT_K8S_TEST_ROOT/storage-preflight.json" '.metadata.uid == $old[0].metadata.uid and (.data["config.json"] | fromjson) == $config[0]' "$SPACESUIT_K8S_TEST_ROOT/storage-current.json" >/dev/null
+          jq -n --slurpfile old "$SPACESUIT_K8S_TEST_ROOT/storage-original.json" --slurpfile current "$SPACESUIT_K8S_TEST_ROOT/storage-current.json" '{metadata: {uid: $old[0].metadata.uid, resourceVersion: $current[0].metadata.resourceVersion}, data: $old[0].data}' > "$SPACESUIT_K8S_TEST_ROOT/storage-restore.json"
+          kubectl -n kube-system patch configmap local-path-config --type=merge --patch-file "$SPACESUIT_K8S_TEST_ROOT/storage-restore.json"
+          kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/storage-after.json"
+          cmp "$SPACESUIT_K8S_TEST_ROOT/baseline.json" "$SPACESUIT_K8S_TEST_ROOT/storage-after.json"
+          echo 'Native shared-storage prerequisite and exact restoration: PASS' >> "$GITHUB_STEP_SUMMARY"
       - name: Build only native AMD64 production artifacts
+        if: ${{ env.STORAGE_PREFLIGHT_ONLY != 'true' }}
         run: |
           set -euo pipefail
           # Resolve the base's remote release metadata first, so an unavailable
@@ -137,6 +182,7 @@ jobs:
           docker run --rm --network none --entrypoint /usr/local/bin/codex wp026-native-base:verification --version
           docker buildx rm wp026-native
       - name: Import exact native image identities
+        if: ${{ env.STORAGE_PREFLIGHT_ONLY != 'true' }}
         run: |
           set -euo pipefail
           k3d image import --cluster spacesuit-native-amd64 wp026-native-controller:verification wp026-native-engine:verification wp026-native-hub:verification wp026-native-base:verification
@@ -159,6 +205,7 @@ jobs:
           done
           ssh-keygen -q -t ed25519 -N '' -f "$SPACESUIT_K8S_TEST_ROOT/id_ed25519"
       - name: Prove native Default and Strong work, sandboxing, restart and removal
+        if: ${{ env.STORAGE_PREFLIGHT_ONLY != 'true' }}
         run: |
           set -euo pipefail
           cargo test --locked --release -j2 -p spacesuit-runtime --lib installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal -- --exact --ignored --nocapture --test-threads=1
@@ -166,6 +213,17 @@ jobs:
           cmp "$SPACESUIT_K8S_TEST_ROOT/baseline.json" "$SPACESUIT_K8S_TEST_ROOT/after.json"
           test "$(kubectl get pvc -A -o json | jq '.items | length')" = 0
           echo 'Native AMD64 installed assertions and exact cluster baseline: PASS' >> "$GITHUB_STEP_SUMMARY"
+      - name: Capture bounded native fixture failure diagnostics
+        if: failure()
+        run: |
+          set +e
+          df -h / /mnt
+          docker info --format '{{.DockerRootDir}}'
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'
+          kubectl --request-timeout=15s get nodes -o json | jq '[.items[] | {name:.metadata.name,capacity:.status.capacity,conditions:[.status.conditions[] | select(.type == "Ready" or .type == "DiskPressure" or .type == "MemoryPressure") | {type,status,reason}]}]'
+          kubectl --request-timeout=15s get pods,pvc,pv -A -o json | jq '[.items[] | {kind,namespace:.metadata.namespace,name:.metadata.name,phase:.status.phase,reason:.status.reason,waiting:[.status.containerStatuses[]?.state.waiting | select(. != null) | {reason,message}]}]'
+          kubectl --request-timeout=15s get events -A -o json | jq '[.items[] | select(.type == "Warning") | {reason,message:(.message[0:400])}] | .[-30:]'
+          kubectl --request-timeout=15s -n kube-system logs deployment/local-path-provisioner --tail=40
       - name: Remove only this job's fixtures and outputs
         if: always()
         run: |

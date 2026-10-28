@@ -247,7 +247,15 @@ unconditional cleanup removed the shared volume, all images and builder/cache.
 The corrected workflow removes that unsupported option and creates the owned
 cluster before expensive image compilation, so fixture setup is checked first.
 The exact production source, test assertions and resource limits are unchanged.
-The installed result remains pending on the corrected continuation.
+[Run 40747584884]([historical workflow run])
+passed cluster creation and all four image builds/imports. The native release
+test compiled in 12m 06s, then installation qualification failed in 300.92 s
+waiting for its shared claim to provision. Its public removal helper also failed
+because the Controller had not been installed; the runner's unconditional
+cluster/image/volume cleanup passed. The original log omitted provisioner events,
+so the storage cause is not yet established. A short native storage preflight
+and bounded failure diagnostics are being added before expensive compilation.
+The installed result remains pending; these failures are not counted as passes.
 
 ### Corrected Mac cleanup
 
