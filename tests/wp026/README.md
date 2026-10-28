@@ -315,6 +315,26 @@ the existing radio-disabled installed selection. The Hub build evidence retains
 that original identity and is not a newly executed Hub journey. No additional
 Windows run or hosted Hub rebuild is needed for this fixture-only repair.
 
+
+The repaired workflow at `7c6239be5c4ec6b997348bc30b61f07279c62a1d` passed
+local YAML, Bash, frozen-source/job-boundary and kubelet-configuration checks.
+Trusted full validation against harness base `a92a6a2` passed in 44.629 s with
+the unchanged enforcement root. Its [run 40767027803]([historical workflow run])
+was rejected before runner allocation: GitHub's check annotation reports failed
+recent account payments or a spending limit requiring an increase. No workflow
+step ran, no new remote fixture was created, and the repaired installed execution
+remains **BLOCKED**. This is not a test failure or a PASS for the repair. The
+existing failed-run retry can execute the committed workflow when GitHub runner
+access is restored; a new Mac/manual campaign is not required.
+
+The completed Mac resources and all started hosted fixtures have been cleaned
+up. Another 130,902,660 bytes of task-generated local validation views and completed
+logs were removed after the final failed installed attempt. Final validation
+receipts and removal of the remaining small tooling/temporary checkout are
+recorded in the companion PRs. No uploaded image/package artifacts or build caches
+were created by this workflow. Automatic closure and G12 remain unaccepted while
+the native installed assertion is blocked.
+
 ### Corrected Mac cleanup
 
 After all seven Kubernetes selections passed, an independent check restored
