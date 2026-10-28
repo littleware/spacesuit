@@ -239,9 +239,15 @@ The retry checks both public release/commit metadata endpoints before expensive
 compilation and builds the base first. It skips the already-passing Windows job;
 production source and Dockerfiles remain unchanged. These public preflight calls
 passed. [Run 40741992208]([historical workflow run])
-performs the native AMD64 continuation. Local YAML/frozen-source/Bash checks and
-trusted full validation at `c7baf4e` passed (43.199 s). The installed result
-remains pending until that job completes.
+built all four native AMD64 images successfully and verified Codex 0.165.0.
+Local YAML/frozen-source/Bash checks and trusted full validation at `c7baf4e`
+passed (43.199 s). The job then failed before cluster creation because k3d 5.9.0
+rejected the harness-only `--no-hostip` option. No installed assertion ran;
+unconditional cleanup removed the shared volume, all images and builder/cache.
+The corrected workflow removes that unsupported option and creates the owned
+cluster before expensive image compilation, so fixture setup is checked first.
+The exact production source, test assertions and resource limits are unchanged.
+The installed result remains pending on the corrected continuation.
 
 ### Corrected Mac cleanup
 

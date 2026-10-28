@@ -101,6 +101,24 @@ jobs:
           jq -e '.sha | test("^[0-9a-f]{40}$")' "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" >/dev/null
           printf '[worker.oci]\n  max-parallelism = 1\n' > "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml"
           docker buildx create --name wp026-native --driver docker-container --driver-opt memory=4g --driver-opt cpu-period=100000 --driver-opt cpu-quota=200000 --config "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml" --bootstrap
+      - name: Create the owned native Kubernetes cell
+        run: |
+          set -euo pipefail
+          docker volume create wp026-native-shared
+          k3d cluster create spacesuit-native-amd64 --servers 1 --agents 2 --image rancher/k3s:v1.36.5-k3s1 --api-port 127.0.0.1:0 --no-lb --kubeconfig-update-default=false --kubeconfig-switch-context=false --volume 'wp026-native-shared:/var/lib/spacesuit-shared@all' --k3s-arg '--disable=traefik,servicelb,metrics-server@server:0' --k3s-arg '--disable-network-policy@server:0' --wait --timeout 180s
+          k3d kubeconfig get spacesuit-native-amd64 > "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+          port=$(docker inspect k3d-spacesuit-native-amd64-server-0 | jq -er '.[0].NetworkSettings.Ports["6443/tcp"][0].HostPort')
+          test "$port" -gt 0
+          kubectl config set-cluster k3d-spacesuit-native-amd64 --server="https://127.0.0.1:$port"
+          # Apply limits after creation: k3d's synthetic /proc/meminfo bind is
+          # incompatible with native Pod user namespaces on some hosts.
+          docker update --memory=1g --memory-swap=1g --cpus=2 k3d-spacesuit-native-amd64-server-0
+          docker update --memory=2g --memory-swap=2g --cpus=2 k3d-spacesuit-native-amd64-agent-0 k3d-spacesuit-native-amd64-agent-1
+          kubectl wait --for=condition=Ready node --all --timeout=180s
+          kubectl taint node k3d-spacesuit-native-amd64-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule
+          kubectl get nodes -o wide
+          kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/baseline.json"
       - name: Build only native AMD64 production artifacts
         run: |
           set -euo pipefail
@@ -118,24 +136,9 @@ jobs:
           done
           docker run --rm --network none --entrypoint /usr/local/bin/codex wp026-native-base:verification --version
           docker buildx rm wp026-native
-      - name: Create the owned native Kubernetes cell
+      - name: Import exact native image identities
         run: |
           set -euo pipefail
-          docker volume create wp026-native-shared
-          k3d cluster create spacesuit-native-amd64 --servers 1 --agents 2 --image rancher/k3s:v1.36.5-k3s1 --api-port 127.0.0.1:0 --no-lb --no-hostip --kubeconfig-update-default=false --kubeconfig-switch-context=false --volume 'wp026-native-shared:/var/lib/spacesuit-shared@all' --k3s-arg '--disable=traefik,servicelb,metrics-server@server:0' --k3s-arg '--disable-network-policy@server:0' --wait --timeout 180s
-          k3d kubeconfig get spacesuit-native-amd64 > "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
-          port=$(docker inspect k3d-spacesuit-native-amd64-server-0 | jq -er '.[0].NetworkSettings.Ports["6443/tcp"][0].HostPort')
-          test "$port" -gt 0
-          kubectl config set-cluster k3d-spacesuit-native-amd64 --server="https://127.0.0.1:$port"
-          # Apply limits after creation: k3d's synthetic /proc/meminfo bind is
-          # incompatible with native Pod user namespaces on some hosts.
-          docker update --memory=1g --memory-swap=1g --cpus=2 k3d-spacesuit-native-amd64-server-0
-          docker update --memory=2g --memory-swap=2g --cpus=2 k3d-spacesuit-native-amd64-agent-0 k3d-spacesuit-native-amd64-agent-1
-          kubectl wait --for=condition=Ready node --all --timeout=180s
-          kubectl taint node k3d-spacesuit-native-amd64-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule
-          kubectl get nodes -o wide
-          kubectl get nodes,namespaces,pv -o json | jq -S '[.items[] | [.kind,.metadata.name,.metadata.uid]] | sort' > "$SPACESUIT_K8S_TEST_ROOT/baseline.json"
           k3d image import --cluster spacesuit-native-amd64 wp026-native-controller:verification wp026-native-engine:verification wp026-native-hub:verification wp026-native-base:verification
           for role in controller engine hub base; do
             source="docker.io/library/wp026-native-$role:verification"
