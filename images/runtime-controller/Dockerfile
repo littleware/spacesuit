@@ -1,8 +1,14 @@
 # syntax=docker/dockerfile:1.7
 
+FROM cgr.dev/chainguard/glibc-dynamic@sha256:94ec8c23c45c7aad22b6ab400dc7e1b46dd36f4c71d6c7a3976c8ad4e36ca266 AS runtime-base-input
+
 FROM rust:1.94-bookworm AS build
 
 RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+
+COPY --from=runtime-base-input /lib/apk/db/installed /notices/os/installed.apk.txt
+COPY release/os-package-sources.json /notices/os/SOURCE.json
+RUN chmod 0444 /notices/os/*
 
 # Preserve the original Docker CLI vendor attributions and matching Go license.
 ADD --checksum=sha256:d08ef380e79f2531f53193127a7731d546fde461cf84ca797065cf13e82c8594 https://codeload.github.com/docker/cli/tar.gz/f415da838bed6a0e12ca6cb86ba198fdac6beb9c /tmp/docker-cli-source.tar.gz
@@ -52,6 +58,8 @@ FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c6
 RUN apk upgrade --no-cache \
     && apk add --no-cache nftables=1.1.7-r0 iproute2=7.2.0-r0 libcap-utils=2.78-r4 \
     && test "$(nft --version)" = 'nftables v1.1.7 (Commodore Bullmoose #8)'
+COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
+RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
 FROM network-tools AS network-engine
 COPY --from=build /build-output/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller
@@ -66,7 +74,7 @@ LABEL org.opencontainers.image.title="Spacesuit Namespace Network Engine"
 ENTRYPOINT ["/usr/local/bin/spacesuit-runtime-controller"]
 CMD ["network-engine", "serve"]
 
-FROM cgr.dev/chainguard/glibc-dynamic@sha256:94ec8c23c45c7aad22b6ab400dc7e1b46dd36f4c71d6c7a3976c8ad4e36ca266 AS runtime-base
+FROM runtime-base-input AS runtime-base
 
 USER 0:0
 

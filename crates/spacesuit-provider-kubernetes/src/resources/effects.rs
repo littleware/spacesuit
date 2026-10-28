@@ -55,15 +55,8 @@ impl KubernetesClient {
             "metadata":{"uid":observed.uid, "resourceVersion":observed.resource_version},
             "spec":{"replicas":replicas}
         });
-        let updated = self.call(
-            "scale exact retained compute",
-            true,
-            api.patch(
-                recorded.name.as_str(),
-                &PatchParams::default(),
-                &Patch::Merge(&patch),
-            ),
-        )?;
+        let updated =
+            self.patch_compute(deployment, current, patch, "scale exact retained compute")?;
         (|| {
             self.check_installation(deployment)?;
             validate_retained_compute(&updated)?;
@@ -82,6 +75,68 @@ impl KubernetesClient {
             error.may_have_mutated = true;
             error
         })
+    }
+
+    /// A rejected status race can refresh its precondition within this one
+    /// journaled effect. Accepted/uncertain writes are never replayed here.
+    pub(crate) fn patch_compute(
+        &self,
+        deployment: &Deployment,
+        mut current: StatefulSet,
+        mut patch: serde_json::Value,
+        action: &'static str,
+    ) -> Result<StatefulSet, KubernetesError> {
+        let api: Api<StatefulSet> = Api::namespaced(
+            self.api.clone(),
+            deployment.workload_namespace.name.as_str(),
+        );
+        let name = current.metadata.name.clone().ok_or_else(conflict)?;
+        for attempt in 0..3 {
+            if current.metadata.uid.is_none()
+                || current.metadata.resource_version.is_none()
+                || current.metadata.deletion_timestamp.is_some()
+            {
+                return Err(conflict());
+            }
+            self.check_installation(deployment)?;
+            patch["metadata"]["uid"] = serde_json::json!(current.metadata.uid);
+            patch["metadata"]["resourceVersion"] =
+                serde_json::json!(current.metadata.resource_version);
+            let updated = self.call(action, true, async {
+                match api
+                    .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+                    .await
+                {
+                    Ok(updated) => Ok(Some(updated)),
+                    Err(kube::Error::Api(error)) if error.code == 409 => Ok(None),
+                    Err(error) => Err(error),
+                }
+            })?;
+            if let Some(updated) = updated {
+                return Ok(updated);
+            }
+            if attempt == 2 {
+                break;
+            }
+            let next = self.call("reread status-conflicted compute", false, api.get(&name))?;
+            let mut before = current.metadata.clone();
+            let mut after = next.metadata.clone();
+            if before.resource_version == after.resource_version {
+                return Err(conflict());
+            }
+            before.resource_version = None;
+            after.resource_version = None;
+            before.managed_fields = None;
+            after.managed_fields = None;
+            if before != after || current.spec != next.spec {
+                return Err(conflict());
+            }
+            current = next;
+        }
+        Err(KubernetesError::new(
+            KubernetesReason::ResourceConflict,
+            action,
+        ))
     }
 
     /// Read one recorded handle. Neither a list failure nor a same-name object
@@ -169,32 +224,37 @@ impl KubernetesClient {
                     self.api.clone(),
                     deployment.workload_namespace.name.as_str(),
                 );
-                self.call(
-                    "delete exact environment object",
-                    true,
-                    api.delete(recorded.name.as_str(), &params),
-                )?;
+                self.call("delete exact environment object", true, async {
+                    match api.delete(recorded.name.as_str(), &params).await {
+                        Ok(_) => Ok(true),
+                        Err(kube::Error::Api(error)) if matches!(error.code, 404 | 409) => {
+                            Ok(false)
+                        }
+                        Err(error) => Err(error),
+                    }
+                })?
             }};
         }
-        match recorded.kind {
+        let accepted = match recorded.kind {
             ResourceKind::Pod => delete!(Pod),
             ResourceKind::StatefulSet => delete!(StatefulSet),
             ResourceKind::PersistentVolumeClaim => delete!(PersistentVolumeClaim),
             ResourceKind::Service => delete!(Service),
             ResourceKind::ConfigMap => delete!(ConfigMap),
-        }
+        };
         // Accepted deletion can remain pending under ordinary Kubernetes GC.
         // A successful API response alone never releases retained ownership.
+        // GC may also win the read/delete race. A definite rejection permits
+        // only this fresh exact absence check, never another DELETE.
         self.inspect_resource(deployment, recorded)
-            .map(|resource| {
-                if resource.is_none() {
-                    DeletionOutcome::Deleted
-                } else {
-                    DeletionOutcome::Pending
-                }
+            .and_then(|resource| match (accepted, resource.is_none()) {
+                (true, true) => Ok(DeletionOutcome::Deleted),
+                (true, false) => Ok(DeletionOutcome::Pending),
+                (false, true) => Ok(DeletionOutcome::Absent),
+                (false, false) => Err(conflict()),
             })
             .map_err(|mut error| {
-                error.may_have_mutated = true;
+                error.may_have_mutated |= accepted;
                 error
             })
     }

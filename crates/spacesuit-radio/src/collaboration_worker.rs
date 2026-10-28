@@ -294,12 +294,9 @@ mod tests {
 
         fn start(&self) -> Worker {
             let worker = Worker::start(&self.root, &self.root, &self.descriptor).unwrap();
-            // These tests measure request/reply behavior, not native shell
-            // startup. Mac executable verification can exceed the 250 ms
-            // request deadline before the fixture has run its first line.
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !self.root.join("worker-ready").is_file() {
-                assert!(Instant::now() < deadline, "worker fixture did not start");
+            while !self.root.join("worker-ready").exists() {
+                assert!(Instant::now() < deadline, "fixture worker did not start");
                 thread::sleep(Duration::from_millis(5));
             }
             worker

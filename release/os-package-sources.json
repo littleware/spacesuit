@@ -1,0 +1,14 @@
+{
+  "distribution": "Wolfi",
+  "packageInventory": "installed.apk.txt",
+  "packageRepository": "https://packages.wolfi.dev/os",
+  "sourceRepository": "https://github.com/wolfi-dev/os",
+  "inventoryFields": {
+    "P": "package name",
+    "V": "package version and revision",
+    "A": "architecture",
+    "L": "declared license",
+    "o": "origin package",
+    "c": "supplier build commit"
+  }
+}

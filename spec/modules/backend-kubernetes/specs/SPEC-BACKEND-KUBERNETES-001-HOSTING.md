@@ -7,7 +7,7 @@ status: draft
 module: backend-kubernetes
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-26'
 implements: [FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, FR-CODEX-004-HEADLESS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005]
 interfaces:
   provides: [IFC-BACKEND-KUBERNETES-PROVIDER-001]
@@ -66,6 +66,14 @@ preserving Rust 1.94 and rustls/ring. One bounded continuing executor starts onl
 Kubernetes-selected processes; initially two I/O workers and at most four blocking
 workers. No per-request executor, resident kubectl or custom streaming SDK.
 The shared journal owns mutation retry and uncertain-result reconciliation.
+Within one journaled StatefulSet scaling or seed-template effect, a definite API
+409 rejection may refresh the resourceVersion and try the same intended patch,
+at most three attempts. An exact reread must prove that only status,
+resourceVersion or managed-fields bookkeeping changed; UID, ownership, metadata,
+deletion state and the complete spec must remain identical. Recheck the bound
+Namespaces before every attempt. A changed intent, other API rejection, lost
+reply or timeout returns to the journal without another write. This does not
+replay an accepted or uncertain mutation.
 
 ## 2. Automatic setup and resource lifetime
 

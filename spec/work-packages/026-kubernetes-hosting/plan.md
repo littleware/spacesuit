@@ -15,6 +15,51 @@ rollout_strategy: registered-runtime
 
 # Delivery plan
 
+## Final Windows/AMD64 qualification (2026-10-27)
+
+The owner requests Windows/AMD64 qualification after production PR #216 and
+harness PR #215 merged. Freeze production `f4e26d32` and combine the separate
+`a92a6a21` harness with that production tree. Keep test wiring, adapters and
+concise results on the harness branch. Review the earlier Windows assertions
+against changed source, native architecture, client, image and cell facts; reuse
+only applicable evidence with its original identity and execute affected or
+unsupported assertions. The owner's completed Mac Desktop/phone checklist stays
+attributed to that report; do not reopen the deferred phone-interruption check.
+
+Use one new local three-node AMD64 k3d cell, four production candidate images,
+the existing harness and only the selected cases' small disposable fixtures.
+Build from the production tree with the current official Codex release and
+current OS packages. Bound node/build resources, preserve the current Docker
+workloads and native registrations, record exact ownership before faults, and
+remove only campaign-owned resources after public removal and independent checks.
+No new product interface, dependency, process or store is authorized by this
+qualification step. Keep raw output, credentials and build artifacts local.
+
+Run native Windows source checks, trusted specification validation and the
+selected installed journeys. Record changed-candidate applicability and missing
+assertions explicitly. The recorded service-generation contract gap, complete
+K32 supply-chain coverage and final owner G12 verdict remain separate outstanding
+items; a passing Windows subset cannot close those requirements.
+
+## Final Mac verification follow-up (2026-10-26)
+
+The owner requests completion of the outstanding Mac verification after merging
+the production and harness repairs. Preserve their separation. The public-content
+manifest's last recorded revision predates this package's CLI guide updates;
+the guide is the only declared content member changed since that refresh. Update
+the manifest digest from the current declared bytes and run the unchanged public
+content checks. This corrects the verification record without changing a public
+claim, requirement, runtime behavior or release verdict. Keep temporary runtime
+evidence on the dedicated harness branch, and retain the client fixture until
+the required manual observations finish.
+
+Local validation at `f400b717c1cdce12d3c907bd00ac1a1f310c83ca` with these two
+canonical amendments: `python -B tests/test_public_content.py` reproduced the
+single digest mismatch, then passed all five unchanged checks after correction
+(0.269 s). The base-extracted trusted bootstrap passed full agent-profile
+validation in 56.859 s with the unchanged accepted enforcement root.
+`git diff --check` passed. This is content consistency evidence, not G12 acceptance.
+
 ## Remaining Mac verification campaign (2026-10-26)
 
 The K18 Mac continuation exposed an immediate absence check after deleting
@@ -233,6 +278,66 @@ quiescence, update, process-generation, same-Pod persistence and cleanup checks.
 This is a bounded correction to the existing package fixture, this plan and
 concise evidence, without production changes or new interfaces. Validate intent,
 lint and rebuild the provider harness, then repeat the complete selected journey.
+The K32 local artifact check reproduced the release workflow's missing Engine
+OS source inventory. Preserve each final image's original APK installed database
+alongside one shared static source-reference document under its existing notices
+directory. Use the current build stages and supplier metadata without adding a
+runtime tool, generator, dependency or service. The bounded production footprint
+is the three image Dockerfiles, that small metadata document and this plan;
+the four inventories total less than 400 KiB on the current ARM64 candidate.
+Validate before implementation. Verify copied inventory bytes against each
+image's actual package database, source-reference links and notice readability,
+then rerun the existing Engine artifact command locally. For the current live
+campaign, apply only those notice files over the immutable candidate parents and
+prove all existing layers and runtime configuration are preserved. Record new
+artifact identities separately; no package, executable, client or behavior change
+is authorized by this metadata correction. Keep complete license-review claims
+bounded by the actual evidence and retain source-reference limitations.
+
+The installed drift journey confirmed drop-all and stopped compute, but reopening
+the Controller replaced the retained successful halt proof with fresh timestamps
+and an evidence identity from a repeated absence observation. Preserve the first
+confirmed stopped proof for the same validated quiescence request and admission
+binding when subsequent observations reconfirm that stop. Continue upgrading an
+unverified proof when halt evidence first arrives; do not bypass any current
+ownership, absence, zero-replica, cutoff or state validation. A fresh admitted
+boot retains its existing separate admission path. This bounded production repair
+touches the existing Kubernetes quiescence recorder, its focused regression and
+this plan, without an interface, dependency, process or store change. Validate
+the intent, reproduce the proof-replacement regression, run provider tests/lint,
+rebuild the affected Controller and native binaries, and repeat the complete
+installed drift/reopen/recovery assertions. Keep harness changes and evidence in
+the separate harness PR.
+
+Validation on `02115514` plus this bounded amendment: trusted intent validation
+passed in 45.813 s. The selected halt-proof regression failed before the repair
+(one test, 0.01 s), then all 148 provider unit tests passed (2.51 s; six live cases
+ignored). Provider test-target Clippy passed with warnings denied (13.40 s).
+Trusted amended full validation passed in 49.966 s with the unchanged enforcement
+root, and formatting/whitespace checks passed. Installed proof retention and
+complete recovery still require the rebuilt candidate's live rerun.
+
+The Mac K11 interrupted replacement timed out after changing the retained
+StatefulSet's intent. Its next ordinary launch used a new physical operation,
+which could not reconcile that recorded partial replacement. Reuse the original
+ensure-workspace identity only when existing durable physical progress matches
+an admitted launch attempt for the same environment and unchanged public launch
+inputs. Keep exact transport receipts unchanged, reject changed inputs while
+that effect is unresolved, and retain all provider UID, ownership, intent and
+template checks. This repair uses the existing Controller history and backend
+progress record; it adds no interface, store, process or dependency. Add focused
+reopen/retry and changed-input regressions, validate locally, rebuild the affected
+Controller, and verify recovery of the retained failed fixture before repeating
+the complete K11 journey. Keep harness corrections and results in its own PR.
+
+This amendment passed trusted intent validation on `c90f935` in 46.067 s.
+The retry/reopen regression reproduced the changed physical effect identity
+before the repair and passed afterward (1.10 s). Workspace formatting and
+all-target/all-feature Clippy passed; the complete workspace/all-feature run
+passed 1,659 tests with 32 ignored using the established two test threads. An
+earlier unconstrained-parallel run hit the runtime-settings lock in a separate
+core cleanup test; retain that failure. Trusted amended validation passed in
+46.564 s. Installed recovery and complete K11 remain to be run with the new image.
 
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
@@ -321,6 +426,20 @@ regression and gate launch reuse on the existing exact Hub binding. A stale or
 missing binding uses the existing journalled launch reconciliation; ordinary
 connection queries keep their read-only behavior. This is a bounded readiness
 repair within T005, with no new interface, state store or process.
+
+The remaining Strong network journey completed its three protocol phases but
+public uninstall stopped after the peer's workload and claim disappeared, leaving
+owned Services and ConfigMaps. Its precise provider error was not retained. Source
+review exposes an independently reproducible deletion race: ordinary Kubernetes
+garbage collection can remove a selected object between its exact read and DELETE.
+Extend the existing adapter tests and handle only a definite DELETE 404/409 by one
+fresh authenticated exact read. Report absence only for GET 404 under unchanged
+Namespace bindings; a present object, changed UID/owner, failed read or lost reply
+still fails. Do not retry DELETE, force deletion, alter confirmation or add state.
+This bounded correction touches the existing resource adapter and its tests, plus
+this plan and direct contract testcase. Validate before code, then run the focused
+regression and installed cleanup through the remaining feedback cases. Preserve
+the original failed journey and do not attribute it to this race without evidence.
 
 ## Entry
 
@@ -535,7 +654,7 @@ this branch. Record candidate/image identities, commands, initial failures,
 bounded repair verification and cleanup in `tests/wp026/README.md`; remove
 temporary tools, credentials, images and bulk outputs after final checks.
 Unperformed native AMD64, full client/update/performance and owner-manual
-assertions remain unproven. T005–T008 and G12 status is unchanged.
+assertions remain unproven. T005â€“T008 and G12 status is unchanged.
 
 The [ordinary development and profiling rules](acceptance.md#ordinary-development-and-profiling)
 govern every same-change feedback batch, including test compilation and cleanup.
@@ -705,7 +824,7 @@ cleanup assertions. These observations qualify owner execution through that
 provider seam. Public exec retains its current environment-activating semantics,
 and the default fixture retains its public-exec path. The functional correction
 changes 40 gross Rust lines across the existing `network.rs` and
-`network/actors.rs` test files, within the approved 30–45-line range. Remove the
+`network/actors.rs` test files, within the approved 30â€“45-line range. Remove the
 superseded owner-failure diagnostic: the combined change from the current
 candidate is 64 gross lines (35 additions and 29 deletions). Add no resource,
 dependency, process, production interface or execution path. Apply it after the
@@ -720,7 +839,7 @@ boundaries. Preserve valid update settings and their strong-mode deferral. This
 clarifies acceptance intent without adding a production interface or weakening
 any restriction.
 
-The approved Codex 0.163.0 compatibility correction changes 180–280 gross lines
+The approved Codex 0.163.0 compatibility correction changes 180â€“280 gross lines
 across `crates/spacesuit-core/src/codex/package.rs`, `images/base/Dockerfile` and
 the existing package-inspection tests in
 `crates/spacesuit-provider-docker/src/provider.rs`. Reuse the shared package
@@ -741,7 +860,7 @@ affected installed Strong update and retained-work qualification. Bounded runtim
 facts remain separate from exact archive-inventory proof; existing acceptance
 and owner-manual gates remain mandatory.
 
-The approved bounded launch diagnostics change 80–100 gross Rust lines across
+The approved bounded launch diagnostics change 80â€“100 gross Rust lines across
 `crates/spacesuit-provider-kubernetes/src/client.rs`,
 `crates/spacesuit-runtime/src/bin/spacesuit-runtime-controller.rs` and
 `crates/spacesuit-cli/src/commands/runtime.rs`. Use existing call, dispatch and
@@ -751,7 +870,7 @@ already available. Emit no raw API error, payload, command, credential, path or
 environment identifier. Preserve existing error codes and classifications,
 deadlines, uncertainty, request counts and effects; add no retry, query, interface,
 dependency, source file, process or store. This changes no acceptance assertion.
-Keep the canonical amendment within 30–45 gross lines in this plan, tasks and
+Keep the canonical amendment within 30â€“45 gross lines in this plan, tasks and
 TC-CON-BACKEND-KUBERNETES-001. After the active K34 run is terminal with exact
 cleanup confirmed, run scoped validation before implementation. Then run
 focused checks, rebuild the host and Controller, freeze the artifacts and run
@@ -798,8 +917,8 @@ before implementation and apply the shared
 [cleanup qualification rules](acceptance.md#fixture-and-evidence-rules).
 
 Strong ordinary Pod replacement extends `pod_replacement.rs` and `strong.rs`.
-Expect 300–400 gross added or changed Rust lines, including relocation of
-approximately 200–240 existing lines and approximately 100–150 lines of new
+Expect 300â€“400 gross added or changed Rust lines, including relocation of
+approximately 200â€“240 existing lines and approximately 100â€“150 lines of new
 assertions. Reuse the installation, environment, image, installed Codex package,
 claims and thread. Add one sequential Pod replacement and one model turn, for
 three turns total. Add no dependency, package download, image, helper process,
@@ -1000,7 +1119,7 @@ The refined estimate includes bounded Windows client-tree cleanup, actual host-k
 replacement and restoration on the existing daemon, fresh authenticated denial
 controls, and independently checked useful work. These complete the specified
 assertions without adding another listener or process beyond the client trees.
-The formatted implementation exceeded the earlier 800–900-line estimate because
+The formatted implementation exceeded the earlier 800â€“900-line estimate because
 direct argument lists, assertions and cleanup operations expanded under Rustfmt;
 the six files and resource footprint are unchanged.
 
@@ -1115,7 +1234,7 @@ through `spacesuit launch --connect`, SSH-shell attachment and status. Ordinary
 feedback uses proportionate representative observations, with actual counts and
 individual times for small samples. Report supported
 quantiles only with their sampling method and count. The warm launch goal is
-2–3 seconds; p95 targets are start 15 s, each attachment 6 s and status 1 s.
+2â€“3 seconds; p95 targets are start 15 s, each attachment 6 s and status 1 s.
 All latency targets
 are advisory; measurement, automation, useful work, CPU/RSS bounds and security
 remain required. Keep K25 separate from broader Docker/G9 performance qualification
@@ -1290,7 +1409,7 @@ The next bounded reconnect change combines retained owner SSH validation and
 transport through the immutable guard's existing prefix followed by a fixed Rust
 loopback relay. Preserve the provider contract's current checks and SSH security;
 add no sshd hook, shell forwarding, public schema, dependency, listener or store.
-Expected implementation is roughly 70–130 production lines in existing supervisor,
+Expected implementation is roughly 70â€“130 production lines in existing supervisor,
 provider SSH/process, transport and CLI SSH-proxy routing modules, plus focused
 existing fixture coverage. A saved retained target's failure propagates without
 retrying through new access; only absent saved resources select the existing new
@@ -1492,8 +1611,8 @@ and test intent if the selected mechanism changes the drafted scope.
 The two measured baseline launches put 1.065/1.094 seconds in Windows Desktop
 declaration/import, compared with 0.408/0.426 seconds in SSH registration and
 roughly 0.05 seconds in Controller selection plus final acceptance. A three-pair
-hidden no-op probe measured 443–480 ms for the current PowerShell cmdlet and
-386–415 ms for direct .NET process activation. Select that bounded wrapper change;
+hidden no-op probe measured 443â€“480 ms for the current PowerShell cmdlet and
+386â€“415 ms for direct .NET process activation. Select that bounded wrapper change;
 preserve shell activation, hidden startup, inherited environment, immediate error
 reporting and the existing supervision. Exercise real launch afterward and report
 the actual difference, including the larger scheduling/storage variation. Do not
@@ -1559,6 +1678,95 @@ The follow-on is implemented. Its bounded runtime checks, earlier failed attempt
 and ownership-proven cleanup are recorded locally without a full G12 claim.
 
 ## Verification
+
+### Mac verification repairs (2026-10-26)
+
+The owner requested separate harness and production PRs after the deferred Mac
+run exposed native ARM64 source-publication failure and StatefulSet status races.
+Keep production fixes based on main and rerun the affected recovered harness
+cases against the same candidate. Use the existing workspace libc dependency for
+Linux open flags. Keep status-conflict handling inside the existing journaled
+compute effect, with the exact bounded reread rules in the hosting contract.
+Repair the existing native request fixtures and worker-start synchronization so
+the current Mac test suite compiles and tests the intended request deadlines.
+
+The expected footprint is the existing materializer, compute-effect helper and
+seed-template call, their focused tests, the two current test fixtures, and
+concise canonical evidence. Add no service, persistent state, protocol or general
+retry facility. Run focused boundaries, native Mac workspace checks, trusted
+canonical validation, and the failed source/public-removal harness cases with
+rebuilt native images. Preserve incomplete qualification claims and remove only
+the task's tooling, fixtures and build caches after recording concise results.
+
+The production candidate is `024cdedcf428eed3d84244d0892c6680b6b771f8`, based on
+main `2841d8dd65c37fd1715a36b03af30472d9ad7f64`. Production PR #210 and harness
+PR #209 remain separate; the latter targets the recovered harness branch.
+The approved ignored tooling was restored from the owner's specification tooling repository
+and this repository's exact approved tool patches. Trusted full validation
+passed for the baseline, amended contract before implementation, and candidate
+under unchanged enforcement root
+`sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`.
+
+On the native Mac/ARM64 cell, `cargo test --locked --workspace --all-features
+--no-fail-fast -j 2 -- --test-threads=2` passed 1,655 tests with 32 ignored.
+The first invocation exceeded Mac's Unix-socket path limit; the complete repeat
+used a short private temporary directory. `cargo check -p spacesuit-runtime
+-p spacesuit-radio --tests`, workspace/all-target/all-feature Clippy with
+warnings denied, formatting and diff checks passed. The native Linux ARM64
+directory/no-symlink regression passed through `cargo test --locked --release
+-p spacesuit-core --lib
+projections::materialize::live::linux::source_directories_require_native_directory_and_nofollow_flags
+-- --exact`; direct source-helper inspection also passed. Root Python discovery
+passed four tests and failed the pre-existing public-content digest check,
+unchanged from the base. No native AMD64 result is implied.
+
+The rebuilt candidate passed
+`installation::live_tests::public_removal_retains_exact_bindings_and_resumes_complete_uninstall`
+(574.40 s), selected through `cargo test --locked -j 2 -p spacesuit-runtime --lib
+'<case>' -- --ignored --exact --nocapture --test-threads=1`. It proved SSH Git
+acquisition/reuse, running export and stopped refusal, exact retained bindings,
+reinstall, unchanged running Pods on repeat setup, interrupted uninstall and
+complete public resumption, including storage and node-profile cleanup.
+The first attempt stopped on an exec HTTP 500 with a K3s backend EOF; public
+cleanup completed. The second reached stopped export but the harness rejected
+main's phase-timing lines before the correct error; the narrow harness assertion
+was corrected, preserving the exact error and no-side-effect checks. The full
+repeat passed without another production change.
+
+`network::live_tests::inputs::live_inputs_share_only_selected_objects_and_refresh_files_in_place`
+passed (507.61 s), selected by the same command with
+`-p spacesuit-provider-kubernetes`. It proved selected file/directory publication,
+read-only and writable sharing, private copies, in-place refresh, retained restart
+and exact cleanup. Its first fixed-candidate attempt passed the behavior checks
+but failed cleanup because the harness only stopped its two environments before
+installation removal. The harness now removes those exact environments through
+the existing provider preview/removal surfaces. That failed disposable cluster
+was removed before the full clean repeat; it is not counted as a passing run.
+
+`network::live_tests::inputs::live_source_failures_preserve_uncertainty_and_clean_exact_helpers`
+also passed (527.34 s) with that provider command: interrupted upload, accepted
+upload followed by reply loss, partial directory refresh, preserved uncertainty,
+no ordinary-seed replay, unchanged unrelated source and exact helper/installation
+cleanup. No retry was added to the uncertain-publication path.
+
+`installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal`
+passed (412.22 s) with the runtime command: normal and Strong registration,
+useful work, workspace sandbox, retained restart and complete removal. Independent
+checks restored the original namespace UIDs, found no PVs, PVCs or installation
+cluster objects, and verified empty shared storage and absent node profiles on
+all three task-owned nodes. The new native images retain Codex 0.164.0; exact pins,
+cell facts and initial failures are in the separate harness PR's concise record.
+
+These results qualify the bounded ARM64 repairs. Earlier client observations
+retain their original candidate attribution. Current native AMD64 execution,
+remaining full client/update/performance matrices and the recorded direct-Docker
+raw-exec cancellation failure remain unproven or failed. T005â€“T008 and G12 are
+not completed by these results. All work ran locally without hosted Actions.
+Both disposable clusters, task images/volumes, builder/cache, node files and
+host runtime records were removed. Docker and SSH returned to their exact
+original baselines; the original checkout was unchanged. Private validation
+tools, generated views, copied credentials and build/raw-log scratch are removed
+after final PR checks, with concise evidence retained in the two PRs.
 
 ### Native launch feedback amendment (2026-10-23)
 

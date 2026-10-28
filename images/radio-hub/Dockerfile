@@ -33,6 +33,8 @@ RUN apk upgrade --no-cache \
 
 COPY --from=build /src/target/release/spacesuit-radio-hub /usr/local/bin/spacesuit-radio-hub
 COPY --from=build /notices/ /usr/share/licenses/
+COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
+RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
 LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
 LABEL org.opencontainers.image.title="Spacesuit Radio Hub"

@@ -405,11 +405,13 @@ impl Probe<'_> {
             self.deployment.workload_namespace.name.as_str(),
         );
         if let Some(selected) = &self.selected {
-            self.client.qualification_exec(
+            let stopped = self.client.qualification_exec(
                 self.deployment,
                 selected,
                 &["/usr/bin/touch", "/run/qualification.done"],
-            )?;
+            );
+            // The marker can stop the primary before exec's final identity
+            // check. Cleanup depends on exact termination, not that reply.
             let terminated = wait(IO_DEADLINE, || {
                 self.client.check_installation(self.deployment)?;
                 let pod = self.client.call(
@@ -439,7 +441,8 @@ impl Probe<'_> {
                     })?;
                 Digest::of_json(&json!({"podUid":self.uid,"containerId":selected.container_id,"termination":status}))
                     .map_err(|_| failed(KubernetesReason::StateIncompatible, "termination observation is invalid"))
-            })?;
+            })
+            .map_err(|observation| stopped.err().unwrap_or(observation))?;
             if let Some(network) = self.network {
                 network.remove(self.client, self.deployment, terminated)?;
             }
@@ -558,6 +561,106 @@ mod tests {
         convert::Infallible,
         sync::{Arc, Mutex},
     };
+
+    #[test]
+    fn cleanup_observes_original_termination_after_stop_exec_becomes_unavailable() {
+        let deployment: Deployment =
+            serde_json::from_value(crate::test_support::deployment()).unwrap();
+        let name = ObjectName::new("check-stopped").unwrap();
+        let uid = ObjectUid::new("00000000-0000-0000-0000-000000000080").unwrap();
+        let image = ImagePin::new(format!("example.test/base@sha256:{}", "a".repeat(64))).unwrap();
+        let selected = PodSelection {
+            namespace: deployment.workload_namespace.clone(),
+            name: name.clone(),
+            uid: uid.clone(),
+            container_name: ObjectName::new(CONTAINER).unwrap(),
+            container_id: "containerd://original-check".into(),
+            restart_count: 0,
+            node_name: "check-node".into(),
+        };
+        let mut pod = serde_json::to_value(
+            probe_pod(&deployment, &image, &name, &name, &selected.node_name).unwrap(),
+        )
+        .unwrap();
+        pod["metadata"]["uid"] = json!(uid);
+        pod["metadata"]["resourceVersion"] = json!("7");
+        pod["status"] = json!({"phase":"Succeeded", "containerStatuses":[{
+            "name":CONTAINER, "image":image, "imageID":"check-image", "ready":false,
+            "restartCount":0, "containerID":selected.container_id,
+            "state":{"terminated":{"exitCode":0,"reason":"Completed"}}
+        }]});
+        let namespaces = [
+            deployment.system_namespace.clone(),
+            deployment.workload_namespace.clone(),
+            deployment.network_engine.namespace.clone(),
+        ];
+        let path = format!(
+            "/api/v1/namespaces/{}/pods/{}",
+            deployment.workload_namespace.name.as_str(),
+            name.as_str()
+        );
+        let deleted = Arc::new(Mutex::new(false));
+        let observed = deleted.clone();
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let namespaces = namespaces.clone();
+            let path = path.clone();
+            let pod = pod.clone();
+            let deleted = deleted.clone();
+            async move {
+                let method = request.method().clone();
+                let requested_path = request.uri().path().to_owned();
+                let body = request.into_body().collect_bytes().await.unwrap();
+                let mut deleted = deleted.lock().unwrap();
+                let mut status = http::StatusCode::OK;
+                let response = if let Some(namespace) = namespaces.iter().find(|namespace| {
+                    requested_path == format!("/api/v1/namespaces/{}", namespace.name.as_str())
+                }) {
+                    assert_eq!(method, http::Method::GET);
+                    json!({"apiVersion":"v1","kind":"Namespace","metadata":{"name":namespace.name,"uid":namespace.uid}})
+                } else {
+                    assert_eq!(requested_path, path, "cleanup must not replay exec");
+                    if method == http::Method::DELETE {
+                        let options: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(options["preconditions"]["uid"], pod["metadata"]["uid"]);
+                        assert_eq!(options["preconditions"]["resourceVersion"], "7");
+                        assert!(!*deleted);
+                        *deleted = true;
+                        json!({"apiVersion":"v1","kind":"Status","status":"Success","code":200})
+                    } else {
+                        assert_eq!(method, http::Method::GET);
+                        if *deleted {
+                            status = http::StatusCode::NOT_FOUND;
+                            json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404})
+                        } else {
+                            pod
+                        }
+                    }
+                };
+                Ok::<_, Infallible>(
+                    http::Response::builder()
+                        .status(status)
+                        .body(Body::from(serde_json::to_vec(&response).unwrap()))
+                        .unwrap(),
+                )
+            }
+        });
+        let api = {
+            let _entered = crate::client::executor().unwrap().enter();
+            Client::new(service, "unused")
+        };
+        let client = KubernetesClient::with_test_api(deployment.runtime_id.clone(), api);
+        Probe {
+            client: &client,
+            deployment: &deployment,
+            name,
+            uid,
+            selected: Some(selected),
+            network: None,
+        }
+        .finish()
+        .unwrap();
+        assert!(*observed.lock().unwrap());
+    }
 
     #[test]
     fn storage_readiness_watches_binding_and_refuses_a_replaced_claim() {

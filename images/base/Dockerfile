@@ -108,6 +108,9 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         /run/spacesuit/radio/inbox \
         /run/spacesuit/radio/outbox
 
+COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
+RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
+
 ARG CODEX_RELEASE=latest
 
 ADD --chmod=0444 https://api.github.com/repos/openai/codex/releases/${CODEX_RELEASE} /tmp/spacesuit-codex-release.json
