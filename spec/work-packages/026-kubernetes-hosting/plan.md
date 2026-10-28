@@ -49,8 +49,36 @@ temporary tooling afterward. No existing manual-client result is reopened by
 this specification correction, and no new runtime success is claimed by editing it.
 
 Status: the correction is implemented in the existing session, Radio and Hub
-paths. Final local verification and its revision are recorded below before
-review; installed runtime qualification remains a separate claim.
+paths, including signed controls, Settings and lifecycle admission. The endpoint
+uses its authenticated connection; the Hub refreshes Controller observations
+automatically without reopening an unavailable route or rewriting an in-flight
+operation. No wire schema, saved format, process, dependency or store is added.
+
+Local verification on `2ef130d9b2dc81b241234b3319aa8066b7cf3352`, based on
+`f4e26d32770ddb97d5b9c6ed44fc5a88e26c02be`, used Rust 1.94.1 on native macOS
+ARM64. The initial canonical correction passed trusted full validation before
+implementation. The completed implementation passed:
+
+| Command | Outcome |
+|---|---|
+| `cargo test --locked --workspace --all-features --no-fail-fast -j2 -- --test-threads=2` | 1,661 passed, zero failed, 32 ignored across 35 test groups. Ignored cases provide no new evidence. |
+| `cargo clippy --locked --workspace --all-targets --all-features -j2 -- -D warnings` | Passed with no warnings, 24.01 s. |
+| `cargo fmt --all -- --check` and `git diff --check` | Passed. |
+| `python -B -m unittest discover -s tests -p 'test_*.py'` | Five public-content tests passed, 0.297 s; the checked content is unchanged by the final implementation. |
+| Base-extracted trusted bootstrap with the preceding base/head commits, explicit repository root and validated Git executable | Full agent-profile validation passed, 50.531 s, unchanged enforcement root `sha256:1b58649d258d9f77040c2b83203ec696811494e451a7ebc9874b9c54c5187e38`. |
+
+Regression coverage sends useful commands with older and newer observations,
+reconnects to retained work without replay, permits concurrent authenticated
+clients, preserves queued input and pending approvals, and exercises Settings
+and lifecycle controls across observation changes. Authentication, actual
+destination/turn/request checks, bounded file operations, current enforcement,
+single-writer durability and uncertain-command no-replay remain covered.
+
+This is local implementation evidence. No new installed image, Windows/AMD64
+execution, live recovery timing or G12 result is claimed. Previously accepted
+manual K09 Desktop and phone results remain accepted. The harness is excluded
+from this production change. Temporary toolchains, caches and raw logs are
+disposable; only this concise record is retained in the canonical tree.
 
 ## Final Mac verification follow-up (2026-10-26)
 
