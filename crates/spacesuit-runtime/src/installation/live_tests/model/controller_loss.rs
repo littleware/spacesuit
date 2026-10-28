@@ -6,6 +6,7 @@ mod drift;
 mod engine;
 mod oom;
 mod policy;
+mod service;
 pub(in crate::installation::live_tests) mod worker;
 use spacesuit_core::{
     backend::{RuntimeProvider, RuntimeResources},
