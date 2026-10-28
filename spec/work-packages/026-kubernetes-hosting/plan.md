@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-27'
+updated: '2026-10-28'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-002-REMOTE, FR-CODEX-006-CONTROL, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-003-AUTHORITY, FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-002-SLACK-SOCKET]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
@@ -79,6 +79,29 @@ execution, live recovery timing or G12 result is claimed. Previously accepted
 manual K09 Desktop and phone results remain accepted. The harness is excluded
 from this production change. Temporary toolchains, caches and raw logs are
 disposable; only this concise record is retained in the canonical tree.
+
+## Native Windows/AMD64 continuation (2026-10-28)
+
+The owner's request to complete the remaining automatic verification after PR
+#217 includes the recorded native Windows/AMD64 gap. Use the existing Windows
+Rust checks and native Kubernetes registration/work/restart/removal selection
+against frozen production `5521022c7593149980bde58b4b9c59ae97229c24`. The Mac
+cannot execute either native target. A narrowly selected hosted Windows job and
+native Linux AMD64 job are therefore justified under the repository's local-first
+rule; do not repeat the Mac campaign in hosted jobs.
+
+Keep this validation workflow on the harness branch. Its expected footprint is
+one workflow file, existing production tests, four disposable AMD64 images and
+one temporary three-node k3d fixture on the Linux runner. Use the same official
+Codex 0.165.0 release selected for the corrected Mac build, synthetic credentials
+only, bounded jobs and no uploaded packages or build caches. Remove the owned
+cluster, volumes, builder and temporary files when the job finishes. Record the
+actual runner OS, architecture, resources, image identities, results and cleanup.
+The hosted Windows result is a native Windows build/contract check, not a new
+Windows 10 Desktop/phone observation. Preserve the accepted owner-client evidence
+and the original reference-cell identities in the assertion-level impact review.
+No new runtime, security boundary, dependency or production interface is added.
+This execution amendment does not itself establish a case PASS or G12 verdict.
 
 ## Final Mac verification follow-up (2026-10-26)
 
