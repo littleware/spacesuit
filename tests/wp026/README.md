@@ -2,17 +2,15 @@
 
 ## Current Windows candidate (2026-10-28)
 
-The [Windows qualification report](windows-final.md) records the `5521022c`
-production candidate: Windows source checks, native AMD64 lifecycle and public
-removal selections passed. These cover the narrow native verification selected
-in the newer corrected harness plan. Broader client/input checks failed and
-Strong peer restart returned `RTC_RUNTIME`; their causes are not established as
-Windows regressions. The executed cases match the published Mac-tested harness.
-Public uninstall could not complete from that state. The independent cleanup
-check stopped the broader campaign; the owned nodes are stopped with state
-preserved. The broader planned repeats need an assertion-level reuse decision;
-they do not automatically reopen accepted evidence. G12 remains unproven. The report also
-records the pre-existing fixture SSH files removed by public test cleanup.
+The [Windows qualification report](windows-final.md) records production
+`5521022c`: native source checks, installed AMD64 Default/Strong lifecycle and
+public removal passed. Repaired live inputs and the full Strong networking repeat
+passed. Native continuation assertions passed with cleanup recovered after a host
+crash. Default packet/editor assertions passed; its old identity-refusal assertion
+was superseded with owner approval, and the focused client repeat is in progress.
+The report preserves the original failures, uncertain historical causes and nine
+pre-existing SSH files removed by earlier fixture cleanup. Mac/manual evidence
+retains its original attribution. G12 remains unaccepted.
 
 ## Corrected-build automated campaign (2026-10-28)
 
@@ -348,6 +346,14 @@ receipts and removal of the remaining small tooling/temporary checkout are
 recorded in the companion PRs. No uploaded image/package artifacts or build caches
 were created by this workflow. Automatic closure and G12 remain unaccepted while
 the native installed assertion is blocked.
+
+The later local Windows campaign independently passed the unchanged native AMD64
+installed selection on the same production revision in 543.33 seconds, including
+Default/Strong useful work, sandboxing, retained restart, public removal and the
+exact independent baseline check. Its 1,535-test native source suite also passed.
+See [the Windows report](windows-final.md) for artifact identities and the broader
+failed-check repairs. This supplies the native assertion; the hosted attempt and
+its unexecuted repair are not relabelled as passing, and need no duplicate retry.
 
 ### Corrected Mac cleanup
 

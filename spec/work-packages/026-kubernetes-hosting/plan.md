@@ -47,22 +47,20 @@ Live service recovery/overhead, complete K32 supply-chain coverage and the final
 owner G12 verdict still require their own evidence. A passing Windows subset
 cannot close those requirements.
 
-Windows execution checkpoint (2026-10-28): candidate `5521022c` passed the native
-AMD64 lifecycle and public removal selections. Later native continuation and
-live-input checks failed. Strong networking passed its first packet placement,
-then peer restart returned `RTC_RUNTIME`; public uninstall remained incomplete
-on two explicit resumptions. The independent cleanup check stopped subsequent
-selections. The owned nodes are stopped with state retained for repair. The
-separate harness report records exact outcomes, unexecuted assertions, bounded
-adapter repairs and native-file preservation exceptions. The narrow Windows
-source checks and native AMD64 registration/work/restart/removal verification
-passed. The broader installed campaign remains incomplete with failed attempts;
-their causes are not established as Windows regressions. After the owner
-questioned the harness, exact comparison confirmed that the executed model,
-input and network cases match both the published Mac-tested harness and the newer
-corrected harness branch. Reconcile the broader selection rationale with accepted
-assertion-level reuse before requiring further repeats. Do not infer
-T005–T008/G12 acceptance or reopen the accepted Mac manual-client closeout.
+Windows execution checkpoint (2026-10-28): production `5521022c` passed the
+native AMD64 lifecycle and public removal selections. Harness repairs completed
+the live-input repeat and native continuation assertions; a host crash interrupted
+the latter's cleanup, which resumed through public removal and exact independent
+checks. The complete Strong repeat passed all three protocol phases, peer restart,
+rebinding, fresh subject start and exact cleanup. Default packet and editor
+assertions passed before an obsolete identity-refusal expectation failed. The
+approved focused client repeat below remains in progress. The original settings-lock
+holder and first restart error are not established; retained-object inspection
+identified the stale-handle cleanup block. The separate harness report preserves
+initial failures, recovered cleanup and nine pre-existing fixture SSH files lost
+before unique project IDs were introduced. All 150 surviving original files are
+checked before and after each repeat. Preserve accepted Mac/manual results and
+keep T005-T008/G12 claims within their recorded boundaries.
 
 The owner directs a bounded repair and rerun of only the failed Windows checks:
 native continuation, live inputs, Default native/editor networking and Strong
@@ -199,7 +197,7 @@ the separate public-distribution or full WP-017/G9 release verdict.
 
 Native Windows Server 2025 checks of the same production revision passed 1,515
 tests with zero failures and 34 ignored; its native CLI reports Windows-AMD64.
-The native AMD64 installed continuation is still unproven. All four native images
+The separate hosted native AMD64 attempt remains a failure. All four images
 built successfully, but the installed attempt in run 40759909834 failed its
 shared-claim wait after 301.01 seconds. Bounded diagnostics showed DiskPressure
 on all three nodes, no memory pressure, and eviction of the storage helper and
@@ -217,8 +215,13 @@ validation passed at harness `7c6239b` (44.629 seconds). GitHub refused to start
 because of an account payment or spending-limit problem. No runner or test was
 started. The repair's native execution therefore remains blocked by hosted-runner
 availability, not supplied by emulation, a fixture edit or previous successes.
-Full trusted production validation passed in 58.976 seconds before this
-evidence-only amendment; final committed-source validation follows its completion.
+The local Windows campaign has now supplied the same native AMD64 installed
+assertion on `5521022c`: Default/Strong registration, useful work, sandboxing,
+retained restart and exact public removal passed in 543.33 seconds. Native source
+checks passed 1,535 tests. A duplicate hosted retry is unnecessary; its original
+failure and unexecuted repair retain their identities. Full trusted production
+validation passed in 58.976 seconds before the Mac evidence amendment; the local
+Windows report records its independent validation and later harness checks.
 
 The recorded impact review reuses unchanged installation, ownership, security,
 packet, update, resource and real-client assertions with their original artifact
