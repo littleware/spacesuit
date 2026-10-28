@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-28'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003]
@@ -20,8 +20,9 @@ applies_nfr: [NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003]
 ## Requirement statement
 
 Radio SHALL authorize every inbound action against the exact provider
-principal, registered project channel, provider attachment, unchanged plan,
-environment generation, and action-specific target. Provider content SHALL be
+principal, registered project channel, provider attachment, effective permissions
+and action-specific target. Cached plan and lifecycle observations SHALL NOT
+grant or withhold connected-client authority under FR-CODEX-005-TRANSPORT. Provider content SHALL be
 workload input only and SHALL never grant configuration, routing, secret,
 lifecycle, engine, Kubernetes, host, destructive, or cross-project authority.
 
@@ -84,7 +85,7 @@ And ordinary prose cannot create an environment or grant launch authority
 ### AC-4: Wrong, stale, or forged action
 
 ```gherkin
-Given an event comes from another principal installation channel conversation project environment or generation or uses a stale correlation
+Given an event comes from another principal installation channel conversation project or environment or uses a forged expired or already-consumed correlation
 When authorization runs
 Then the event is rejected before agent-session or Controller dispatch
 ```

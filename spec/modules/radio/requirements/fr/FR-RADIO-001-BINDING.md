@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -135,18 +135,18 @@ And Spacesuit does not claim to enumerate evict exclude or prevent reconnect of 
 3. A provider event predates channel registration or arrives after detachment.
 4. Environment replacement retains exact volumes and permits connected clients
    to command it without matching cached lifecycle observations.
-5. A stored thread reference names another environment, app-server, or generation.
+5. A stored thread reference names another actual environment, app-server or thread destination.
 6. Two projects receive simultaneous events with identical provider-local timestamps.
 
 ## Observability evidence
 
-- Logs: `error.code` (the existing typed error's `code` field) from typed Radio failures and sanitized binding/generation agreement verdicts.
+- Logs: `error.code` (the existing typed error's `code` field) from typed Radio failures and sanitized authentication, destination and outcome verdicts.
 - Metrics: `cross_route_dispatch_count` counts dispatches observed by the negative route-binding probes.
   These are measurements derived by the existing tests and qualification
   records; no production telemetry exporter is required.
 
 - Redacted route records, registration receipts, provider high-water cursors,
-  generation and Radio lease fences, client-admission and continuity
+  runtime observations and Radio journal fences, client-admission and continuity
   observations, and
   cross-route rejection outcomes.
 

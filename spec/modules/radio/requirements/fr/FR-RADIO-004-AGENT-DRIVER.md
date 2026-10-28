@@ -186,14 +186,15 @@ And transport loss or malformed responses retain the existing environment-sessio
 - Unsupported required capability or session transport blocks G1R. Runtime failure
   reports a typed terminal result and preserves the last accepted opaque
   thread reference and journal boundary.
-- A forged, replayed, stale, wrong-owner, wrong-plan, or wrong-fence
+- A forged, replayed, already-resolved, wrong-owner, or wrong-fence
   server-request answer returns `RAD_DRIVER_AUTHORITY`. An unaccepted
   `requestUserInput` returns `RAD_DRIVER_UNSUPPORTED`, ends the turn, and leaves
   any later owner message as a normal explicit new/resumed turn.
 - A stale control target never applies to a later turn.
-- A stale project, environment generation, app-server process, thread, turn,
-  request, or signed correlation returns a typed conflict without dispatch.
-  Client connection or reconnect is not itself a conflict.
+- A wrong destination, actual thread/turn/request, forged or expired signed
+  correlation returns a typed conflict without dispatch. Cached project/runtime
+  observations are not permissions and cannot redirect the authenticated endpoint.
+  Client age, environment age, connection or reconnect is not a conflict.
 - Cancelling an undispatched Radio job requires no driver operation. Cancelling
   an active Radio job uses the same accepted upstream interrupt operation and
   records a distinct Radio job outcome; Spacesuit never invents a second

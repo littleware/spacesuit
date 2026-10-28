@@ -21,7 +21,9 @@ then remove the matching and backward-generation rejections in existing session
 and Radio paths. Prove useful commands before/after reconnect with divergent
 observations, retain authentication and bounded operations, and prevent automatic
 replay of uncertain commands. Keep production and harness changes separate.
-Status: canonical amendment in progress; no implementation or verification claim.
+Status: the canonical correction and existing-component implementation are
+complete. The plan records local verification separately from installed runtime
+qualification; no existing manual-client result is reopened.
 
 ### Retained-service follow-up (2026-10-25)
 

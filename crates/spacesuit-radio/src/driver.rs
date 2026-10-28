@@ -1812,7 +1812,7 @@ impl NativeCodexDriver {
         input: R,
         output: W,
         expected_identity: AgentSessionIdentity,
-        route: crate::PendingDriverRouteBinding,
+        mut route: crate::PendingDriverRouteBinding,
         compatibility: AcceptedDriverCompatibility,
         attachments: Box<dyn StagedAttachmentResolver>,
         result_staging_root: PathBuf,
@@ -1821,23 +1821,11 @@ impl NativeCodexDriver {
         R: Read + Send + 'static,
         W: Write + Send + 'static,
     {
-        let compatibility_digest = compatibility.digest()?;
-        if route.project_id.as_str() != expected_identity.project_id.as_str()
-            || route.environment_id.as_str() != expected_identity.environment_id.as_str()
-            || route.environment_generation != expected_identity.environment_generation
-            || route.app_server_instance_id.as_str() != expected_identity.app_server_id.as_str()
-            || route.driver_compatibility_digest != compatibility_digest
-        {
-            return Err(driver_error(
-                RadioErrorCode::DriverIncompatible,
-                false,
-                "driver route does not match the expected environment session",
-            ));
-        }
         let wire = SessionAppServerWire::connect(input, output, expected_identity)?;
-        // Connection generation is assigned by the authenticated endpoint for
-        // this byte stream. It is deliberately not guessed or reused from
-        // durable Hub state; all stable route identity was checked above.
+        // The authenticated connection selects the endpoint. Refresh diagnostic
+        // observations without asking callers to synchronize their cached copy.
+        route.environment_generation = wire.session.identity().environment_generation;
+        route.driver_compatibility_digest = compatibility.digest()?;
         let route = route.bind_connection(wire.session.connection_generation())?;
         let mut value = Self {
             wire: Box::new(wire),
@@ -2084,7 +2072,12 @@ impl NativeCodexDriver {
     }
 
     fn validate_binding(&self, binding: &DriverBinding) -> Result<(), RadioError> {
-        if binding.route() != self.route {
+        let route = binding.route();
+        if route.driver_route_id != self.route.driver_route_id
+            || route.project_id != self.route.project_id
+            || route.environment_id != self.route.environment_id
+            || route.app_server_instance_id != self.route.app_server_instance_id
+        {
             return Err(driver_error(
                 RadioErrorCode::DriverIncompatible,
                 false,
@@ -6034,87 +6027,101 @@ mod tests {
     }
 
     #[test]
-    fn authenticated_session_generation_is_adopted_after_stable_identity_matches() {
-        let identity = session_identity(1);
-        let mut inbound = session_frame(
-            json!({
-                "kind":"session-accepted",
-                "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
-                "identity":identity,
-                "connectionGeneration":9
-            }),
-            &[],
-        );
-        inbound.extend(session_reply(1, None));
-        inbound.extend(session_reply(
-            2,
-            Some(json!({
-                "id":"spacesuit-radio-1",
-                "result":{
-                    "userAgent":"codex_cli_rs/0.150.0",
-                    "codexHome":"/workspace/.codex",
-                    "platformFamily":"unix",
-                    "platformOs":"linux"
-                }
-            })),
-        ));
-        inbound.extend(session_reply(3, None));
-        inbound.extend(session_reply(4, None));
-        inbound.extend(session_reply(
-            5,
-            Some(json!({
-                "id":"spacesuit-radio-2",
-                "result":{
-                    "config":{
-                        "model":"gpt-test",
-                        "model_reasoning_effort":"high",
-                        "approval_policy":"never",
-                        "sandbox_mode":"danger-full-access"
-                    },
-                    "origins":{}
-                }
-            })),
-        ));
-        let compatibility = compatibility();
-        let route = pending_route(&compatibility);
-        let root = std::env::temp_dir().join("spacesuit-radio-session-adoption-test");
-        let _ = std::fs::remove_dir_all(&root);
-        let driver = NativeCodexDriver::connect_environment_session(
-            Cursor::new(inbound),
-            Vec::new(),
-            identity,
-            route,
-            compatibility,
-            Box::<MappedAttachmentResolver>::default(),
-            root.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            driver.route_binding().agent_session_connection_generation,
-            9
-        );
-        drop(driver);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn stale_environment_generation_fails_before_session_handshake() {
-        let compatibility = compatibility();
-        let route = pending_route(&compatibility);
-        let result = NativeCodexDriver::connect_environment_session(
-            Cursor::new(Vec::<u8>::new()),
-            Vec::new(),
-            session_identity(2),
-            route,
-            compatibility,
-            Box::<MappedAttachmentResolver>::default(),
-            std::env::temp_dir().join("spacesuit-radio-stale-session-test"),
-        );
-        let error = match result {
-            Ok(_) => panic!("stale environment generation was accepted"),
-            Err(error) => error,
-        };
-        assert_eq!(error.code, crate::RadioErrorCode::DriverIncompatible);
+    fn authenticated_session_dispatches_with_older_and_newer_cached_observations() {
+        for cached_generation in [1, 5] {
+            let identity = session_identity(3);
+            let mut inbound = session_frame(
+                json!({
+                    "kind":"session-accepted",
+                    "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
+                    "identity":identity,
+                    "connectionGeneration":9
+                }),
+                &[],
+            );
+            inbound.extend(session_reply(1, None));
+            inbound.extend(session_reply(
+                2,
+                Some(json!({
+                    "id":"spacesuit-radio-1",
+                    "result":{
+                        "userAgent":"codex_cli_rs/0.150.0",
+                        "codexHome":"/workspace/.codex",
+                        "platformFamily":"unix",
+                        "platformOs":"linux"
+                    }
+                })),
+            ));
+            inbound.extend(session_reply(3, None));
+            inbound.extend(session_reply(4, None));
+            inbound.extend(session_reply(
+                5,
+                Some(json!({
+                    "id":"spacesuit-radio-2",
+                    "result":{
+                        "config":{
+                            "model":"gpt-test",
+                            "model_reasoning_effort":"high",
+                            "approval_policy":"never",
+                            "sandbox_mode":"danger-full-access"
+                        },
+                        "origins":{}
+                    }
+                })),
+            ));
+            let compatibility = compatibility();
+            inbound.extend(session_reply(6, None));
+            inbound.extend(session_reply(
+                7,
+                Some(json!({
+                    "id":"spacesuit-radio-3", "result":{"data":[{
+                        "id":"gpt-test", "model":"gpt-test", "displayName":"Test model",
+                        "supportedReasoningEfforts":[{"reasoningEffort":"high"}],
+                        "defaultReasoningEffort":"high", "serviceTiers":[], "defaultServiceTier":null, "isDefault":true
+                    }],"nextCursor":null}
+                })),
+            ));
+            let mut route = pending_route(&compatibility);
+            route.environment_generation = cached_generation;
+            route.app_server_process_generation = cached_generation;
+            let saved_binding = NewDriverThreadBinding::new(
+                route.clone().bind_connection(1).unwrap(),
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+            let root = std::env::temp_dir().join("spacesuit-radio-session-adoption-test");
+            let _ = std::fs::remove_dir_all(&root);
+            let mut driver = NativeCodexDriver::connect_environment_session(
+                Cursor::new(inbound),
+                Vec::new(),
+                session_identity(cached_generation),
+                route,
+                compatibility,
+                Box::<MappedAttachmentResolver>::default(),
+                root.clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                driver.route_binding().agent_session_connection_generation,
+                9
+            );
+            assert_eq!(driver.route_binding().environment_generation, 3);
+            let result = driver
+                .dispatch(
+                    DriverCommandEnvelope::new(
+                        id("catalog-command"),
+                        id("catalog-idempotency"),
+                        0,
+                        DriverBinding::Route(saved_binding.route()),
+                        DriverCommand::ListModels,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            assert!(matches!(result[0].event, DriverEvent::ModelCatalog { .. }));
+            drop(driver);
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     // TC-ACC-CODEX-002 / TC-ACC-RADIO-001 / TC-ACC-RADIO-003: direct final

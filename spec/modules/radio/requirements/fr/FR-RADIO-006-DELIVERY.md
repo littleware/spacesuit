@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-003]
@@ -57,7 +57,8 @@ And eligible commands dispatch in provider conversation order without blocking o
 ```gherkin
 Given the Radio Hub or exact environment session crashes after persistence acknowledgement dispatch or outbound post
 When it restarts
-Then the Hub reconciles the durable route environment generation Radio writer fence and driver job identity before any retry
+Then the Hub reconciles the durable route Radio writer fence and actual driver job outcome before any retry
+And differing cached runtime observations do not prevent connection or new commands
 And it never creates a second Codex turn for the same command
 ```
 
@@ -94,8 +95,9 @@ And expired or unrecoverable commands and undelivered final results remain visib
 ## Error handling
 
 - Retry only idempotent provider posts or Hub/environment-session/app-server calls with the same
-  key. A mismatched payload, environment or thread generation, provider attachment, or fence is a hard
-  conflict.
+  key. A changed payload under the same command ID, wrong actual thread/turn,
+  provider attachment or journal fence is a hard conflict. Cached runtime
+  observations are not part of connected-client permission.
 - Attachment acquisition and queued work remain inspectable and cancellable by
 -  stable job ID through explicitly labeled Radio diagnostics even when no
   driver command exists. The exact Codex `status` action is never replaced by

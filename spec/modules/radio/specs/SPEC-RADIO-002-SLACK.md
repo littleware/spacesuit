@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-07'
+updated: '2026-10-27'
 implements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 interfaces:
   provides: [IFC-RADIO-PROVIDER-001]
@@ -130,8 +130,10 @@ provider adapters require separate rate/capability qualification.
    interactions emitted by Hub-authored Block Kit. Normalize only the opaque
    signed correlation; raw Block Kit never crosses the provider interface. The
    Hub independently resolves the exact provider tuple, route owner, project,
-   environment generation, thread/turn/request, plan, Radio writer fence, capability
-   revision, expiry, and single-use state. Pasted labels, model output,
+   environment destination, actual thread/turn/request, Radio journal fence,
+   current effective capability, expiry and single-use state. Cached lifecycle,
+   plan or capability revisions do not require a refreshed view before command
+   dispatch under FR-CODEX-005-TRANSPORT. Pasted labels, model output,
    model-authored actions, reactions, wrong owners, stale modals, and replay
    cannot select an interaction response.
 5. Within Slack's live Socket acknowledgement deadline, persist an
@@ -204,7 +206,7 @@ provider adapters require separate rate/capability qualification.
    `Interrupt` controls. `Steer` opens a fixed modal for bounded text;
    `Interrupt` accepts no caller text. Both carry only an opaque signed,
    single-use correlation bound to the owner, provider tuple, exact active
-   thread/turn, plan fingerprint, Radio writer fence, and expiry. Normalize a valid
+   thread/turn, Radio journal fence and expiry. Normalize a valid
    response to the existing `steer` or `interrupt` action. Text controls remain
    available as an accessibility and recovery path.
    The adapter neither discovers nor controls official-client connections.

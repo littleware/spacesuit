@@ -1126,7 +1126,7 @@ mod tests {
             let root = TestRoot::new();
             let binding = binding();
             let mut core = RadioCore::new(binding.clone());
-            core.set_current_plan_fingerprint(Digest::of_text("changed-plan"));
+            core.set_enforcement_healthy(false);
             let mut controller = RadioController::create(
                 core,
                 RadioStateStore::open(root.path().join("state")).unwrap(),
@@ -1140,7 +1140,7 @@ mod tests {
                 NoopDriver,
             )
             .unwrap();
-            let message = message(&binding, "plan-drift", timestamp().as_str());
+            let message = message(&binding, "unhealthy-enforcement", timestamp().as_str());
             let attachment = attachment_intent(&binding, b"bounded bytes");
             let mut provider = FakeProvider {
                 prepared_presentations: Some(VecDeque::new()),
