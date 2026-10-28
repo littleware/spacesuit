@@ -1,5 +1,207 @@
 # WP-026 qualification harness transfer
 
+## Corrected-build automated campaign (2026-10-28)
+
+The owner requested merging PR #217 and completing remaining automatic
+verification. Production starts at `5521022c7593149980bde58b4b9c59ae97229c24`;
+the harness merges that production revision into its dedicated branch.
+Product images and the native CLI are built from production, without test
+overlays. New images select official Codex 0.165.0 and current OS packages.
+The existing 8-GiB OrbStack allocation and 2/3/3-GiB node limits are retained.
+
+The accepted Desktop and phone evidence below is reused at the owner's explicit
+direction. This campaign exercises affected automated connection, recovery,
+useful-work and artifact assertions. Its added installed service check uses
+authenticated Kubernetes exec to the shipped session endpoint; it does not
+represent a new Desktop, phone or Slack UI observation. All fixtures, downloaded
+tools, build outputs, source archives, credentials and raw logs are disposable.
+The production CLI identifies `dev-0.1.0-5521022c7593-aarch64-apple-darwin`;
+its SHA-256 is `fe721cff87d3682581b22659cae59a77bfef0f4caeebb126eaced92f1fa795f1`.
+The four complete production Dockerfiles were built locally, with no harness
+overlay or notice-only image mutation. Their immutable ARM64 manifest digests are:
+
+| Image | Manifest digest |
+| --- | --- |
+| Controller | `sha256:3041a104210bd13c7e27921eefba1a5dd128ed0e3abab8e77df14e7c81216e63` |
+| Engine | `sha256:5c2af1be645ef74f5a22ceb335502b3ac952db949679dc76b24d4df3139d0fed` |
+| Hub | `sha256:93418ebb64512003208d788609ab54d606648436975541fe2e71b31f5cc57547` |
+| Base | `sha256:b24b8e125cfd3e3d626de48c6ce007c93182d782ecba2fbd3431d916151eee96` |
+
+The official Linux ARM64 Codex package digest is
+`sha256:c8b2844fdef57498572db960344aee8c836ce9f75c203379da0a9c3a334fc3b7`;
+the native Mac package digest is
+`sha256:34d12384d90f8e09b0b9abaabf2a0ac02a52093b131504aeaf282107f54a44b2`.
+Both report 0.165.0. The cell retains k3d 5.9.0, K3s 1.36.5+k3s1,
+containerd 2.3.4-k3s1.36 and ARM64 kernel
+`7.2.12-orbstack-00394-gbecdd6130068`. The three nodes share CPUs 0–7 with
+four-CPU quotas each; their quotas are not additive host capacity. Only the
+owned private kubeconfig selects this cluster. The build worker is stopped
+during live checks. Mac checks run locally. The separately justified native
+Windows/AMD64 checks below are the campaign's only hosted jobs.
+
+### Installed corrected-build results
+
+Each selection runs the release runtime test executable with
+`<exact-test-name> --exact --ignored --nocapture --test-threads=1`.
+Cases execute sequentially and include public runtime removal, exact original
+node/namespace/PV identity comparison and absent node profiles. Runtime source
+is the merged production revision; the new service fixture is committed as
+`26c27792ecb297e92571b8643d98df52416e2786` on this harness branch.
+
+| Selection under `installation::live_tests::model::` | Result |
+| --- | --- |
+| `registered_current_model_work_preserves_thread_through_restart` | PASS, 688.296 s. Native SSH resize, terminal Ctrl+C for exec and Codex, independently checked real-model edits, retained stop/Controller restart, closed Pod replacement and native interactive same-thread continuation. This selection performs no package update. |
+| `controller_loss::service::registered_service_recovery_and_connected_clients` | PASS, 495.051 s. Healthy reuse, automatic service repair, retained work and useful commands from clients with divergent observations; exact cleanup passed. |
+| `controller_loss::registered_model_control_continues_during_controller_loss` | PASS, 508.905 s on the corrected fixture. Real edits, steering, interruption and authenticated same-thread reconnect remain usable during Controller absence. |
+| `controller_loss::registered_model_control_continues_during_hub_loss` | PASS, 389.858 s. Admitted native control remains usable during Hub absence; restored Hub and retained identities pass. |
+| `controller_loss::registered_model_control_continues_during_api_observation_loss` | PASS, 480.995 s. Real model control continues with API observation unavailable; restoration and exact cleanup pass. |
+| `controller_loss::registered_model_control_continues_during_engine_observation_loss` | PASS, 426.411 s. Denying only the Controller's engine exec preserves admitted work, immutable tests, steering, interruption and reconnect; exact Role restoration and cleanup pass. |
+
+The service fixture observed 70.059 s of healthy idle without changing the
+managed process. It then used the supervisor's existing graceful service stop
+to arrange missing services in still-running compute. An independent observer
+saw absence after 0.055 s and replacement after 51.964 s. No launch or Controller
+request occurred between the fault and replacement observation. The same Pod,
+container, restart count, compute identity, claims, SSH key fingerprint, immutable
+tests and upstream history survived. Two shipped session clients, one carrying
+earlier observations and one carrying later observations, each completed an edit
+and independent tests. History contained exactly their two new completed turns.
+No client observation agreement or uncertain-command replay was required.
+
+Metadata-only API audit covered that quiet interval and recorded 53 unique
+Controller exec sessions: 14 protected-process inspections, 13 network-engine
+observations, 13 runtime metadata reads and 13 package-version checks, plus one
+independent observer exec. These are observed totals across independent workers,
+not expected counts or per-detector attribution. The existing deterministic
+tests establish the detector's read-only operation class and its separation from
+full validation/security work. No CPU improvement or full K25 claim follows from
+this 70-second observation.
+
+The first service attempt failed in 406.236 s because the fixture hard-killed the
+managed app-server. The protected supervisor intentionally terminates that boot,
+so the fault did not arrange service absence in running compute. Its public
+cleanup passed. The passing repeat uses the eligible graceful-stop fault without
+changing production behavior or weakening any retained-identity assertion.
+
+The first Controller-loss attempt failed in 432.551 s at a generic turn-outcome
+assertion and completed exact cleanup. That log did not identify the expected
+status, actual status or stage. The harness now records bounded status labels,
+explicitly requests a foreground interruption command and independently checks
+that the turn is active before interrupting it. The initial failure is retained;
+its omitted status cannot be reconstructed from a later successful run.
+
+### Assertion-level impact review
+
+`git diff --quiet deb0ae2c67aa91f60bfa737f639b898f5e907a9b
+5521022c7593149980bde58b4b9c59ae97229c24` confirms that the reviewed PR #217
+head and merged production have identical trees. Relative to production
+`f4e26d32770ddb97d5b9c6ed44fc5a88e26c02be`, executable changes are confined to
+`spacesuit-agent-session` and `spacesuit-radio`. The runtime Controller, both
+providers, network enforcement, projections, storage and update implementation,
+Cargo lockfile and image recipes are unchanged. Rebuilt images nevertheless
+have new OS payloads and Codex 0.165.0, so their identity, package/source checks,
+real native model work and installed admission are checked anew.
+
+| Assertions | Applicability and disposition |
+| --- | --- |
+| Connected command acceptance, retained queued work/approvals, Settings/lifecycle controls, simultaneous clients, actual target errors and uncertain-command no-replay | Directly affected by #217. The complete 1,661-test Mac workspace result covers the amended session/Radio boundaries; the installed service fixture adds real useful work with divergent observations. Native Windows checks exercise the same current source. These protocol checks do not impersonate a new GUI observation. |
+| K07/K09 retained thread, native interruption/reconnect; K12/K19/K35 same-boot work during control-observation loss | Current-build installed selections above provide fresh real-model evidence. Historical acceptance of Desktop and phone actions keeps its original candidate/client attribution and is not reopened. |
+| K01–K05 installation/native architecture/admission; K27 removal | Each current installed selection exercises public setup, saved registration, useful work and exact public cleanup. The separate native AMD64 selection covers Default/Strong architecture, sandboxing and retained restart. Earlier invalid-target, retained-reinstall and default-environment assertions remain attributed to their complete historical selections; their responsible code and rules are unchanged. |
+| K06/K08/K10 remote Fresh, actual Slack continuation, VS Code edits/reconnect; K29 default-off | Reuse the recorded real-client observations below for unchanged UI adapters, remote transports, identities and independent work. Fresh/idempotency and default-off rules are unchanged. The amended session, signed-control and Hub recovery boundaries receive current deterministic coverage; no new Slack or editor UI execution is claimed. Enabled collaboration is not advertised by this verdict. |
+| K11/K13/K16/K18/K20–K24/K28/K30: replacement, uncertainty, inputs, failure cleanup, limits, worker recovery, credentials, updates/rollback, external access and exact ownership | Reuse the complete final selections in the remaining automatic Mac campaign and the original Windows qualification. Those implementations and assertions are unchanged by #217; their original images and Codex versions remain explicit. In particular, the genuine 0.163.0→0.164.0 update evidence is not relabelled as a newly executed 0.165.0 transition. Current native work/restart verifies the new installed package separately. |
+| K14/K15/K17/K33/K34/K35 authentication, admission, privilege and packet boundaries | Reuse the recorded complete security/protocol journeys for unchanged provider/network enforcement. Current setup/admission, native sandbox, observation-loss and exact-identity checks supplement that evidence. Removing client observation agreement does not remove authentication, actual endpoint/turn checks, physical boot admission or enforcement. |
+| K25 timing/resource limits | Reuse the complete `f400b71` campaign below on the same 8-GiB OrbStack cell: unchanged lifecycle, enforcement, resource limits and measurement boundaries. Preserve the original measured distributions and OS/Codex payload attribution; do not call them a new 0.165.0 benchmark. The 2–3-second warm-start goal remains missed and advisory. The new 70-second detector observation is a separate bounded measurement. |
+| K31 shared implementation and direct Docker behavior; K32 candidate artifacts | Provider/lifecycle code remains shared and unchanged; current direct-OrbStack smoke results are recorded separately. Artifact identity, installed-package inventory, notices/source references, MSRV and content checks below apply to the new ARM64 images. Public distribution/signing and the full WP-017/G9 release review remain separately deferred. |
+
+The original Windows evidence remains evidence from its recorded reference cell.
+The fresh native Windows Server/AMD64 continuation is explicitly narrower than a
+new Windows 10 Desktop campaign. Neither historical success nor a rebuilt image
+alone constitutes fresh execution of every acceptance assertion.
+
+### Artifact and source checks
+
+Syft 1.55.0 inventoried 9/50/30/293 packages in Controller/Engine/Hub/base.
+Every installed APK has a matching supplier SPDX record: 7/50/30/127 respectively.
+Their declared package versions, architectures, licenses, source identities and
+the embedded installed-package inventories agree. Upstream Go license lookup
+resolves the scanned library records; the two remaining top-level scanner gaps
+are covered explicitly by Docker CLI 29.9.0 source identity and the supplier
+GitHub CLI 2.102.0-r2 SPDX declaration. A `+dirty` supplier version is not a claim
+that its binary was reproducibly rebuilt from an unmodified upstream tree.
+
+Independent native `cargo about generate --workspace --all-features --locked
+--fail --config release/about.toml ... release/third-party-notices.hbs` reproduces
+the exact 356,431-byte Rust notice file in all four images, SHA-256
+`2d006cf1818602591c94510e4ea96a937e70d4c9506d887564bd7c35e0ff9e7d`.
+It contains 295 exact-version crates.io source references and no unresolved
+copyright placeholders. All four project licenses match the repository exactly.
+Their 425,661-byte Rust library attributions also match the native compiler's
+original file, SHA-256
+`af70aaabed1b73e872f14f9130db37e09f3f4d73a5f7c598b9173697a5d2729f`.
+Locked all-feature Cargo metadata contains 351 third-party packages, including
+development/other-platform dependencies; all have license metadata and none of
+the 270 declared MSRVs exceeds the Rust 1.94 floor. This dependency superset is
+not an assertion that every package is linked into every executable.
+
+All 114 original Docker CLI source/vendor notice and dependency-metadata files
+match the checksum-verified source archive at
+`f415da838bed6a0e12ca6cb86ba198fdac6beb9c`; its original project license also
+matches independently. Codex's project LICENSE/NOTICE, Bubblewrap COPYING and
+WezTerm LICENSE match source commit
+`360319d8dee62d87e2d59fc0c21805d79519cfed` byte for byte. These checks compare
+actual attribution text, not just license identifiers or nonempty-file presence.
+All eight bundled voice notice/license files also match the checksum-verified
+official Linux package exactly. Comparison archives and inspection containers
+were removed immediately after their checks.
+
+Supplier SPDX records expose the exact source references that the earlier
+inventory-only check lacked. Of 90 unique HTTPS source links, 89 returned HTTP
+200. One GCC mirror URL returned 404; the same supplier commit
+`78d4ac73dd391005b895a6148cd9831e28e1208b` is available from the upstream GCC
+archive and its original runtime-license source. Libev's separate source archive
+matches the supplier SHA-256
+`507eb7b8d1015fbec5b935f34ebed15bf346bed04a11ab82b8eee848c4205aea`.
+Static layout/configuration/key packages retain their supplier declarations and
+recipe references. HTTP reachability is not an independently reproduced build
+or a blanket public-release source-compliance verdict.
+
+The layer audit read all 67 image layers, 3,831 files and 915,648,293 file bytes.
+It found no unexpected source/build-cache trees, private SSH keys, authentication
+files or exact selected-task credential bytes. This states the scan's actual
+scope, not a proof that arbitrary unknown sensitive data can never exist.
+Executable smoke checks and all five unchanged public-content checks passed.
+Public delivery, signatures and the broader WP-017/G9 verdict remain outside
+this private-candidate campaign.
+
+The production candidate passed trusted full canonical validation in 58.976 s.
+Harness validation against its actual feature-branch base passed in 50.498 s
+at `26c2779`, with the unchanged accepted enforcement root. An earlier comparison
+against `main` failed the work-package front-door check because it treated the
+whole pre-existing harness as new code without a corresponding package diff;
+the actual PR base includes this package's approved contract amendment.
+Warnings-denied release Clippy passed; focused Rust formatting and whitespace
+checks passed. Workspace formatting also exposed existing differences in eleven
+unchanged inherited harness files; this bounded change does not reformat them.
+
+### Native Windows/AMD64 continuation
+
+The Mac cannot execute native Windows or native AMD64 hosting. The bounded
+execution amendment passed trusted full validation before workflow authoring
+at `740f70d` (43.773 s); the finished workflow at `4773fa8` passed in 43.778 s.
+Its YAML, two-job boundary, restricted push trigger, read-only repository
+permissions and Bash syntax also passed local checks.
+
+[Run 40737783671]([historical workflow run])
+checks out frozen production `5521022` in both jobs. Windows runs the existing
+locked workspace tests and native CLI. Linux builds only native AMD64 production
+images and selects the existing
+`installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal`
+case. That case uses synthetic credentials to check Default/Strong registration,
+real file work, nested sandboxing, retained restart and public removal. It is
+not an authenticated model-chat or new Desktop/phone observation. No owner
+credentials are uploaded, no packages/cache artifacts are published, and cleanup
+is an unconditional job step. Results are pending until the jobs complete.
+
 ## Current manual-client closeout (2026-10-27)
 
 The owner-manual Desktop and phone checklist is **complete**. The corrected
