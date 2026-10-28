@@ -536,10 +536,14 @@ impl Client {
         while !self.completed.contains_key(turn) {
             self.read(deadline);
         }
-        assert!(
-            self.completed[turn] == expected,
-            "unexpected actual turn outcome"
-        );
+        let observed = match self.completed[turn].as_str() {
+            "completed" => "completed",
+            "interrupted" => "interrupted",
+            "failed" => "failed",
+            "inProgress" => "inProgress",
+            _ => "unrecognized",
+        };
+        assert_eq!(observed, expected, "unexpected actual turn outcome");
     }
 
     pub(super) fn resume(&mut self, thread: &str) {
@@ -1343,6 +1347,7 @@ touch /workspace/authority-finished) </dev/null >/dev/null 2>&1 &
         let steered = client.request("turn/steer", json!({"threadId":thread,"expectedTurnId":turn,"input":[{"type":"text","text":"Also add TOTAL_FACTOR, defaulting to one: print TOTAL_START plus TOTAL_FACTOR times the sum of arguments. Keep test_total.sh unchanged. Verify TOTAL_START=7 TOTAL_FACTOR=2 sh total.sh 2 3 prints 17."}]}));
         assert!(steered["turnId"] == turn, "steer targeted another turn");
         witness(fixture, current, "touch /workspace/control-release");
+        eprintln!("control-loss check: completing the steered edit");
         client.finish(&turn, "completed");
         let positive = "test \"$(TOTAL_START=7 TOTAL_FACTOR=2 sh total.sh 2 3)\" = 17; test \"$(TOTAL_START=4 TOTAL_FACTOR=3 sh total.sh)\" = 4";
         let second = verify(positive);
@@ -1352,12 +1357,21 @@ touch /workspace/authority-finished) </dev/null >/dev/null 2>&1 &
             identity(&mut provider, current) == before,
             "admitted identity changed during useful work"
         );
-        let interrupted = client.turn(&thread, "Run a shell command creating /workspace/interrupt-busy and waiting up to 180 seconds for /workspace/interrupt-release. Keep it in the foreground, do not change any other files, and wait for my next instruction.");
+        let interrupted = client.turn(&thread, "Run a shell command creating /workspace/interrupt-busy and waiting up to 180 seconds for /workspace/interrupt-release. Use exec_command with yield_time_ms 30000, or an equivalent synchronous shell call with a 300000 ms timeout. Do not background the command or yield it early. Do not change any other files or end the turn while the command is waiting.");
         witness(
             fixture,
             current,
             "set -eu; for i in $(seq 1 90); do test ! -f /workspace/interrupt-busy || exit 0; sleep 1; done; exit 1",
         );
+        let active = client.request(
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":false}),
+        );
+        assert_eq!(
+            active["thread"]["status"]["type"], "active",
+            "interruption fixture ended before the control action"
+        );
+        eprintln!("control-loss check: interrupting an independently observed active turn");
         client.request(
             "turn/interrupt",
             json!({"threadId":thread,"turnId":interrupted}),
@@ -1384,6 +1398,7 @@ touch /workspace/authority-finished) </dev/null >/dev/null 2>&1 &
             "reconnect replayed or changed a turn"
         );
         let final_turn = resumed.turn(&thread, "Extend total.sh with optional TOTAL_NEGATE: when exactly 1, negate the final result including TOTAL_START. Otherwise preserve current behavior. Keep test_total.sh unchanged. Run its tests and verify TOTAL_START=7 TOTAL_FACTOR=2 TOTAL_NEGATE=1 sh total.sh 2 3 prints -17.");
+        eprintln!("control-loss check: completing the reconnect edit");
         resumed.finish(&final_turn, "completed");
         let third = verify(&format!(
             "{positive}; test \"$(TOTAL_START=7 TOTAL_FACTOR=2 TOTAL_NEGATE=1 sh total.sh 2 3)\" = -17; test \"$(TOTAL_START=4 TOTAL_FACTOR=3 TOTAL_NEGATE=1 sh total.sh)\" = -4"
