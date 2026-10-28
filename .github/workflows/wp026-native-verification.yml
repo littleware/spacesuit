@@ -18,6 +18,9 @@ env:
 
 jobs:
   windows:
+    # This exact production source passed in run 40737783671. Retry only the
+    # unavailable native AMD64 check; do not spend another Windows runner.
+    if: false
     name: Native Windows contract checks
     runs-on: windows-2025
     timeout-minutes: 40
@@ -90,12 +93,20 @@ jobs:
           release=$(gh api repos/openai/codex/releases/latest --jq .tag_name)
           test "$release" = rust-v0.165.0
           printf 'CODEX_RELEASE=tags/%s\n' "$release" >> "$GITHUB_ENV"
+          # Check the Dockerfile's public API inputs before expensive builds.
+          # No token enters the image context, build arguments or image layers.
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --retry-max-time 90 --max-time 30 -o "$SPACESUIT_K8S_TEST_ROOT/public-release.json" "https://api.github.com/repos/openai/codex/releases/tags/$release"
+          test "$(jq -er .tag_name "$SPACESUIT_K8S_TEST_ROOT/public-release.json")" = "$release"
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --retry-max-time 90 --max-time 30 -o "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" "https://api.github.com/repos/openai/codex/commits/$release"
+          jq -e '.sha | test("^[0-9a-f]{40}$")' "$SPACESUIT_K8S_TEST_ROOT/public-commit.json" >/dev/null
           printf '[worker.oci]\n  max-parallelism = 1\n' > "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml"
           docker buildx create --name wp026-native --driver docker-container --driver-opt memory=4g --driver-opt cpu-period=100000 --driver-opt cpu-quota=200000 --config "$SPACESUIT_K8S_TEST_ROOT/buildkitd.toml" --bootstrap
       - name: Build only native AMD64 production artifacts
         run: |
           set -euo pipefail
-          for role in controller engine hub base; do
+          # Resolve the base's remote release metadata first, so an unavailable
+          # public endpoint cannot waste builds of the other three images.
+          for role in base controller engine hub; do
             case "$role" in
               controller) file=images/runtime-controller/Dockerfile; target=runtime ;;
               engine) file=images/runtime-controller/Dockerfile; target=network-engine ;;
