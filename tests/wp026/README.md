@@ -227,7 +227,21 @@ across 35 result groups. The ignored installed tests are not counted as fresh
 execution. Its exact command was `cargo test --locked --workspace --all-features
 -j2 -- --test-threads=2`. Compilation took 13m 59s; the native CLI subsequently
 reported `revision=5521022c7593149980bde58b4b9c59ae97229c24 target=Windows-Amd64`.
-Generated-output cleanup passed. The AMD64 installed job remains pending.
+Generated-output cleanup passed.
+
+The first AMD64 job built Controller, Engine and Hub, then failed before building
+the base when the production Dockerfile's public GitHub release-metadata `ADD`
+returned HTTP 403. No installed assertion ran. Its unconditional cleanup removed
+all generated images and builder/cache successfully. No HTTP response body was
+retained, so the exact reason for the 403 is not established.
+
+The retry checks both public release/commit metadata endpoints before expensive
+compilation and builds the base first. It skips the already-passing Windows job;
+production source and Dockerfiles remain unchanged. These public preflight calls
+passed. [Run 40741992208]([historical workflow run])
+performs the native AMD64 continuation. Local YAML/frozen-source/Bash checks and
+trusted full validation at `c7baf4e` passed (43.199 s). The installed result
+remains pending until that job completes.
 
 ### Corrected Mac cleanup
 
