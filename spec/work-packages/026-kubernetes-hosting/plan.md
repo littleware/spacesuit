@@ -7,13 +7,49 @@ owners: ['@emyhrer']
 created: '2026-10-06'
 updated: '2026-10-27'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
-requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
-interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
+requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-002-REMOTE, FR-CODEX-006-CONTROL, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING, FR-RADIO-004-AGENT-DRIVER]
+interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001]
 risk_level: high
 rollout_strategy: registered-runtime
 ---
 
 # Delivery plan
+
+## Connected-client authority correction (2026-10-27)
+
+Owner direction: "If we are connected, any client can command an environment."
+This reiterates the earlier removal of client-age/lifecycle synchronization
+requirements. Remove environment/session/process generation agreement as a
+condition of connection, recovery or command dispatch, for Radio as well as
+official clients. The authenticated connection determines the destination.
+Do not substitute a boot-age check, epoch or other synchronized token. Current
+authentication, effective permissions, bounded operations, actual upstream
+thread/request semantics and uncertain-command no-replay remain applicable.
+
+Use the existing environment session, Radio driver and Hub recovery paths.
+Wire and saved-record observations may remain readable, but must not deny a
+connected client's command because observations differ or move backward.
+Remove the contradictory process-only service-recovery arithmetic requirement;
+prove restored services, retained work and usable client commands instead.
+The amended FR-CODEX-005/006, FR-ENVIRONMENT-005, FR-RADIO-004, session and driver
+IFCs, ADR-013/022 and direct contract/integration tests define this correction.
+
+The expected authored footprint is those direct canonical artifacts and the
+existing session handshake, Radio dispatch/recovery functions and their tests.
+No module boundary, process, dependency, persistent store or new synchronization
+protocol is introduced. Existing transport authentication selects the environment;
+inert client-supplied observations cannot redirect its socket or file roots.
+Full trusted canonical validation precedes implementation. Test older/newer
+observations in both directions, useful commands after reconnect, simultaneous
+clients, upstream target errors, authentication rejection, fixed destinations,
+bounded files and absence of uncertain replay. Run the affected Rust suites,
+formatting and lint locally; retain only concise outcomes. Keep any live
+qualification fixture/evidence changes in the separate harness PR and remove
+temporary tooling afterward. No existing manual-client result is reopened by
+this specification correction, and no new runtime success is claimed by editing it.
+
+Status: contract correction in progress; implementation and verification are
+not yet complete.
 
 ## Final Mac verification follow-up (2026-10-26)
 
@@ -225,12 +261,12 @@ Expected changes are the existing Controller scheduler/service, shared provider
 trait, Docker/Kubernetes observation helpers and focused tests in those modules.
 
 Independent SSH-only detection/repair is deferred. Preserve existing app-server
-recovery and accompanying SSH restoration. Preserve existing public receipt and
-generation behavior. The standing process-only generation requirement remains:
-existing repair currently advances the environment generation as required by its
-public Restarted receipt as well as the process generation. This pre-existing gap
-is outside the polling change and remains unresolved; no full service-contract
-conformance is claimed. Neither deferred gap is reported as resolved.
+recovery and accompanying SSH restoration. The detector amendment preserved
+existing public receipt and generation behavior. The owner's 2026-10-27 correction
+above supersedes the process-only counter requirement; that bookkeeping difference
+is not a recovery defect or an acceptance condition. Restored service behavior and
+the connected-client correction still require their own verification. SSH-only
+repair remains a distinct deferred behavior.
 
 Bind deterministic timing tests to the canonical parameters and examples. Verify
 healthy hints avoid full audits, failure hints receive fresh validation before

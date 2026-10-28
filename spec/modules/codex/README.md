@@ -9,7 +9,7 @@ interactive and headless behavior.
 One pinned official `codex app-server` runs inside the primary container of the
 selected environment. The installation-scoped Radio Hub reaches that existing
 app-server only through the environment's private authenticated,
-generation-fenced session. When Remote is enabled, the same app-server exposes
+session without lifecycle-generation admission checks. When Remote is enabled, the same app-server exposes
 an authenticated WebSocket through a backend raw tunnel published only on host
 loopback, and the official native TUI connects with `codex --remote`. Codex
 Desktop independently uses its source-qualified built-in SSH and official

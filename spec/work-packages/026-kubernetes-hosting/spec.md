@@ -5,10 +5,10 @@ title: Kubernetes-hosted Spacesuit with remote control
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-27'
 modules_touched: [platform, host-control, configuration-policy, backend-docker, backend-kubernetes, environment, workspace, projections, codex, radio, network-control]
-interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
-requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
+interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001]
+requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-PROJECTIONS-006-RADIO, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-002-REMOTE, FR-CODEX-006-CONTROL, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING, FR-RADIO-004-AGENT-DRIVER]
 use_cases_impacted: [UC-KUBERNETES-HOSTING-001]
 requires_arb_review: true
 security_sensitive: true
@@ -48,6 +48,18 @@ command retains forced `--yolo`; nested Codex sandbox use is qualified separatel
 and is not required for installation or execution.
 
 ## Required behavior
+
+Owner correction, 2026-10-27: any connected authenticated client can command
+the environment to which it is connected, irrespective of client age,
+environment age, service restart, compute replacement or cached lifecycle
+generations. FR-CODEX-005-TRANSPORT defines the behavior for Radio and official
+clients. Authentication and the environment's effective permissions still
+apply; generation agreement is not another permission. Remove this restriction
+from the session/driver contracts, runtime checks and negative test expectations.
+Do not replace it with another age, epoch or stale-client condition. Recovery
+and reconnect require useful work, retained data and no automatic replay of
+uncertain commands; which bookkeeping counter changes is not acceptance evidence.
+The plan scopes the existing-component correction and records its verification.
 
 The owner authorized implementation of the 2026-10-25 retained-service
 amendment: a 60-second lightweight detection loop, independent ongoing security monitoring and
@@ -246,6 +258,18 @@ qualification contract:
   TC-CON-BACKEND-KUBERNETES-001, TC-INT-BACKEND-KUBERNETES-001, TC-SEC-BACKEND-KUBERNETES-001.
 
 ## MODIFIED
+
+- The owner's connected-client correction removes lifecycle-observation gates in
+  FR-CODEX-002-REMOTE, FR-CODEX-005-TRANSPORT, FR-CODEX-006-CONTROL,
+  FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING,
+  FR-RADIO-004-AGENT-DRIVER, SPEC-CODEX-002-CONTROL,
+  SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-RADIO-001-CORE,
+  IFC-ENVIRONMENT-RADIO-SESSION-001 and IFC-RADIO-AGENT-DRIVER-001, with ADR-013,
+  ADR-022 and the agent-session trust boundary aligned. TC-CON-ENVIRONMENT-002,
+  TC-CON-RADIO-001, TC-INT-RADIO-001 and TC-SEC-RADIO-001 distinguish authorized
+  commands with older/newer observations from genuine authentication or operation
+  errors. SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER and the package plan/tasks
+  remove the obsolete counter-arithmetic acceptance gap.
 
 Shared runtime selection, physical effects, input materialization, admission,
 hostname routing and ADR-013 continuation retain one implementation on both backends.

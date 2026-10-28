@@ -28,7 +28,7 @@ app-server and exact selected thread without starting a second server.
 Spacesuit MAY implement a native Rust client of documented, version-qualified
 app-server methods in the installation-scoped Radio Hub. That client SHALL
 reach the existing app-server only through the selected environment's private
-authenticated, generation-fenced session and SHALL hold no runtime-engine
+authenticated session under FR-CODEX-005-TRANSPORT's connected-client rule and SHALL hold no runtime-engine
 credential, project mount, or Runtime Controller authority. Spacesuit MAY place one native Rust
 compatibility shim at a controlled app-server transport boundary to translate
 only source/schema-qualified absolute-path metadata when the locally known

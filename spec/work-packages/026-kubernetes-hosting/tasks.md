@@ -5,11 +5,23 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-25'
+updated: '2026-10-27'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
 # Ordered implementation tasks
+
+### Connected-client authority correction (2026-10-27)
+
+The owner reiterates that any connected authenticated client can command its
+connected environment regardless of client/environment age or cached lifecycle
+generations. Reconcile the direct requirement, session/driver contracts, ADRs and
+test intent under the plan's bounded correction, validate the canonical tree,
+then remove the matching and backward-generation rejections in existing session
+and Radio paths. Prove useful commands before/after reconnect with divergent
+observations, retain authentication and bounded operations, and prevent automatic
+replay of uncertain commands. Keep production and harness changes separate.
+Status: canonical amendment in progress; no implementation or verification claim.
 
 ### Retained-service follow-up (2026-10-25)
 
@@ -17,15 +29,16 @@ The owner authorizes the direct FR-HOST-CONTROL-009, SPEC-HOST-CONTROL-009 and
 TC-CON-HOST-CONTROL-002 amendments, this package bundle and their narrow runtime
 implementation. Implement the 60-second detector, independent security monitoring
 and full fresh validation before existing journaled app-server recovery. Defer
-SSH-only repair and preserve current generation behavior; the standing generation
-requirement gap remains recorded in the plan. Run scoped canonical
+SSH-only repair and preserve current generation behavior. The later connected-client
+correction supersedes the process-only counter acceptance rule. Run scoped canonical
 validation before code, then focused behavioral/provider checks and review; record
 commands and results in the plan and open a new PR. Leave installed artifacts and
 running environments unchanged. Live measurements and G12 remain unproven.
 
 Status: implementation and scoped local validation complete, with commands and
 results in the plan. Earlier full document validation is reused. SSH-only repair,
-the pre-existing generation-contract gap, live measurements and G12 remain open.
+live measurements and G12 remain open. The counter-contract difference is superseded
+by the owner's connected-client correction, whose implementation is tracked above.
 Installation and running-environment changes were not performed.
 
 Owner correction (2026-10-25): ARM64 and AMD64 are both required, selected from

@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-10-20'
+updated: '2026-10-27'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-003-AUTHORITY, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -23,8 +23,9 @@ Radio SHALL use a native Rust app-server client in the installation-scoped
 Radio Hub to control the exact version-qualified official `codex app-server`
 inside a selected running environment. The normalized Codex operations SHALL
 conform to `IFC-RADIO-AGENT-DRIVER-001` and SHALL traverse only the authenticated
-bounded `IFC-ENVIRONMENT-RADIO-SESSION-001` endpoint for that exact project,
-environment, app-server, and positive environment generation. Radio SHALL
+bounded `IFC-ENVIRONMENT-RADIO-SESSION-001` endpoint for the connected environment.
+Radio SHALL NOT require its saved environment or process generations to match
+the runtime before dispatching a command on an authenticated connection. Radio SHALL
 preserve app-server thread state plus the bounded Hub journal as authoritative
 and support start, fork, resume, exact Codex status, model and effort catalog
 and selection, native steer, interruption, bounded attachment input, progress,
@@ -62,8 +63,9 @@ and pending server requests. The first valid server-request response accepted
 by the app-server SHALL win, and its `serverRequest/resolved` event SHALL invalidate every
 remaining Hub interaction for that request. The Radio lease governs only
 Radio-local commands, events, and interactions. Client presence is not a
-conflict; stale project, environment generation, app-server process, thread,
-turn, request, or signed-correlation identity is.
+conflict, and neither client nor environment age creates one. The connected
+app-server resolves thread, turn and request references from its current state;
+provider authentication and signed-correlation validation still apply.
 
 A valid correlated app-server rejection of an exact thread read or resume
 SHALL fail that conversation without treating the healthy shared environment

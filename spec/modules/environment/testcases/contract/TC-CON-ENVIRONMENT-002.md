@@ -8,7 +8,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-10-03'
+updated: '2026-10-27'
 verifies: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-ENVIRONMENT-005-RADIO-SESSION]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -35,7 +35,11 @@ automated_by: []
    malformed and overflowing sequences. Run thousands of idle polls followed
    by a send and reply; stream individually valid results beyond one result's
    byte allowance in aggregate while retaining only the latest response.
-4. Try wrong identities/generations, unsupported versions, arbitrary paths,
+4. Connect with cached identity/generation observations different from the
+   authenticated endpoint, in both directions and on multiple simultaneous
+   connections. Send useful app-server commands and bounded file operations;
+   verify all use the endpoint's configured destination. Separately try
+   unsupported versions, arbitrary paths,
    links, escapes, changed bytes, malformed/truncated/extra frames, and every
    count/byte limit.
 5. Disconnect during a request and reconnect to the same app-server identity.
@@ -58,8 +62,10 @@ automated_by: []
   fail explicitly. Response retention stays bounded to one response regardless
   of successful traffic; a successful send can still poll its reply after a long
   idle or output stream.
-- Every crossed, stale, malformed, unbounded, or unsafe operation fails before
-  upstream or foreign-root mutation.
+- Older and newer client observations both permit useful commands on the
+  authenticated connection. They cannot redirect its configured socket or roots.
+  Malformed, unbounded or unsafe operations fail before upstream or foreign-root
+  mutation; invalid transport authentication never opens a session.
 - Reconnect exposes the existing app-server state but never replays the
   uncertain request.
 - Stable identical restaging returns the same derived path and exact bytes,

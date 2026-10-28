@@ -93,10 +93,10 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    crossed command/binding shape. Validate compatibility records
    containing the Radio-Hub native Rust client, exact runtime/generated-schema
    digests, and no SDK fields. Handshake the environment session with the same
-   trusted project/environment/app-server/generation identity, then exercise
+   observations and with different older/newer cached observations, then exercise
    only `app-server-send`, `app-server-poll`, bounded attachment staging/removal,
    and bounded result-drop prepare/collect/removal. Reject wrong credentials,
-   versions, identities, generations, lengths, digests, request-ID reuse with
+   unsupported versions, lengths, digests, request-ID reuse with
    changed content, arbitrary paths, shell, PTY, forwarding, lifecycle, and
    cross-environment operations. Verify the Hub route holds only its provider
    and environment-session authorities, exposes no lifecycle operation, and
@@ -125,7 +125,8 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    and invalidation of every later Hub correlation on
    `serverRequest/resolved`.
    Under displacement, validate reconnect and exact-thread read/resume on the
-   same app-server process. Reject changed process or generation, wrong thread,
+   same app-server process and after service replacement. Accept changed process
+   or environment observations without manual synchronization. Reject wrong thread,
    stale turn, stale request, stale Radio fence, and stale signed correlation;
    do not reject client presence or reconnect. Make no connected-client
    enumeration, eviction, exclusion, or reconnection-prevention assertion.
