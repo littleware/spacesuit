@@ -334,7 +334,23 @@ pub(super) fn after(
     assert!(bytes.len() <= 16384);
     let mut redirected = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let output = fixture_command("pwsh", &["-NoProfile", "-NonInteractive", "-Command", r#"
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            crate::runtime_control::write_new_file(&clone, &bytes).unwrap();
+            let metadata = std::fs::symlink_metadata(&clone).unwrap();
+            assert!(
+                metadata.is_file()
+                    && metadata.nlink() == 1
+                    && metadata.uid() == std::fs::metadata(clone.parent().unwrap()).unwrap().uid()
+                    && metadata.mode() & 0o7777 == 0o600
+                    && metadata.len() == bytes.len() as u64,
+                "private K13 clone metadata mismatch"
+            );
+        }
+        #[cfg(windows)]
+        {
+            let output = fixture_command("pwsh", &["-NoProfile", "-NonInteractive", "-Command", r#"
 $ErrorActionPreference='Stop'; $stream=$null
 try {
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -350,12 +366,13 @@ try {
 "#]).env("SPACESUIT_K13_CLONE", clone.as_os_str()).run_supervised_secret(
             bytes, SupervisionLimits::new(1024, 1024, Duration::from_secs(30)).unwrap(), CancellationToken::default(),
         ).unwrap();
-        assert!(
-            output.stdout.is_empty()
-                && output.termination == SupervisedTermination::Natural
-                && output.process == (NativeProcessTermination::Exit { exit_code: 0 }),
-            "private K13 clone failed; output omitted"
-        );
+            assert!(
+                output.stdout.is_empty()
+                    && output.termination == SupervisedTermination::Natural
+                    && output.process == (NativeProcessTermination::Exit { exit_code: 0 }),
+                "private K13 clone failed; output omitted"
+            );
+        }
         connection.kubeconfig_file = clone.to_str().unwrap().to_owned();
         let mut gated = saved.clone();
         gated.target = KubernetesTarget::new(&fixture.deployment, Some(connection)).unwrap();

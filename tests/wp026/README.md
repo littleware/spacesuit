@@ -1,5 +1,60 @@
 # WP-026 qualification harness transfer
 
+## Current manual-client closeout (2026-10-27)
+
+The owner-manual Desktop and phone checklist is **complete**. The corrected
+Desktop sequence passed independent checks; the phone edit/test and reconnect
+are **PASS, owner-reported**, accepted from the owner's earlier repeated tests.
+The owner explicitly requested successful completion without another phone rerun.
+
+The Desktop actions used another computer's real Codex Desktop client, paired
+directly with the retained environment through Remote. The initial edit, actual
+Stop action and reconnect edit completed on the same upstream task. The fixture
+still used production `7ee2e4bf5eed7d83ad65b74fb33cb21e83c685bb` and the immutable
+ARM64 image pins in the October 26 fixture-repair record below; these observations
+are not attributed to the later production candidate in PR #216.
+
+The retained release helper
+`installation::live_tests::model::manual_k09::begin_desktop_interruption`, selected
+with `--ignored --exact --nocapture --test-threads=1`, passed in 0.97 s. Before
+starting the foreground command it verified the complete original identity,
+claims, Desktop proof and prepared history plus exactly one completed Desktop
+turn. After the owner pressed Stop, read-only native checks proved the original
+PID/start-tick command had stopped without its completion marker. The exact turn's
+upstream record contains `turn_aborted` with reason `interrupted`.
+
+After the reconnect edit, independent native checks passed for all three exact
+proof files and comment markers (native, Desktop and Desktop reconnect), unchanged
+test and interruption scripts, and `sh /workspace/test_total.sh`. The prepared
+history is unchanged and its three new turns are exactly completed, interrupted,
+completed, including the recorded foreground-interruption turn. The original
+ready Pod/container, zero restarts and exact storage-claim identities remained
+unchanged. The final closeout repeated these 17 checks successfully before removal.
+
+The owner's previously reported client versions remain Desktop 26.1021.31345 and
+iPhone 1.2026.286; they were not remeasured on the separately paired devices in
+this closeout. The full combined Desktop/phone observer was not rerun on this
+retained fixture, and no fresh combined automated PASS is claimed. The earlier
+observer failure and its evidence limits remain below. Phone interruption remains
+owner-deferred. Closing the manual checklist does not itself establish G12 or
+fresh Windows execution.
+
+Cleanup used `spacesuit remove runtime wp026-k09-clients --yes --format json`.
+The first caller timed out after 180 seconds; resuming the same public removal
+completed successfully in 15.93 s. Independent checks restored the exact original
+Node/namespace/PV inventory, removed all three node profiles, and confirmed that
+the native SSH alias, endpoint and Desktop declaration were absent. Deleting the
+owned k3d cluster took 1.08 s. Its 14 volumes and six retained images were removed
+under recorded ownership checks, restoring the original Docker baseline exactly:
+four containers, three images, three networks and zero volumes. Remaining K09
+tools, private receipts, kubeconfig and temporary socket files were then deleted
+(106.2 MiB of host files); the final host observation showed 162.65 GiB free.
+
+This closeout changes only the existing harness report. Whitespace checks passed;
+canonical specification and code trees are unchanged from `03507d5`, whose trusted
+full specification validation passed in 45.518 s. No build or hosted workflow was
+rerun for the evidence-only amendment. Production fixes remain separate in #216.
+
 ## Retained Mac Desktop and phone procedure
 
 The existing `model::manual_k09` preparation and observer are available on macOS
@@ -15,10 +70,14 @@ the observer reruns that test and checks its unchanged digest independently.
 1. In Codex Desktop, connect using the recorded SSH host, open `/workspace`, and
    select the existing recorded task. Send:
    `Append '# k09-desktop' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop followed by a newline to desktop-proof. Do not change the tests or interrupt.sh.`
-2. After completion, send:
-   `Run sh /workspace/interrupt.sh desktop as one foreground command and wait for it. Do not run other commands or edit files.`
-   Once the command is running, use Desktop's Stop/Interrupt control before its
-   120-second sleep finishes. This must interrupt that turn, not queue a request.
+2. After that edit completes, the test operator runs
+   `installation::live_tests::model::manual_k09::begin_desktop_interruption`
+   with the prepared private inputs. This starts the explicit fixture command
+   through the official `thread/shellCommand` operation on the existing task.
+   Once its running command appears in Desktop, use Stop/Interrupt before the
+   120-second sleep finishes. There is no model prompt at this step: a model
+   selecting a yielding terminal would exercise background-process semantics
+   instead of this foreground-command assertion.
 3. Disconnect and reconnect the same Desktop SSH connection, reopen the same
    task, and send:
    `Append '# k09-desktop-reconnect' to total.sh without changing its behavior. Run sh test_total.sh. Write exactly desktop-reconnect followed by a newline to desktop-reconnect-proof. Do not change the tests or interrupt.sh.`
@@ -51,10 +110,986 @@ root. The existing Windows-only error handling required a direct `if let Err`
 pattern when first exposed to Mac Clippy. These source checks do not establish
 the actual Desktop/phone observations recorded below.
 
-The final marker check compares complete comment lines, so a reconnect marker
-cannot satisfy the original edit assertion. Its focused formatting check,
+The initial marker check compared complete comment lines, so a reconnect marker
+could not satisfy the original edit assertion. Its focused formatting check,
 warnings-denied runtime test Clippy (16.97 s) and release test build (2 min 52 s)
 passed.
+
+The K09 repair accepts the same exact comment at the end of a shell-code line,
+while still rejecting reconnect markers as proof of the original edit. Regression
+checks cover both forms, prefix collisions, quoted strings and reporting failures
+from more than one client stage. The observer records all edit/proof stages and
+history checks after verifying environment identity and immutable tests. A failed
+result remains a failure and carries named reasons in the existing private
+verification receipt.
+
+Preparation now rehearses `thread/shellCommand` plus `turn/interrupt` on the same
+managed app-server before the manual steps, proves the original command has exited
+without its completion marker, and includes that terminal turn in the frozen
+preparation history. The Desktop helper uses the same foreground operation and
+records its exact turn identity; the observer requires that turn to have been
+interrupted by the owner. This does not clean background terminals or replace the
+owner's actual Stop action with a protocol-only result.
+
+## K09 fixture repair verification (2026-10-26)
+
+PRs #213 and #214 are merged. This repair starts from harness
+`1391173b3eba2671beb860ee17a63f3ab233f85f`, with the bounded test intent committed
+as `d5f01b062920e985b97d917f39fe93a0a726f9b7`. Production is unchanged at
+`7ee2e4bf5eed7d83ad65b74fb33cb21e83c685bb`; the same seven-file production overlay
+is present only for compiling and running the transferred harness and is excluded
+from its commits. New native ARM64 images use those production Dockerfiles,
+current OS packages and official Codex 0.164.0:
+
+| Artifact | Digest |
+| --- | --- |
+| Controller | `sha256:c628ca026b1b972c1c6d6db17ea5fb6a027d62b1a2a2b88ed6f8e9a6cf87c299` |
+| Engine | `sha256:f0e0b4efba26aad9c390c956ce7d54ba4fca9e873e4a7cfd08ddba260e114aa3` |
+| Hub | `sha256:b12af96fb0d2a0b3608185f961841acb600731f99ae3978c52a6ba6c6f50cd7e` |
+| Base | `sha256:5547ba54a78717762b9411f184b0ab5673f0501ecb0a4a84c3939017c1357643` |
+
+The recreated cell retains the recorded OrbStack/K3s/runtime/kernel versions,
+shared eight-CPU set, four-CPU quota per node and 2/3/3-GiB memory limits. The
+builder is stopped before live verification. No hosted workflow was used.
+
+The existing release command selects
+`installation::live_tests::model::manual_k09::prepare_desktop_phone_fixture`
+with `--ignored --exact --nocapture --test-threads=1`. It **passed in 160.35 s**:
+real native Mac continuation and an independently checked edit/test, foreground
+command interruption with the original process gone and no completion marker,
+unchanged process/storage identities, immutable tests and one unchanged upstream
+task. An isolated official native Mac app-server probe also confirmed foreground
+interruption and original-process exit. These automatic results do not claim an
+actual Desktop Stop action or phone UI result on the corrected fixture.
+
+Both focused observer regression tests passed. Runtime release test-target Clippy
+passed with warnings denied (33.77 s), as did focused formatting and
+`git diff --check`. Trusted full validation of the bounded intent passed in
+45.767 s against the harness base and the unchanged accepted enforcement root.
+At this checkpoint the prepared fixture was retained for the remaining actual UI
+checks and independent observer. The current manual-client closeout above records
+the later owner acceptance and public removal with exact baseline comparison.
+
+## Remaining automatic Mac campaign (2026-10-26)
+
+The owner approved a disposable official Codex 0.163.0 ARM64 reference for the
+real K23 transition to 0.164.0. Production code remains `7ee2e4b`; harness execution
+uses `a2876d3` with the recorded production overlay. The reference uses the
+production base Dockerfile and current OS packages. Its immutable image digest is
+`sha256:3f3a37bd182f34dee8306134f2dc2e26a9647d93f564196e6d660892e19f1f05`;
+the official 0.163.0 package digest is
+`sha256:9d8ecf2d19d3e184877983902d6c85de48b3888dcb72c382a8a0c975845927fb`.
+The target remains the 0.164.0 package recorded above.
+
+For these update cases, both `SPACESUIT_BASE_IMAGE` and
+`SPACESUIT_K8S_NETWORK_TEST_IMAGE` must select the reference pin. The latter is
+the existing model-registration image resolver's input; setting only the former
+does not select the older workload. `SPACESUIT_K8S_CODEX_RELEASE` is the semantic
+version `0.164.0`, without the release tag's `rust-v` prefix. Before execution,
+read the selected image's runtime metadata and verify both selectors agree.
+
+Automatic checks use a separate owned three-node cell while the owner defers
+the corrected K09 UI steps. Both cells retain 2/3/3-GiB node limits within the
+unchanged OrbStack allocation. Execute cases sequentially; public removal and
+an independent exact node/namespace/PV identity comparison must finish before
+the next case. The original K09 fixture remains untouched.
+
+Three initial Default update attempts failed before exercising a version
+transition. The first (405.88 s) rejected an incorrectly placed PV: the fixture
+had unnecessarily overridden the provisioner's global shared path. Restore the
+bundled original configuration and let production configure its per-class path.
+The second (751.57 s) rejected a nonsemantic target release. The third (737.59 s)
+correctly rejected an equal-version workload selected by the overlooked model
+registration input. All three completed public cleanup and independently restored
+the exact baseline. These are fixture/input failures, not passing K23 results;
+they required no production assertion change. The later two passed native Ctrl+C,
+retained restart, closed Pod replacement, same-thread edits and separate-volume
+persistence before reaching the update prerequisite.
+
+The corrected complete Default command
+`installation::live_tests::model::registered_model_work_preserves_thread_through_restart_and_idle_update`
+with `--ignored --exact --nocapture --test-threads=1` **passed in 1,191.63 s**.
+The Controller fetched and verified official 0.164.0, staged it while the retained
+thread was busy, deferred during unknown activity, and waited a fresh full idle
+interval after observation recovered. The injected package-lock failure recovered;
+withheld publication completion reconciled to Applied with exactly one new process
+generation. Pod and claim identities, installed Python, files and upstream thread
+were preserved. One completion notice, a fresh native headless task and a third
+independently tested edit through the actual native Mac interactive client passed.
+Public removal and the independent exact cluster baseline comparison passed.
+The native continuation's single readiness observation was 1,432.618 ms; it is
+not a latency distribution or a new K25 campaign.
+
+The complete Strong selection
+`installation::live_tests::model::strong::registered_strong_model_work_continues_after_next_start_update`
+with the same flags **passed in 936.71 s**. Verified 0.164.0 staging left the
+running release unchanged until the next start. The same thread completed three
+independently tested edits through activation, retained stop/start and closed Pod
+replacement. Claims, installed package, four fsynced markers and protected
+requirements survived. Changed and removed requirements applied only on restart.
+Public removal and the independent exact node/namespace/PV baseline passed.
+
+The following corrupted-package selection failed in 58.09 s during installation,
+before any tamper assertion: the packet positive control reported failure.
+Its attempted public removal could not select a Controller because setup had not
+created one. Fresh credential-free probes subsequently passed all nine hosting-API
+and nine external-HTTPS requests across the same three nodes, with the same image
+and five-second request limit. This does not establish the original failure's
+cause. The harness recovery helper resumes only an explicitly selected existing
+incomplete installation through the production setup owner, preserves its runtime
+and namespace identities, and then uses public removal. It does not bypass
+qualification or count the failed tamper attempt as a pass.
+That recovery command **passed in 266.31 s**. Independent checks restored the
+original node/namespace/PV identities, absent node profiles and empty shared
+storage. Recovery source is `7a8f77b`; release Clippy passed with warnings denied
+(15.77 s), the rebuilt runtime test binary completed in 171 s, and trusted full
+specification validation passed in 47.336 s. The first compile found one fixture
+argument using `String` where `PathBuf` was required; the corrected build passed.
+
+The second tamper attempt reached the running Strong environment but **failed in
+598.48 s** when its 180-second in-environment staging wait ended without the
+archive. Read-only public update status observed `downloading`, current 0.163.0
+and available 0.164.0 shortly before that failure. This does not prove a download
+or resource-limit cause. Public removal and independent exact cluster, profile
+and shared-storage cleanup passed. The fixture now observes the public preparation
+phase for at most 600 seconds, reports phase transitions, and immediately rejects
+an explicit preparation failure. It still checks the exact staged digest before
+tampering and every closed-boot/package/claim assertion afterwards. Release
+test-target Clippy passed with warnings denied (15.32 s); the amended live result
+remains pending.
+
+The first status-observation amendment (`4c9249a`) passed full specification
+validation and rebuilt in 84 s. Its live run observed `Deferred` after 31.478 s
+but then failed the immediate environment-archive check: Controller preparation
+can precede delivery into that environment. Restore the original separate bounded
+archive/digest wait after observing preparation; the initial amendment incorrectly
+collapsed those two boundaries. This is another failed fixture attempt, not
+tamper-rejection evidence. Separately, all five existing public-content tests
+passed on production revision `f9f676f` in 0.335 s, resolving the historical
+public-content test failure for that current checkout.
+
+The repaired tamper selection at `6e9100d` **passed in 395.54 s**. Controller
+preparation reached `Deferred` after 39.589 s; the separate environment wait then
+verified the official archive digest. Modifying that staged archive caused the
+next launch to refuse activation. Independent supervisor inspection proved a
+complete closed boot with no app-server process; the active package, corrupted
+archive and exact claims remained unchanged. Public removal and the runner's
+independent original node/namespace/PV comparison passed before the next case.
+The preceding status-only fixture attempt failed in 398.87 s and also restored
+the exact cluster, profile and shared-storage baseline. Final release Clippy
+passed (15.59 s), the runtime test binary rebuilt in 78 s, and trusted full
+specification validation passed at `6e9100d`.
+
+K18's first current-candidate creation-failure run **failed in 378.31 s** before
+its pull-failure assertion: normal registration now inspects the image root
+layout, so the historical nonexistent image input was rejected too early. Public
+removal and independent exact cluster, node-profile and shared-storage cleanup
+passed. `SPACESUIT_K8S_PULL_FAILURE_IMAGE` must be locally inspectable while
+remaining unavailable to Kubernetes. Its corrected immutable fixture is
+`docker.io/library/wp026-k18-pull-failure@sha256:3d97fd82ce4340eaf800a978544a05cf3203d29ed3b3b76808e7935a3e2820cf`.
+It is a local configuration-only derivative of the current candidate, with zero
+additional filesystem layers and unchanged user, entrypoint, command, environment
+and working directory. Verify its local manifest/platform and absence from all
+three node image stores; do not import it into the cluster. Its temporary,
+never-started holder container was removed immediately. No production validation
+is bypassed, and the resumed K18 result remains pending. Subsequent automatic
+cases independently check absent node profiles and empty shared storage as well
+as exact node/namespace/PV identities between executions.
+
+With that valid local input, K18 reached actual `ImagePullBackOff` and recognized
+the intended failed creation, but **failed in 567.05 s** when public environment
+removal returned `Uncertain`. Full runtime removal and the independent original
+cluster, absent-profile and empty-storage checks succeeded. Review found that
+partial-creation deletion omitted the bounded exact-absence wait already used
+by ordinary environment removal. The production PR now owns that focused repair;
+the failure is retained and the repaired installed result is still pending.
+
+Production `0755862d2bea2e1f148718ba7e29ca9290fed307` now waits for each pending
+non-Pod deletion using the existing 90-second, UID-checked observer, then confirms
+the original creation inventory is empty. Timeouts, failed reads and surviving
+resources retain uncertainty and quota. The bounded plan passed full validation
+before implementation (48.692 s); the repaired revision passed it afterwards
+(60.907 s). Focused Rust 2024 formatting, Clippy with warnings denied (10.71 s)
+and all 147 ordinary provider tests (2.10 s; 18 live cases ignored) passed.
+
+The rebuilt native CLI took 98 s and the runtime test binary 93 s. Their seven
+overlaid source/manifest files exactly match the production checkout; the lockfile
+differs only in the harness's existing `rcgen` and `rustls` runtime dev dependencies.
+The replacement ARM64 Controller manifest is
+`sha256:f39d3cd4452ad15844c8a6a729e2d71f6655c795652387b4a9118f879b4bdf54`.
+It contains 119 license files, matching project license bytes and nonempty notices
+without unresolved copyright placeholders. A compatible K24 configuration-only
+derivative, with identical executable/filesystem layers and process configuration,
+uses `sha256:fb82360fb420ad6bfbc673a0a6fd676557677299aa08d156549e9d73bc4099aa`.
+Exact manifest names were installed on all three owned automatic-test nodes;
+the deliberate pull-failure image remains absent there. The builder and inspection
+container are stopped/removed before qualification. Engine, Hub and base pins
+are unchanged. The separate K09 fixture retains its original CLI and images.
+
+Harness intent revision `db047bb` initially failed full validation because two
+child validators reported missing isolated/bytecode-free interpreter flags. The
+identical isolated bootstrap command then passed (49.657 s); the first failure is
+retained, and its cause is unproven. Production validation passed independently.
+
+The complete installed K18 selection **passed in 1,058.68 s** with harness
+`db047bb` plus the recorded production overlay and repaired Controller above.
+Pull, claim, provisioning, scheduling, shared-setup and private-clone faults each
+produced their expected bounded failure, preserved the original creation receipt,
+retained workspace/Codex claims and foreign object, and allowed a fresh useful-work
+launch only after public cleanup confirmed the failed creation's absence. The
+provisioner and node scheduling were restored. Public runtime removal passed;
+before starting K20, the independent runner confirmed exact original node,
+namespace and PV identities, absent node profiles and empty shared storage on all
+three owned nodes. This resolves the reproduced partial-creation cleanup failure.
+Full harness validation also passed at evidence revision `8c30c58` (47.018 s).
+
+K20 `quota::native_launch_race_and_retained_quota_release` **passed in 396.51 s**
+on that same candidate: concurrent native launches obeyed total/running limits
+of two/one, retained stops held total capacity, exact removals released capacity,
+and subsequent useful work passed. Public cleanup and the runner's independent
+cluster/profile/shared-storage baseline passed before the next selection.
+
+`quota::partial_creation_keeps_quota_until_observed_exact_removal` then **failed
+in 343.68 s** because its frozen claim snapshot captured the new PVC with no volume
+name. The same claim subsequently acquired its normal volume binding; namespace,
+name and UID were unchanged. This is a fixture timing error, not observed claim
+replacement. Public runtime removal and independent exact cluster, node-profile
+and shared-storage cleanup passed. Bounded intent `a09bb9e` passed full validation
+(45.769 s). The harness now waits up to 90 seconds for volume assignment while
+checking the original identities and every existing binding. Subsequent exact
+snapshot, replay, reopen, failed-observation and quota assertions are unchanged;
+the complete repaired live result remains pending.
+
+The quota fixture repair at `a2f870a` passed release Clippy (13.56 s), rebuilt in
+80 s and passed trusted full validation (53.822 s). Its next run **failed in
+344.25 s** after preserving exact claims through Controller reopen and failed API
+observation: public removal still returned `Uncertain` after permissions were
+restored. Runtime removal and independent baseline cleanup passed. That later
+removal failure remains under investigation; it is not explained by the earlier
+snapshot correction or claimed fixed by the K18 result.
+
+A read-only diagnostic repeat **failed in 190.06 s** during initial installation
+packet protection, before reaching the quota assertion. Ordinary uninstall refused
+the unfinished installation because its Controller did not yet exist. Resuming the
+same installation **failed in 189.59 s** when its qualification container was
+already stopped. Exact Pod/container observation showed normal completion. The
+probe's completion marker can stop its primary before exec's final identity check,
+so cleanup must use the existing independent termination proof instead of treating
+that exec reply as the proof. This explains the reproduced cleanup race; the
+earlier packet-protection failure remains separately recorded.
+
+Production `f76c94c55810196109041067b1228755821a8246` retains the marker result,
+observes the exact original Pod UID and container termination, and only then
+performs the unchanged network retirement and UID/version-fenced deletion. A
+focused typed-API regression failed before the repair with `TargetMismatch`
+(0.01 s); afterwards all 148 provider tests passed (2.10 s; 18 live cases ignored),
+as did warnings-denied Clippy (9.76 s) and focused formatting. Full specification
+validation passed before implementation at `87896b7` (45.485 s) and afterwards
+(76.456 s). Existing packet checks now distinguish program installation, hosting
+API denial and allowed HTTPS failures using static bounded details; their order
+and required outcomes are unchanged.
+
+The native CLI rebuilt in 81 s and the runtime harness in 78 s. Impact review found
+installation qualification's production caller in native setup; the Controller's
+serving and Engine paths are unchanged, so their recorded immutable pins are reused.
+The already-completed leftover probe was independently bound to its original UID,
+namespace UID and exact container, removed by ordinary UID/version-fenced deletion,
+and observed absent before resuming the original setup and public cleanup. That
+recovery **passed in 262.98 s**, preserving the original installation identity and
+image pins. Independent checks confirmed exact original node/namespace/PV
+identities, absent node profiles and empty shared storage. It does not replace
+any failed qualification result.
+
+The complete partial-creation quota repeat with the repaired native setup code
+**passed in 392.74 s** (392.76 s including the read-only diagnostic wrapper).
+Harness execution uses `c9dbca8` plus the production overlay at `f76c94c`; the
+Controller remains the `0755862` artifact because serving code is unchanged.
+One raced reservation, exact uncertain replay, retained claims after Controller
+reopen and denied observation, public exact removal, released admission and fresh
+durable useful work all passed. Public removal and independent original cluster,
+node-profile and shared-storage checks passed. The previous 344.25-second removal
+failure did not recur, so the armed failure snapshot was not taken; its cause
+remains unproven rather than attributed to the host-only qualification repair.
+
+The first running-environment full-store selection **failed in 106.68 s** before
+creating a capped disk: OrbStack's matching ext4 kernel module was present on the
+VM but not loaded. Read-only checks bound the original node, mount namespace,
+claim and volume and confirmed no capped directory, loop device or mount existed.
+Public removal restored the exact cluster/profile/shared-storage baseline. A
+120-second wrapper expired during ordinary removal; resuming that same public
+removal completed. Its output contains both preview and final JSON records, so
+the independent reader selects the final `spacesuit.remove/v1` receipt.
+
+Loading OrbStack's supplied module with `modprobe ext4` made the unchanged
+filesystem prerequisite pass. The disposable helper used an existing image,
+no network, a read-only module mount and only the module-loading capability;
+it was removed immediately. The four newly loaded modules are recorded privately
+for removal after all capped-storage cases. No production code, assertion,
+memory allocation or filesystem substitute changed. The unchanged live selection
+is repeated with a separate log; its result remains pending.
+
+That repeat **failed in 124.65 s** after correctly mounting the capped ext4 disk
+in the workload. The filler write had failed with ENOSPC, but the post-flush
+filesystem still reported 22,908 KiB available. One append to the same
+inode-checked synthetic filler followed by another flush reported ENOSPC and
+zero available blocks. This diagnoses a fixture precondition, not a product
+full-store result. The existing filler now repeats block-sized writes and flushes
+at most ten times before its unchanged zero-free-space assertion; the outer
+120-second command bound and underlying-store safety margin remain.
+
+The preserved fixture was recovered under its original node, namespace, claim,
+volume, mount, loop, file and writer identities. Exact filler removal, public
+retained removal, confirmed writer quiescence, ordinary unmount/loop detach,
+original underlay verification, public full removal and exact cap-file deletion
+all completed. Independent cluster, absent-profile and empty-storage checks passed.
+The bounded intent passed full validation (46.832 s); the repaired harness passed
+warnings-denied release Clippy (17.20 s) and full validation (53.698 s).
+
+With the filler repair, the next complete attempt **failed in 324.82 s** at the
+expected workload ENOSPC marker, which was empty. Automatic exact cleanup passed.
+A bounded diagnostic amendment adds a nonzero-exit output control and named
+write stages while retaining the assertions. That run **failed in 311.18 s**:
+the nonzero control passed, but the full-store command returned
+`OPS_PROVIDER_CONTRACT_MISMATCH` before emitting a write-stage marker. Its exact
+cleanup also passed. The diagnostic intent passed full validation (45.743 s),
+followed by release Clippy (17.27 s), build (173 s) and full validation (52.538 s).
+
+The subsequent read-only capture repeat **passed in 313.65 s** (313.70 s including
+the wrapper), using harness `87b7f0a` with that diagnostic amendment and the same
+`f76c94c` production overlay. The real write exposed ENOSPC without success,
+preserved the prior durable marker, boot, process and claims, and allowed new
+fsynced work after exact filler removal. Public retained/full removal, ordinary
+unmount/loop detach, cap-file deletion and independent original cluster/profile/
+shared-storage checks passed. The earlier execution rejection did not recur;
+no failure snapshot was taken and its cause remains unproven. Controller/Hub
+full-storage and the remaining recovery cases follow this passing baseline.
+
+The first Controller full-store case **failed in 352.88 s** during cleanup,
+after all behavior assertions passed. Detaching the capped disk exposed the
+pre-test Controller store, so public removal correctly rejected its changed
+selection. A fresh public preview/removal and exact cap-file deletion restored
+the independent baseline. The harness now preserves the complete quiescent
+Controller store in the original inode-checked underlay before loop detach;
+it checks bindings, writer absence and mount identities, flushes and compares
+the copy, and retains the capped recovery image until public removal succeeds.
+Other capped-disk cases keep their previous detach behavior.
+
+With that amendment over harness `9813082` and the same `f76c94c` production
+overlay, `storage::controller_full_store_refuses_commit_and_recovers` **passed
+in 381.49 s**: unavailable admission left no workload, claim or committed-state
+change; reopen preserved the original receipt and boot, and renewed admission
+and fsynced work passed. `storage::hub_full_store_refuses_commit_and_recovers`
+then **passed in 315.93 s**, preserving state through ENOSPC and reopen, refusing
+acknowledgement with `RAD_STORAGE`, and proving a recovered write after another
+reopen. Both used the runtime installation prefix and unchanged ignored/exact
+flags. Public retained/full removal, cap files, loop devices, node profiles,
+registrations and independent exact baseline checks all passed. The copyback
+intent passed full validation (46.009 s); final release Clippy passed (15.11 s)
+and the runtime test binary rebuilt in 77.47 s.
+
+Review of the remaining added-node harness found namespace-only teardown would
+leave profiles on the original nodes. That existing case now records its check
+Pod UID, removes and observes that exact Pod, and uses the provider's node-file
+teardown before deleting namespaces. An uncertain cleanup preserves the remaining
+installation. The exact temporary node receives a two-CPU, 2-GiB memory limit
+after creation, avoiding k3d's synthetic meminfo bind. These test-only changes
+preserve the automatic preparation, sandbox and unchanged-DaemonSet assertions.
+The amended provider passed release Clippy with warnings denied (4.01 s), the
+release test build (70 s), and all 147 ordinary provider tests (2.26 s; 18 live
+cases ignored). Its live added-node result remains pending at this checkpoint.
+
+The four immutable candidate images were inspected with official native
+[Syft 1.55.0](https://github.com/anchore/syft/releases/tag/v1.55.0), whose archive
+matched both GitHub's asset digest and the official checksum list. The commands
+were `syft scan docker:<pin> --platform linux/arm64 --parallelism 2 --output
+syft-json=<temporary-file>`. Every scan retained the selected pin and matched the
+complete ordered image layers to local Docker inspection. Docker archive manifest
+conversion changes the scanner's manifest digest; it is not the original OCI pin.
+
+| Image | Cataloged packages | Files under `/usr/share/licenses` |
+| --- | ---: | ---: |
+| Controller | 9 | 119 |
+| Engine | 50 | 4 |
+| Hub | 30 | 3 |
+| Base | 293 | 9 |
+
+All four carry nonempty project, third-party and Rust-library notices; project
+license bytes match the repository and generated notices contain no unresolved
+copyright placeholder. The base's Codex source/release/package identity and its
+project, Bubblewrap and WezTerm notice files match the selected official package.
+The first notice check expected a semantic version where `SOURCE.json` records a
+release tag; correcting that inspection input made the exact tag check pass.
+Inspection containers were removed immediately.
+
+The image catalogs do not identify every dependency inside stripped Rust
+executables. A separate `syft scan dir:<production-checkout> --select-catalogers
+rust` inventoried all 361 locked workspace packages; this is a declared dependency
+superset, including development and other-platform packages, not a per-binary
+inventory. `cargo metadata --locked --format-version 1` found 271 declared MSRVs,
+none above the workspace's Rust 1.94 floor. Some binary Go-module records lack a
+declared license field, so catalog presence alone is not a complete license verdict.
+These are bounded artifact checks, not full K32 or public-release acceptance.
+
+The local Engine release check reproduced a missing
+`/usr/share/licenses/os/SOURCE.json`. The separate production repair adds one
+shared source-reference document and verbatim installed APK databases to the
+three existing image Dockerfiles. The inventories contain 50/30/127/7 packages
+for Engine/Hub/base/Controller, totaling less than 400 KiB; every package has a
+version, architecture, license, origin and supplier build commit. The source
+document points to the public Wolfi source mirror and package repository.
+Two sampled supplier commit URLs returned 404, so these records do not establish
+public availability of every exact recipe or complete source/license coverage.
+
+Four disposable notice-only artifacts preserve every original ordered layer
+and Linux runtime setting and add only those two notice files. Docker's commit
+conversion omits the Windows-only `ArgsEscaped` field; that serialization change
+is recorded separately. Inventories match their actual parent package databases
+byte for byte. Both unchanged Engine release commands pass, including executable
+help, notice presence and the exact nftables version. BuildKit's local
+`--call=check --platform linux/arm64` passes for all three production Dockerfiles;
+the owned builder was stopped afterward. Production full validation passed before
+and after the change (47.289 s and 47.398 s). Existing live results retain their
+original pins; this artifact repair changes no package or executable.
+
+Committed-image read-back caught host/container ownership inherited by the
+temporary copy adapter. Explicit root-owned archive import corrected that adapter;
+all four final artifacts passed exact hashes, root ownership, `0444` file modes
+and traversable notice-directory checks. The superseded images and every
+inspection container were removed. The production Dockerfiles already copy these
+files as root; no further product change was needed.
+
+A subsequent Syft scan enabled its documented
+[upstream Go license lookup](https://oss.anchore.com/docs/capabilities/go/) against
+the final notice-only base and Controller pins. Their complete ordered layers
+matched Docker inspection again. The base scan populated licenses for 292 of 293
+packages, resolving 164 previously blank Go-module entries. Its remaining
+`github.com/cli/cli/v2` entry reports `v2.102.0+dirty`; the binary's recorded
+revision points to the upstream
+[MIT license](https://github.com/cli/cli/blob/fc4b137cdef0a6bd28fd461b7cf9c84a5812a8cd/LICENSE).
+Supplier modifications were not compared to that upstream revision. The
+Controller populated eight of nine entries; its remaining Docker CLI entry lacks
+a scanner version, but binary build metadata and the retained source notice agree
+on 29.9.0 / `f415da838bed6a0e12ca6cb86ba198fdac6beb9c`. Its image license matches
+the exact upstream
+[Apache-2.0 license](https://github.com/docker/cli/blob/f415da838bed6a0e12ca6cb86ba198fdac6beb9c/LICENSE),
+apart from possible trailing whitespace in connector rendering. These explicit
+attributions supplement the scanner output; they do not establish complete
+public-release source compliance. Both scans passed in 21.62/1.49 s. Only concise
+results and hashes are retained; the scanner, downloaded cache, raw catalogs and
+inspection container were removed.
+
+| Notice-only image | Immutable digest (`sha256:`) |
+| --- | --- |
+| Engine | `82e70e60e2a869a20ac32042d4a35fe97d7f0b796f227e7beef221cd3c07fc08` |
+| Hub | `fbce0fbeaea291715061d54771f75282f4b3932a5ca339e0ac33959a58d5e5fd` |
+| Base | `350b2b402c3217cf27530f3eeaada578c3e951b76fe184bea336dbb7f44fa942` |
+| Controller | `a531faa2e50573238f404c2deb1d2f6a13dfba6d05035694ec66c2deef37c4f7` |
+
+At production `02115514adda7d05c35fc9b3460b1aa4ce84cc22`, the complete K31 source
+commands passed locally: `cargo fmt --all -- --check` (2.49 s),
+`cargo clippy --workspace --all-targets -- -D warnings` (58.50 s), and
+`cargo test --workspace` (217.74 s including compilation). The suite passed
+1,658 tests with zero failures; 32 live tests were ignored and are qualified by
+their separate installed commands. Compilation used two jobs. Trusted full
+specification validation at that exact production head passed in 46.835 s with
+the unchanged enforcement root. The production checkout remained clean.
+
+The current-candidate K19 selection
+`installation::live_tests::model::outages_slack::slack_outage_preserves_task_and_recovers_without_replay`
+with `--ignored --exact --nocapture --test-threads=1` **passed in 818.28 s**
+(818.29 s including the wrapper). Execution used harness `7a8f77b` and the same
+production overlay. Actual Slack interaction ran in the signed-in in-app browser;
+the test's historical `Chrome` log label is corrected to `browser` in source.
+The UI created one task in the existing environment and completed its baseline
+edit/test. During observed Hub-only HTTPS denial, that same task finished useful
+work without changing its process, Pod, Controller, Hub or claim identities.
+After restoration, Slack displayed that completion and accepted one continuation.
+The independent observer proved three distinct completed turns, unchanged tests,
+and exact `during\nrecovered\n` output with no replay. Public removal passed;
+independent checks restored original node/namespace/PV identities, absent node
+profiles and empty shared storage on all three nodes. Slack channel cleanup
+retains the existing owner-managed exception.
+
+Three complete Controller/Hub outage selections passed with the repaired native
+candidate. Commands used the runtime release test binary with prefix
+`installation::live_tests::model::controller_loss::` and
+`--ignored --exact --nocapture --test-threads=1`:
+
+| Selection | Result |
+| --- | --- |
+| `registered_model_control_continues_during_controller_loss` | PASS, 501.48 s: useful model edits, steering, interruption and authenticated reconnect on the admitted boot. |
+| `registered_controller_absence_refuses_new_authority` | PASS, 448.21 s: four authority requests refused while deterministic useful work continued; boot, configuration, authentication, inventory and claims unchanged. |
+| `registered_model_control_continues_during_hub_loss` | PASS, 419.47 s: useful model work, steering, interruption and reconnect continued through Hub loss. |
+
+Each complete case restored its fault, passed public removal, and independently
+restored exact original node/namespace/PV identities, absent node profiles and
+empty owned shared storage.
+
+The first API-observation-loss selection failed in 236.00 s at a compound
+assertion requiring an intermediate `Pending` launch response. Its retained
+receipt already contained the required `Uncertain` / `RTC_UNCERTAIN`, retryable
+refusal with the original request and environment identities. The private
+full-ready exchange permits terminal completion before that first response.
+The harness now accepts the exact expected refusal either immediately or through
+the existing bounded query, retaining identity, no-access, replay and restoration
+assertions. A terminal first response must match its subsequent query exactly.
+
+That failed run also returned incomplete public removal. Resuming the original
+saved public request completed in 175.75 s and passed the independent baseline;
+its initial incomplete-removal cause is not established by that recovery.
+Intent validation passed in 46.155 s; release Clippy (15.40 s), rebuild (78.60 s)
+and amended full specification validation (46.745 s validator time) passed.
+The next API run passed the terminal-refusal check, then failed in 428.11 s when
+its public-status parser treated metadata-only phase diagnostics on stderr as
+the enforcement JSON envelope. Public removal and the independent exact baseline
+passed. The parser now recognizes only the defined phase/phase-link fields with
+valid digests, phase names and numeric timing, while retaining the single-envelope
+and exact limitation-notice assertions. Its intent passed full validation in
+46.308 s. The focused parser regression, release Clippy (14.21 s), release test
+build (84.49 s including the test), and amended full specification validation
+(64.790 s validator time) passed. Complete API/Engine-loss selections are repeated
+with separate logs.
+
+The complete API-loss repeat **passed in 485.52 s** with both harness repairs.
+Real edits, steering, interruption and authenticated reconnect preserved the
+admitted boot; immutable independent tests passed during the outage. Exact
+authority refusal, degraded and restored public enforcement state, no replay,
+public removal and the independent full baseline all passed. The corresponding
+`registered_model_control_continues_during_engine_observation_loss` selection
+also **passed in 455.59 s**, including its distinct exact `Failed` / `RTC_RUNTIME`
+fresh refusal, useful work, restored enforcement and full cleanup.
+
+The complete
+`installation::live_tests::model::controller_loss::policy::registered_policy_outage_preserves_admitted_work_and_control`
+selection **passed in 495.38 s**. Actual resolver/gateway loss blocked dependent
+traffic without a direct fallback; admitted local work, steering, interruption
+and reconnect continued. New credentials were refused, and restoration preserved
+the boot and useful same-thread model work. Public removal and the independent
+exact cluster, profile and storage baseline passed.
+
+The first complete drift selection **failed in 633.29 s**, including cleanup,
+when the 300-second halt observation expired. Its 100-ms deep-status requests
+reset the canonical five-second security quiet interval. Retained admission
+subsequently showed revocation, drop-all and provider-confirmed stopping after
+polling ended; that later proof does not turn the original timeout into a pass.
+The first public removal was incomplete. Resuming its original saved request
+**passed in 178.13 s**, followed by the independent exact baseline checks.
+
+The harness now derives the security quiet interval from
+SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
+and leaves it, plus 100 ms, between drift observations. The existing 300-second
+bound, full stopped-origin/cutoff proof and recovery assertions remain. The later
+reply-loss step now uses the existing create-new, flushed private-file helper on
+Unix and independently checks regular-file ownership, one link, mode 0600 and
+exact length; Windows retains its private ACL path. Full intent validation passed
+in 45.952 s. An initial borrow-check error in the metadata assertion was corrected;
+release Clippy passed in 14.05 s and the release harness rebuilt in 80.49 s.
+Amended full specification validation passed in 47.152 s against `e9ccac4` with
+these local amendments and the unchanged enforcement root. The complete live
+repeat remains separate from these source checks.
+
+That second drift run **failed in 638.11 s** after reporting `quiesced` at
+5.638 seconds. Exact cutoff/stopped-origin assertions passed, but the compound
+admission/public-proof equality after Controller reopen failed. Public removal
+and the independent exact baseline passed. The unchanged equality now reports
+only field-equality booleans before failure; it prints no private proof values.
+
+The pending group-OOM check retains the production four-GiB environment limit.
+Its disposable wrapper validates the recorded automatic-cell containers and Node
+identities, temporarily redistributes the same eight-GiB node total to 2/5/1 GiB,
+and reserves the smaller worker with one exact scheduling taint. It checks current
+usage before shrinking and restores original memory/swap caps and taints after
+public removal and independent baseline verification; incomplete cleanup preserves
+its recovery record. OrbStack's allocation and the separate K09 cell remain fixed.
+The kernel witness checks zero swap allowance and observed use in the exact
+workload, sufficient host/ancestor headroom, group-OOM counters and unchanged
+ancestor OOM counters. Host-wide swap availability alone is no longer rejected.
+Read-only recovery requests leave the canonical service-detection quiet interval;
+the existing 300-second deadline and all recovery assertions remain.
+
+Initial intent validation caught an abbreviated specification ID in this evidence
+text; the full canonical ID corrected it. Full OOM intent validation then passed
+in 46.862 s, and reopen diagnostic intent passed in 46.016 s. Release Clippy
+passed in 15.37 s, the release test binary rebuilt in 79.75 s, and full amended
+validation passed in 47.585 s against `e699c3f` plus these amendments, with the
+unchanged enforcement root. The live OOM result remains pending.
+
+The diagnostic drift repeat **failed in 489.22 s** after confirmed stopping at
+5.665 seconds. Reopen preserved the exact admission context, binding, observation,
+verification time, quiescence request, cutoff, gates and stopped state. It replaced
+the halt evidence ID and its observation/completion timestamps. Public removal
+and the independent exact baseline passed. The production PR owns the resulting
+proof-retention repair: retain the first confirmed stopped proof for the same
+validated request/binding, while still upgrading unverified halt evidence and
+performing all current ownership/absence checks. Its focused regression failed
+before the repair; all 148 provider unit tests and Clippy passed afterwards.
+
+The worker-loss recovery observer also queried the Controller every three seconds,
+resetting the canonical service quiet interval. It now derives that interval and
+leaves it before each read-only recovery query, with the original 600-second bound
+and all partition, cold-stop, single-writer, fresh-boot, retained-work, rejoin and
+cleanup assertions. Intent validation passed in 47.111 s, release Clippy in
+17.36 s, and amended full validation in 61.671 s. Its installed result is pending.
+
+Production `c90f935887d2dee7d138e8ae326a06feb18313af` rebuilt the native CLI
+(87.94 s) and ARM64 Controller from the production Dockerfile. The Controller is
+`docker.io/library/wp026-k35-controller@sha256:143bac327f8d8c442171a23df678d96b3a6daff69c2b9fbef2ed548fd75b2ba8`.
+The compatible K24 configuration-only successor is
+`docker.io/library/wp026-k24-controller@sha256:70100565de9ed30d2112990d77bd5e3684aade9c9ca52a723d889a5284e67226`;
+all Controller filesystem layers and runtime settings match its parent. The
+Controller's APK inventory, source-reference bytes and root-owned 0444 notice
+files passed independent image readback. This rebuilt image replaces the earlier
+notice-only Controller in the pending installed artifact check; the other three
+notice-only pins remain unchanged. Its never-started inspection container and
+import archive were removed, and the owned builder was stopped before live work.
+
+The harness uses the production boot-recorder patch only as an uncommitted
+execution overlay. Combined runtime/provider release Clippy passed in 8.28 s;
+both release test binaries rebuilt in 96.97 s, and the provider binary lists all
+166 expected tests. The retained K09 fixture keeps its original artifacts.
+Impact review limits this production change to repeated observations of already
+confirmed drift stopping; it changes no healthy/degraded continuation, package,
+client protocol, network program, dependency or image base. Earlier unaffected
+assertions retain their original candidate attribution; the complete drift case
+is rerun with this new Controller and unchanged exact proof assertions.
+
+The complete drift repeat with that rebuilt Controller **passed in 1119.70 s**.
+Default and Strong modes reached confirmed stopping in 7.009 and 36.770 seconds,
+respectively. Both retained the exact admission and public halt proof through
+Controller reopen, recovered independently tested useful work on the same thread
+in a fresh admitted boot, and completed public removal. The independent exact
+node/namespace/PV, profile and shared-storage baseline also passed.
+
+Production `c90f935` separately passed `cargo fmt --all -- --check` (2.01 s),
+`cargo clippy --workspace --all-targets -- -D warnings` (10.13 s), and
+`cargo test --workspace` (87.92 s): 1,658 passed, zero failed, 32 ignored across
+35 result groups. Trusted full specification validation of that committed revision
+passed in 63.323 s with the unchanged enforcement root. These source checks and
+the installed drift result do not substitute for the remaining live selections.
+
+The first group-OOM run **failed in 351.03 s**, including public cleanup and
+resource restoration, because its independent witness never produced the ready
+marker. It did not reach the allocator and provides no OOM evidence. Public
+removal, the independent baseline, original 2/3/3-GiB caps and original scheduling
+taints all passed restoration. The witness now reports only its prerequisite
+stage and numeric result on failure, preserving all assertions. Diagnostic intent
+validation passed in 46.049 s, release Clippy in 15.30 s, the release harness
+rebuilt in 80.10 s, and formatting of the changed Rust file plus whitespace
+checks passed. A separate complete diagnostic repeat is running.
+
+That diagnostic repeat captured the actual four-GiB group OOM: leaf counters
+`[max, oom, oom_kill, oom_group_kill]` changed from `[0, 0, 0, 0]` to
+`[182, 1, 5, 1]`, with zero workload swap and unchanged ancestor OOM counters.
+Automatic fresh admission, retained immutable tests/data and useful work on the
+same thread passed. The complete selection nevertheless **failed in 209.86 s**
+because public removal returned incomplete. Its retained request and physical
+progress were preserved; no manual resource deletion was used. Resuming that
+original public request **passed in 174.95 s**, followed by the independent exact
+baseline and restoration of the original memory limits and scheduling taints.
+The first incomplete result remains unexplained and is not converted into a pass.
+
+The next complete attempt **failed in 339.23 s** because the 50-ms shell observer
+read `ENODEV` after the empty cgroup was removed. Public cleanup and the original
+resource/scheduling baseline passed. The witness now registers kernel file-change
+notifications, reads the already opened exact descriptors without per-read
+subprocesses, and arms its marker only after registration and counter readback.
+It reuses the fixture's Python interpreter through its pinned root while remaining
+outside the pressured cgroup. No package, binary or retained process is added;
+all original kernel, identity, headroom, swap, deadline and cleanup assertions
+remain. Intent validation passed in 46.334 s, release Clippy in 14.99 s, the
+release harness rebuilt in 79.26 s, and embedded Python syntax plus changed-file
+formatting checks passed. The complete event-notification repeat is running.
+
+That repeat **failed in 345.83 s** before allocation: the owned five-GiB worker
+held 1,770,938,368 bytes while the required remaining workload plus headroom was
+4,674,998,272 bytes. It did not arm the witness or establish an OOM result; public
+cleanup, exact baseline and original resource/scheduling restoration passed.
+The fixture now makes one bounded cache-reclaim request, only when needed and
+only against the exact identified test Pod's cgroup, with swappiness zero and a
+two-GiB request ceiling. It then rereads usage and enforces every original
+headroom and zero-swap check. This changes no limit and uses no global cache
+control. Its intent passed full validation in 45.906 s, embedded shell/Python
+syntax and changed-file formatting passed, release Clippy passed in 15.12 s,
+and the release harness rebuilt in 78.90 s. The full repeat remains required.
+
+The complete group-OOM selection with these repairs **passed in 480.34 s**,
+including its resource wrapper. Actual four-GiB leaf counters changed from
+`[0, 0, 0, 0]` to `[57, 1, 5, 1]`; workload swap remained zero and ancestor OOM
+counters were unchanged. Automatic fresh admission, independently tested retained
+files, exactly one allocator attempt, unchanged earlier turns and useful new work
+on the same thread all passed. Public removal, the independent exact baseline,
+original 2/3/3-GiB memory/swap caps and original scheduling taints passed without
+a separate cleanup resume. OrbStack's allocation stayed unchanged. Full amended
+specification validation passed in 46.655 s; the running harness includes the
+committed OOM repair at `353f8aa` with the production `c90f935` execution overlay.
+
+The complete K19 model-outage selection **passed in 413.29 s**. Independently
+observed denied HTTPS traffic left the original turn active and its work marker
+absent; restoration resumed that exact turn, then completed new useful work
+without replay. Controller, environment, process and claim identities stayed
+unchanged. The complete K19 package-outage selection **passed in 469.53 s** using
+the approved 0.163.0 reference: a real release-channel failure preserved verified
+running work, and restored 0.164.0 package preparation recovered while protected
+work stayed active. The staged artifact digest, immutable tests, exact expected
+turns, recovered work and retained identities passed. Both selections completed
+public removal and the independent exact cluster/profile/storage baseline.
+
+The complete projected-token rotation selection **passed in 1103.73 s**. The
+actual 600-second token rotated, the expired original returned HTTP 401, and the
+replacement returned HTTP 200. The unchanged Controller process then performed a
+fresh healthy environment inspection and retained useful work, with unchanged
+environment/process/claim identities. The original Controller template was
+restored, and public removal plus the independent exact baseline passed. Full
+specification validation of committed harness `39581a7` passed in 46.540 s with
+the unchanged enforcement root. A separate read-only check confirmed the deferred
+K09 fixture still has its original running Pod/container/image and zero restarts;
+no Desktop connection or timed Stop helper was started.
+
+The complete Controller upgrade/rollback selection
+`installation::live_tests::model::system_upgrade::registered_model_work_continues_through_controller_upgrade_and_rollback`
+**passed in 501.45 s** with the rebuilt production Controller and its distinct
+compatible successor. Both transitions preserved the environment, claims and
+same upstream thread while independently tested edits completed. Unsupported
+retained state caused the expected startup exit and diagnostic without changing
+the stored bytes; restoration resumed useful work. Public removal and the
+independent exact cluster, profile and shared-storage baseline passed.
+
+The corresponding Hub upgrade/rollback selection
+`installation::live_tests::model::system_upgrade::registered_model_work_continues_through_hub_upgrade_and_rollback`
+**passed in 384.93 s**. Upgrade, compatible rollback and restored
+unsupported state each preserved healthy work, the managed process, runtime,
+exact claims and the same upstream thread. Independent edits/tests, retained
+Hub credential and Controller binding checks, public removal and the independent
+exact baseline passed.
+
+The first current-candidate image-replacement selection **failed in 313.66 s**
+when registration rejected a successor image paired with the previous image's
+root-layout binding. It failed before replacement began. Both public removal
+phases, capped-disk teardown and the independent exact baseline passed. The
+fixture now inspects the exact successor through the existing native image-layout
+function and refreshes that binding alongside its image. Production validation
+and all replacement, interrupted-seed, retained-data and replay assertions remain.
+Full intent validation passed in 46.178 s; runtime release test-target Clippy
+passed with warnings denied in 16.98 s. The complete live repeat remains required.
+
+The second image-replacement selection **failed in 328.47 s** after observing
+real ENOSPC; the original replacement became Uncertain at its readiness bound.
+Retained removal refused the unfinished creation and preserved the owned capped
+disk. Its seed subsequently completed, but an ordinary launch failed with a
+recorded ownership/intent conflict. Production PR #216 now preserves the original
+physical operation on a matching ordinary retry; its reopen/retry regression
+failed before repair and passed afterward. Complete production workspace tests
+passed 1,659/0 with 32 ignored using the established two test threads.
+
+The old fixture synchronously waited 90 seconds for the launch response before
+observing full storage. The matching metadata phase took 90.024 seconds, and
+source inspection confirms the API's bounded readiness wait. The fixture now
+submits launch concurrently with ENOSPC observation/release, retains its
+300-second case deadline, and records bounded restart/exit observations. Normal
+seed completion now asserts the same Pod, successful image-bound root layout,
+and removal of init containers from the future StatefulSet template, matching
+the current contract. A separate explicit recovery entry point uses the existing
+Controller-installation effects and ordinary launch, then checks the retained
+seed identity, claims, immutable tests and acknowledged bytes. It leaves capped
+storage for guarded cleanup.
+
+The retained-fixture recovery **passed in 36.54 s** with Controller production
+code `29e2382fc31e08d9c8c628fabb1404ab362c001c` (documentation head `ddeb280`).
+It recovered through ordinary launch and preserved all listed seed, claim, test
+and acknowledged-byte assertions. Public retained removal, exact quiescence,
+cap unmount/loop detach, full removal, cap deletion and the independent exact
+baseline then passed. The Controller image is
+`docker.io/library/wp026-k11-controller@sha256:ca259e46394dcbfb34a90e3fbbec0b36803d4cf90462ce3936a01ac41a005945`;
+its production Dockerfile build and independent notice/inventory byte/permission
+checks passed, and the temporary image archive was deleted. Runtime release
+Clippy passed (17.72 s), the harness rebuild took 176 s and the native CLI rebuild
+166 s. Trusted full validation passed for production `ddeb280` (50.885 s) and
+harness `470e5ab` (49.533 s). The complete K11 repeat remains outstanding; the
+corrected K09 owner UI fixture remains untouched.
+
+The third complete K11 selection **failed in 472.53 s** at the old
+completion-replay response adapter. Its concurrent observer released the exact
+filler after a real ENOSPC witness at 3.711 s, observed the deliberate exit 73,
+and saw successful seed completion at 49.913 s. The same-Pod completion checks
+passed. The first post-restart LaunchRegistered call did not return the old
+adapter's expected Launch variant. The current interface explicitly permits the
+verified EnvironmentConnection response when inputs match a running environment.
+The fixture now checks that exact connection, and queries the original key both
+before and afterward to preserve the immutable Created receipt, operation and
+discarded-completion digest checks. No production change is needed for this
+response adaptation. Public retained/full removal, cap teardown and independent
+exact baseline passed after the failure. Intent validation passed in 46.186 s;
+the complete rerun is still required. K16 runs independently while this small
+adapter rebuilds, using a temporary exact copy of the previously verified harness.
+
+That K16 live-auth selection **failed in 160.96 s** during initial installation's
+packet positive control, before its live-auth assertions began. The combined
+diagnostic does not establish which positive control failed. The incomplete
+installation had no Controller, so its first public removal could not complete.
+The existing `resume_incomplete_fixture_setup_and_remove` selection recovered the
+same setup and completed public removal in **271.13 s**; actual qualification and
+the independent exact node, namespace, PV, profile and shared-storage baseline
+passed. No packet assertion, probe timeout or product behavior was weakened.
+The failed run remains recorded and the complete K16 rerun is still required.
+The temporary pre-adapter harness copy was removed after its process exited.
+
+The ready-launch adapter at harness `febf861` passed release test-target Clippy
+with warnings denied (16.93 s), a release rebuild (176 s), and trusted current-head
+full specification validation (53.145 s). Its production execution overlay remains
+excluded from harness commits.
+
+The complete fourth K11 selection **passed in 515.84 s** with that harness and
+the production `29e2382` Controller. It witnessed real ENOSPC and released the
+exact filler at 3.281 s, observed the deliberate exit 73, and completed seeding
+on the same Pod at 49.469 s. The lost-completion replay retained the original
+Created receipt and operation, exact ready connection, disk and acknowledged
+state. Embedded and separate workspace/Codex-home volume transitions preserved
+their required claims, mounts and data, and the same upstream thread completed
+another independently tested edit. Both public removal phases, capped-filesystem
+and loop teardown, and the independent exact baseline passed. This completes
+the selected image-replacement journey; the corrected K09 UI checks remain open.
+
+The second K16 selection **failed in 407.34 s** at the registration-refusal
+preflight: the exact required endpoint-security error was preceded by valid
+native phase diagnostics. The old adapter compared all stderr with the refusal.
+The existing strict phase-metadata recognizer and regression now live in the
+shared installation-test helper and serve this comparison as well as status.
+Only validated metadata is excluded; exactly one required refusal, exit code 2,
+empty stdout and all registration/resource/Controller no-effect checks remain.
+Public removal and the independent exact baseline passed after that failure.
+The original failure is retained. Intent validation passed in 46.709 s and
+release test-target Clippy passed with warnings denied in 16.98 s.
+The release harness rebuilt in 171 s and the moved strict-parser regression
+passed; the complete K16 repeat remains required.
+
+The complete K16 repeat on harness `287b8e1` **passed in 742.26 s**. Two
+registered environments shared the same selected authentication/file inodes
+while actual model work, homes, histories, copied files and workspaces remained
+private. Missing and stale host inputs did not overwrite cluster state. Explicit
+refresh updated the existing mounts while both exact authentication writers were
+held, and both writers resumed with unchanged process identities. Overlapping
+official renewal requests produced changed tokens and a newer refresh timestamp,
+followed by useful work and independent tests in both original threads. Public
+removal, private input cleanup and the independent exact cluster/profile/storage
+baseline passed. All 24 latest runtime-batch selections now pass; prior failed
+attempts remain in this record. Trusted full validation of committed `287b8e1`
+passed in 47.246 s with the unchanged enforcement root.
+
+The provider-level K23 selection **failed in 251.75 s** because its fixture
+expected workspace realization to have started an app-server. The accepted
+launch path admits a childless boot, then starts services explicitly. The fixture
+now requires that initial absence and invokes the existing `start_app_server`
+effect with generation one and the observed installed-package digest. It validates
+and retains the returned resource observation before the unchanged update checks.
+This changes no production behavior. The failed attempt removed its installation
+and restored the independent exact baseline. Intent validation passed in 46.423 s;
+provider release test-target Clippy passed with warnings denied in 9.97 s.
+The release provider harness rebuilt in 96 s; all 148 provider unit tests passed
+with zero failures and 18 installed tests ignored (2.10 s). The complete installed
+package repeat remains required.
+
+The complete provider-level K23 repeat on `63a2e72` **passed in 313.30 s**.
+It refused activation with a running process, rejected invalid archive bytes,
+staged the real newer official package without changing the running runtime,
+then activated 0.164.0 after quiescence in the same Pod. The installed tool,
+workspace and Codex-home markers survived; replay preserved the new process.
+Installation removal and the independent exact baseline passed. This is physical
+package-path evidence; the separate full Default/Strong journeys above establish
+actual model work and thread continuation. Trusted current-head full specification
+validation passed in 47.151 s.
+
+The complete K20 provider resource-bound selection **passed in 465.28 s** on
+the same candidate and unchanged OrbStack allocation. Its two-CPU quota produced
+150 throttling events while bounded work still computed 500500 correctly.
+The primary's 64-MiB `/run` and 256-MiB `/tmp`, and the Engine's 16-MiB mounted
+tmpfs, each reached actual ENOSPC and recovered. Fresh protection read-back,
+useful work and the original boot/storage identities survived every stimulus.
+Exact installation removal and the independent cluster/profile/storage baseline
+passed. Mounted-tmpfs evidence does not claim an ephemeral-storage guarantee.
+
+The first added-node selection **failed in 187.87 s** at an unlabelled Docker
+setup command. Its subsequent node-file teardown remained incomplete, but the
+old fixture drop guard removed the fourth node. The harness now labels its
+individual setup commands without printing raw output and preserves the exact
+added node if installation teardown is uncertain. The earlier provider-only
+fixture was recovered only after independently proving all three original node
+UIDs, successful cleanup init containers owned by the exact DaemonSet, no writers,
+claims or volumes, absent profiles and empty shared storage, and absence of the
+exclusively labelled fourth node. UID/resource-version guarded workload stopping
+and namespace deletion restored the independent exact baseline. No native
+registration or Controller removal journal existed for this provider-only case.
+Full intent validation passed in 46.992 s and provider release test-target Clippy
+passed with warnings denied in 10.31 s; the full installed repeat remains required.
+
+The diagnostic rebuild passed all 148 provider unit tests (2.10 s; 18 ignored).
+Its added-node repeat **failed in 330.78 s**: the new node inherited k3d's
+synthetic `/proc/meminfo` bind, and the sandbox's actual proc mount failed with
+`operation not permitted` before reaching the missing-profile check. The
+verified Controller image was delivered to that exact node after the behavioral
+failure so the original provider teardown could finish; independent baseline
+checks then passed. The fixture now verifies and unmounts only that node's
+k3d-specific synthetic file, retains its two-CPU/2-GiB cgroup cap, and checks
+that the live mount is absent. Earlier setup failures also deliver the cleanup
+image before teardown. Intent validation passed in 46.897 s; release Clippy
+passed in 4.39 s, the release rebuild took 69 s, and all 148 provider unit tests
+passed in 2.11 s (18 installed tests ignored). The complete rerun remains required.
+
+The complete added-node repeat on `ac04637` **passed in 193.30 s**. The new
+node's waiting sandbox first reported the required missing-profile refusal.
+Without a DaemonSet UID, generation or template change, its installed Engine
+then prepared the exact profile and that same Pod started with UID 1000,
+user-namespace remapping, seccomp filtering and no mounted service-account token.
+The Engine executable digest matched. Exact Pod removal, per-node cleanup,
+namespace removal and temporary-node deletion all passed; the independent check
+restored every original node/namespace/PV identity, absent profiles and empty
+shared storage. No external intervention was used in this passing run. Trusted
+current-head full specification validation passed in 47.724 s. All 24 runtime
+and three provider selections now have passing final attempts; earlier failures
+remain recorded. Updated-image and worker-loss verification still follow.
+
+The updated-image native selection
+`installation::native_architecture_tests::native_kubernetes_registration_work_restart_and_removal`
+**passed in 468.07 s**. It used the recorded OS-inventory Engine/base pins and
+rebuilt `ca259e4...` Controller. Default and Strong registration, independently
+checked useful work, workspace sandboxing and retained restart passed, followed
+by complete public uninstall and the independent exact baseline. Imported
+manifest identities matched their immutable local candidates; the archive and
+private native-check directory were removed. The notice-only Hub passed the
+earlier byte/inventory checks but is not instantiated by this live selection.
+Worker-loss recovery remains the final automatic selection.
+
+The complete K21 worker-loss selection
+`installation::live_tests::model::controller_loss::worker::registered_model_recovers_after_fenced_worker_death`
+**passed in 596.34 s**. An independent old writer survived the control partition,
+and no successor appeared under uncertainty. Exact cold-stop evidence and ordinary
+Node/Pod release preceded automatic recovery on the other worker. Disk/package
+state and original thread history survived; a fresh model edit passed independent
+tests without replay. The worker rejoined and public uninstall completed. The
+independent baseline permitted exactly that worker's observed Node UID replacement
+and preserved every other original identity, with absent profiles and empty
+shared storage on all three nodes.
+
+All 29 selected remaining automatic journeys now have passing final results:
+24 runtime selections, three provider selections, the updated-image native check
+and worker-loss recovery. Earlier failed attempts remain recorded above. This
+completed the automatic continuation; at that checkpoint the corrected owner
+Desktop/phone K09 sequence was deferred. The current manual-client closeout above
+records its later disposition. Existing Windows qualification retains
+its original candidate attribution; no fresh Windows execution or G12 acceptance
+is inferred from this native ARM64 campaign. The separate direct-Docker issue and
+the reported advisory performance-goal miss retain their earlier scope.
+
+Ownership-checked automatic-cell cleanup removed its three node containers,
+builder/cache, network, 15 volumes and 16 temporary images, including the
+disposable 0.163.0 reference. All four task-loaded filesystem modules were
+unloaded after their reference counts reached zero. The original four containers,
+three images and three networks were preserved alongside K09's three nodes,
+14 volumes and six required/support images. The five temporary production
+overlays were reversed in dependency order; only harness evidence remained
+modified. K09 still retained its original task, Pod and zero restart count, and
+no timed Desktop interruption had been started. Its compiled observer, original
+CLI, private connection state and minimal cleanup identities remain necessary
+until the owner completes the deferred sequence.
 
 ## Final Mac completion follow-up (2026-10-26)
 

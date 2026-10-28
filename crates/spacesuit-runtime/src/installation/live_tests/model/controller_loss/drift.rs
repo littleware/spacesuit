@@ -314,25 +314,48 @@ fn run(network: &str) {
         );
         assert!(active["thread"]["status"]["type"] == "active");
         expected_turns.push(json!(interrupted));
+        let security_quiet = Duration::from_secs(
+            include_str!(
+                "../../../../../../../spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md"
+            )
+            .lines()
+            .find_map(|line| line.strip_prefix("security_observation_quiet_seconds:"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap(),
+        );
+        assert!(!security_quiet.is_zero());
         let started = Instant::now();
         tamper(fixture, &current);
+        let mut last_state = String::new();
         let quiesced = loop {
+            // Deep status is owner work and resets the security quiet deadline.
+            // Allow a full canonical interval before each observation.
+            std::thread::sleep(security_quiet + Duration::from_millis(100));
             let observed = status(&project, &environment);
-            if observed["state"] == "quiesced" {
-                break observed;
-            }
+            let state = observed["state"].as_str().unwrap();
             assert!(
                 matches!(
-                    observed["state"].as_str(),
-                    Some("healthy" | "quiescing" | "critical-uncontained")
+                    state,
+                    "healthy" | "quiescing" | "critical-uncontained" | "quiesced"
                 ),
                 "unexpected public drift state"
             );
+            if state != last_state {
+                eprintln!(
+                    "K35: drift state {state} after {:.3} seconds",
+                    started.elapsed().as_secs_f64()
+                );
+                last_state = state.to_owned();
+            }
+            if state == "quiesced" {
+                break observed;
+            }
             assert!(
                 started.elapsed() < Duration::from_secs(300),
-                "Controller drift halt did not complete"
+                "Controller drift halt did not complete; last state: {state}"
             );
-            std::thread::sleep(Duration::from_millis(100));
         };
         let halt_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert!(
@@ -375,9 +398,38 @@ fn run(network: &str) {
             .unwrap();
         wait_ready(&fixture.client, &fixture.deployment).unwrap();
         halted(fixture, &current);
+        let reopened = api::inspect(&administration, &project, &environment);
+        let public_reopened = status(&project, &environment);
+        if reopened != stopped || public_reopened != quiesced {
+            let before = serde_json::to_value(&stopped).unwrap();
+            let after = serde_json::to_value(&reopened).unwrap();
+            for field in [
+                "/context",
+                "/binding",
+                "/observation",
+                "/verifiedAt",
+                "/observedAt",
+                "/quiescence/request",
+                "/quiescence/cutoffProgramDigest",
+                "/quiescence/proof/state",
+                "/quiescence/proof/completedAt",
+                "/quiescence/proof/originProofs/0/evidenceId",
+                "/quiescence/proof/originProofs/0/observedAt",
+            ] {
+                eprintln!(
+                    "K35 reopen admission {field} unchanged={}",
+                    before.pointer(field) == after.pointer(field)
+                );
+            }
+            for (field, value) in quiesced.as_object().unwrap() {
+                eprintln!(
+                    "K35 reopen public {field} unchanged={}",
+                    public_reopened.get(field) == Some(value)
+                );
+            }
+        }
         assert!(
-            api::inspect(&administration, &project, &environment) == stopped
-                && status(&project, &environment) == quiesced,
+            reopened == stopped && public_reopened == quiesced,
             "Controller reopen lost the retained cutoff or halt proof"
         );
         command(&cli, &launch, true);
@@ -573,7 +625,7 @@ fn run(network: &str) {
 }
 
 #[test]
-#[ignore = "requires Windows, exclusive local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
+#[ignore = "requires exclusive local k3d, imported pins, public CLI and selected signed-in Codex authentication"]
 fn registered_drift_halts_and_recovers_with_retained_public_proof() {
     for network in ["default-allow", "default-deny"] {
         run(network);

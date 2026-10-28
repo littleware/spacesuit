@@ -493,9 +493,14 @@ test "$(stat -Lc '%d:%i' "/proc/$pid/ns/mnt")" = "$mountns""#,
 if dd if=/dev/zero of="$2" bs=1048576 2>/dev/null; then exit 1; fi
 # A failed large write can leave free filesystem blocks. Append block-sized
 # writes; capture stderr before redirecting stdout into the owned filler.
-if diagnostic=$(dd if=/dev/zero bs=4096 2>&1 >> "$2"); then exit 1; fi
-case "$diagnostic" in *"No space left on device"*) ;; *) exit 1;; esac
-sync -f "$1"
+# The post-flush free count can be nonzero after ENOSPC. Observe it after
+# each flush before declaring the store full.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if diagnostic=$(dd if=/dev/zero bs=4096 2>&1 >> "$2"); then exit 1; fi
+    case "$diagnostic" in *"No space left on device"*) ;; *) exit 1;; esac
+    sync -f "$1"
+    test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" != 0 || break
+done
 test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" = 0
 test "$(df -Pk /var/lib/spacesuit-shared | awk 'NR==2 {print $4}')" -ge 1048576
 stat -c %d:%i "$2""#,
@@ -538,6 +543,39 @@ stat -c %d:%i "$2""#,
             "test -f \"$1/$2\"; test ! -L \"$1/$2\"; sha256sum \"$1/$2\" | cut -d' ' -f1",
             &[&self.path, relative],
         )
+    }
+
+    // Controller removal reopens this store after retained shutdown. Preserve
+    // that latest state rather than exposing the pre-test underlay snapshot.
+    pub(super) fn restore_underlay(&mut self) {
+        self.assert_certain();
+        if self.loop_device.is_none() {
+            return;
+        }
+        assert!(
+            self.mounted
+                .as_ref()
+                .is_some_and(|(path, _)| path == &self.path)
+        );
+        self.binding();
+        self.quiescent();
+        self.unmount();
+        self.mount(format!("{}/mnt", self.directory));
+        self.guard_loop();
+        self.node(
+            r#"test "$(readlink -f "$1")" = "$1"
+test "$(stat -c %d:%i "$1")" = "$3"
+awk -v p="$1" '$5==p || index($5,p"/")==1 {found=1} END {exit found}' /proc/self/mountinfo
+test "$(du -sk "$2/mnt" | awk '{print $1}')" -lt 3145728
+test "$(df -Pk "$1" | awk 'NR==2 {print $4}')" -ge 4194304
+find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf -- '{}' +
+cp -a "$2/mnt/." "$1/"
+sync -f "$1"
+diff -r "$2/mnt" "$1"
+test "$(stat -c %d:%i "$1")" = "$3""#,
+            &[&self.path, &self.directory, &self.original_id],
+        );
+        self.unmount();
     }
 
     pub(super) fn detach(&mut self) {

@@ -14,7 +14,7 @@ mod storage;
 use crate::{ControllerAdminRequest, ControllerAdminResponse, ControllerAdministration};
 use spacesuit_core::{
     backend::{ContainerImage, RuntimeTarget},
-    configuration::ConfigurationDocument,
+    configuration::{ConfigurationDocument, Digest},
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
@@ -539,6 +539,61 @@ struct InstalledFixture {
     runtime: NamedRuntime<KubernetesTarget>,
 }
 
+fn phase_diagnostic(line: &str) -> bool {
+    let fields: Vec<_> = line.split(' ').collect();
+    let digest = |field: &str, key| {
+        field
+            .strip_prefix(key)
+            .is_some_and(|value| Digest::try_from(value.to_owned()).is_ok())
+    };
+    match fields.as_slice() {
+        ["spacesuit-phase", operation, phase, start, duration] => {
+            digest(operation, "operation=")
+                && phase.strip_prefix("phase=").is_some_and(|value| {
+                    !value.is_empty()
+                        && value
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || b".-".contains(&byte))
+                })
+                && start
+                    .strip_prefix("start_us=")
+                    .and_then(|value| value.parse::<u128>().ok())
+                    .zip(
+                        duration
+                            .strip_prefix("duration_us=")
+                            .and_then(|value| value.parse::<u128>().ok()),
+                    )
+                    .and_then(|(start, duration)| start.checked_add(duration))
+                    .is_some()
+        }
+        ["spacesuit-phase-link", parent, operation] => {
+            digest(parent, "parent=") && digest(operation, "operation=")
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn public_diagnostics_recognize_only_valid_phase_metadata() {
+    let digest = Digest::of_text("status-operation");
+    let phase = format!(
+        "spacesuit-phase operation={digest} phase=native.controller-selection start_us=12 duration_us=34"
+    );
+    assert!(phase_diagnostic(&phase));
+    assert!(phase_diagnostic(&format!(
+        "spacesuit-phase-link parent={digest} operation={digest}"
+    )));
+    for invalid in [
+        phase.replace(digest.as_str(), "private-value"),
+        phase.replace("native.controller-selection", "/private/path"),
+        phase.replace("duration_us=34", "duration_us=unknown"),
+        format!("{phase} extra=value"),
+        r#"{"schema":"spacesuit.machine/v1"}"#.into(),
+    ] {
+        assert!(!phase_diagnostic(&invalid));
+    }
+}
+
 // TC-ACC-BACKEND-KUBERNETES-001 / TC-SEC-BACKEND-KUBERNETES-001:
 // K04 and K17 public refusals precede registration effects.
 fn registration_refusals(
@@ -659,8 +714,15 @@ fn registration_refusals(
         assert_eq!(controller["spec"]["replicas"], 0);
         let refusal = refused();
         assert_eq!(
-            std::str::from_utf8(&refusal).unwrap().trim(),
-            "OPS_INVALID_REQUEST: strong network control requires an exact HTTPS DNS model endpoint without embedded credentials"
+            std::str::from_utf8(&refusal)
+                .unwrap()
+                .trim()
+                .lines()
+                .filter(|line| !phase_diagnostic(line))
+                .collect::<Vec<_>>(),
+            [
+                "OPS_INVALID_REQUEST: strong network control requires an exact HTTPS DNS model endpoint without embedded credentials"
+            ]
         );
         let current = kubectl(&["get", "statefulset", "controller", "-n", namespace]);
         assert_eq!(current["metadata"]["uid"], controller["metadata"]["uid"]);
@@ -702,6 +764,75 @@ fn registration_refusals(
 
 fn installed_fixture(name: &str, radio: bool) -> InstalledFixture {
     installed_fixture_with_quota(name, radio, None)
+}
+
+#[test]
+#[ignore = "requires the explicitly named incomplete owned fixture and its original imported image pins"]
+fn resume_incomplete_fixture_setup_and_remove() {
+    let name = Id::new(setting("SPACESUIT_WP026_INCOMPLETE_FIXTURE")).unwrap();
+    assert!(name.as_str().starts_with("wp026-"));
+    let store = OperationsStore::for_current_user().unwrap();
+    let before = load(&store, &name)
+        .unwrap()
+        .expect("existing setup required");
+    assert!(!before.ready && before.removal.is_none());
+    assert_eq!(
+        before.connection.context,
+        setting("SPACESUIT_K8S_TEST_CONTEXT")
+    );
+    assert_eq!(
+        before.connection.kubeconfig_file,
+        setting("SPACESUIT_K8S_TEST_KUBECONFIG")
+    );
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
+    let selected = before.deployment.as_ref().unwrap();
+    assert_eq!(
+        selected.images.controller.as_str(),
+        setting("SPACESUIT_K8S_CONTROLLER_IMAGE")
+    );
+    assert_eq!(
+        selected.network_engine.image.as_str(),
+        setting("SPACESUIT_K8S_ENGINE_IMAGE")
+    );
+    if let Some(hub) = &selected.images.hub {
+        assert_eq!(hub.as_str(), setting("SPACESUIT_K8S_HUB_IMAGE"));
+    }
+    // Reuse the production setup/resumption owner. Only anonymous registry
+    // discovery is supplied by the already verified private candidate pins.
+    let resumed = add_with_image_resolver(
+        &store,
+        RuntimeAdd {
+            name: name.clone(),
+            kubeconfig: PathBuf::from(&before.connection.kubeconfig_file),
+            context: Some(before.connection.context.clone()),
+            radio: selected.radio_enabled,
+            controller_image: setting("SPACESUIT_K8S_CONTROLLER_IMAGE"),
+            engine_image: setting("SPACESUIT_K8S_ENGINE_IMAGE"),
+            hub_image: setting("SPACESUIT_K8S_HUB_IMAGE"),
+            qualification_image: setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE"),
+        },
+        |stage| eprintln!("incomplete fixture recovery: {stage:?}"),
+        |reference, _architecture| ImagePin::new(reference).map_err(Into::into),
+    )
+    .unwrap();
+    assert!(resumed.ready);
+    assert_eq!(resumed.connection.runtime_id, before.connection.runtime_id);
+    assert_eq!(resumed.system, before.system);
+    assert_eq!(resumed.workload, before.workload);
+    assert_eq!(resumed.engine, before.engine);
+    assert_eq!(remove_command(&name, &["--yes"])["complete"], true);
+    assert!(load(&store, &name).unwrap().is_none());
+    assert!(
+        store
+            .read_runtime::<KubernetesTarget>(&name)
+            .unwrap()
+            .is_none()
+    );
 }
 
 fn installed_fixture_with_quota(

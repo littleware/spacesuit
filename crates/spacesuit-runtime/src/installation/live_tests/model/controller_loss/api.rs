@@ -453,6 +453,8 @@ pub(super) fn public_status(
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         if line == KUBERNETES_ENGINE_LIMITATION {
             notices += 1;
+        } else if phase_diagnostic(line) {
+            continue;
         } else {
             assert!(envelope.is_none(), "duplicate public enforcement envelope");
             envelope = Some(serde_json::from_str::<Value>(line).unwrap_or_else(|_| {
@@ -648,9 +650,15 @@ pub(super) fn controller_absence_requests(
         // alternative. The request itself is the attempted authority change.
         let (changed, _) = crate::native_kubernetes::prepare_project_with_image_resolver::<
             Box<dyn std::error::Error>,
-        >(root, configuration, &fixture.runtime, false, |_, _architecture| {
-            ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into)
-        })
+        >(
+            root,
+            configuration,
+            &fixture.runtime,
+            false,
+            |_, _architecture| {
+                ImagePin::new(setting("SPACESUIT_K8S_NETWORK_TEST_IMAGE")).map_err(Into::into)
+            },
+        )
         .unwrap();
         assert_ne!(changed.plan_fingerprint, prepared.plan_fingerprint);
         let launch = crate::PreparedLaunch {
@@ -733,12 +741,29 @@ pub(super) fn deny_authority(
         panic!("valid fresh request did not reach installed admission")
     };
     first.validate().unwrap();
-    assert!(
-        first.outcome == FreshOutcome::Pending
-            && first.operation_id.is_some()
-            && first.environment_id.is_some()
-            && connection.is_none()
-    );
+    assert!(first.operation_id.is_some() && first.environment_id.is_some() && connection.is_none());
+    // The full-ready exchange may already observe terminal refusal. API loss
+    // cannot prove absence; denied engine exec leaves API observation intact.
+    let (outcome, error) = match cause {
+        ObservationLoss::ApiUnavailable => (
+            FreshOutcome::Uncertain,
+            RuntimeControllerErrorCode::Uncertain,
+        ),
+        ObservationLoss::EngineUnavailable => {
+            (FreshOutcome::Failed, RuntimeControllerErrorCode::Runtime)
+        }
+        _ => unreachable!(),
+    };
+    let refused = |receipt: &FreshReceipt| {
+        assert_eq!(
+            (receipt.outcome, receipt.error_code, receipt.retryable),
+            (outcome, Some(error), Some(true)),
+            "fresh launch did not retain the expected observation-loss refusal"
+        );
+    };
+    if first.outcome != FreshOutcome::Pending {
+        refused(&first);
+    }
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let ControllerAdminResponse::Launch {
@@ -761,23 +786,11 @@ pub(super) fn deny_authority(
                 && connection.is_none(),
             "fresh attempt changed identity or obtained access"
         );
+        if first.outcome != FreshOutcome::Pending {
+            assert_eq!(receipt, first, "terminal launch refusal changed on query");
+        }
         if receipt.outcome != FreshOutcome::Pending {
-            // API loss cannot prove absence; denied engine exec leaves API observation intact.
-            let (outcome, error) = match cause {
-                ObservationLoss::ApiUnavailable => (
-                    FreshOutcome::Uncertain,
-                    RuntimeControllerErrorCode::Uncertain,
-                ),
-                ObservationLoss::EngineUnavailable => {
-                    (FreshOutcome::Failed, RuntimeControllerErrorCode::Runtime)
-                }
-                _ => unreachable!(),
-            };
-            assert!(
-                receipt.outcome == outcome
-                    && receipt.error_code == Some(error)
-                    && receipt.retryable == Some(true)
-            );
+            refused(&receipt);
             return (authentication_receipt, receipt);
         }
         assert!(

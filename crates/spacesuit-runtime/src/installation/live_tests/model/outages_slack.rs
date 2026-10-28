@@ -65,7 +65,7 @@ pub(super) fn completed(client: &mut Client, thread: &str, previous: &[Value]) -
 }
 
 #[test]
-#[ignore = "requires the owned cell, dedicated Slack credentials and actual Chrome interaction"]
+#[ignore = "requires the owned cell, dedicated Slack credentials and actual browser interaction"]
 fn slack_outage_preserves_task_and_recovers_without_replay() {
     let directory = PathBuf::from(setting("SPACESUIT_WP026_SLACK_CONTROL_DIRECTORY"));
     assert!(directory.is_dir());
@@ -231,7 +231,7 @@ fn slack_outage_preserves_task_and_recovers_without_replay() {
         phase(&directory, "verify-recovery-in-slack", channel);
         browser_observed(&directory, "recovery-visible");
         eprintln!(
-            "K19 Slack: Chrome observed recovery; three distinct completed turns on original task, exact work with no replay; process, Pod, Controller, Hub and claims unchanged"
+            "K19 Slack: browser observed recovery; three distinct completed turns on original task, exact work with no replay; process, Pod, Controller, Hub and claims unchanged"
         );
         drop(client);
         drop(tunnel);

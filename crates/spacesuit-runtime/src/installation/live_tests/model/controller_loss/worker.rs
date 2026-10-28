@@ -726,53 +726,65 @@ fn registered_model_recovers_after_fenced_worker_death() {
         fault.confirm_dead();
         fault.cold = true;
         fault.release_dead_node(fixture);
-        let mut recovered = None;
-        wait_for(
-            || {
-                fault.confirm_dead();
-                let Ok(ControllerAdminResponse::EnvironmentConnection { connection }) =
-                    administration.controller_admin(
-                        &ControllerAdminRequest::EnvironmentConnection {
-                            project_id: project.clone(),
-                            environment_id: environment.clone(),
-                        },
-                    )
-                else {
-                    return false;
-                };
-                let Some(physical) = connection.resources.physical() else {
-                    return false;
-                };
-                if physical.pod_uid == old.pod_uid {
-                    return false;
-                }
-                assert!(
-                    physical.network.binding.target.node_name == other_worker,
-                    "replacement did not land on the other worker; fixture scheduling cannot qualify K21"
-                );
-                let admission = connection.resources.admission_snapshot().unwrap();
-                if admission.observation != AdmissionObservation::Healthy {
-                    return false;
-                }
-                assert!(
-                    physical.primary.complete
-                        && physical.primary.admission_nonce_digest
-                            != old.primary.admission_nonce_digest
-                        && physical.primary.supervisor_identity_digest
-                            != old.primary.supervisor_identity_digest
-                        && connection.resources.compute_instance_id()
-                            != before.resources.compute_instance_id()
-                        && connection.runtime == before.runtime
-                        && connection.resources.primary_ownership()
-                            == before.resources.primary_ownership()
-                );
-                recovered = Some(*connection);
-                true
-            },
-            600,
-            "Controller did not automatically recover on the other worker",
+        let recovery_quiet = Duration::from_secs(
+            include_str!(
+                "../../../../../../../spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md"
+            )
+            .lines()
+            .find_map(|line| line.strip_prefix("retained_service_detection_quiet_seconds:"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap(),
         );
-        let after = recovered.as_ref().unwrap();
+        assert!(!recovery_quiet.is_zero());
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let recovered = loop {
+            // Owner requests must leave a full interval for automatic detection.
+            let wait = recovery_quiet + Duration::from_millis(100);
+            assert!(
+                Instant::now() + wait < deadline,
+                "Controller did not automatically recover on the other worker"
+            );
+            std::thread::sleep(wait);
+            fault.confirm_dead();
+            let Ok(ControllerAdminResponse::EnvironmentConnection { connection }) = administration
+                .controller_admin(&ControllerAdminRequest::EnvironmentConnection {
+                    project_id: project.clone(),
+                    environment_id: environment.clone(),
+                })
+            else {
+                continue;
+            };
+            let Some(physical) = connection.resources.physical() else {
+                continue;
+            };
+            if physical.pod_uid == old.pod_uid {
+                continue;
+            }
+            assert!(
+                physical.network.binding.target.node_name == other_worker,
+                "replacement did not land on the other worker; fixture scheduling cannot qualify K21"
+            );
+            let admission = connection.resources.admission_snapshot().unwrap();
+            if admission.observation != AdmissionObservation::Healthy {
+                continue;
+            }
+            assert!(
+                physical.primary.complete
+                    && physical.primary.admission_nonce_digest
+                        != old.primary.admission_nonce_digest
+                    && physical.primary.supervisor_identity_digest
+                        != old.primary.supervisor_identity_digest
+                    && connection.resources.compute_instance_id()
+                        != before.resources.compute_instance_id()
+                    && connection.runtime == before.runtime
+                    && connection.resources.primary_ownership()
+                        == before.resources.primary_ownership()
+            );
+            break *connection;
+        };
+        let after = &recovered;
         assert!(
             claims(&fixture.deployment) == old_claims
                 && witness(fixture, after, manifest) == markers

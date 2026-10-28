@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-26'
+updated: '2026-10-27'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001]
@@ -17,12 +17,249 @@ rollout_strategy: registered-runtime
 
 ## Remaining Mac verification campaign (2026-10-26)
 
+The K18 Mac continuation exposed an immediate absence check after deleting
+non-Pod resources from an unfinished creation. Reuse the existing bounded,
+UID-checked deletion wait for pending deletions in the Kubernetes provider's
+partial-creation cleanup path. Keep the original journal, ownership, quotas and
+uncertainty on timeout or failed observation; add no retry protocol or new
+interface. The expected production footprint is that existing cleanup function
+and this plan note. Run focused provider validation and the unchanged installed
+K18 failure/cleanup journey with a locally inspectable, cluster-unavailable
+image input. Rebuild the affected native CLI and Controller, retain unaffected
+image pins, and keep fixture inputs and execution evidence in the harness PR.
+
+The continued installation checks exposed a cleanup race: writing the probe's
+completion marker can terminate its primary container before the exec reply is
+validated. Retain the marker command result, but resolve cleanup only from the
+existing bounded observation of the original Pod UID and container termination.
+Do not replay the command or accept failed/unknown observation as termination.
+Keep exact network retirement and UID-fenced Pod/claim deletion. Split the existing
+packet-protection failure into static bounded details for installation state,
+hosting-API denial and allowed HTTPS reachability, preserving probe order, checks
+and fail-closed behavior. This bounded production repair affects the existing
+qualification cleanup/check functions and this plan, with no new interface,
+dependency, process or evidence store. Validate before implementation; run provider
+lint/tests, rebuild affected candidates, and verify installed setup, cleanup and
+the outstanding quota case. Keep the earlier failures and harness evidence separate.
+
+The K20 partial-creation quota fixture captured an unbound PVC before its volume
+was assigned, then rejected that ordinary asynchronous binding as a retained-state
+change. Before freezing its volume snapshot, wait at most 90 seconds for volume
+assignment while checking the original claim identities and every already-bound
+volume on each observation. Preserve all subsequent exact snapshot, uncertain
+replay, Controller reopen, failed-observation, quota and public-removal assertions.
+This harness-only repair changes the existing quota case, this plan and concise
+evidence; add no dependency, process or product behavior. Validate the intent,
+run focused formatting and test-target lint, rebuild the existing release harness,
+then rerun the complete partial-creation quota case and independent cleanup.
+
+The running-store fixture on OrbStack reported ENOSPC before `sync -f`, but the
+subsequent free-block observation still showed space. A guarded append to that
+same synthetic filler followed by another flush reached zero available blocks.
+Keep the existing capped filesystem and exact ownership guards; repeat only the
+fixture's block-sized filler writes and flushes within a fixed finite bound until
+the post-flush free-block count is zero. Every write must still report ENOSPC and
+the underlying shared store must retain its safety margin. This harness-only
+amendment touches `capped_disk.rs` and concise evidence, with no product change,
+new process, dependency or store. Validate the intent, rebuild and lint the
+runtime harness, then repeat the full running-store and image-seed assertions.
+Remove any preserved filler, mount and loop device only under their exact recorded
+identities and confirmed writer quiescence, then use public runtime removal.
+
+The corrected fill reached the running-store write assertion, whose expected
+failure returned no ENOSPC marker. Add a small nonzero-exit output control and
+closed failure-stage diagnostics to that existing storage fixture so command
+admission and the actual write boundary can be distinguished. Keep raw diagnostics
+and private content out of reports, preserve the required ENOSPC, durable-work,
+identity and cleanup assertions, and rerun the case before judging product behavior.
+
+The Controller full-store assertions passed, but fixture teardown uncovered the
+older underlay after retaining the updated Controller store on the capped disk.
+Preserve the quiescent Controller store when detaching this test disk: check the
+original node, claim, volume, mount, file and writer identities, copy the complete
+latest store back into its exact original directory, flush and compare it before
+detaching the loop. Keep the capped image until public full removal succeeds;
+uncertain effects preserve recovery data. Other capped-disk cases retain their
+existing detach behavior. This bounded harness repair affects the existing disk
+helper, storage case and concise evidence only. Validate the intent, lint and
+rebuild the harness, then repeat the complete Controller storage and cleanup case.
+
+The API-observation-loss check received the expected durable `Uncertain` launch
+receipt before its first response, but the fixture required an intermediate
+`Pending` response. The existing private full-ready exchange may return terminal
+completion within its wait. Accept either pending or the exact expected terminal
+refusal on that first observation, and retain original request/operation/environment
+identities, absent access, retry semantics, bounded query, no replay and restoration
+checks. This harness-only correction changes the existing observation-loss helper
+and concise evidence, without a product or interface change. Validate before
+implementation, rebuild and lint, then repeat the complete API and Engine loss
+cases. Preserve the separate incomplete-removal result and resume its original
+public request; a successful later cleanup does not establish its original cause.
+
+The subsequent API-loss run passed the refusal check, then its public-status
+parser treated existing metadata-only phase diagnostics on stderr as the machine
+enforcement envelope. Recognize only the current bounded phase/phase-link field
+shapes, valid digests, phase names and numeric timings. Continue requiring exactly
+one enforcement envelope and the existing provider-limitation notice count; reject
+unrecognized diagnostics. Keep this correction in the same harness helper, with
+a focused parser check, full intent validation, rebuild and complete live rerun.
+
+The drift-halt fixture polled deep status every 100 milliseconds, resetting the
+Controller's canonical security quiet interval. Its retained admission recorded
+revocation and confirmed stopping only after that polling ended. Let each status
+observation leave a full security quiet interval, derived from
+SPEC-HOST-CONTROL-009 with a small scheduling margin, while preserving the existing
+300-second bound and all cutoff, stopped-origin, durable-proof, identity and
+same-thread recovery assertions. Report bounded state transitions and include the
+last state on timeout. The subsequent reply-loss fixture also needs a Unix
+create-new, owner-private, flushed kubeconfig clone alongside its existing Windows
+ACL path; retain its size bound, exact saved binding restoration and clone cleanup.
+These are bounded harness corrections in the existing drift files and concise
+evidence, without new production behavior, dependencies, processes or stores.
+Validate this intent, lint and rebuild the runtime harness, then repeat the complete
+drift/recovery case and independent public cleanup. Preserve the failed attempt
+and resume its original public removal before rerunning.
+
+The complete drift repeat reached confirmed stopping but failed its compound
+Controller-reopen proof comparison. Keep the exact comparison and add bounded
+field-equality diagnostics for its admission and public proof, without printing
+private values, so any retention defect can be distinguished from an observation
+refresh before changing behavior or assertions.
+
+The group-OOM fixture's fixed four-GiB workload cannot reach its own limit within
+a three-GiB worker. Apply the acceptance fixture's temporary 2/5/1-GiB distribution
+within the existing eight-GiB total, with exact owned node/container identities,
+one temporary scheduling taint and saved original limits. Check current usage
+before shrinking, preserve recovery state on incomplete cleanup, and restore the
+original caps and taints after public removal. Its bounded independent witness
+must check zero workload swap allowance/use and sufficient host/ancestor headroom;
+host-wide swap availability alone does not invalidate a no-swap workload. Preserve
+the finite allocator, exact original cgroup, group-OOM evidence and all unchanged
+ancestor counters. Allow the canonical service-detection quiet interval between
+read-only recovery requests, retaining the original 300-second recovery bound,
+fresh-admission, durable-data and same-thread assertions. This changes only the
+existing OOM harness, the direct fixture intent and concise evidence, plus a
+disposable local execution wrapper; no product limit, process or dependency
+changes. Validate the intent, lint/rebuild and execute the complete case.
+
+If the independent OOM witness cannot arm, report only its bounded prerequisite
+stage and numeric result before fixture cleanup. Preserve all prerequisite and
+kernel-evidence assertions; use this diagnostic to resolve the actual fixture
+condition rather than treating a missing ready marker as an OOM result.
+
+The actual OOM repeat exposed a witness race: container cleanup can remove the
+empty cgroup before the 50-ms shell poll reads its final counters. Replace that
+poll with kernel change notification and direct reads of the already opened
+exact counter descriptors. Run the existing fixture Python interpreter outside
+the pressured cgroup; add no binary, package or retained process. Keep before/after
+group-kill evidence, original process/cgroup identity, zero workload swap,
+unchanged ancestor OOM counters, the same deadline and exact marker cleanup.
+An unreadable counter remains failure. Limit this repair to the existing OOM
+harness and concise evidence, validate intent and lint/rebuild before a complete
+repeat with public cleanup and restoration of the original resource allocation.
+
+The bounded readiness diagnostic also observed insufficient node headroom after
+fixture preparation. When necessary, request at most two GiB of proactive reclaim
+from only the already identified test Pod's cgroup, with swappiness zero, before
+taking the OOM baseline. Accept only the kernel's documented partial-reclaim
+result; then reread actual memory usage and enforce the unchanged host/ancestor
+headroom and zero-swap requirements. Do not change any memory limit, use global
+cache controls or reclaim another workload. This is disposable fixture preparation
+using the same interpreter, not a production memory policy.
+
+The worker-loss case has the same recovery-observation interference: its
+three-second Controller connection query resets the service quiet interval.
+Derive that interval from the existing canonical timing before each automatic
+recovery query, retain the 600-second bound, and preserve control partition,
+independent old-writer evidence, exact cold stop/Node release, fresh admission,
+single-writer, durable-work, same-thread, rejoin and cleanup assertions. This is
+a bounded change to the existing worker harness and concise evidence only.
+
+The image-replacement fixture changed its prepared image while retaining the
+previous image's root-layout binding, so current production validation refused
+the mismatched registration before replacement began. Inspect the exact selected
+successor through the existing native image-layout function and update that
+binding alongside the fixture's image. Preserve production validation and all
+ENOSPC, interrupted-seed, original-operation replay, retained-volume, useful-work
+and cleanup assertions. This bounded harness correction changes the existing
+image-replacement case and concise evidence only, with no production, dependency,
+interface or retained-process change. Validate the intent, lint and rebuild the
+runtime harness, then rerun the complete case and independent baseline check.
+
+The next K11 run reached real ENOSPC and retained its disk after an uncertain
+replacement. Preserve that failure and the subsequent ordinary-launch ownership
+conflict. Align this existing fixture with normal seeding's accepted same-Pod
+completion: verify the successful seed's bound image/layout, unchanged seed Pod
+UID, and retired init container in the future StatefulSet template. Keep the
+separate-volume transfer's required Pod replacement. Capture only bounded seed
+restart/exit/ENOSPC observations to diagnose deadlines. An ordinary retry after
+an uncertain public result must retain the original physical seed operation and
+disk, and exact transport replay must preserve the stored public receipt. Keep
+the original finite case deadline, acknowledged-state and useful-work assertions;
+do not turn an unexplained failure into a passing claim. This is confined to the
+existing K11 harness and concise evidence. Validate intent before implementation,
+then rebuild and run the full journey against the separate production repair.
+The launch API retains its response until readiness or a 90-second timeout;
+the old fixture did not begin observing/releasing ENOSPC until that wait ended.
+Submit that same request concurrently with the existing observation loop so
+injected exhaustion does not accumulate unobserved kubelet retries. Reuse the
+existing installation upgrade effects in an explicitly invoked K11 recovery
+entry point to verify the retained failed fixture with the repaired Controller;
+leave its capped disk for the existing guarded public-removal sequence.
+The concurrent repeat completed seeding within 50 seconds, then its old replay
+adapter rejected the already-ready launch response. IFC-HOST-CONTROL-RUNTIME-002
+explicitly returns EnvironmentConnection for matching applied inputs and a
+verified running process. Check that exact connection identity on ready launch,
+and query the original key before and afterward to prove its immutable Created
+receipt, operation identity and discarded-completion digest. Preserve every disk,
+acknowledged-state, interruption, same-thread work and cleanup assertion.
+
+K16's public registration-refusal preflight received the exact required security
+error alongside existing bounded phase diagnostics. Move the harness's existing
+strict phase-metadata recognizer to its shared installation-test scope and reuse
+it at this comparison. Continue requiring exactly one precise refusal after
+validated metadata is excluded, exit code 2, empty stdout, unchanged registration,
+resources, claims and stopped Controller; reject other diagnostics. This bounded
+harness-only change affects the existing installation helper, its former parser
+location, this plan and concise evidence. Validate intent first, run the parser
+regression and test-target lint, rebuild and repeat complete K16 plus cleanup.
+
+The provider-level K23 package fixture expected workspace realization to have
+started Codex. The accepted launch path instead admits a childless boot before
+explicit StartRuntime. Assert that initial absence, then use the existing
+`start_app_server` provider effect with generation one and the observed installed
+runtime digest. Validate its response before the unchanged running-stage,
+quiescence, update, process-generation, same-Pod persistence and cleanup checks.
+This is a bounded correction to the existing package fixture, this plan and
+concise evidence, without production changes or new interfaces. Validate intent,
+lint and rebuild the provider harness, then repeat the complete selected journey.
+
 The owner requests continuation after the merged production repair and harness
 PRs. Exercise remaining automatable Mac assertions against the current native
 ARM64 production candidate, fixing bounded defects as they arise. Keep production
 changes on a separate main-targeted PR and harness adapters/evidence on the
 dedicated harness branch. Reuse earlier passing assertions only after impact
 review; preserve original failures and incomplete claims.
+
+The added-node fixture failed at an unlabelled Docker setup command, then its
+drop guard removed the new node even though per-node teardown was incomplete.
+Give the existing image import and node checks closed stage names without raw
+command output. Preserve the exact new node whenever installation cleanup is
+uncertain so recovery can still inspect and finish its original effects. Keep
+the missing-profile refusal, automatic preparation, unchanged DaemonSet and
+exact cleanup assertions. This bounded harness correction changes the existing
+node fixture, this plan and concise evidence only; validate intent, lint and
+rebuild before repeating the case. Recover the earlier provider-only fixture
+only after proving completed cleanup on its exact surviving nodes, no writers
+or claims, and absence of its exclusively owned removed node.
+The repeat exposed k3d inheriting a memory cap and injecting a synthetic
+`/proc/meminfo` bind even without a creation-time memory flag. On the exact
+newly owned node, verify that k3d-specific read-only bind and unmount only that
+synthetic file before qualification. Retain and read back the two-CPU, 2-GiB
+cgroup cap, and verify the live mount is absent; sandbox/user-namespace and
+profile assertions remain unchanged. On an earlier setup failure, deliver the
+already-verified Controller cleanup image before the existing per-node removal,
+preserving the installation and node if either delivery or removal is uncertain.
 
 Begin with the remaining T005 native/editor and security assertions. Continue
 later qualification only under the existing automatic prerequisite rules; missing
@@ -34,6 +271,17 @@ edits, concise evidence, four native candidate images and one disposable k3d cel
 no new product process, dependency, interface or retained store. Remove downloaded
 tooling, client profiles, images, credentials and raw outputs after verification.
 
+The owner approved one disposable official Codex 0.163.0 ARM64 reference image
+on 2026-10-26 for K23's real update to the current 0.164.0 candidate. Use the
+existing Default and Strong update journeys and preserve every update, useful
+work, identity and cleanup assertion. Keep the corrected K09 fixture intact
+while its owner UI steps are deferred; a separate temporary three-node cell
+isolates disruptive automatic checks without raising OrbStack's memory allocation.
+Both cells retain 2/3/3-GiB per-node limits on the same shared host. No new test
+service, product dependency or retained evidence store is introduced. Remove the
+automatic cell and reference image after those checks, and remove K09 after its
+owner actions and independent verification finish.
+
 The final Mac continuation enables the existing K09 retained fixture and
 independent observer on macOS. Require distinguishable Desktop and phone edits,
 both reconnect edits, unchanged immutable tests and environment/thread identities,
@@ -44,6 +292,20 @@ verification finish; protocol setup alone does not qualify either UI. Use the
 existing harness files and concise evidence only. Complete the outstanding K25
 latency series and idle/active resource windows under the unchanged qualification
 rules and lower-memory allocation.
+
+The K09 follow-up repairs the test arrangement and observer before repeating the
+affected checks. Accept an exact end-of-line comment marker both on its own line
+and following shell code; reconnect markers must remain distinguishable. Report
+each failed edit/proof stage and continue collecting independent observations on
+the already verified environment instead of losing all later evidence at the
+first marker mismatch. Arrange the explicit foreground interruption command with
+the official thread shell-command operation so a model-selected terminal yield
+cannot change the intended test into a background-process test. First verify
+that operation and exact command termination automatically; keep the actual
+Desktop Stop action and phone work as owner observations. Preserve all identity,
+immutable-test, same-thread, stopped-command and cleanup requirements. This adds
+only bounded test code in the existing K09 module and concise evidence, with no
+new product process, dependency, interface or terminal-kill fallback.
 
 Owner correction (2026-10-26): preserve OrbStack's current lower memory allocation
 and remove the historical 16-GiB prerequisite from Mac qualification. Freeze the

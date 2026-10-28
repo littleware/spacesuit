@@ -62,6 +62,15 @@ current OS packages under WP-017 T008. Recorded versions identify tested bytes;
 they are not a release allowlist or permission to hold Codex at a reviewed
 version. Managed updates retain FR-HOST-CONTROL-011-CODEX-UPDATES' asynchronous
 discovery and safe activation rules.
+
+Owner exception (2026-10-26): for the remaining Mac K23 verification only, build
+one disposable native ARM64 reference base image with official Codex 0.163.0,
+then exercise the real transition to 0.164.0. Use the production Dockerfile and
+verified official package; retain current OS packages. The selected final
+candidate remains on 0.164.0. This exception supplies an older reference, not a
+new release allowlist or a changed update policy. Remove the reference image
+after verification; keep exact identities and concise outcomes.
+
 ARM64 and AMD64 hosting are both required. The original reference cell used Linux
 AMD64 workers and Windows native clients. The owner-directed Mac cell uses native
 ARM64 workers in k3d on OrbStack, plus direct OrbStack environments. Record backend
@@ -80,6 +89,15 @@ Freeze and record the actual shared-host resources and node limits (this campaig
 8 GiB total node limits, split 2 GiB server and 3 GiB per agent), and report measured
 performance against that configuration. Do not reject a run solely for using less
 memory. Required behavior, exact cleanup and product CPU/RSS bounds are unchanged.
+
+For the group-OOM stimulus only, redistribute that same eight-GiB node budget to
+2/5/1 GiB so the canonical four-GiB environment can exhaust its own limit before
+an ancestor. Keep the one-GiB worker unschedulable for this case, verify actual
+headroom before allocation, and restore the exact 2/3/3-GiB limits and scheduling
+after public removal. Do not change OrbStack's allocation or the separate retained
+K09 cell. Host swap is not a fixture rejection when the exact workload cgroup's
+swap maximum and observed swap use are zero; keep the kernel group-OOM and
+unchanged ancestor-OOM counter assertions.
 
 Qualify one selected candidate and reference cell. Earlier passing assertions may
 be reused when retained evidence and a recorded impact review establish that the

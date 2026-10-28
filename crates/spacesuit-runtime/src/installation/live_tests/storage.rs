@@ -65,6 +65,47 @@ fn hub_enabled(fixture: &InstalledFixture) -> bool {
     }
 }
 
+fn failed_exec_output(project: &Id, script: &str, expected: &[u8]) {
+    let output = fixture_command(
+        &setting("SPACESUIT_K8S_TEST_CLI"),
+        &[
+            "exec",
+            "--registered-project",
+            project.as_str(),
+            "--timeout-seconds",
+            "240",
+            "--maximum-buffered-bytes",
+            "4194304",
+            "--maximum-retained-bytes",
+            "4194304",
+            "--",
+            "/bin/sh",
+            "-c",
+            script,
+        ],
+    )
+    .run_supervised_secret(
+        Zeroizing::default(),
+        SupervisionLimits::new(1024 * 1024, 64 * 1024, Duration::from_secs(300)).unwrap(),
+        CancellationToken::default(),
+    )
+    .unwrap();
+    assert_eq!(output.termination, SupervisedTermination::Natural);
+    assert_ne!(
+        output.process,
+        NativeProcessTermination::Exit { exit_code: 0 }
+    );
+    // The CLI's final host-control diagnostic excludes private content. Do not
+    // expose arbitrary command stderr when this bounded record is absent.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let diagnostic = stderr
+        .lines()
+        .last()
+        .filter(|line| line.starts_with("OPS_") && line.len() <= 512)
+        .unwrap_or("bounded host-control diagnostic unavailable");
+    assert_eq!(output.stdout, expected, "full-store failure: {diagnostic}");
+}
+
 fn environment_case(fixture: &InstalledFixture, project: &Id, cap: &mut CappedDisk) {
     let administration = Administration::for_runtime(&fixture.runtime).unwrap();
     model::exec(
@@ -76,24 +117,24 @@ fn environment_case(fixture: &InstalledFixture, project: &Id, cap: &mut CappedDi
         ],
         true,
     );
+    failed_exec_output(
+        project,
+        "printf 'nonzero-output\\n'; exit 73",
+        b"nonzero-output\n",
+    );
     let before = identity(&connection(&administration, project));
     let before_claims = claims(&fixture.deployment);
     cap.fill_running(fixture, "environment");
-    let refusal = model::exec(
+    failed_exec_output(
         project,
-        &[
-            "/bin/sh",
-            "-c",
-            r#"set -eu
-test "$(cat /workspace/wp026-storage-prior)" = durable-before-full
-if diagnostic=$( (umask 077; set -C; LC_ALL=C dd if=/dev/zero bs=4096 count=1 conv=fsync > /workspace/wp026-storage-next) 2>&1); then exit 1; fi
-case "$diagnostic" in *"No space left on device"*) ;; *) exit 1;; esac
+        r#"set -eu
+if ! test "$(cat /workspace/wp026-storage-prior)" = durable-before-full; then printf 'prior-marker-mismatch\n'; exit 1; fi
+if diagnostic=$( (umask 077; set -C; LC_ALL=C dd if=/dev/zero bs=4096 count=1 conv=fsync > /workspace/wp026-storage-next) 2>&1); then printf 'write-unexpectedly-succeeded\n'; exit 1; fi
+case "$diagnostic" in *"No space left on device"*) ;; *) printf 'non-enospc-write-failure\n'; exit 1;; esac
 printf 'ENOSPC\n'
 exit 73"#,
-        ],
-        false,
+        b"ENOSPC\n",
     );
-    assert_eq!(refusal, b"ENOSPC\n");
     assert_eq!(identity(&connection(&administration, project)), before);
     assert_eq!(claims(&fixture.deployment), before_claims);
     cap.free_filler();
@@ -373,6 +414,9 @@ fn run(component: &str) {
                 remove_command(&name, &["--retain-state", "--yes"])["complete"],
                 true
             );
+            if component == "controller" {
+                cap.restore_underlay();
+            }
             cap.detach();
         }
         if load(&store, &name).unwrap().is_some() {

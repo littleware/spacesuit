@@ -3,66 +3,140 @@
 use super::*;
 use spacesuit_core::{backend::RuntimeTransportAccess, host_control::AdmissionGateState};
 
-// Runs outside the pressured cgroup. Open descriptors retain the exact observed
-// groups; a removed/unreadable counter is a failure, never replacement evidence.
+// Runs outside the pressured cgroup. Open descriptors bind the exact observed
+// groups; notification avoids a fork/sleep race with container cleanup. A removed
+// or unreadable counter is a failure, never replacement evidence.
 const OBSERVE: &str = r#"set -eu
-cid=$1; marker=$2; uid=$3
+stage=identity
+trap 'code=$?; if test "$code" -ne 0; then printf "OOM observer prerequisite: %s; exit=%s\n" "$stage" "$code" >&2; fi' EXIT
+cid=$1; marker=$2; uid=$3; watch=$4
 tasks() { ctr --address /run/k3s/containerd/containerd.sock -n k8s.io tasks list; }
 pid=$(tasks | awk -v id="$cid" '$1==id && $3=="RUNNING" {n++; p=$2} END {if(n!=1)exit 1; print p}')
+exec 3</
 exec 4<"/proc/$pid"
+exec 5<"/proc/$pid/root"
 start=$(sed 's/^.*) //' /proc/self/fd/4/stat | awk '{print $20}')
 cg=$(awk -F: '$1=="0" {print $3}' /proc/self/fd/4/cgroup)
 case "$cg" in /kubepods/*) ;; *) exit 1;; esac
 cg="/sys/fs/cgroup$cg"; pod=$(dirname "$cg")
 case "$(basename "$pod")" in "pod$uid") ;; *) exit 1;; esac
 exec 9<"$cg"; exec 8<"$cg/memory.events.local"; exec 7<"$pod/memory.events.local"
+exec 6<"$cg/memory.swap.current"
 limit=4294967296
+stage=container-limit
 test "$(cat "$cg/memory.max")" = "$limit"
+stage=pod-limit
 test "$(cat "$pod/memory.max")" = "$limit"
+stage=group-kill
 test "$(cat "$cg/memory.oom.group")" = 1
+stage=swap-limit
 test "$(cat "$cg/memory.swap.max")" = 0
-test "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" = 0
+stage=swap-use
+test "$(cat /proc/self/fd/6)" = 0
 current=$(cat "$cg/memory.current"); need=$((limit-current+536870912))
+node_limit=$(cat /sys/fs/cgroup/memory.max); node_used=$(cat /sys/fs/cgroup/memory.current)
+if test "$node_limit" != max && test "$((node_limit-node_used))" -lt "$need"; then
+    stage=pod-cache-preparation
+    file_before=$(awk '$1=="file" {print $2}' "$pod/memory.stat")
+    # Reclaim only the identified fixture Pod's caches; no global cache control
+    # or limit change. EAGAIN means partial reclaim, so actual headroom below
+    # remains authoritative. Reuse fixture Python outside the pressured group.
+    timeout -k 2 8 chroot /proc/self/fd/5 /usr/bin/python3 -I -c '
+import errno, os, sys
+fd = os.open(sys.argv[1].lstrip("/"), os.O_WRONLY, dir_fd=3)
+try:
+    os.write(fd, b"2147483648 swappiness=0")
+except OSError as error:
+    if error.errno != errno.EAGAIN:
+        raise
+finally:
+    os.close(fd)
+' "$pod/memory.reclaim"
+    printf 'OOM fixture cache preparation: pod_file_before=%s pod_file_after=%s node_used_before=%s node_used_after=%s\n' "$file_before" "$(awk '$1=="file" {print $2}' "$pod/memory.stat")" "$node_used" "$(cat /sys/fs/cgroup/memory.current)" >&2
+    test "$(cat /proc/self/fd/6)" = 0
+    current=$(cat "$cg/memory.current"); need=$((limit-current+536870912))
+fi
+available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+stage="host-headroom available=$((available*1024)) need=$need"
+test "$((available*1024))" -ge "$need"
 ancestors=''; path=$(dirname "$pod")
 while :; do
     max=$(cat "$path/memory.max"); used=$(cat "$path/memory.current")
+    stage="ancestor-headroom maximum=$max used=$used need=$need"
     test "$max" = max || test "$((max-used))" -ge "$need"
     events=$(awk '$1=="oom" || $1=="oom_kill" {printf "%s,", $2}' "$path/memory.events.local")
     ancestors="$ancestors $path:$events"
     test "$path" != /sys/fs/cgroup || break
     path=$(dirname "$path")
 done
+stage=counter-and-identity-recheck
 read_events() { awk '$1=="max"{m=$2} $1=="oom"{o=$2} $1=="oom_kill"{k=$2} $1=="oom_group_kill"{g=$2} END{print m+0,o+0,k+0,g+0}' "$1"; }
 leaf=$(read_events /proc/self/fd/8); parent=$(read_events /proc/self/fd/7)
-set -- $leaf; lm=$1; lo=$2; lk=$3; lg=$4
-set -- $parent; pm=$1; po=$2; pg=$4
 tasks | awk -v id="$cid" -v p="$pid" '$1==id && $2==p && $3=="RUNNING"{n++} END{exit n!=1}'
 test "$(sed 's/^.*) //' /proc/self/fd/4/stat | awk '{print $20}')" = "$start"
-test ! -e "$marker"; test ! -L "$marker"; set -C
-printf '%s\n' "$(stat -Lc %i /proc/self/fd/9)" > "$marker"
-owned=$(stat -c '%d:%i' "$marker")
-cleanup() { test ! -L "$marker" && test "$(stat -c '%d:%i' "$marker")" = "$owned" && rm -- "$marker"; }
-trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
-for attempt in $(seq 1 1200); do
-    after=$(read_events /proc/self/fd/8); upper=$(read_events /proc/self/fd/7)
-    set -- $after; kills=$3; groups=$4; hit=false
-    if test "$1" -gt "$lm" && test "$2" -gt "$lo"; then hit=true; fi
-    set -- $upper
-    if test "$1" -gt "$pm" && test "$2" -gt "$po"; then hit=true; fi
-    if test "$kills" -gt "$lk" && { test "$groups" -gt "$lg" || test "$4" -gt "$pg"; }; then
-        test "$hit" = true
-        for entry in $ancestors; do
-            path=$(printf '%s' "$entry" | cut -d: -f1)
-            expected=$(printf '%s' "$entry" | cut -d: -f2)
-            test "$(awk '$1=="oom" || $1=="oom_kill" {printf "%s,", $2}' "$path/memory.events.local")" = "$expected"
-        done
-        printf '{"limit":%s,"currentBefore":%s,"before":[%s],"after":[%s],"podBefore":[%s],"podAfter":[%s]}\n' "$limit" "$current" "$(echo "$leaf" | tr ' ' ,)" "$(echo "$after" | tr ' ' ,)" "$(echo "$parent" | tr ' ' ,)" "$(echo "$upper" | tr ' ' ,)"
-        exit 0
-    fi
-    sleep 0.05
-done
-exit 1"#;
+stage=kernel-watch
+# Reuse fixture Python through its pinned root, without entering its cgroup or
+# PID namespace. FD 3 retains the node filesystem for the marker and ancestors.
+chroot /proc/self/fd/5 /usr/bin/python3 -I -c "$watch" "$leaf" "$parent" "$current" "$ancestors" "$marker" "$cg" "$start""#;
+
+const WATCH: &str = r#"import json, os, select, signal, stat, sys, time
+def read(fd):
+    os.lseek(fd, 0, os.SEEK_SET)
+    value = os.read(fd, 4096)
+    assert value.endswith(b'\n') and len(value) < 4096
+    return value.decode()
+def events(fd):
+    return {key: int(value) for key, value in (line.split() for line in read(fd).splitlines())}
+def counters(fd):
+    value = events(fd)
+    return [value[key] for key in ('max', 'oom', 'oom_kill', 'oom_group_kill')]
+def node_file(path):
+    return os.open(path.lstrip('/'), os.O_RDONLY, dir_fd=3)
+leaf = list(map(int, sys.argv[1].split()))
+parent = list(map(int, sys.argv[2].split()))
+current = int(sys.argv[3])
+marker = sys.argv[5].lstrip('/')
+group = sys.argv[6].removeprefix('/sys/fs/cgroup')
+observer_group = read(node_file('/proc/self/cgroup')).strip().removeprefix('0::')
+assert observer_group != group and not observer_group.startswith(group + '/')
+assert read(os.open('stat', os.O_RDONLY, dir_fd=4)).rsplit(')', 1)[1].split()[19] == sys.argv[7]
+ancestors = []
+for entry in sys.argv[4].split():
+    path, expected = entry.split(':')
+    ancestors.append((node_file(path + '/memory.events.local'), list(map(int, expected.rstrip(',').split(',')))))
+poll = select.poll()
+for fd in (8, 7):
+    poll.register(fd, select.POLLPRI | select.POLLERR)
+assert counters(8) == leaf and counters(7) == parent
+owned = None
+try:
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=3)
+    owned = os.fstat(fd)
+    value = (str(os.fstat(9).st_ino) + '\n').encode()
+    assert os.write(fd, value) == len(value)
+    os.fsync(fd)
+    os.close(fd)
+    deadline = time.monotonic() + 60
+    signal.alarm(65)
+    while True:
+        after, upper = counters(8), counters(7)
+        if after[2] > leaf[2] and (after[3] > leaf[3] or upper[3] > parent[3]):
+            assert (after[0] > leaf[0] and after[1] > leaf[1]) or (upper[0] > parent[0] and upper[1] > parent[1])
+            assert int(read(6)) == 0
+            for fd, expected in ancestors:
+                value = events(fd)
+                assert [value['oom'], value['oom_kill']] == expected
+            print(json.dumps({'limit': 4294967296, 'currentBefore': current, 'before': leaf, 'after': after, 'podBefore': parent, 'podAfter': upper}), flush=True)
+            break
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, 'exact-cgroup OOM notification timed out'
+        poll.poll(max(1, int(remaining * 1000)))
+finally:
+    if owned is not None:
+        value = os.stat(marker, dir_fd=3, follow_symlinks=False)
+        assert stat.S_ISREG(value.st_mode) and (value.st_dev, value.st_ino) == (owned.st_dev, owned.st_ino)
+        os.unlink(marker, dir_fd=3)
+"#;
 
 const ALLOCATE: &str = r#"import os, pathlib, signal, sys
 signal.alarm(45)
@@ -227,7 +301,7 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
             .unwrap();
         let evidence = std::thread::scope(|scope| {
             let observer = scope.spawn(|| {
-                fixture_command(
+                let observed = fixture_command(
                     "docker",
                     &[
                         "--context",
@@ -245,6 +319,7 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
                         cid,
                         &marker,
                         old.pod_uid.as_str(),
+                        WATCH,
                     ],
                 )
                 .run_supervised_secret(
@@ -252,7 +327,16 @@ fn registered_group_oom_recovers_automatically_with_retained_work() {
                     SupervisionLimits::new(16384, 16384, Duration::from_secs(90)).unwrap(),
                     CancellationToken::default(),
                 )
-                .unwrap()
+                .unwrap();
+                if observed.termination != SupervisedTermination::Natural
+                    || observed.process != (NativeProcessTermination::Exit { exit_code: 0 })
+                {
+                    eprintln!(
+                        "OOM observer failed: {}",
+                        String::from_utf8_lossy(&observed.stderr)
+                    );
+                }
+                observed
             });
             let armed = String::from_utf8(command(
                 "docker",
@@ -341,8 +425,22 @@ exit 1"#,
         });
         assert!(node_observation(&selected.node_name)["metadata"]["uid"] == node_uid);
         // Observation only: no launch/exec/reconnect may rescue the killed boot.
+        let recovery_quiet = Duration::from_secs(
+            include_str!(
+                "../../../../../../../spec/modules/host-control/specs/SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER.md"
+            )
+            .lines()
+            .find_map(|line| line.strip_prefix("retained_service_detection_quiet_seconds:"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap(),
+        );
+        assert!(!recovery_quiet.is_zero());
         let deadline = Instant::now() + Duration::from_secs(300);
         let restored = loop {
+            // Owner requests reset service detection's quiet interval.
+            std::thread::sleep(recovery_quiet + Duration::from_millis(100));
             assert!(
                 Instant::now() < deadline,
                 "automatic OOM recovery did not complete"
@@ -363,7 +461,6 @@ exit 1"#,
             {
                 break *connection;
             }
-            std::thread::sleep(Duration::from_millis(250));
         };
         let after = identity(&mut provider, &restored);
         assert!(
