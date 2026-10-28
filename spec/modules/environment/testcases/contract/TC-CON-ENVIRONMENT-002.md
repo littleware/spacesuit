@@ -21,7 +21,7 @@ automated_by: []
 
 - One fake app-server and two independently identified temporary environment
   roots exist.
-- Deterministic valid, stale, wrong-environment, and malformed session streams
+- Deterministic valid, differing-observation, and malformed session streams
   are available.
 
 ## Steps

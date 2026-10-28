@@ -7432,6 +7432,31 @@ where
     let job_id = job.job_id.clone();
     let environment_id = job.environment_id.clone();
     let mut next = runtime.state.clone();
+    if next.lifecycle_job(&job_id).is_none()
+        && let HubLifecycleCapability::Registered(current) = capability
+        && let Some(mut route) = next.environment(&environment_id).cloned()
+        && (route.environment_generation != current.environment_generation
+            || route.app_server_process_generation != current.app_server_process_generation)
+    {
+        // Refresh observations from the authenticated Controller in this same
+        // commit. This does not change SSH authority or make an unavailable
+        // environment ready, and an in-flight operation is never rewritten.
+        let ready = next.environment_ready(&environment_id);
+        let previous = route.route_generation;
+        route.route_generation = previous.checked_add(1).ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Hub route revision is exhausted",
+            )
+        })?;
+        route.environment_generation = current.environment_generation;
+        route.app_server_process_generation = current.app_server_process_generation;
+        next.bind_environment(Some(previous), route)?;
+        if !ready {
+            next.mark_environment_unavailable(&project.project_id, &environment_id, previous + 1)?;
+        }
+    }
     if next.accept_lifecycle_job(job)? {
         if matches!(
             delivery.action,
@@ -8910,8 +8935,6 @@ fn controller_capability_for_environment<'a>(
         capability.runtime_id == snapshot.runtime_id
             && capability.project_id.as_str() == environment.project_id.as_str()
             && capability.environment_id.as_str() == environment.environment_id.as_str()
-            && capability.environment_generation == environment.environment_generation
-            && capability.app_server_process_generation == environment.app_server_process_generation
     })
 }
 
@@ -13410,83 +13433,117 @@ mod tests {
 
     #[test]
     fn lifecycle_ingress_is_durable_before_provider_acknowledgement() {
-        let test_name = "lifecycle-durable-before-ack";
-        let config = config(test_name);
-        let mut runtime = HubRuntime::open(&config).unwrap();
-        let project = project();
-        let environment = environment();
-        let profile = lifecycle_capability(1);
-        let mut next = runtime.state.clone();
-        next.local_enable();
-        next.register_provider(provider()).unwrap();
-        next.register_project(project.clone()).unwrap();
-        next.bind_environment(None, environment.clone()).unwrap();
-        runtime.commit(next).unwrap();
+        for (cached_generation, ready) in [(1, true), (5, false)] {
+            let test_name = "lifecycle-durable-before-ack";
+            let config = config(test_name);
+            let mut runtime = HubRuntime::open(&config).unwrap();
+            let project = project();
+            let mut environment = environment();
+            environment.environment_generation = cached_generation;
+            environment.app_server_process_generation = cached_generation;
+            let profile = lifecycle_capability(1);
+            let mut next = runtime.state.clone();
+            next.local_enable();
+            next.register_provider(provider()).unwrap();
+            next.register_project(project.clone()).unwrap();
+            next.bind_environment(None, environment.clone()).unwrap();
+            if !ready {
+                next.mark_environment_unavailable(
+                    &project.project_id,
+                    &environment.environment_id,
+                    1,
+                )
+                .unwrap();
+            }
+            runtime.commit(next).unwrap();
 
-        let delivery = SlackHubLifecycleDelivery {
-            delivery_id: RadioId::new("delivery-durable-before-ack").unwrap(),
-            job_id: RadioId::new("job-durable-before-ack").unwrap(),
-            provider_thread_id: RadioId::new("thread-durable-before-ack").unwrap(),
-            principal_id: RadioId::new("owner-1").unwrap(),
-            is_new_root: true,
-            expected_environment_generation: Some(environment.environment_generation),
-            expected_app_server_process_generation: Some(environment.app_server_process_generation),
-            controller_capability_revision: Some(
-                controller_environment_capability_revision(&controller_environment_capability(
-                    &environment,
-                    &profile,
-                    true,
-                ))
-                .unwrap(),
-            ),
-            content_digest: Digest::of_text("durable-before-ack"),
-            action: HubLifecycleAction::Stop,
-            environment_id: Some(environment.environment_id.clone()),
-        };
-        let capability = controller_environment_capability(&environment, &profile, true);
-        let acknowledged = std::cell::Cell::new(false);
-        let job_id = accept_lifecycle_ingress(
-            &mut runtime,
-            &project,
-            &HubLifecycleCapability::Registered(capability.clone()),
-            &delivery,
-            |durable| {
-                let persisted = durable.store.read().unwrap().unwrap();
-                assert!(persisted.lifecycle_job(&delivery.job_id).is_some());
-                assert!(!persisted.environment_ready(&environment.environment_id));
-                assert!(!durable.state.environment_ready(&environment.environment_id));
-                acknowledged.set(true);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(acknowledged.get());
-        assert_eq!(job_id, delivery.job_id);
+            let delivery =
+                SlackHubLifecycleDelivery {
+                    delivery_id: RadioId::new("delivery-durable-before-ack").unwrap(),
+                    job_id: RadioId::new("job-durable-before-ack").unwrap(),
+                    provider_thread_id: RadioId::new("thread-durable-before-ack").unwrap(),
+                    principal_id: RadioId::new("owner-1").unwrap(),
+                    is_new_root: true,
+                    expected_environment_generation: Some(environment.environment_generation),
+                    expected_app_server_process_generation: Some(
+                        environment.app_server_process_generation,
+                    ),
+                    controller_capability_revision: Some(
+                        controller_environment_capability_revision(
+                            &controller_environment_capability(&environment, &profile, true),
+                        )
+                        .unwrap(),
+                    ),
+                    content_digest: Digest::of_text("durable-before-ack"),
+                    action: HubLifecycleAction::Stop,
+                    environment_id: Some(environment.environment_id.clone()),
+                };
+            let mut capability = controller_environment_capability(&environment, &profile, true);
+            capability.environment_generation = 3;
+            capability.app_server_process_generation = 3;
+            let acknowledged = std::cell::Cell::new(false);
+            let job_id = accept_lifecycle_ingress(
+                &mut runtime,
+                &project,
+                &HubLifecycleCapability::Registered(capability.clone()),
+                &delivery,
+                |durable| {
+                    let persisted = durable.store.read().unwrap().unwrap();
+                    let request = persisted
+                        .lifecycle_job(&delivery.job_id)
+                        .unwrap()
+                        .mutation_request()
+                        .unwrap();
+                    assert_eq!(request.expected_environment_generation, Some(3));
+                    assert_eq!(
+                        persisted
+                            .lifecycle_job(&delivery.job_id)
+                            .unwrap()
+                            .expected_app_server_process_generation,
+                        Some(3)
+                    );
+                    assert_eq!(
+                        persisted
+                            .environment(&environment.environment_id)
+                            .unwrap()
+                            .environment_generation,
+                        3
+                    );
+                    assert!(!persisted.environment_ready(&environment.environment_id));
+                    assert!(!durable.state.environment_ready(&environment.environment_id));
+                    acknowledged.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(acknowledged.get());
+            assert_eq!(job_id, delivery.job_id);
 
-        let duplicate_acknowledged = std::cell::Cell::new(false);
-        accept_lifecycle_ingress(
-            &mut runtime,
-            &project,
-            &HubLifecycleCapability::Registered(capability.clone()),
-            &delivery,
-            |durable| {
-                let persisted = durable.store.read().unwrap().unwrap();
-                assert_eq!(
-                    persisted
-                        .lifecycle_jobs()
-                        .filter(|job| job.job_id == delivery.job_id)
-                        .count(),
-                    1
-                );
-                duplicate_acknowledged.set(true);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(duplicate_acknowledged.get());
+            let duplicate_acknowledged = std::cell::Cell::new(false);
+            accept_lifecycle_ingress(
+                &mut runtime,
+                &project,
+                &HubLifecycleCapability::Registered(capability.clone()),
+                &delivery,
+                |durable| {
+                    let persisted = durable.store.read().unwrap().unwrap();
+                    assert_eq!(
+                        persisted
+                            .lifecycle_jobs()
+                            .filter(|job| job.job_id == delivery.job_id)
+                            .count(),
+                        1
+                    );
+                    duplicate_acknowledged.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(duplicate_acknowledged.get());
 
-        drop(runtime);
-        fs::remove_dir_all(root(test_name)).unwrap();
+            drop(runtime);
+            fs::remove_dir_all(root(test_name)).unwrap();
+        }
     }
 
     #[test]
@@ -15577,6 +15634,8 @@ mod tests {
         );
 
         controller_capability.environments[0].profile_generation = 2;
+        controller_capability.environments[0].environment_generation = 3;
+        controller_capability.environments[0].app_server_process_generation = 3;
         for retained in [
             request(HubLifecycleAction::Stop, stop.clone(), "stale-stop"),
             request(HubLifecycleAction::Delete, delete, "stale-delete"),

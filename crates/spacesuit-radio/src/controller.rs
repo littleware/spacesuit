@@ -796,11 +796,22 @@ impl<D: CodexDriverPort> RadioController<D> {
         {
             return Err(settings_authority_error());
         }
+        let binding = self.core.binding();
+        let destination = serde_json::json!({
+            "bindingId": binding.binding_id,
+            "provider": binding.provider,
+            "owner": binding.owner_user_id,
+            "conversation": binding.conversation_id,
+            "providerThread": binding.provider_thread_id,
+            "project": binding.target.project_id,
+            "environment": binding.target.environment_id,
+            "appServer": binding.target.stable_app_server_id,
+            "thread": binding.codex_thread_ref,
+            "writer": binding.radio_fence,
+        });
         let bytes = serde_json::to_vec(&(
             "spacesuit.native-settings/v2",
-            self.core.binding(),
-            self.driver.route_binding(),
-            self.core.thread_generation(),
+            destination,
             self.provider_capabilities
                 .as_ref()
                 .ok_or_else(settings_authority_error)?,
@@ -4541,7 +4552,7 @@ mod tests {
                 // Also exceeds ingress retention: rejection must not need its removed/expired content.
                 RadioTimestamp::new("2026-09-01T18:00:00Z").unwrap()
             } else {
-                controller.driver.route.agent_session_connection_generation += 1;
+                controller.driver.route.environment_id = id("different-environment");
                 timestamp()
             };
             let output = controller.pump(observed).unwrap();
@@ -4560,6 +4571,38 @@ mod tests {
             assert!(durable.pending_native_settings().is_none());
             assert_eq!(durable.native_settings_revision(), 1);
             assert_eq!(durable.pending_outbound().count(), 1);
+        }
+    }
+
+    #[test]
+    fn native_settings_dispatches_after_runtime_observations_change() {
+        for generation in [1, 5] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+            let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+            controller
+                .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+                .unwrap();
+            controller.driver.route.environment_generation = generation;
+            controller.driver.route.app_server_process_generation = generation;
+            controller.driver.route.agent_session_connection_generation = 9;
+            controller.driver.route.plan_fingerprint = Digest::of_text("current-plan");
+            controller.driver.route.driver_compatibility_digest = Digest::of_text("current-driver");
+            controller
+                .core
+                .set_current_plan_fingerprint(Digest::of_text("current-plan"));
+            controller.pump(timestamp()).unwrap();
+            assert_eq!(controller.driver.dispatched.len(), 1);
+            assert!(matches!(
+                controller.driver.dispatched[0].command,
+                DriverCommand::SetModel { .. }
+            ));
+            assert_eq!(
+                controller.core.job(&input.job_id).unwrap().state,
+                JobState::Succeeded
+            );
+            assert!(controller.core.pending_native_settings().is_none());
         }
     }
 

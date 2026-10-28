@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-10-07'
+updated: '2026-10-27'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -106,7 +106,7 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    capability-gated request-user-input events carry the exact turn target and
    pending request ref, and that no driver cancel exists. Round-trip exact
    inner-approval and question response commands. Reject forged, replayed,
-   stale, wrong-owner, wrong-plan, and wrong-Radio-fence responses; reject any
+   resolved, wrong-owner, and wrong-Radio-fence responses; reject any
    approval that could widen outer authority. Drive ordinary factory capability
    negotiation through native feature discovery; a test-only capability override
    is insufficient. Preserve descriptions and custom-answer allowance through

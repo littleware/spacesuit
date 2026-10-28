@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-23'
+updated: '2026-10-27'
 implements:
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
@@ -358,8 +358,8 @@ flow again. A one-time registration check is not a lifetime authentication claim
    exact status, model/effort, Stop current turn, and infrequent controls.
    Pagination, selects, and modals stay within provider limits. Every action
    carries a signed opaque correlation to its exact immutable target and
-   applicable current authority. Task/environment actions include generation,
-   capability revision and Radio writer fence; project notification controls
+   applicable current authority. Task/environment actions bind the destination
+   and action without cached lifecycle or capability revision agreement; project notification controls
    use the project-only authority and revision defined below.
 8. The Status action invokes the documented Codex status operation for the
    selected thread/environment. Hub transport, provider, session, Controller,
@@ -466,8 +466,8 @@ claim that those shapes satisfy the v4 provider boundary.
   registered owner, resolves the signed launcher to its exact provider
   conversation/attachment and project, and requires Radio enabled and the
   current attached thread's route ready. Validate environment and app-server
-  identity/generations, session, thread/generation, plan, writer fence and
-  current provider/driver capability. Check applicable authority at opening,
+  destination, thread, Radio journal fence and current supported capability.
+  Runtime, session and plan observations are not permissions. Check applicable authority at opening,
   submission and dispatch. Existing thread-setting operation eligibility
   applies without requiring an active turn; no Runtime Controller capability
   or lifecycle call is required. Unavailable routes expose a truthful result
@@ -500,10 +500,11 @@ claim that those shapes satisfy the v4 provider boundary.
   (at most 150 ASCII
   characters), and one existing SHA-256 `Digest` (`sha256:` plus 64 hex digits,
   71 ASCII characters) of an unambiguous,
-  domain-separated encoding of exact current core/driver route authority,
-  thread generation, provider/driver capability revision and selected action/
-  value. Core and driver bindings provide the existing immutable identities,
-  including session identity and connection generation. Keep digest inputs
+  domain-separated encoding of the selected immutable destination, owner,
+  provider capability, Radio journal writer and selected action/value. Do not
+  include runtime, session, thread-progress or plan observations as command
+  authority. Actual pending settings and the existing consumed revision still
+  prevent replay of a completed or uncertain setting operation. Keep digest inputs
   transient; store no copied
   identity tuple, catalog, setting values or separate token registry. Existing
   ingress carries the resolved operation arguments. Native labels, tokens,
@@ -572,8 +573,8 @@ suffice; no new wire field, service, store or timer is introduced.
 - Retained Stop preserves saved files/history and already durable Radio state.
   It does not promise completion or delivery of work cut short by shutdown.
   Never synthesize successful task results or replay uncertain native commands.
-  Held controls still require current exact target, route, generation and
-  writer-fence validation before dispatch.
+  Held controls still require the actual selected target, current permissions
+  and Radio journal writer before dispatch, without cached runtime agreement.
 - Delete removes only separately confirmed data through common native removal,
   with the same worker release boundary whether compute runs or is absent.
   Controller/native ownership checks remain mandatory; task state is irrelevant.
@@ -594,8 +595,8 @@ does not add a public interface, event-time label snapshot or durable record.
   environment-drain, recovery and attachment-acquisition paths, refresh or
   clear the existing route's private descriptive context. Use only the exact
   current registered project and provider attachment joined to the current
-  core/driver target, session, app-server, Codex thread, plan, generations and
-  writer fence. No similar-name, prior-route or cross-target fallback is valid.
+  core/driver destination, app-server, Codex thread and Radio journal writer.
+  Different cached runtime observations do not suppress valid delivery. No similar-name, prior-route or cross-target fallback is valid.
   Reuse current in-memory facts without new provider/history/downstream reads.
 - Display the current registered project name and native task objective, or
   its available title when objective is absent. These are optional descriptive
@@ -774,8 +775,8 @@ provider-specific launch/render handling; no public interface or schema changes.
   into its registered channel/conversation/provider attachment and apply shared
   current authority checks; Home's lack of a message-thread envelope does not
   permit caller-supplied routing or bypass attachment authorization. Check
-  exact project, environment generation, session/app-server, Codex thread,
-  turn, request kind/identity, plan, Radio writer fence, provider capability,
+  exact project/environment destination, Codex thread, turn, request
+  kind/identity, Radio journal fence, effective provider capability,
   Radio interaction expiry and pending disposition before opening. Repeat these
   checks on modal submission before admitting the existing normalized response
   action for driver dispatch.
@@ -795,7 +796,7 @@ provider-specific launch/render handling; no public interface or schema changes.
 - Preserve app-server first-response-wins arbitration. An official-client
   answer or authoritative `serverRequest/resolved` invalidates all remaining
   Home, modal and message controls for the same request. Turn settlement,
-  request removal, generation change or route invalidation also removes the
+  request removal or an actual destination change also removes the
   associated transient display eligibility. Concurrent responses are reported
   according to the upstream result and never claimed accepted from a modal
   close or provider receipt alone.
@@ -845,7 +846,7 @@ provider-specific launch/render handling; no public interface or schema changes.
 
 ## Error handling
 
-- Identity, route, generation, plan, Radio writer fence, target, model, command,
+- Identity, destination, Radio journal fence, target, model, command,
   summary, policy, capability, quota, or event ambiguity fails closed before
   app-server, provider, or Controller mutation.
 - Replaceable views coalesce under provider limits. Questions, approvals,
@@ -933,8 +934,9 @@ any required strong-mode native enforcement is available. Use the existing signe
 and a separate native Slack confirmation identifying project/environment and
 permanent removal of its workspace, Codex history and all tasks sharing it.
 Opening and cancelling confirmation change no runtime state. Submission
-revalidates the same owner, current generation, profile and capability;
-copied/stale controls and model-authored labels grant no authority.
+revalidates the same owner, selected destination and current capability;
+cached lifecycle or profile revisions do not require a new view. Forged,
+expired or reused controls and model-authored labels grant no authority.
 
 Create one existing lifecycle job with action Delete and apply Owner-directed
 Stop and Delete teardown above. Fence new work, release actual Hub route I/O
@@ -954,8 +956,10 @@ and all other environments survive.
 
 The Hub owns no authoritative lifecycle-profile registry. Use the existing
 bounded, expiring authenticated Controller snapshot for lifecycle presentation,
-selection and admission, matching runtime/project/environment and environment/
-process generations to the current session route. Stale or absent capability
+selection and admission, matching the runtime/project/environment destination.
+Refresh saved runtime observations automatically in the same durable lifecycle
+admission, preserving unavailable state and existing in-flight operations.
+Cached environment/process differences do not prevent commands. Expired or absent capability
 hides or defers lifecycle controls and never prevents session control. Discovery
 is authorized by an existing exact project/environment route or admitted job,
 including a retained stopped route, without requiring a saved profile. No
