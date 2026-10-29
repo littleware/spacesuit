@@ -61,7 +61,8 @@ native Windows checks also passed. The local native AMD64 installed selection
 passed on production `5521022c`, including Default/Strong useful work, sandboxing,
 retained restart and exact removal. The separate hosted disk-pressure failure and
 unexecuted repair remain recorded, but no duplicate hosted run is required.
-The final Windows client repeat and campaign cleanup are tracked under T008.
+The final Windows client repeat passed. Task infrastructure cleanup is complete;
+blocked local scratch deletion and bounded owner review remain under T008.
 G12/G2/G9 are not accepted.
 
 Owner-directed bounded launch-feedback follow-up (2026-10-23): validate the
@@ -363,6 +364,6 @@ The repair is implemented and affected-path qualification is retained locally.
      Report the combined safety/performance result and its identities, plus measured
      physical requests and phase durations alongside supported timing distributions;
      preserve partial-window qualifications and remove temporary instrumentation.
-- Status: in progress. The required Mac campaign, accepted Desktop/phone results, corrected-build recovery/control checks, direct-OrbStack checks and current native Windows workspace/CLI and installed AMD64 lifecycle checks are complete. Candidate artifact checks and assertion-level reuse are recorded in the plan and separate harness. The local Windows native case passed on `5521022c`; no duplicate hosted retry is required. The four failed Windows selections retain their original outcomes: repaired live inputs and Strong networking passed, native client assertions passed with recovered cleanup, and Default packet/editor assertions passed before exposing the now-amended identity expectation. The focused authenticated-endpoint/client repeat and final campaign cleanup remain in progress. The original unexplained lock/restart errors and native-file preservation exception remain disclosed for the final bounded review. Existing public-release, phone-interruption and SSH-only-repair deferrals remain explicit. No G12 acceptance is recorded.
+- Status: in progress. The required Mac campaign, accepted Desktop/phone results, corrected-build recovery/control checks, direct-OrbStack checks and current native Windows workspace/CLI and installed AMD64 lifecycle checks are complete. Candidate artifact checks and assertion-level reuse are recorded in the plan and separate harness. The local Windows native case passed on `5521022c`; no duplicate hosted retry is required. The four failed Windows selections retain their original outcomes: repaired live inputs and Strong networking passed, native client assertions passed with recovered cleanup, and Default packet/editor assertions passed before exposing the now-amended identity expectation. The focused authenticated-endpoint/client repeat and independent cleanup passed. Task Docker resources and 30.0 GiB of build output are removed; automatic approval review blocked remaining local scratch deletion. The original unexplained lock/restart errors and native-file preservation exception remain disclosed for the final bounded review. Existing public-release, phone-interruption and SSH-only-repair deferrals remain explicit. No G12 acceptance is recorded.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.

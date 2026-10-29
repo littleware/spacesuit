@@ -7,17 +7,16 @@ the separate `a92a6a21` harness with that production tree. Production executable
 and images are built from a clean archive of the production candidate; the test
 wiring and private fixture helpers remain separate.
 
-**Native Windows/AMD64 checks: PASS. Failed-check repair campaign: in progress.**
-The Windows source suite and native Default/Strong registration/work/restart/removal
-check passed, as did public removal. On the repaired harness, live inputs passed
-and native continuation passed before a host crash interrupted cleanup. Resuming
-the original retained removal and then full uninstall completed, with independent
-cell and native-file verification. The Default repeat passed both packet phases and editor checks, then failed an
-identity-refusal assertion that conflicts with the current session interface.
-Its cleanup passed. The owner approved aligning that testcase with PR #217 while
-preserving the Mac evidence. Strong networking passed all three phases and cleanup;
-the focused client repair remains in progress. The original failures retain their identities below; no
-aggregate G12 acceptance is claimed.
+**Selected final-candidate Windows assertions are complete.** Native source,
+AMD64 lifecycle and public-removal checks passed. The repaired live-input and
+Strong network selections passed. Native continuation assertions passed before
+a host crash interrupted cleanup; the original public removal then completed
+with independent verification. Default packet/editor assertions passed before
+an obsolete identity-refusal expectation failed. With the owner's approved
+contract alignment, the focused client selection passed the actual destination,
+editor, same-thread native work and exact cleanup checks. Earlier failed attempts
+retain their identities; the original lock holder and initial restart error remain
+unproven. No aggregate G12 acceptance is claimed.
 
 ## Harness lineage review (2026-10-28)
 
@@ -139,7 +138,7 @@ Windows cases under diagnosis.
 | Windows source and native AMD64 lifecycle | Fresh local workspace checks and Default/Strong registration, useful file work, sandbox, retained restart and exact removal passed. This is the same native installed case still blocked in the separate hosted campaign; no duplicate hosted run is needed. |
 | Native client work, interruption and retained thread | Fresh Windows resize/Ctrl-C, Pod replacement, independent edits and corrected native continuation assertions passed. The same current-build model selection passed on Mac in 688.296 s. Neither selection performs a package update. |
 | Live inputs and private work | Fresh repaired Windows selection passed, including exact cleanup. Historical Mac input results retain their original candidate identity. |
-| Default/editor and Strong network boundaries | Complete only the two explicitly requested failed-check repeats. Preserve the earlier Mac packet results and recovered cleanup separately; do not infer a combined-case PASS from those results. |
+| Default/editor and Strong network boundaries | The Strong repeat passed in full. The Default repeat supplied both packet placements and editor work; the focused client repeat passed the amended destination boundary and remaining native work. Preserve the failed Default combined-run identity and earlier Mac results separately. |
 | Connected authority and control/service observation loss | The current Windows deterministic source checks cover the amended session/Radio code. Reuse the seven current-build Mac selections, including service repair with divergent client observations, Controller/Hub/API/engine observation loss and refusal of new authority during Controller absence. Their real model work and exact cleanup passed; they are ARM64 execution, not new Windows or GUI observations. |
 | Other unchanged lifecycle, updates, credentials, worker recovery, failures, isolation and external access | Use the assertion-level applicability review in the corrected Mac report and the recorded original Windows evidence. Production provider, network, projection, storage, update and lockfile code is unchanged by PR #217. Historical update evidence keeps its actual 0.163.0-to-0.164.0 versions; current installed 0.165.0 work/restart is separate. |
 | Manual clients, performance and artifacts | Preserve the accepted Desktop/phone closeout. No new Windows K25 measurements ran; the Mac resource distributions retain their original cell and image attribution. Current AMD64 artifact identities and basic notice checks are fresh; complete supplier-source coverage is not established by those basic checks. Public distribution/signing and owner G12 acceptance remain separate. |
@@ -201,6 +200,7 @@ The repair plan passed trusted full validation in 423.801 s before implementatio
 | Live inputs | PASS, 738.88 s; public uninstall and independent cell/native-file checks passed. |
 | Native clients | Behavioral assertions PASS: resize/Ctrl-C, retained stop/restart, closed Pod replacement, independently verified edits in the same thread, separate-volume retention and native continuation. The final native prompt submitted, completed and exited naturally with temporary files removed. A host crash interrupted retained-state cleanup before the Rust test could report completion. The original retained removal and then full uninstall both completed after recovery; independent cell/native-file checks passed. This is assertion-level evidence with recovered cleanup, not an uninterrupted combined-case PASS. |
 | Default networking and editor | FAIL, 1,089.77 s, at the obsolete identity-refusal assertion in `actors.rs:417`. Both packet placements, peer relocation, owner/Hub TCP boundaries and both verified editor edits/reconnects passed first. Public removal and independent cell/native-file checks passed; both fixture channels were archived and independently verified. |
+| Focused native Radio/client selection | PASS, 725.40 s (732.57 s including the runner). Exact selection `installation::live_tests::model::network::registered_native_radio_client_readiness_after_relocation`: peer relocation, authenticated owner/Hub SSH, credential/host-key/forwarding controls, two independent editor edits, default-off refusal, accepted peer-valued observations with an owned operation confined to the actual endpoint, removal of that operation and a second independently verified native edit in the same thread. Public uninstall and independent cell/native-file checks passed. Both fixture channels were archived and verified. |
 | Strong protocol networking | PASS, 1,752.79 s. All three protocol phases, peer restart and relocation, changed destination binding and fresh subject start passed. Public uninstall and independent cell/native-file checks passed; both fixture channels were archived and independently verified. The original restart failure did not recur. |
 
 The endpoint/client repair uses harness source
@@ -212,6 +212,15 @@ in 401.260 s. All 159 ordinary runtime tests passed in 96.21 s, with 61 installe
 tests ignored; runtime all-target/all-feature Clippy passed with warnings denied
 in 35.87 s. The existing client-only selection exercises the amended boundary
 without repeating the already-passed packet matrix.
+
+The final review branch incorporates the corrected Mac harness at `61e06fef`.
+Its added service/control-loss fixtures do not change the frozen Windows cases
+or client adapters. The existing Mac continuation wrapper still invokes the same
+Mac adapter; the Windows correction selects continuation-only behavior. Combined
+runtime all-target/all-feature Clippy passed in 44.60 s. Trusted full validation
+at `d9966b58` against the actual companion base `61e06fef` passed in 407.951 s;
+the final evidence-only status edits receive focused validation and whitespace
+checks. No hosted job was started.
 
 The original Strong restart journal and receipt confirm a substantive failure,
 not merely a generation comparison. Retained-state inspection found new compute
@@ -301,30 +310,39 @@ and the 150 surviving original files were checked before and after each run.
 Unique project IDs prevent reuse of pre-existing fixture SSH identities.
 Production registration records remain unchanged.
 
-The unused image builder and its exclusive cache volume, stopped image-import
-helper and three superseded harness executables have been removed. Final cell,
-image and generated-file cleanup remains pending the two network checks. An
-automatic approval review rejected recursive removal of the old production
-archive directory and two interrupted build-cache directories; they remain
-retained rather than being deleted through another mechanism.
+After the final public uninstall, the independent check restored all original
+Kubernetes Node/Namespace/PV identities, absent profiles and empty shared storage.
+The three owned Docker nodes, fourteen exclusive volumes, one network and eight
+new image tags (seven candidate/fixture tags and the crash-recovery snapshot)
+were then removed. All fifteen foreign containers present before that removal
+and all 242 original Docker volumes were preserved. The earlier unused builder,
+its exclusive cache volume, stopped import helper and three superseded binaries
+had already been removed. All six channels from the three network/client repeats
+were archived and independently verified. The temporary editor/console areas
+were removed by the successful fixtures.
+
+`cargo clean --target-dir <owned-build-target>` removed 21,767 files totaling
+30.0 GiB after the frozen executables and integrated source checks completed.
+Automatic approval review rejected deletion of the remaining local source
+archives, interrupted-cache folders, private backups, kubeconfigs and current
+executables, reporting only "blocked by policy". Approximately 216.9 MiB of
+protected scratch remains, including concise receipts and raw logs. No alternate
+deletion mechanism was used for those rejected targets. Source, commits and this
+report remain available; the blocked local scratch cleanup requires follow-up.
 
 ## Remaining decisions and limits
 
-IFC-ENVIRONMENT-RADIO-SESSION-001 INV-1 accepts differing client observations and
-fixes the destination through authentication. The default-off paragraph in
-TC-SEC-BACKEND-KUBERNETES-001 still requires refusal for peer-valued observations
-on that same authenticated route. The Default repeat exposed this canonical
-conflict. The owner approved aligning the testcase with PR #217 while preserving completed
-Mac evidence. The amended testcase requires returned endpoint identity and a
-real owned result-drop operation on that endpoint, absent on the peer. The existing
-client-only selection will finish the unexecuted native continuation after the
-helper is corrected and verified.
-The passing packet and editor observations remain recorded separately.
+The approved testcase now agrees with IFC-ENVIRONMENT-RADIO-SESSION-001:
+authentication fixes the destination while client observations may differ. The
+fresh Windows operation check passed, while unaffected Mac evidence remains
+accepted and the old refusal expectation is explicitly superseded.
 
-Finish the focused client selection and exact cleanup. Preserve all prior passing
-results and the limits on historical cause attribution. The earlier failed cell
-has been recovered and independently verified; the live-input repeat and native
-model continuation assertions are complete.
+The requested failed-check repeats are finished. The historical settings-lock
+holder and first Strong provider error remain unknown despite the successful
+repeats and bounded probes. The stale-handle restart/cleanup gap is documented
+above and remains unfixed in production. The nine original SSH files lost before
+harness isolation was repaired have not been restored. These findings and the
+blocked scratch cleanup remain visible for the final bounded owner review.
 
 No new Windows image-replacement-interruption, Controller/Hub loss, drift-recovery,
 creation-failure, Hub-upgrade/rollback, actual Slack UI or K25 campaign ran here.

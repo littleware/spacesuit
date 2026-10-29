@@ -54,12 +54,15 @@ the latter's cleanup, which resumed through public removal and exact independent
 checks. The complete Strong repeat passed all three protocol phases, peer restart,
 rebinding, fresh subject start and exact cleanup. Default packet and editor
 assertions passed before an obsolete identity-refusal expectation failed. The
-approved focused client repeat below remains in progress. The original settings-lock
+approved focused client repeat below passed the authenticated-destination
+operation, editor, native continuation and exact cleanup assertions. The original settings-lock
 holder and first restart error are not established; retained-object inspection
 identified the stale-handle cleanup block. The separate harness report preserves
 initial failures, recovered cleanup and nine pre-existing fixture SSH files lost
 before unique project IDs were introduced. All 150 surviving original files are
-checked before and after each repeat. Preserve accepted Mac/manual results and
+checked before and after each repeat. Task Docker resources were removed and
+30.0 GiB of build output reclaimed; automatic approval review blocked remaining
+local scratch deletion. Preserve accepted Mac/manual results and
 keep T005-T008/G12 claims within their recorded boundaries.
 
 The owner directs a bounded repair and rerun of only the failed Windows checks:

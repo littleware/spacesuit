@@ -7,10 +7,13 @@ The [Windows qualification report](windows-final.md) records production
 public removal passed. Repaired live inputs and the full Strong networking repeat
 passed. Native continuation assertions passed with cleanup recovered after a host
 crash. Default packet/editor assertions passed; its old identity-refusal assertion
-was superseded with owner approval, and the focused client repeat is in progress.
+was superseded with owner approval, and the focused client repeat passed the
+actual destination, editor, native work and exact cleanup assertions.
 The report preserves the original failures, uncertain historical causes and nine
 pre-existing SSH files removed by earlier fixture cleanup. Mac/manual evidence
-retains its original attribution. G12 remains unaccepted.
+retains its original attribution. All task containers/volumes/images are removed
+and 30.0 GiB of build output is reclaimed. Automatic approval review blocked the
+remaining local scratch deletion. G12 remains unaccepted.
 
 ## Corrected-build automated campaign (2026-10-28)
 
@@ -344,8 +347,9 @@ up. Another 130,902,660 bytes of task-generated local validation views and compl
 logs were removed after the final failed installed attempt. Final validation
 receipts and removal of the remaining small tooling/temporary checkout are
 recorded in the companion PRs. No uploaded image/package artifacts or build caches
-were created by this workflow. Automatic closure and G12 remain unaccepted while
-the native installed assertion is blocked.
+were created by this workflow. At this hosted checkpoint, automatic closure and G12 remained unaccepted.
+The later local result below supplies the native installed assertion; G12 still
+requires its separate bounded review.
 
 The later local Windows campaign independently passed the unchanged native AMD64
 installed selection on the same production revision in 543.33 seconds, including
