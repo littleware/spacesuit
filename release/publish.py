@@ -106,13 +106,15 @@ def download_assets(repository, staging_tag, revision, checksum, directory):
     return expected
 
 
-def native_packages(directory, revision, expected):
+def native_packages(directory, revision, expected, *, signed=False):
     windows = list(directory.glob("spacesuit-*-windows-x86_64.zip"))
     if len(windows) != 1:
         raise ValueError("Exactly one Windows package is required")
     with zipfile.ZipFile(windows[0]) as archive:
         manifest = json.loads(archive.read("release-manifest.json"))
         validate_manifest(manifest, revision, "x86_64-pc-windows-msvc")
+        if signed and manifest.get("distributionTrust") != "authenticode":
+            raise ValueError("Public publication requires an Authenticode Windows package")
         files = {f["path"]: f["sha256"] for f in manifest["files"]}
         if (len(files) != len(manifest["files"])
                 or set(archive.namelist()) != set(files) | {"release-manifest.json"}
@@ -121,18 +123,26 @@ def native_packages(directory, revision, expected):
         for name, digest in files.items():
             if hashlib.sha256(archive.read(name)).hexdigest() != digest:
                 raise ValueError("Windows payload digest mismatch")
+        if signed and files.get("payload/collaboration.bundle.json") != hashlib.sha256(
+                (directory / "collaboration.bundle.json").read_bytes()).hexdigest():
+            raise ValueError("Homebrew and Windows collaboration payloads differ")
     version = manifest["productVersion"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Invalid product version")
-    required = {windows[0].name, windows[0].name + ".sha256", "spacesuit-source.tar.gz",
-                "spacesuit-images-linux-amd64.tar.gz", "release-notes.md"}
+    required = {windows[0].name, windows[0].name + ".sha256", "spacesuit-source.tar.gz", "release-notes.md"}
+    required.update({"release.json", "dependencies.cdx.json", "release-provenance.sigstore.jsonl", "collaboration.bundle.json"}
+                    if signed else {"spacesuit-images-linux-amd64.tar.gz"})
     archives = [windows[0].name]
     for architecture, target in (("arm64", "aarch64-apple-darwin"), ("x86_64", "x86_64-apple-darwin")):
-        name = f"spacesuit-{version}-macos-{architecture}-unsigned-precheck"
+        name = f"spacesuit-{version}-macos-{architecture}" + ("" if signed else "-unsigned-precheck")
         package = json.loads((directory / (name + ".manifest.json")).read_text())
         validate_manifest(package, revision, target)
-        if package["productVersion"] != version or package.get("distributionTrust") != "unsigned-precheck":
-            raise ValueError("Mac package identity or unsigned rehearsal trust differs")
+        trust = "developer-id-notarized" if signed else "unsigned-precheck"
+        if package["productVersion"] != version or package.get("distributionTrust") != trust:
+            raise ValueError("Mac package identity or distribution trust differs")
+        if signed and next((item["sha256"] for item in package["files"]
+                            if item["path"] == "payload/collaboration.bundle.json"), None) != files["payload/collaboration.bundle.json"]:
+            raise ValueError("Native collaboration payloads differ")
         required.update({name + ".dmg", name + ".dmg.sha256", name + ".manifest.json"})
         archives.append(name + ".dmg")
     if set(expected) != required or windows[0].name != f"spacesuit-{version}-windows-x86_64.zip":
@@ -195,24 +205,33 @@ def image_archive(path):
     return images
 
 
-def formula(ref):
-    item = api(f"repos/{TAP}/contents/Formula/spacesuit.rb?ref={quote(ref, safe='')}", tap=True)
+def formula(ref, repository=TAP):
+    item = api(f"repos/{repository}/contents/Formula/spacesuit.rb?ref={quote(ref, safe='')}", tap=True)
     return base64.b64decode(item["content"], validate=False)
 
 
-def verify_tap(run_id, head, revision):
-    private_repo(TAP, tap=True)
-    run = api(f"repos/{TAP}/actions/runs/{run_id}", tap=True)
+def verify_tap(run_id, head, revision, *, repository=TAP, public=False):
+    if public:
+        metadata = api(f"repos/{repository}", tap=True)
+        if metadata.get("private") is not False or metadata.get("visibility") != "public":
+            raise ValueError("Public publication requires a public Homebrew tap")
+        workflow_path = f"repos/{repository}/contents/.github/workflows/tests.yml"
+        if api(workflow_path + f"?ref={head}", tap=True)["sha"] != api(workflow_path + "?ref=main", tap=True)["sha"]:
+            raise ValueError("The tested Homebrew workflow differs from the reviewed main workflow")
+    else:
+        private_repo(repository, tap=True)
+    run = api(f"repos/{repository}/actions/runs/{run_id}", tap=True)
+    title = "Homebrew public" if public else "Homebrew published"
     if (run.get("head_sha") != head or run.get("path") != ".github/workflows/tests.yml"
-            or run.get("event") != "workflow_dispatch" or run.get("display_title") != "Homebrew published"
+            or run.get("event") != "workflow_dispatch" or run.get("display_title") != title
             or run.get("status") != "completed" or run.get("conclusion") != "success"):
         raise ValueError("Homebrew published-bottle qualification is not successful at the reviewed head")
-    jobs = api(f"repos/{TAP}/actions/runs/{run_id}/jobs?per_page=100", tap=True)["jobs"]
+    jobs = api(f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100", tap=True)["jobs"]
     native = [job for job in jobs if job["name"] in MAC_JOBS]
     if len(native) != 2 or {job["name"] for job in native} != MAC_JOBS or any(j["conclusion"] != "success" for j in native):
         raise ValueError("Both native Homebrew installation checks must pass")
-    tested = formula(head)
-    if tested != formula("main") or f'revision: "{revision}"'.encode() not in tested:
+    tested = formula(head, repository)
+    if tested != formula("main", repository) or f'revision: "{revision}"'.encode() not in tested:
         raise ValueError("Homebrew formula on main differs from tested source or metadata")
     if any(len(re.findall(rb"\b" + platform + rb":\s*\"[0-9a-f]{64}\"", tested)) != 1
            for platform in (b"arm64_sequoia", b"sequoia")):
@@ -250,14 +269,15 @@ def publish_tap(pr, head, revision, execute):
     raise ValueError("Homebrew publication is still pending; retry after it completes")
 
 
-def package_versions(repository, component):
+def package_versions(repository, component, *, visibility="private", owner_kind="User"):
     owner = repository.split("/")[0]
-    endpoint = f"users/{owner}/packages/container/{COMPONENTS[component]}"
+    namespace = {"User": "users", "Organization": "orgs"}[owner_kind]
+    endpoint = f"{namespace}/{owner}/packages/container/{COMPONENTS[component]}"
     package = api(endpoint, missing=True)
     if package is None:
         return []
     linked = (package.get("repository") or {}).get("full_name")
-    if (package.get("visibility") != "private"
+    if (package.get("visibility") != visibility
             or (package.get("owner") or {}).get("login", "").lower() != owner.lower()
             or package.get("name") != COMPONENTS[component]
             or package.get("package_type") != "container"
@@ -273,10 +293,10 @@ def package_versions(repository, component):
     raise ValueError("Image version listing exceeded its bound")
 
 
-def image_state(repository, tag, images):
+def image_state(repository, tag, images, **destination):
     missing = []
     for component, image in images.items():
-        matches = [v for v in package_versions(repository, component)
+        matches = [v for v in package_versions(repository, component, **destination)
                    if tag in v.get("metadata", {}).get("container", {}).get("tags", [])]
         if len(matches) > 1 or matches and matches[0]["name"] != image["digest"]:
             raise ValueError("Existing image tag has conflicting content")

@@ -22,13 +22,87 @@ across independent maintainers. The helper checks identity before each upload
 and verifies all uploaded bytes afterward; it does not roll back completed
 uploads after an interruption.
 
-This helper does not validate package signatures, image qualification or a
-release verdict. The private publisher below orchestrates the owner-authorized
-unsigned rehearsal. Signing integration and public publication remain deferred
-until public release preparation. The dedicated [Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit)
-builds its source formula and native Mac bottles independently.
+This helper checks asset transfer. The signed public publisher below adds
+candidate, provenance, image and Homebrew verification. The private publisher
+preserves the separate unsigned rehearsal. The dedicated
+[Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit) builds its
+source formula and native Mac bottles independently.
 
 Focused checks: `python3 -B release/test_stage.py`.
+
+## Signed public publication
+
+Configure the personal signing identities and protected environments using
+[signing.md](signing.md). Review the source/publication boundary and release
+notes before running this path. These workflows do not create accounts, change
+visibility, or clear repository history for publication.
+
+1. Merge the reviewed pipeline changes. GitHub Free/Pro/Team accounts require
+   the approved source to be public before generating artifact attestations;
+   private attestations require Enterprise Cloud. See GitHub's
+   [attestation availability](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+   Run **Candidate build and prequalification** from `main`
+   with `signed_packages=true`, `publish_image=true`, and the exact main source
+   revision. Unsigned Windows-only/resource checks remain separate options.
+   Both Windows executables are signed before hashing. Both Mac DMGs are
+   Developer ID signed, notarized, stapled and tested natively. All four image
+   components are built and scanned on Linux AMD64 and ARM64.
+2. Save the successful run ID and the displayed `checksums_sha256`. Download
+   `spacesuit-release-RUN-ATTEMPT`. It contains the native packages, manifests,
+   source, notes, dependency inventory, collaboration bundle, image-index
+   identities and signed build provenance. The standalone collaboration bundle
+   must match the payload inside all three native packages.
+3. Once the owner has made the approved source, tap and image packages public,
+   run **Public release publication** with those exact inputs,
+   `stage_only=true`, first with `execute=false`. A successful check writes
+   nothing. Set `execute=true` to expose the verified assets as a non-latest
+   prerelease. This gives the source formula a checksummed collaboration
+   resource before Homebrew builds; it does not promote final image aliases.
+4. Use the tap's release-preparation script with that frozen bundle to prepare
+   its formula PR. Follow the tap's source-build and bottle-publication
+   workflow. Both native Mac jobs must pass the **Homebrew public** check on
+   the published bottles. The formula installs the verified collaboration
+   payload and binds the installed CLI and payload using the existing
+   installation manifest after bottle relocation. Slack features are included.
+5. Run the public publisher again with `stage_only=false`, the successful tap
+   run and its exact tested head. Its formula and workflow must match `main`.
+   Check first with `execute=false`, then publish deliberately. The publisher
+   fills only missing draft assets, preserves immutable version tags, verifies
+   anonymous downloads and both image platforms, promotes the final image
+   aliases, and marks the GitHub release stable/latest last.
+
+The candidate's signed attestation covers every package and `release.json`,
+which binds all OCI indices including their BuildKit SBOM/provenance manifests.
+Verification pins the repository, main source revision and candidate workflow.
+Native package signature and lifecycle checks run before those bytes are
+attested; publication checks their exact downloaded bytes without rebuilding.
+
+The same publisher can run locally with GitHub CLI, Python 3.11+ and Docker
+Buildx. Run it only when no workflow or maintainer is publishing:
+
+```sh
+python3 -B release/public.py --repository OWNER/spacesuit \
+  --assets "$ASSET_DIRECTORY" --revision "$SOURCE_REVISION" \
+  --candidate-run "$CANDIDATE_RUN" --checksums-sha256 "$CHECKSUMS_SHA256" \
+  --tap-repository OWNER/homebrew-spacesuit --tap-head "$TAP_HEAD" --tap-run "$TAP_RUN"
+```
+
+Add `--stage-only` to prepare the public prerelease before the tap is ready;
+omit the tap head/run for that phase. Add `--execute` only for deliberate
+remote writes. No public mutation occurs by default.
+
+GitHub/GHCR do not provide a transaction across releases and four image tags.
+An interrupted upload leaves a draft; an anonymous-download failure leaves a
+prerelease. An interruption during final image promotion may leave some aliases
+updated, but cannot report completion. Retry with identical inputs; never
+replace asset bytes. A retry of an older version does not move latest backward.
+Run all candidate jobs again when a new run attempt is needed, so every input
+belongs to that same attempt. Expired Actions artifacts must be recovered from
+the identical staged release, not silently rebuilt under the old identity.
+
+Local checks: `python3 -B -m unittest discover -s release -p 'test_*.py'`, workflow
+lint, native script parsing, and the canonical specification validator. These
+checks do not establish working signing credentials or live public delivery.
 
 ## Private unsigned publication
 

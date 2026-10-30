@@ -285,3 +285,9 @@ findings and physical Mac coverage as owner-completed. Remove sustained-use
 quotas and separate aggregate acceptance. Implement signed candidate builds,
 public publication and focused failure/retry checks; record live signing and
 anonymous-download outcomes only after execution.
+
+The [October 30 pipeline preparation](../../reports/work-packages/WP-017/public-pipeline-2026-10-30.md)
+records implementation, local validation and the remaining account-dependent
+runs. Homebrew includes the same collaboration payload and verifies the existing
+installation binding after bottle relocation. T009 remains open until the
+signed candidate, both actual published bottles and final public delivery pass.

@@ -10,6 +10,11 @@ on:
         description: Branch or commit to qualify
         required: false
         default: ""
+      signed_packages:
+        description: Build signed Windows and notarized Mac packages and freeze the public release bundle
+        required: false
+        type: boolean
+        default: false
       publish_image:
         description: Publish unique candidate images for scanning
         required: true
@@ -50,7 +55,7 @@ jobs:
       codex_release: ${{ steps.codex.outputs.release }}
     steps:
       - name: Reject incompatible build selections
-        if: ${{ (inputs.windows_only && inputs.publish_image) || (inputs.collaboration_resources_only && (inputs.windows_only || inputs.publish_image)) }}
+        if: ${{ (inputs.windows_only && inputs.publish_image) || (inputs.collaboration_resources_only && (inputs.windows_only || inputs.publish_image)) || (inputs.signed_packages && (!inputs.publish_image || inputs.windows_only || inputs.collaboration_resources_only)) }}
         run: |
           echo "Resource-only checks cannot select Windows packaging or image publication; Windows-only prechecks cannot publish images." >&2
           exit 1
@@ -64,9 +69,15 @@ jobs:
       - name: Record the immutable source identity
         id: identity
         shell: bash
+        env:
+          SIGNED_PACKAGES: ${{ inputs.signed_packages }}
         run: |
           set -euo pipefail
           revision="$(git rev-parse HEAD)"
+          if [[ "$SIGNED_PACKAGES" == true && ( "$GITHUB_REF" != refs/heads/main || "$revision" != "$GITHUB_SHA" ) ]]; then
+            echo 'Signed builds require the main workflow and its exact source commit.' >&2
+            exit 1
+          fi
           short_revision="$(git rev-parse --short=12 HEAD)"
           version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "spacesuit-cli") | .version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
@@ -751,7 +762,7 @@ jobs:
 
   windows-package:
     name: Build and verify the unsigned Windows package precheck
-    if: ${{ !inputs.collaboration_resources_only }}
+    if: ${{ !inputs.collaboration_resources_only && !inputs.signed_packages }}
     needs:
       - source
       - windows-checks
@@ -787,85 +798,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./packaging/windows/package.ps1 -OutputDirectory ./dist/windows
 
-      - name: Verify the archive and release manifest
-        shell: pwsh
-        env:
-          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archives = @(Get-ChildItem -LiteralPath ./dist/windows -Filter '*.zip' -File)
-          if ($archives.Count -ne 1) { throw 'Expected exactly one Windows archive.' }
-          $archive = $archives[0]
-          $checksumPath = "$($archive.FullName).sha256"
-          $expected = ((Get-Content -LiteralPath $checksumPath -Raw).Trim() -split '\s+')[0]
-          $actual = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw 'Windows archive checksum mismatch.' }
-
-          $expanded = Join-Path $env:RUNNER_TEMP 'spacesuit-windows-package'
-          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded
-          $directories = @(Get-ChildItem -LiteralPath $expanded -Directory)
-          if ($directories.Count -ne 1 -or $directories[0].Name -ne 'payload') {
-            throw 'Expected the closed flat package layout and one payload directory.'
-          }
-          $manifest = Get-Content -LiteralPath (Join-Path $expanded 'release-manifest.json') -Raw |
-            ConvertFrom-Json -Depth 20
-          if ($manifest.schema -ne 'spacesuit.release-package/v2' -or
-              $manifest.sourceRevision -ne $env:SOURCE_REVISION -or
-              $manifest.target -ne 'x86_64-pc-windows-msvc') {
-            throw 'Embedded release manifest identity mismatch.'
-          }
-          foreach ($notice in @('THIRD_PARTY_NOTICES.txt', 'RUST_LIBRARY_LICENSES.html')) {
-            if ($notice -notin $manifest.files.path) { throw "Missing package attribution: $notice" }
-          }
-          foreach ($file in $manifest.files) {
-            $path = Join-Path $expanded ($file.path.Replace('/', '\'))
-            $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($digest -ne $file.sha256) { throw "Payload checksum mismatch: $($file.path)" }
-          }
-
-      - name: Install, reinstall and uninstall the extracted package
+      - name: Verify and exercise the exact Windows archive
         shell: pwsh
         env:
           SOURCE_REVISION: ${{ needs.source.outputs.revision }}
           PRODUCT_VERSION: ${{ needs.source.outputs.version }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $setup = Join-Path $env:RUNNER_TEMP 'spacesuit-windows-package/spacesuit-setup.exe'
-          $root = Join-Path $env:RUNNER_TEMP 'Spacesuit install check'
-          if (Test-Path -LiteralPath $root) { throw 'Installation check requires a fresh root.' }
-          $bin = Join-Path $root 'bin'
-          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-          try {
-            foreach ($attempt in 1..2) {
-              & $setup install --root $root
-              if ($LASTEXITCODE -ne 0) { throw "Installation attempt $attempt failed." }
-              $registeredPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-              $ownedEntries = @(($registeredPath -split ';') | Where-Object { $_ -ieq $bin })
-              if ($ownedEntries.Count -ne 1) { throw 'Installed bin must occur exactly once on user PATH.' }
-              $versionJson = & (Join-Path $bin 'spacesuit.exe') --version --format json
-              if ($LASTEXITCODE -ne 0) { throw 'Installed command did not run.' }
-              $identity = $versionJson | ConvertFrom-Json -Depth 20
-              if ($identity.product.sourceRevision -cne $env:SOURCE_REVISION -or
-                  $identity.product.productVersion -cne $env:PRODUCT_VERSION -or
-                  $identity.product.targetOs -cne 'windows' -or
-                  $identity.product.targetArchitecture -cne 'amd64') {
-                throw 'Installed command does not match the frozen Windows build.'
-              }
-              if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $machinePath) {
-                throw 'Installation changed machine PATH.'
-              }
-            }
-          }
-          finally {
-            & $setup uninstall --root $root
-            if ($LASTEXITCODE -ne 0) { throw 'Owned installation cleanup failed.' }
-          }
-          if (Test-Path -LiteralPath $root) { throw 'Uninstall left owned installation files behind.' }
-          if ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $userPath -or
-              [Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $machinePath) {
-            throw 'Uninstall did not restore the original PATH values.'
-          }
+          $archives = @(Get-ChildItem -LiteralPath ./dist/windows -Filter '*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected exactly one Windows archive.' }
+          ./tests/platform/windows/package-smoke.ps1 -Archive $archives[0].FullName -Revision $env:SOURCE_REVISION -ProductVersion $env:PRODUCT_VERSION
 
       - name: Upload the unsigned Windows package precheck
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -877,3 +818,239 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  windows-signed:
+    name: Signed Windows package
+    if: ${{ inputs.signed_packages }}
+    needs: [source, windows-checks, collaboration-payload]
+    runs-on: windows-2025
+    environment: release-signing
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-payload
+      - name: Authenticate with the release environment's Azure identity
+        uses: azure/login@8216e11d8cd9b42fe925c852af8e76311ff067ac # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build, sign and exercise the Windows package
+        shell: pwsh
+        env:
+          SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          WINDOWS_SIGNER_SUBJECT: ${{ vars.WINDOWS_SIGNER_SUBJECT }}
+          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+          PRODUCT_VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module ArtifactSigning -RequiredVersion 0.1.20 -Scope CurrentUser -Force -Repository PSGallery
+          cargo install cargo-about --version 0.9.2 --locked --features cli
+          if ($LASTEXITCODE -ne 0) { throw 'Notice tool installation failed.' }
+          ./packaging/windows/package.ps1 -OutputDirectory ./dist/windows -Sign
+          $archives = @(Get-ChildItem -LiteralPath ./dist/windows -Filter '*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected exactly one Windows archive.' }
+          ./tests/platform/windows/package-smoke.ps1 -Archive $archives[0].FullName -Revision $env:SOURCE_REVISION -ProductVersion $env:PRODUCT_VERSION -RequireSigned
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: spacesuit-windows-signed-${{ github.run_attempt }}
+          path: |
+            dist/windows/*.zip
+            dist/windows/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  macos-signed:
+    name: Signed macOS (${{ matrix.runner }})
+    if: ${{ inputs.signed_packages }}
+    needs: [source, collaboration-payload]
+    runs-on: ${{ matrix.runner }}
+    environment: release-signing
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - name: Check signing configuration before building
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_ID: ${{ vars.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+        run: |
+          for name in APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_APP_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_SIGNING_IDENTITY; do
+            test -n "${!name}" || { echo "Configure $name in release-signing." >&2; exit 1; }
+          done
+      - name: Check the native source
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-features
+          cargo install cargo-about --version 0.9.2 --locked --features cli
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-payload
+      - name: Sign, notarize and exercise the native DMG
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_ID: ${{ vars.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          SPACESUIT_COLLABORATION_BUNDLE: ${{ runner.temp }}/collaboration-payload/collaboration.bundle.json
+        run: |
+          set -euo pipefail
+          umask 077
+          certificate="$RUNNER_TEMP/spacesuit-signing.p12"
+          keychain="$RUNNER_TEMP/spacesuit-signing.keychain-db"
+          original_keychain=$(security default-keychain -d user | sed 's/^[[:space:]]*"//;s/"$//')
+          cleanup() {
+            status=$?
+            security default-keychain -d user -s "$original_keychain" || status=1
+            security list-keychains -d user -s "$original_keychain" || status=1
+            if [[ -f "$keychain" ]]; then security delete-keychain "$keychain" || status=1; fi
+            rm -f "$certificate" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          python3 -c 'import base64,os,pathlib,sys; pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ["APPLE_CERTIFICATE_P12"]))' "$certificate"
+          keychain_password=$(openssl rand -hex 24)
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" "$original_keychain"
+          security default-keychain -d user -s "$keychain"
+          xcrun notarytool store-credentials spacesuit-release --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
+          unset APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_APP_PASSWORD
+          bash tests/platform/macos/package-smoke.sh --signing-identity "$APPLE_SIGNING_IDENTITY" \
+            --notary-profile spacesuit-release --expected-team "$APPLE_TEAM_ID" \
+            --artifact-directory "$RUNNER_TEMP/native-macos"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: spacesuit-macos-signed-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-macos/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release-bundle:
+    name: Freeze signed release bundle
+    if: ${{ inputs.signed_packages }}
+    needs: [source, windows-signed, macos-signed, image, collaboration-payload]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: spacesuit-windows-signed-${{ github.run_attempt }}
+          path: dist/release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: spacesuit-macos-signed-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: dist/release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: dist/release
+      - name: Scan the exact source and native archives
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+      - name: Generate the native dependency inventory
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: Cargo.lock
+          format: cyclonedx
+          output: dist/release/dependencies.cdx.json
+      - name: Freeze source, reviewed notes and image identities
+        env:
+          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+          PRODUCT_VERSION: ${{ needs.source.outputs.version }}
+          BASE_DIGEST: ${{ needs.image.outputs.image_digest }}
+          HUB_DIGEST: ${{ needs.image.outputs.radio_hub_digest }}
+          CONTROLLER_DIGEST: ${{ needs.image.outputs.runtime_controller_digest }}
+          ENGINE_DIGEST: ${{ needs.image.outputs.network_engine_digest }}
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz --prefix=spacesuit/ "$SOURCE_REVISION" > dist/release/spacesuit-source.tar.gz
+          cp release/notes.md dist/release/release-notes.md
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          images = dict(zip(('spacesuit-base', 'spacesuit-radio-hub', 'spacesuit-runtime-controller', 'spacesuit-network-engine'),
+                            (os.environ[key] for key in ('BASE_DIGEST', 'HUB_DIGEST', 'CONTROLLER_DIGEST', 'ENGINE_DIGEST'))))
+          assert all(re.fullmatch(r'sha256:[0-9a-f]{64}', digest) for digest in images.values())
+          metadata = dict(sourceRevision=os.environ['SOURCE_REVISION'], version=os.environ['PRODUCT_VERSION'],
+                          candidateRun=int(os.environ['GITHUB_RUN_ID']), candidateAttempt=int(os.environ['GITHUB_RUN_ATTEMPT']), images=images)
+          pathlib.Path('dist/release/release.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+      - name: Attest native packages, source, inventory and image index identities
+        id: provenance
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3.3.0
+        with:
+          subject-path: dist/release/*
+      - name: Freeze and verify the complete bundle
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          cp "$PROVENANCE" dist/release/release-provenance.sigstore.jsonl
+          (cd dist/release && sha256sum * > SHA256SUMS)
+          PYTHONPATH=release python3 - <<'PY'
+          import hashlib, os, pathlib, public
+          root = pathlib.Path('dist/release')
+          digest = hashlib.sha256((root / 'SHA256SUMS').read_bytes()).hexdigest()
+          public.frozen_bundle(root, digest, os.environ['SOURCE_REVISION'], int(os.environ['GITHUB_RUN_ID']))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+              output.write(f'Reviewed publication input `checksums_sha256`: `{digest}`\n')
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: spacesuit-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
