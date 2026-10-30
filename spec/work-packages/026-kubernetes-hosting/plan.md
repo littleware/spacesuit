@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-27'
+updated: '2026-10-28'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-002-REMOTE, FR-CODEX-006-CONTROL, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-003-AUTHORITY, FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-002-SLACK-SOCKET]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
@@ -79,6 +79,109 @@ execution, live recovery timing or G12 result is claimed. Previously accepted
 manual K09 Desktop and phone results remain accepted. The harness is excluded
 from this production change. Temporary toolchains, caches and raw logs are
 disposable; only this concise record is retained in the canonical tree.
+
+## Corrected-build verification (2026-10-28)
+
+PR #217 is merged as `5521022c7593149980bde58b4b9c59ae97229c24`, with an
+identical tree to reviewed head `deb0ae2c67aa91f60bfa737f639b898f5e907a9b`.
+The corrected native ARM64 CLI and all four production images were rebuilt from
+that revision with official Codex 0.165.0 and current OS packages. Detailed
+immutable identities, commands, original failures, assertion-level evidence reuse
+and cleanup receipts stay in [harness PR #218](https://github.com/littleware/spacesuit/pull/218),
+targeting `feature/wp026-mac-validation-harness`; its fixture and workflow are
+excluded from main. This production follow-up changes only canonical status.
+
+Seven complete installed Kubernetes selections passed on the existing 8-GiB
+OrbStack cell: native model edit/restart/Pod replacement (688.296 s), automatic
+service recovery and connected clients (495.051 s), Controller loss (508.905 s),
+Hub loss (389.858 s), API observation loss (480.995 s), engine observation loss
+(426.411 s), and Controller-absence authority refusal (450.902 s). Each completed
+public uninstall and exact original node/namespace/PV and profile checks.
+
+The service check observed 70.059 seconds of healthy reuse and automatic service
+replacement 51.964 seconds after the eligible service-absence fault. The same
+compute, storage, SSH identity and thread survived; clients carrying earlier and
+later observations each completed a real edit and independent tests without
+observation agreement or uncertain replay. The separate metadata-only detector
+measurement records observed request totals and makes no full K25/CPU claim.
+
+Three existing direct-OrbStack selections passed against the corrected base:
+development/restrictive workspace and nested sandbox (5.673 s), exact runtime
+security (1.079 s), and the verified managed app-server transport (3.079 s).
+Each restored its exact Docker baseline. Candidate checks cover immutable/native
+identities, exact installed APK/SPDX inventories, reproduced workspace notices,
+original upstream notices/source references, MSRV and image-layer content scans.
+The five public-content tests passed. These are private-candidate checks, not
+the separate public-distribution or full WP-017/G9 release verdict.
+
+Native Windows Server 2025 checks of the same production revision passed 1,515
+tests with zero failures and 34 ignored; its native CLI reports Windows-AMD64.
+The native AMD64 installed continuation is still unproven. All four native images
+built successfully, but the installed attempt in run 40759909834 failed its
+shared-claim wait after 301.01 seconds. Bounded diagnostics showed DiskPressure
+on all three nodes, no memory pressure, and eviction of the storage helper and
+Engine Pods. Runner cleanup passed; the public removal helper could not inventory
+the Controller that had not yet been installed. No public-uninstall PASS is
+claimed for that failed attempt.
+
+The separate harness repair keeps explicit 2-GiB disk reserves and the existing
+memory/inode protections, verifies actual kubelet configuration, waits for cleared
+pressure and checks imported identities immediately before the unchanged case.
+It reuses the same-source successful native Hub build, because the installed
+selection uses only Base, Controller and Engine. Local workflow and trusted
+validation passed at harness `7c6239b` (44.629 seconds). GitHub refused to start
+[run 40767027803]([historical workflow run])
+because of an account payment or spending-limit problem. No runner or test was
+started. The repair's native execution therefore remains blocked by hosted-runner
+availability, not supplied by emulation, a fixture edit or previous successes.
+Full trusted production validation passed in 58.976 seconds before this
+evidence-only amendment; final committed-source validation follows its completion.
+
+The recorded impact review reuses unchanged installation, ownership, security,
+packet, update, resource and real-client assertions with their original artifact
+attribution. The genuine 0.163.0-to-0.164.0 update and complete `f400b71` K25
+campaign are not relabelled as new 0.165.0 execution. Desktop and phone results
+remain accepted; the owner is not asked to repeat them. The warm-start goal miss
+remains advisory. Phone interruption, SSH-only service repair, public distribution/
+signing and enabled-collaboration acceptance retain their explicit deferrals.
+G12 still requires the owner's bounded verdict after automatic closure.
+
+Mac cleanup restored the exact original Docker inventory (four containers,
+three images, three networks, zero volumes), all thirty original native-state
+file hashes and the SSH configuration. The owned cluster, builder/cache,
+fifteen volumes, seven images, toolchains and compiled outputs were removed.
+Completed generated validation views and logs were also removed (130,902,660
+bytes). The remaining small validation tooling and temporary harness checkout
+are disposable; final validation and cleanup receipts belong in the companion
+PRs. No task-owned Mac cluster, image, build cache or compiled output is retained.
+
+## Native Windows/AMD64 continuation (2026-10-28)
+
+The owner's request to complete the remaining automatic verification after PR
+#217 includes the recorded native Windows/AMD64 gap. Use the existing Windows
+Rust checks and native Kubernetes registration/work/restart/removal selection
+against frozen production `5521022c7593149980bde58b4b9c59ae97229c24`. The Mac
+cannot execute either native target. A narrowly selected hosted Windows job and
+native Linux AMD64 job are therefore justified under the repository's local-first
+rule; do not repeat the Mac campaign in hosted jobs.
+
+Keep this validation workflow on the harness branch. Its expected footprint is
+one workflow file, existing production tests, four disposable AMD64 images and
+one temporary three-node k3d fixture on the Linux runner. After the native Hub
+build passes, a radio-disabled installed retry rebuilds only the three images it
+actually uses and preserves the original Hub build attribution. The runner's
+private kubelet disk reserves may be set in absolute units for its preinstalled
+host filesystem, with actual read-back, preserved memory/inode protection and
+healthy-node/image-presence checks before product execution. Use the same official
+Codex 0.165.0 release selected for the corrected Mac build, synthetic credentials
+only, bounded jobs and no uploaded packages or build caches. Remove the owned
+cluster, volumes, builder and temporary files when the job finishes. Record the
+actual runner OS, architecture, resources, image identities, results and cleanup.
+The hosted Windows result is a native Windows build/contract check, not a new
+Windows 10 Desktop/phone observation. Preserve the accepted owner-client evidence
+and the original reference-cell identities in the assertion-level impact review.
+No new runtime, security boundary, dependency or production interface is added.
+This execution amendment does not itself establish a case PASS or G12 verdict.
 
 ## Final Mac verification follow-up (2026-10-26)
 
