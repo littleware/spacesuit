@@ -331,7 +331,7 @@ component, storage system, or generated evidence corpus is needed.
 
 WP-021's existing Mission Control and security suites and G10 join the final
 release checklist. Hosted builds and browser interaction cannot substitute
-for physical host/mobile results, signing, or the required sustained use.
+for physical host/mobile results or artifact signing.
 
 ## Architecture and design
 
@@ -553,12 +553,6 @@ public-distribution attestation step with M, without claiming it has passed.
 - Required skips and quarantines fail. Diagnostic quarantines require a bounded
   owner/issue/expiry record, and protected live-provider suites publish only
   redacted metadata.
-- Release dogfood requires ten macOS daily-use days, five substantive native
-  Windows workflows, and at least 100 aggregate active agent session-hours.
-  It also requires two distinct substantive real projects: one large
-  repository and a separate large multi-service Kubernetes project, each with
-  real build/test/run/debug work and an accepted substantive change, plus two
-  concurrent revisions of the same project with isolation evidence.
 
 ## Observability and operations
 
@@ -591,3 +585,24 @@ public-distribution attestation step with M, without claiming it has passed.
 - [ ] Owned docs, public-content manifest, claim bindings, assets, and package
   reports are synchronized.
 - [ ] Full validation and repository policy scans pass.
+
+## Owner-directed release completion — 2026-10-30
+
+The owner authorizes completing T009, including signed public pipeline code.
+The two recorded runtime findings and all physical Mac coverage are done, as
+confirmed by the owner. Sustained-use quotas and a separate aggregate release
+acceptance are removed; historical records keep their original attribution.
+G9 is an automated artifact/pipeline audit, not a new owner verdict requirement.
+Use the existing personal Apple Developer membership and Azure Artifact Signing
+under the owner's US individual identity. Account creation, paid resource
+provisioning, credentials and public visibility changes remain owner actions.
+
+Extend the existing native packagers and candidate workflow, retaining explicit
+unsigned prechecks. Sign both Windows executables before manifest hashing;
+notarize and staple both native Mac packages. Reuse the existing staging helper
+and current multiarchitecture candidate images for a manual public publisher.
+Check signatures on native runners, source/digest identity, successful scans,
+Homebrew publication and anonymous access before reporting completion. Missing
+credentials, failed checks, changed bytes and incomplete retries must fail.
+No runtime component, service, store, product interface or provider registry is
+added. Release-only helpers and focused tests are owned by T009.

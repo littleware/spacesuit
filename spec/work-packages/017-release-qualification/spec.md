@@ -168,7 +168,7 @@ realization.
 Given WP-002 through WP-016 are complete and WP-019 is complete and WP-020 is
 complete and WP-021 is implementation-complete and G1R G2 through G8 G8R and G10 are accepted
 When all required predecessor reports and the full release, security, failure,
-performance, documentation, packaging, supply-chain, and dogfood matrices pass
+performance, documentation, packaging, and supply-chain checks pass
 across two distinct substantive real projects including one large repository
 and a separate large multi-service Kubernetes project plus concurrent revisions
 with no claim beyond evidence
@@ -376,9 +376,6 @@ And no dependent package or contributed gate is unlocked
 - Validate `IFC-PLATFORM-PUBLIC-CONTENT-001`, publish the final README without a
   maturity note or legend, execute every runnable example, and reconcile all
   page, claim, and asset records with accepted evidence.
-- Complete at least ten macOS daily-use days, five substantive native-Windows
-  workflows, and 100 aggregate active agent session-hours on the fixed release
-  candidate. Idle and synthetic-only time does not count.
 - Run credential-bearing live Codex, Slack, and external-provider checks only
   on protected scheduled or release-candidate infrastructure; retain redacted
   metadata rather than user content.
@@ -471,7 +468,7 @@ Radio Hub, and Runtime Controller for both Linux AMD64 and ARM64. Unknown or
 missing platform digests and every unresolved high/critical finding, including
 those without a fix, fail. The unsigned Windows package remains explicitly a
 precheck. Final signatures, notarization, inventories, native journeys,
-rollback/uninstall, sustained use, and accepted G2/G8R/G10/G9 evidence must all
+rollback/uninstall and applicable implementation evidence must all
 precede final publication of the exact qualified artifacts.
 
 This correction changes the existing workflow and its release-evidence guide,
@@ -598,3 +595,33 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 ## REMOVED
 
 - None. Any removal requires an owner-ratified scope and trace amendment.
+
+## Owner-directed release completion â€” 2026-10-30
+
+The owner authorizes completing T009, including signed public pipeline code.
+The two recorded runtime findings and all physical Mac coverage are done, as
+confirmed by the owner. Sustained-use quotas and a separate aggregate release
+acceptance are removed; historical records keep their original attribution.
+G9 is an automated artifact/pipeline audit, not a new owner verdict requirement.
+Use the existing personal Apple Developer membership and Azure Artifact Signing
+under the owner's US individual identity. Account creation, paid resource
+provisioning, credentials and public visibility changes remain owner actions.
+
+Extend the existing native packagers and candidate workflow, retaining explicit
+unsigned prechecks. Sign both Windows executables before manifest hashing;
+notarize and staple both native Mac packages. Reuse the existing staging helper
+and current multiarchitecture candidate images for a manual public publisher.
+Check signatures on native runners, source/digest identity, successful scans,
+Homebrew publication and anonymous access before reporting completion. Missing
+credentials, failed checks, changed bytes and incomplete retries must fail.
+No runtime component, service, store, product interface or provider registry is
+added. Release-only helpers and focused tests are owned by T009.
+## Owner-directed release completion — 2026-10-30
+
+The owner authorizes completing T009 and confirms both recorded runtime
+findings and physical Mac coverage are done. No sustained-use quota, project
+corpus quota or separate aggregate owner release acceptance is required. G9
+records automatic artifact/pipeline checks only. Use the owner's existing
+Apple membership and US individual Azure Artifact Signing identity. Account
+setup, credentials and visibility changes remain owner actions. The plan and
+TC-SEC-PLATFORM-009 define signed publication and failure/retry verification.

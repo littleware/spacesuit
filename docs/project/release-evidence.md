@@ -35,8 +35,10 @@ Physical Apple Silicon with OrbStack has also completed the owner-selected
 Mac retests, including network admission, mutable Codex configuration, failed
 launch cleanup/retry, Hub recovery, managed resume, active-work reconnect,
 permissions and the unsigned package. The checkpoint links the exact issue-113
-results. Those observations do not qualify the other physical Mac/runtime
-combinations.
+results. On October 30, the owner confirmed all physical Mac/runtime
+coverage is complete. The owner also marked the two recorded stale-handle
+cleanup and direct-OrbStack cancellation findings done. This is owner-provided
+closeout, not a new automated test result.
 
 The [fixed-artifact report](../../spec/reports/work-packages/WP-017/fixed-artifacts-2026-09-25.md)
 identifies the local Windows 0.1.0 package built from merged `935a78753ba3`
@@ -50,7 +52,7 @@ Intel pass Rust and unsigned package checks at the same native source.
 Hosted Mac package checks are ephemeral unsigned prechecks. They do not
 supply retained final Mac packages, Developer ID trust, notarization or
 physical runtime evidence. Signing, public download/registry verification,
-remaining physical/mobile cells and final vulnerability checks remain open
+remaining mobile cells and final vulnerability checks remain open
 under the owner's recorded deferrals.
 
 ## Candidate automation
@@ -85,13 +87,11 @@ Windows archive creation runs independently of image publication and scans;
 its success does not make a failed image run pass. The archives remain
 explicitly unsigned prechecks.
 
-Final publication requires accepted release evidence for the exact artifacts,
-including signatures, Mac notarization, dependency inventories and notices,
-platform/client behavior, and installation/upgrade/rollback/uninstall. The
-checkpoint records the owner-deferred boundaries, including the older
-sustained-use criteria that still await specification reconciliation. No
-missing result is silently waived or counted as passed. Candidate automation
-alone cannot accept the final release gate, G9.
+Final publication verifies the exact signed artifacts, Mac notarization,
+dependency inventories, notices, image scans, transfer integrity, installation
+and ownership-safe removal. There is no sustained-use quota or separate
+aggregate owner release acceptance. G9 records automated pipeline checks;
+missing artifact checks still fail visibly.
 
 ## Release rule
 

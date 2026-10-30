@@ -39,8 +39,9 @@ related_adrs: [ADR-001, ADR-003, ADR-011, ADR-014, ADR-015, ADR-016, ADR-017, AD
 
 This cross-cutting specification makes `scope.yaml`, `platform-matrix.yaml`,
 and `gates.yaml` the release disposition contract. It defines how exact test,
-security, performance, supply-chain, documentation, and dogfood evidence earns
-a gate verdict without pretending draft behavior is implemented.
+security, performance, supply-chain, and documentation evidence supports
+accurate release claims without pretending draft behavior is implemented.
+G9 names the automated release-pipeline audit, not a separate owner acceptance.
 
 ## Public interfaces
 
@@ -59,7 +60,7 @@ a gate verdict without pretending draft behavior is implemented.
 4. Generate child-to-parent trace, contract-consumer, coverage, matrix, risk,
    public-content, and public-claim reports; reject orphans, divergent public
    surfaces, and evidence-free claims.
-5. Accept a gate only after the product owner records the `accepted` verdict.
+5. For implementation gates other than G9, accept a gate only after the product owner records the `accepted` verdict.
    `blocked` and `rejected` unlock nothing.
 6. Keep optional evaluations outside the required gate graph and unable to
    substitute evidence.
@@ -74,17 +75,10 @@ a gate verdict without pretending draft behavior is implemented.
    suites only on protected scheduled or release-candidate infrastructure,
    never on untrusted fork pull requests. Publish redacted metadata and result
    evidence, not prompts, answers, attachments, credentials, or user content.
-10. Complete release-candidate dogfood on at least ten macOS daily-use days,
-     five substantive native-Windows workflows, and 100 aggregate active agent
-     session-hours. Idle time, provider outage time, and synthetic soak without
-     user work do not count; failures and recoveries remain in the evidence.
-     The ledger covers at least two distinct substantive real projects: one
-     large repository and a separate large multi-service Kubernetes project.
-     Each project records real build, test, run or debug work and at least one
-     accepted substantive change; the corpus also exercises two concurrent
-     revisions of the same project without crossing workspace, session,
-     service, credential, or output state. Synthetic fixtures do not satisfy
-     these project requirements.
+10. Verify the release pipeline against the frozen artifacts. There is no
+    elapsed-use quota, project corpus quota, or separate aggregate owner
+    release-acceptance prerequisite. Existing functional and artifact checks
+    retain their own meaning.
 11. Generate macOS Bash and Zsh completion and native-Windows PowerShell
     completion from the same frozen command registry as help. Installation is
     explicit, completion performs no Spacesuit operation, and uninstall removes
@@ -152,10 +146,7 @@ a gate verdict without pretending draft behavior is implemented.
 - Logs: validation and gate commands with bounded secret-free output.
 - Metrics: coverage ratios, required-cell pass rate, performance distributions,
   unresolved defect/finding counts, risk disposition, quarantine count and
-  age, documentation claim conformance, dogfood days, substantive Windows
-  workflows, active session-hours, distinct substantive projects, repository
-  scale facts, Kubernetes service/workload topology, accepted changes, and
-  concurrent-revision outcomes.
+  age, documentation claim conformance, and artifact verification outcomes.
 - Traces: requirement to SPEC, TESTCASE, work package, gate, and evidence.
 
 ## Test hooks
@@ -164,3 +155,16 @@ a gate verdict without pretending draft behavior is implemented.
 - Seeded randomness/stable IDs: fixture IDs and report ordering are stable.
 - Fakes/stubs for external dependencies: only validator unit tests use fakes;
   required host/runtime/target evidence always uses real cells.
+
+## Signed artifact pipeline
+
+T009 signs Windows CLI/setup executables with Azure Artifact Signing and verifies
+the configured publisher and timestamp before computing v2 file hashes. Mac
+Developer ID signing, notarization, stapling and Gatekeeper checks run on both
+native architectures. An explicit unsigned precheck remains available. Public
+publication consumes frozen signed packages, the exact source and scanned image
+indices for Linux AMD64/ARM64. It checks native trust, checksum identity, tap
+results and anonymous access; immutable version conflicts fail without overwrite.
+Signing credentials are limited to the protected release environment; source
+must be a reviewed commit reachable from main. Repository/package visibility is
+never changed by this pipeline.

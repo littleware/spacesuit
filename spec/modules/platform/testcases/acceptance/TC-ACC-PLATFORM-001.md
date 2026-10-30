@@ -66,15 +66,9 @@ automated_by: []
    maximum 30-day expiry, and release disposition.
 7. Run protected live-provider and live-Codex suites without fork credentials
    and prove that only redacted metadata reaches reports.
-8. Verify the release-candidate dogfood ledger contains at least ten macOS
-   daily-use days, five substantive native-Windows workflows, and 100 aggregate
-   active agent session-hours, with failures and recovery outcomes retained.
-   Verify it covers at least two distinct substantive real projects: one large
-   repository and a separate large multi-service Kubernetes project. For each,
-   inspect scale/topology facts, real build/test/run/debug activity, and at
-   least one accepted substantive change. Run two revisions of the same project
-   concurrently and prove workspace, session, service, credential, and output
-   isolation.
+8. Verify signed package construction, publication preflight, exact artifact
+   transfer, failure handling and identical retry. No elapsed-use or project
+   corpus quota or separate aggregate owner acceptance is required.
 9. Generate and exercise Bash and Zsh completion on macOS and PowerShell
    completion on native Windows; compare candidates and descriptions with the
    frozen help registry and prove completion invokes no Spacesuit operation.
@@ -148,10 +142,6 @@ signing, notarization or physical runtime qualification.
 - No gate accepts a waiver, conditional verdict, stale artifact, or evidence from a later gate.
 - No required result is skipped or quarantined, and no live suite exposes user
   content or credentials.
-- The dogfood thresholds and qualitative corpus are met by real active work on
-  two distinct substantive projects rather than idle time, synthetic soak, or
-  fixtures; the large repository, separate multi-service Kubernetes project,
-  accepted changes, and concurrent revisions all have reviewable evidence.
 - Bash, Zsh, and PowerShell completion are deterministic, help-aligned, and
   side-effect free; Finder paths neither escape nor widen authority; macOS
   packages pass the complete trust and uninstall contract.
@@ -183,9 +173,6 @@ signing, notarization or physical runtime qualification.
   those accounts, including a fixture without optional administrator-provisioned
   restricted facilities.
 - One explicit external k3d target with exact identity, CNI, route, RBAC, and version facts; AKS fixtures remain deterministic contract inputs rather than required live-provider evidence.
-- One large real repository and one separate large real multi-service
-  Kubernetes project, with recorded scale/topology facts, ordinary development
-  workflows, accepted changes, and concurrent-revision fixtures.
 - Bash, Zsh, and PowerShell parser fixtures; native Windows PowerShell,
   `cmd.exe`, Windows Terminal, WSL-shim, and architecture-emulation fixtures;
   Finder path representations; and valid, unstapled, tampered, expired, and
@@ -195,7 +182,7 @@ signing, notarization or physical runtime qualification.
 
 - Signed gate reports, raw per-cell results, artifact digests, installation
   records, risk and quarantine reports, protected-live-run redaction report,
-  dogfood ledger, completion registry comparisons and no-execution traces,
+  publication verification, completion registry comparisons and no-execution traces,
   Windows shell/terminal identity plus native process-ancestry traces, Finder
   path decisions, macOS trust/uninstall receipts, and claim-to-evidence report.
 - Host process/elevation traces proving that installation, update, ordinary

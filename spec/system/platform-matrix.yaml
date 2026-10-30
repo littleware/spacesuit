@@ -304,7 +304,7 @@ version_window_policy:
     maximum, and fully tested host OS, local runtime, k3d, Kubernetes API,
     kubeconfig rewrite, and tool versions. Optional cloud evaluation records
     exact provider facts but is not release-blocking. Boundary versions and the
-    primary dogfood version are real-cell tested; versions outside the manifest fail
+    primary qualification version are real-cell tested; versions outside the manifest fail
     preflight.
   freeze_point: "The release-candidate compatibility manifest freezes before G9 testing begins."
   image_owned_codex: >-

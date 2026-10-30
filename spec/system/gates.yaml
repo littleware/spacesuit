@@ -277,7 +277,7 @@ gates:
     direct_contributors: ["WP-017"]
     report_owner_work_package: "WP-017"
     acceptance:
-      - "The full required platform, backend, security, failure-injection, performance, and sustained dogfood matrices pass, including two substantive projects: one large repository and one large multi-service Kubernetes project, plus concurrent revisions of the same project."
+      - "G9 records automated release-pipeline checks only. No elapsed-use quota, project corpus quota, or separate aggregate owner release acceptance is required. Existing implementation evidence and artifact checks retain their own scope."
       - >-
         The complete allow-and-deny corpus is replayed from every governed
         workload origin, with live enforcement-health loss and verified
