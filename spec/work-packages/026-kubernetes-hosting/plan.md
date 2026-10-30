@@ -5,7 +5,7 @@ title: Kubernetes hosting delivery and qualification
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-28'
+updated: '2026-10-30'
 spec_ref: spec/work-packages/026-kubernetes-hosting/spec.md
 requirements_impacted: [HLR-PLATFORM-011, FR-BACKEND-KUBERNETES-001-INSTALL, FR-BACKEND-KUBERNETES-002-LIFECYCLE, FR-BACKEND-KUBERNETES-003-INPUTS, FR-BACKEND-KUBERNETES-004-REMOTE, FR-BACKEND-KUBERNETES-005-ISOLATION, FR-BACKEND-KUBERNETES-006-OPERATIONS, NFR-PLATFORM-SEC-004, NFR-PLATFORM-REL-004, NFR-PLATFORM-OPS-005, FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-SEC-001, FR-CONFIGURATION-POLICY-006-AUTHORITY, FR-PROJECTIONS-004-SECRETS, FR-CONFIGURATION-POLICY-001-CONFIG, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-002-REMOTE, FR-CODEX-006-CONTROL, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-001-BINDING, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-003-AUTHORITY, FR-RADIO-006-DELIVERY, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-002-SLACK-SOCKET]
 interfaces_touched: [IFC-BACKEND-KUBERNETES-PROVIDER-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-CODEX-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
@@ -14,6 +14,25 @@ rollout_strategy: registered-runtime
 ---
 
 # Delivery plan
+
+## Owner closeout (2026-10-30)
+
+The owner directs completion of the release pipeline and closes the two
+previously recorded runtime problems: stale resource handles after a failed
+restart, and direct-OrbStack raw-exec cancellation. Physical Mac coverage is
+fully complete by owner confirmation. Record these as owner-reported completion;
+the historical failure observations remain accurate descriptions of their runs.
+No new runtime execution or production fix is claimed by this status edit.
+
+PR #220's Windows report at `4bb92bcb9b5b0c65482f1f97337b9fc941216680`
+supplies the native AMD64 installed assertion that the earlier hosted run could
+not execute. It also records the completed repaired Windows selections and
+trusted validation. PRs #220 and #218 are merged into the separate harness
+lineage; #219 is merged into main. No hosted duplicate or repeated accepted Mac,
+Desktop or phone campaign is required. The owner removes the separate release
+acceptance requirement; exact artifact signing, integrity and distribution
+verification continue under WP-017. Earlier dated checkpoint wording below
+does not reopen the closed items.
 
 ## Connected-client authority correction (2026-10-27)
 

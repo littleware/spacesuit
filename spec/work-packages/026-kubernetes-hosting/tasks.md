@@ -5,11 +5,21 @@ title: Kubernetes hosting implementation and verification tasks
 status: active
 owners: ['@emyhrer']
 created: '2026-10-06'
-updated: '2026-10-28'
+updated: '2026-10-30'
 plan_ref: spec/work-packages/026-kubernetes-hosting/plan.md
 ---
 
 # Ordered implementation tasks
+
+## Owner closeout (2026-10-30)
+
+The owner marks the recorded restart stale-handle/cleanup problem and direct
+OrbStack raw-exec cancellation problem done, and confirms that physical Mac
+coverage is fully complete. These are owner-reported completions, not new
+executions or an inferred production patch. Historical failed runs retain their
+original outcomes. The remaining work is the WP-017 release pipeline; these
+closed items and a separate release-acceptance exercise are not prerequisites
+to that work.
 
 ### Connected-client authority correction (2026-10-27)
 
@@ -363,6 +373,6 @@ The repair is implemented and affected-path qualification is retained locally.
      Report the combined safety/performance result and its identities, plus measured
      physical requests and phase durations alongside supported timing distributions;
      preserve partial-window qualifications and remove temporary instrumentation.
-- Status: in progress. The required Mac campaign, accepted Desktop/phone results, corrected-build recovery/control checks, direct-OrbStack checks and current native Windows workspace/CLI checks are complete. Candidate artifact checks and the assertion-level impact review are recorded in the plan and separate harness. The native AMD64 installed continuation remains blocked: its disk-pressure fixture repair is committed and locally validated, but GitHub rejected the retry before runner allocation because of an account payment or spending-limit problem. No Windows/AMD64 installed PASS is inferred from the Mac or Windows unit tests. The unchanged native case must pass after hosted execution is available. After that result and trusted validation, only the owner's bounded G12 verdict remains for this private-candidate scope. Existing public-release, phone-interruption and SSH-only-repair deferrals remain explicit. No G12 acceptance is recorded.
+- Status: complete for the owner-directed qualification closeout. PR #220 supplies the previously missing native Windows/AMD64 installed result on production `5521022c`, including Default/Strong lifecycle, sandboxing, retained restart and exact public removal. Repaired live inputs, Strong networking and the corrected authenticated-endpoint/client checks passed; native continuation passed with subsequently recovered cleanup. PR #220 was merged into #218, and #218 into the separate Mac harness branch. PR #219's earlier hosted-AMD64 blocker is superseded by that local evidence; no duplicate hosted run is required. The owner confirms physical Mac coverage complete and marks both recorded runtime problems done on October 30. Preserve original test identities, failures and manual-result attribution. Public artifact signing and delivery remain WP-017 pipeline work. This closeout does not invent a new test run or broaden the previously accepted phone-interruption, SSH-only-repair or optional-collaboration scope.
 - Definition of done:
   - All required cases pass on the frozen cell with exact cleanup. Any missing or failed behavior leaves G12 unaccepted; no additional cell or prior gate is implied.
