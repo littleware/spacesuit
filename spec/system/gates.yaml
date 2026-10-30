@@ -5,8 +5,10 @@ updated: "2026-08-30"
 
 verdicts:
   accepted: >-
-    Every prerequisite, criterion, and required real cell passes and the owner
-    accepts the immutable evidence report. Only this verdict unlocks dependents.
+    Every prerequisite, criterion, and required real cell passes. Implementation
+    gates require the owner to accept the immutable report; G9 records the
+    automated artifact/pipeline outcome without separate owner acceptance.
+    Only this verdict unlocks dependents.
   blocked: >-
     A prerequisite or required evidence item is unavailable. Nothing is
     unlocked and no scope is waived.
@@ -17,7 +19,7 @@ verdicts:
 
 rules:
   - "There is no conditional acceptance, waiver, reduced capability tree, or skipped required cell."
-  - "A gate report records immutable artifact revisions, exact platform and backend versions, plan fingerprints, commands, test IDs, failures, redaction results, and owner verdict."
+  - "A gate report records immutable artifact revisions, exact platform and backend versions, plan fingerprints, commands, test IDs, failures, redaction results, and the applicable outcome."
   - "A later gate cannot retroactively satisfy an earlier gate."
   - "Optional evaluation evidence cannot satisfy, reopen, weaken, or block any required release gate."
   - >-
@@ -48,11 +50,9 @@ rules:
     or release gate cannot be pulled forward through a shared testcase or a
     matrix-wide evidence field.
   - >-
-    A gate may remain a mandatory dependency of the final release gate without
-    being an entry gate for bounded release prequalification. Work completed
-    before that gate is accepted cannot claim, publish, or imply the final
-    release verdict, and every deferred cell remains mandatory for that
-    verdict.
+    Existing implementation gates retain their own evidence and scope. G9
+    records automated artifact/pipeline checks only and adds no separate
+    aggregate release-acceptance requirement.
 
 gates:
   - id: "G0"
@@ -252,28 +252,9 @@ gates:
     unlocks: []
 
   - id: "G9"
-    title: "v1 release qualification"
-    depends_on: ["G2", "G3", "G4", "G5", "G6", "G7", "G8", "G8R", "G10"]
-    required_work_packages:
-      - "WP-002"
-      - "WP-003"
-      - "WP-004"
-      - "WP-005"
-      - "WP-006"
-      - "WP-007"
-      - "WP-008"
-      - "WP-009"
-      - "WP-010"
-      - "WP-011"
-      - "WP-012"
-      - "WP-013"
-      - "WP-014"
-      - "WP-015"
-      - "WP-016"
-      - "WP-017"
-      - "WP-019"
-      - "WP-020"
-      - "WP-021"
+    title: "Release pipeline verification"
+    depends_on: []
+    required_work_packages: ["WP-017"]
     direct_contributors: ["WP-017"]
     report_owner_work_package: "WP-017"
     acceptance:
@@ -281,7 +262,7 @@ gates:
       - >-
         The complete allow-and-deny corpus is replayed from every governed
         workload origin, with live enforcement-health loss and verified
-        unchanged-plan recovery, before any release verdict is accepted.
+        unchanged-plan recovery, with exact results available to artifact audits.
       - "Packaging, update, compatibility, documentation, accessibility, links, examples, SBOM, signatures, provenance, licenses, notices, vulnerability, secret, and prohibited-content audits pass."
       - "Every retained first-party runtime component traces to a current requirement, is implemented in Rust, and requires no interpreted runtime or test/evidence system for product operation."
       - "Zero unresolved critical or high security findings and zero release-blocking functional defects remain."

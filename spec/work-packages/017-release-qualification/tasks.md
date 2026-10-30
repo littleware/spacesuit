@@ -136,7 +136,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      upstream-installation mutation.
   4. Freeze the immutable package report and submit only the declared contribution to each gate owner.
 - Definition of done:
-  - All checks pass, the package report is frozen, and the owner records an accepted, blocked, or rejected G9 verdict without automatically starting dependents.
+  - All applicable checks pass and the package report records their outcome. No separate aggregate owner G9 verdict is required.
 
 
 ### T007 - Qualify candidate images and independent Windows packages
@@ -278,26 +278,6 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   This supersedes the historical private-publisher blockers above. Public
   publication, signing and remaining owner-deferred acceptance are still open.
 
-## Owner-directed release completion â€” 2026-10-30
-
-The owner authorizes completing T009, including signed public pipeline code.
-The two recorded runtime findings and all physical Mac coverage are done, as
-confirmed by the owner. Sustained-use quotas and a separate aggregate release
-acceptance are removed; historical records keep their original attribution.
-G9 is an automated artifact/pipeline audit, not a new owner verdict requirement.
-Use the existing personal Apple Developer membership and Azure Artifact Signing
-under the owner's US individual identity. Account creation, paid resource
-provisioning, credentials and public visibility changes remain owner actions.
-
-Extend the existing native packagers and candidate workflow, retaining explicit
-unsigned prechecks. Sign both Windows executables before manifest hashing;
-notarize and staple both native Mac packages. Reuse the existing staging helper
-and current multiarchitecture candidate images for a manual public publisher.
-Check signatures on native runners, source/digest identity, successful scans,
-Homebrew publication and anonymous access before reporting completion. Missing
-credentials, failed checks, changed bytes and incomplete retries must fail.
-No runtime component, service, store, product interface or provider registry is
-added. Release-only helpers and focused tests are owned by T009.
 ## Owner-directed release completion — 2026-10-30
 
 T009 is authorized under the October 30 plan amendment. Record the runtime

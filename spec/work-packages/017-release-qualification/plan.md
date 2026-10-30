@@ -401,8 +401,8 @@ public-distribution attestation step with M, without claiming it has passed.
 - Hard work-package dependencies: WP-002, WP-003, WP-004, WP-005, WP-006,
   WP-007, WP-008, WP-009, WP-010, WP-011, WP-012, WP-013, WP-014,
   WP-015, WP-016, WP-019, WP-020, and WP-021.
-- Entry gates: G1R, G3, G4, G5, G6, G7, and G8. G2, G8R, and G10 remain mandatory
-  finalization dependencies for G9.
+- Entry gates: G1R, G3, G4, G5, G6, G7, and G8. Existing implementation
+  evidence is retained; no separate aggregate G9 owner acceptance is required.
 - Gate contributions: G9.
 - This package may make only the bounded additive Rust integration edits defined in the work-package registry when required by its owned implementation; it cannot refactor or change behavior owned by WP-002 or WP-003.
 - Contribution gates are outputs and never package start conditions.
@@ -586,7 +586,7 @@ public-distribution attestation step with M, without claiming it has passed.
   reports are synchronized.
 - [ ] Full validation and repository policy scans pass.
 
-## Owner-directed release completion — 2026-10-30
+## Owner-directed release completion - 2026-10-30
 
 The owner authorizes completing T009, including signed public pipeline code.
 The two recorded runtime findings and all physical Mac coverage are done, as
