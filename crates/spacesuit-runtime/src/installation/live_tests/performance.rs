@@ -1113,15 +1113,6 @@ fn native_rpc_summary_keeps_only_validated_metadata_and_marks_partial_capture() 
 }
 
 #[cfg(windows)]
-pub(super) fn codex_console(
-    project: &Id,
-    thread: &str,
-    continuation: Option<(&str, &mut dyn FnMut() -> bool)>,
-) -> f64 {
-    measured_codex_console(project, thread, continuation, None, false)
-}
-
-#[cfg(windows)]
 pub(super) fn continue_codex_console(
     project: &Id,
     thread: &str,

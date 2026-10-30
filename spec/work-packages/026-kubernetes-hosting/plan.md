@@ -15,6 +15,90 @@ rollout_strategy: registered-runtime
 
 # Delivery plan
 
+## Final Windows/AMD64 qualification (2026-10-28)
+
+The owner requests Windows/AMD64 qualification after production PR #216 and
+harness PR #215 merged. The initial `f4e26d32` candidate passed native Windows
+workspace tests, trusted full specification validation, formatting and five
+public-content checks. Its release builds were interrupted before installed
+qualification began. PR #217 then advanced production to `5521022c`. Freeze that
+current candidate and combine the separate `a92a6a21` harness with its production
+tree; include the connected-client authority changes in the impact review. Keep test wiring, adapters and
+concise results on the harness branch. Review the earlier Windows assertions
+against changed source, native architecture, client, image and cell facts; reuse
+only applicable evidence with its original identity and execute affected or
+unsupported assertions. The owner's completed Mac Desktop/phone checklist stays
+attributed to that report; do not reopen the deferred phone-interruption check.
+
+Use one new local three-node AMD64 k3d cell, four production candidate images,
+the existing harness and only the selected cases' small disposable fixtures.
+Build from the production tree with the current official Codex release and
+current OS packages. Bound node/build resources, preserve the current Docker
+workloads and native registrations, record exact ownership before faults, and
+remove only campaign-owned resources after public removal and independent checks.
+No new product interface, dependency, process or store is authorized by this
+qualification step. Keep raw output, credentials and build artifacts local.
+
+Run native Windows source checks, trusted specification validation and the
+selected installed journeys. Record changed-candidate applicability and missing
+assertions explicitly. The connected-client correction below supersedes the
+process-only counter requirement; do not retain that difference as a defect.
+Live service recovery/overhead, complete K32 supply-chain coverage and the final
+owner G12 verdict still require their own evidence. A passing Windows subset
+cannot close those requirements.
+
+Windows execution checkpoint (2026-10-28): production `5521022c` passed the
+native AMD64 lifecycle and public removal selections. Harness repairs completed
+the live-input repeat and native continuation assertions; a host crash interrupted
+the latter's cleanup, which resumed through public removal and exact independent
+checks. The complete Strong repeat passed all three protocol phases, peer restart,
+rebinding, fresh subject start and exact cleanup. Default packet and editor
+assertions passed before an obsolete identity-refusal expectation failed. The
+approved focused client repeat below passed the authenticated-destination
+operation, editor, native continuation and exact cleanup assertions. The original settings-lock
+holder and first restart error are not established; retained-object inspection
+identified the stale-handle cleanup block. The separate harness report preserves
+initial failures, recovered cleanup and nine pre-existing fixture SSH files lost
+before unique project IDs were introduced. All 150 surviving original files are
+checked before and after each repeat. Task Docker resources were removed and
+30.0 GiB of build output reclaimed; automatic approval review blocked remaining
+local scratch deletion. Preserve accepted Mac/manual results and
+keep T005-T008/G12 claims within their recorded boundaries.
+
+The owner directs a bounded repair and rerun of only the failed Windows checks:
+native continuation, live inputs, Default native/editor networking and Strong
+network rebinding. Compare each with the completed Mac assertion and fixture
+record. Kubernetes Strong restart is in scope under IFC-HOST-CONTROL-RUNTIME-002;
+the deferred WP-023 restriction concerns Docker-native remote Strong restart.
+Diagnose the unexplained settings-lock and restart/removal failures from the
+retained evidence and exact owned fixture before changing assertions. Repair the
+Windows console adapter and editor input, and use existing unique fixture IDs
+to avoid reusing pre-existing native SSH identities. Preserve current native
+files before execution and compare their bytes afterward. No replacement key
+can restore a lost identity. Retain the original failed removal request and
+ownership/quiescence checks; do not force-delete uncertain resources. Reuse the
+same bounded cell and artifacts, run focused checks for harness changes and the
+four failed installed selections, and preserve all prior passing results.
+No new service, interface, dependency or parallel verification campaign is added.
+
+The Default repeat passed both packet placements and editor edits, then exposed
+an obsolete harness expectation that peer-valued client observations deny a
+session. IFC-ENVIRONMENT-RADIO-SESSION-001 now requires the authenticated endpoint
+to remain authoritative while accepting differing observations. Update only the
+existing network actor helper: compare its returned identity with the independent
+fixture binding and issue one small owned result-drop operation, verifying its
+presence on that endpoint and absence on the peer before removal. Keep credential,
+host-key, forwarding and destination checks. Repeat the existing native Radio/client
+selection, reusing the completed packet assertions; add no new fixture or case.
+
+The owner approves this alignment while preserving completed Mac evidence. Keep
+its historical refusal result attributed to the pre-PR-217 contract and mark that
+single expectation superseded; retain the unaffected packet, SSH, editor, useful-work
+and cleanup observations. The corrected-build Mac service check already proves
+commands with differing app-server/generation observations, but did not repeat the
+peer-valued observation assertion. The focused Windows operation check supplies
+that current shared-boundary evidence without reopening the Mac campaign.
+
 ## Connected-client authority correction (2026-10-27)
 
 Owner direction: "If we are connected, any client can command an environment."
@@ -116,7 +200,7 @@ the separate public-distribution or full WP-017/G9 release verdict.
 
 Native Windows Server 2025 checks of the same production revision passed 1,515
 tests with zero failures and 34 ignored; its native CLI reports Windows-AMD64.
-The native AMD64 installed continuation is still unproven. All four native images
+The separate hosted native AMD64 attempt remains a failure. All four images
 built successfully, but the installed attempt in run 40759909834 failed its
 shared-claim wait after 301.01 seconds. Bounded diagnostics showed DiskPressure
 on all three nodes, no memory pressure, and eviction of the storage helper and
@@ -134,8 +218,13 @@ validation passed at harness `7c6239b` (44.629 seconds). GitHub refused to start
 because of an account payment or spending-limit problem. No runner or test was
 started. The repair's native execution therefore remains blocked by hosted-runner
 availability, not supplied by emulation, a fixture edit or previous successes.
-Full trusted production validation passed in 58.976 seconds before this
-evidence-only amendment; final committed-source validation follows its completion.
+The local Windows campaign has now supplied the same native AMD64 installed
+assertion on `5521022c`: Default/Strong registration, useful work, sandboxing,
+retained restart and exact public removal passed in 543.33 seconds. Native source
+checks passed 1,535 tests. A duplicate hosted retry is unnecessary; its original
+failure and unexecuted repair retain their identities. Full trusted production
+validation passed in 58.976 seconds before the Mac evidence amendment; the local
+Windows report records its independent validation and later harness checks.
 
 The recorded impact review reuses unchanged installation, ownership, security,
 packet, update, resource and real-client assertions with their original artifact

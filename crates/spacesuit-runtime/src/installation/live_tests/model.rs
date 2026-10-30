@@ -214,6 +214,7 @@ pub(super) fn model_command(project: &Id, thread: Option<&str>, prompt: &str) ->
     started.expect("actual upstream thread identity")
 }
 
+#[track_caller]
 pub(super) fn exec(project: &Id, argv: &[&str], success: bool) -> Vec<u8> {
     let output_limit = MODEL_OUTPUT_BYTES.to_string();
     let mut args = vec![
@@ -469,7 +470,7 @@ fn model_work(include_update: bool) {
     let fixture = installed_fixture("wp026-model-command", false);
     let project = fixture
         .runtime
-        .bind_project(Id::new("wp026-model-selection").unwrap());
+        .bind_project(unique_id("wp026-model-selection").unwrap());
     assert!(
         fixture
             .store

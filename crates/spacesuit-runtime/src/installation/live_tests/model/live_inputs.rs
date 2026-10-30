@@ -593,8 +593,8 @@ fn registered_live_auth_shares_only_selected_file_and_preserves_private_work() {
     let store = OperationsStore::for_current_user().unwrap();
     let name = Id::new("wp026-live-auth").unwrap();
     let projects = [
-        Id::new("wp026-live-first").unwrap(),
-        Id::new("wp026-live-second").unwrap(),
+        unique_id("wp026-live-first").unwrap(),
+        unique_id("wp026-live-second").unwrap(),
     ];
     assert!(
         load(&store, &name).unwrap().is_none()

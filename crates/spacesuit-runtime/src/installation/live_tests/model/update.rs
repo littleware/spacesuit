@@ -316,82 +316,74 @@ pub(super) fn observe_interactive_continuation(
         added_turns: None,
         observed_status: "unobserved",
     };
-    #[cfg(windows)]
-    use super::super::performance as console_adapter;
-    #[cfg(target_os = "macos")]
-    use super::super::mac as console_adapter;
-    console_adapter::codex_console(
-        project,
-        thread,
-        Some((prompt, &mut || {
-            let history = rpc(
-                provider,
-                connection,
-                "thread/read",
-                json!({"threadId":thread,"includeTurns":true}),
-            );
-            assert!(
-                history["thread"]["id"] == thread,
-                "interactive continuation changed thread"
-            );
-            let turns = history["thread"]["turns"].as_array().unwrap();
-            assert!(
-                turns.len() >= retained.len()
-                    && turns
-                        .iter()
-                        .zip(retained)
-                        .all(|(after, before)| after["id"] == before["id"]),
-                "interactive continuation lost or reordered retained turns"
-            );
-            let added = &turns[retained.len()..];
-            assert!(
-                added.len() <= 1,
-                "interactive continuation created multiple turns"
-            );
-            progress.validated_polls += 1;
-            progress.added_turns = Some(added.len());
-            progress.observed_status = match added.first() {
-                None => "no-turn",
-                Some(turn) => match turn["status"].as_str() {
-                    Some("inProgress") => "in-progress",
-                    Some("completed") => "completed",
-                    Some("failed") => "failed",
-                    Some("interrupted") => "interrupted",
-                    Some(_) => "other",
-                    None => "missing",
-                },
-            };
-            let Some(turn) = added.first() else {
-                return false;
-            };
-            assert!(
-                turn["error"].is_null()
-                    && turn["status"] != "failed"
-                    && turn["status"] != "interrupted",
-                "interactive model turn failed"
-            );
-            if turn["status"] != "completed" {
-                return false;
-            }
-            assert!(
-                turn["id"].as_str().is_some_and(|id| !id.is_empty())
-                    && turn["completedAt"].as_i64().is_some()
-            );
-            assert!(
-                turn["items"]
-                    .as_array()
-                    .unwrap()
+    super::super::performance::continue_codex_console(project, thread, prompt, &mut || {
+        let history = rpc(
+            provider,
+            connection,
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":true}),
+        );
+        assert!(
+            history["thread"]["id"] == thread,
+            "interactive continuation changed thread"
+        );
+        let turns = history["thread"]["turns"].as_array().unwrap();
+        assert!(
+            turns.len() >= retained.len()
+                && turns
                     .iter()
-                    .any(|item| item["type"] == "userMessage"
-                        && item["content"].as_array().is_some_and(|content| content
-                            .iter()
-                            .any(|input| input["type"] == "text" && input["text"] == prompt))),
-                "completed turn did not contain the submitted TUI prompt"
-            );
-            verify();
-            true
-        })),
-    );
+                    .zip(retained)
+                    .all(|(after, before)| after["id"] == before["id"]),
+            "interactive continuation lost or reordered retained turns"
+        );
+        let added = &turns[retained.len()..];
+        assert!(
+            added.len() <= 1,
+            "interactive continuation created multiple turns"
+        );
+        progress.validated_polls += 1;
+        progress.added_turns = Some(added.len());
+        progress.observed_status = match added.first() {
+            None => "no-turn",
+            Some(turn) => match turn["status"].as_str() {
+                Some("inProgress") => "in-progress",
+                Some("completed") => "completed",
+                Some("failed") => "failed",
+                Some("interrupted") => "interrupted",
+                Some(_) => "other",
+                None => "missing",
+            },
+        };
+        let Some(turn) = added.first() else {
+            return false;
+        };
+        assert!(
+            turn["error"].is_null()
+                && turn["status"] != "failed"
+                && turn["status"] != "interrupted",
+            "interactive model turn failed"
+        );
+        if turn["status"] != "completed" {
+            return false;
+        }
+        assert!(
+            turn["id"].as_str().is_some_and(|id| !id.is_empty())
+                && turn["completedAt"].as_i64().is_some()
+        );
+        assert!(
+            turn["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["type"] == "userMessage"
+                    && item["content"].as_array().is_some_and(|content| content
+                        .iter()
+                        .any(|input| input["type"] == "text" && input["text"] == prompt))),
+            "completed turn did not contain the submitted TUI prompt"
+        );
+        verify();
+        true
+    });
 }
 
 #[cfg(any(windows, target_os = "macos"))]

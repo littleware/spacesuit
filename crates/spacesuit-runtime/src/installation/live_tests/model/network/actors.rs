@@ -393,7 +393,7 @@ fn hub_handshake(
     env: &Environment,
     hub: &PodSelection,
     argv: &[String],
-    expected: &Environment,
+    observed: &Environment,
 ) {
     let client = &fixture.client;
     client.check_pod(&fixture.deployment, &env.pod).unwrap();
@@ -402,31 +402,52 @@ fn hub_handshake(
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     stream.set_deadline(deadline).unwrap();
-    let identity = serde_json::from_value(json!({"projectId":expected.project,"environmentId":expected.environment,"appServerId":expected.current.process.app_server_instance_id,"environmentGeneration":expected.current.environment_generation})).unwrap();
-    let session = EnvironmentSession::connect(
+    let identity = |environment: &Environment| {
+        serde_json::from_value(json!({
+            "projectId": environment.project,
+            "environmentId": environment.environment,
+            "appServerId": environment.current.process.app_server_instance_id,
+            "environmentGeneration": environment.current.environment_generation,
+        }))
+        .unwrap()
+    };
+    let mut session = EnvironmentSession::connect(
         stream.take_stdout().unwrap(),
         stream.take_stdin().unwrap(),
-        identity,
+        identity(observed),
+    )
+    .unwrap_or_else(|_| panic!("K15 Hub authenticated handshake failed"));
+    assert!(session.connection_generation() > 0);
+    assert_eq!(
+        session.identity(),
+        &identity(env),
+        "client observations changed the authenticated endpoint"
     );
-    let authorized = expected.environment == env.environment;
-    if authorized {
-        let session = session.unwrap_or_else(|_| panic!("K15 Hub authenticated handshake failed"));
-        assert!(session.connection_generation() > 0);
-        drop(session);
-    } else {
-        assert!(
-            session.is_err(),
-            "crossed environment identity acquired session access"
+    if observed.environment != env.environment {
+        let owned = unique_id("k15-session-target").unwrap();
+        let path = session.prepare_result_drop(owned.as_str()).unwrap();
+        pod_exec(fixture, &env.pod, &["test", "-d", &path], Vec::new(), true);
+        pod_exec(
+            fixture,
+            &observed.pod,
+            &["test", "!", "-e", &path],
+            Vec::new(),
+            true,
+        );
+        session.remove_result_drop(owned.as_str()).unwrap();
+        pod_exec(
+            fixture,
+            &env.pod,
+            &["test", "!", "-e", &path],
+            Vec::new(),
+            true,
+        );
+        eprintln!(
+            "K29 differing client observations kept the authenticated destination; owned operation isolated and removed"
         );
     }
-    let stderr = hub_exit(&mut stream, deadline, authorized);
-    assert!(
-        authorized
-            || std::str::from_utf8(&stderr)
-                .unwrap()
-                .lines()
-                .any(|line| line == "SES_IDENTITY")
-    );
+    drop(session);
+    let _ = hub_exit(&mut stream, deadline, true);
     client.check_pod(&fixture.deployment, hub).unwrap();
     client.check_pod(&fixture.deployment, &env.pod).unwrap();
 }
@@ -556,11 +577,11 @@ pub(super) fn default_off(fixture: &InstalledFixture, env: &Environment, peer: &
     }
     assert!(
         observe() == before,
-        "session denials changed collaboration state"
+        "client observations changed collaboration state"
     );
     assert!(
         routes() == routing_before,
-        "session denials changed routing"
+        "client observations changed routing"
     );
 }
 
