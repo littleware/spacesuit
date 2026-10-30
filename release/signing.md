@@ -41,10 +41,13 @@ keys. Apply the owner's chosen environment reviewers before enabling writes.
 
 ## Azure Artifact Signing
 
-1. In the existing subscription, create a Basic Artifact Signing account in a
-   supported region and complete **individual Public Trust identity validation**.
-   The owner has confirmed US eligibility. Creating the account incurs the
-   service's subscription charge; confirm the current price before provisioning.
+1. Select the owner's intended personal Azure subscription before provisioning.
+   Individual validation requires an **Individual** billing account whose legal
+   name and sold-to address match the owner's identification. Create a Basic
+   Artifact Signing account in a supported region and complete **individual
+   Public Trust identity validation**. The owner has confirmed US eligibility.
+   Creating the account incurs the service's subscription charge; confirm the
+   current price before provisioning.
 2. Create a Public Trust certificate profile from that validated identity.
 3. Create a Microsoft Entra application/service principal for this repository's
    release workflow. Add a GitHub OIDC federated credential with issuer
