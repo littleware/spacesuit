@@ -606,3 +606,14 @@ Homebrew publication and anonymous access before reporting completion. Missing
 credentials, failed checks, changed bytes and incomplete retries must fail.
 No runtime component, service, store, product interface or provider registry is
 added. Release-only helpers and focused tests are owned by T009.
+
+The owner additionally requires complete Homebrew feature parity, including
+Slack agent collaboration. The source-built formula consumes the exact Linux
+collaboration bundle from the signed candidate, validates it with the existing
+bundle verifier, and installs it beside the native CLI. Its `post_install`
+adapter writes the existing macOS installation-manifest format after bottle
+relocation, binding the canonical prefix, CLI and bundle hashes. No runtime
+schema or relaxation of the installed-payload checks is needed. Homebrew
+retains installation/removal ownership. Publish verified candidate assets as
+a non-latest prerelease first so the formula's checksummed resource can be
+built; require both published-bottle checks before final release promotion.

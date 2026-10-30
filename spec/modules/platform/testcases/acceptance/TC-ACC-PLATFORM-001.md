@@ -188,3 +188,15 @@ signing, notarization or physical runtime qualification.
 - Host process/elevation traces proving that installation, update, ordinary
   operation, and removal requested no administrator action.
 - Zero unexplained skips, unsupported substitutions, proprietary first-party requirements, or stale public claims.
+
+## Homebrew feature parity
+
+On both native Mac architectures, the source build and poured bottle include
+the same two-architecture collaboration bundle as the signed candidate.
+After install/reinstall and bottle relocation, the existing installation
+manifest identifies the canonical prefix and hashes the installed CLI and
+bundle. Verify the complete bundle with the existing payload verifier, notices,
+completions and CLI source identity. Removing the formula removes its owned
+files. Homebrew does not omit ordinary Slack controls or Slack agent
+collaboration. Real provider collaboration remains covered by its owning
+acceptance scenario; packaging checks do not substitute for that behavior.

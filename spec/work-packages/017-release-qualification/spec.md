@@ -574,8 +574,12 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `SPEC-PLATFORM-001-RELEASE`: remove sustained-use quotas and the separate
+  aggregate owner verdict; specify the signed artifact/publication pipeline.
+
 - `TC-ACC-PLATFORM-001`: add Homebrew installation, identity and owned-removal
-  checks for T009 using the same Mac release artifacts.
+  checks for T009, including complete collaboration payload delivery and the
+  existing installation-manifest binding after bottle relocation.
 - `TC-SEC-PLATFORM-009`: add the direct native/image notice presence,
   attribution, manifest-binding and missing-input checks for checkpoint H.
 
@@ -585,11 +589,13 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 - WP-017 is the sole canonical TESTCASE-linkage synchronization owner. It verifies frozen package reports, then finalizes each canonical `automated_by` and evidence link without taking over another package's automation source or report.
 - WP-017 adds no parallel package-local TESTCASE automation; it consumes the frozen direct and replay results produced by predecessor packages and writes only its release report plus canonical linkage updates.
-- No requirement, interface, detailed specification, or ADR behavior changes are authorized by this implementation package.
+- The October 30 amendment authorizes the directly named release SPEC and
+  testcase changes. No product runtime interface or ADR change is authorized.
 
 ## REMOVED
 
-- None. Any removal requires an owner-ratified scope and trace amendment.
+- Sustained-use quotas, the substantive-project corpus quota, and a separate
+  aggregate owner release-acceptance requirement, by October 30 owner direction.
 
 ## Owner-directed release completion — 2026-10-30
 
