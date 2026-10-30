@@ -91,6 +91,11 @@ Add `--stage-only` to prepare the public prerelease before the tap is ready;
 omit the tap head/run for that phase. Add `--execute` only for deliberate
 remote writes. No public mutation occurs by default.
 
+Prefer the public workflow for writes: its repository token creates the version
+tag without starting another candidate build. A local publisher using a personal
+token can trigger the existing version-tag candidate workflow; use that route
+only when the additional build is intended.
+
 GitHub/GHCR do not provide a transaction across releases and four image tags.
 An interrupted upload leaves a draft; an anonymous-download failure leaves a
 prerelease. An interruption during final image promotion may leave some aliases
