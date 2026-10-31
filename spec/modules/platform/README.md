@@ -18,7 +18,7 @@ concerns rather than artificial modules.
 
 Detailed specifications:
 
-- `SPEC-PLATFORM-001-RELEASE`: gate, matrix, evidence, quarantine, dogfood, and
+- `SPEC-PLATFORM-001-RELEASE`: gate, matrix, evidence, quarantine, and
   release qualification.
 - `SPEC-PLATFORM-002-DOCUMENTATION`: README editorial contract, documentation
   information architecture, claim ownership, and visual system.

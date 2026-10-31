@@ -1,10 +1,12 @@
 # Work-package execution index
 
-Current qualification status and remaining work are reconciled in the
-[September 24 release checkpoint](../reports/work-packages/WP-017/status-checkpoint-2026-09-24.md).
-The owner-selected physical Apple Silicon/OrbStack checks and issue-113 repairs
-are complete. Broader package/gate acceptance is still distinct from those
-bounded results; the original dependency graph below is unchanged.
+The [October 30 release preparation](../reports/work-packages/WP-017/public-pipeline-2026-10-30.md)
+records the current release-pipeline work. The owner has completed the recorded
+runtime findings and physical Mac coverage. Sustained-use quotas and separate
+aggregate release acceptance are removed. G9 records automatic artifact and
+pipeline checks; implementation gates retain their own scope. The
+[September 24 checkpoint](../reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
+retains the earlier evidence and its original attribution.
 
 Status: G0 is owner-accepted. WP-001's bounded CLI, Desktop, direct Radio, and
 same-app-server/same-thread feasibility checks passed in the frozen cell, and
@@ -19,11 +21,10 @@ Full cross-platform containment remains
 release-blocking at G9. WP-019's bounded direct Radio
 app-server feasibility check passed and G1R is accepted; Slack/provider
 qualification was deferred at that feasibility stage. Physical
-Apple Silicon/OrbStack evidence has since been recorded; remaining G2 and G8R
-cells are identified in the checkpoint. Windows and platform-independent
-WP-017 prequalification remains authorized. G2 and G8R remain mandatory
-dependencies of G9, so neither
-G9 nor v1 can be accepted or published until those deferred cells pass.
+Apple Silicon/OrbStack evidence has since been recorded, and the owner
+confirmed the physical Mac coverage complete on October 30. WP-017 T009 is
+authorized to finish signing and distribution. The pipeline checks the actual
+artifacts and delivery; it adds no separate aggregate gate-acceptance step.
 Every production package remains subject to its declared gates and hard
 dependencies.
 
@@ -94,12 +95,12 @@ this correction before completion.
 - A **gate contribution** is evidence produced by the package. It is an output,
   never an implicit start condition for that same package.
 - A **gate report owner** aggregates the required frozen package reports and
-  records the owner verdict. Owning a gate report does not transfer ownership
+  records the applicable verdict; G9 records the automated pipeline outcome.
+  Owning a gate report does not transfer ownership
   of another package's code or evidence.
-- A **finalization gate** may remain mandatory for G9 without blocking bounded
-  WP-017 prequalification on already accepted platforms. It is not waived,
-  inferred, or replaced, and no release verdict may be claimed before it is
-  accepted.
+- Implementation gates retain their declared prerequisites and evidence.
+  G9 does not add a separate aggregate acceptance prerequisite; signed-artifact
+  and publication checks must still actually pass.
 
 A package is eligible to start only when all of its hard dependencies are
 complete and all of its entry gates are accepted. The effective sequence is:
@@ -167,10 +168,7 @@ flowchart TD
 
   G3 -->|"Windows-first prequalification"| W017["WP-017 Release qualification"]
   G8 --> W017
-  W017 --> G9{{"G9 accepted"}}
-  G2 -->|"required for final G9"| G9
-  G8R -->|"required for final G9"| G9
-  G10 -->|"required for final G9"| G9
+  W017 --> G9{{"Artifact and pipeline checks pass"}}
   G9 --> V1["v1 release"]
   W021 -. "integration dependency; owner redesign preparation" .-> W022["WP-022 provider-owned agent communication"]
   W022 --> G11{{"G11 accepted"}}
@@ -202,10 +200,10 @@ after their own complete front doors are satisfied.
 | [WP-011](011-docker-and-registry/spec.md): explicit host deny/raw, optional resource-limited private engine, GPU passthrough, runtime security, persistence, and bounded ordered cleanup; mediated host access deferred and managed registries excluded | `WP-004`, `WP-005`, `WP-009`, `WP-010` | `G5` | `G6` | `G6` |
 | [WP-012](012-kubernetes-target-access/spec.md): kubeconfig seed/rewrite plus agent-created local-k3d and fresh-environment reconnection | `WP-002`, `WP-003`, `WP-008`, `WP-011` | `G5` | `G7` | `G7` |
 | [WP-013](013-concurrency-pools-leases/spec.md): focused proof that multiple independently owned Spacesuit environments run and clean up without crossing | `WP-005`, `WP-011` | `G6` | `G8` | `G8` |
-| [WP-014](014-macos-conformance/spec.md): Apple Silicon and Intel macOS conformance, packaging, recovery, and sustained dogfood | `WP-001`, `WP-002`, `WP-003`, `WP-004`, `WP-005`, `WP-006`, `WP-007` | `G1` | `G2` | `G2` |
-| [WP-015](015-windows-conformance/spec.md): native Windows 10 x64 conformance, real VS Code Dev Containers entry, Spacesuit self-host development, packaging, recovery, and sustained dogfood | `WP-001`, `WP-002`, `WP-003`, `WP-004`, `WP-005`, `WP-006`, `WP-007`, `WP-008`, `WP-009`, `WP-010`, `WP-011`, `WP-012`, `WP-013`, `WP-016` | `G1` | `G3` | `G3` |
+| [WP-014](014-macos-conformance/spec.md): Apple Silicon and Intel macOS conformance, packaging, and recovery | `WP-001`, `WP-002`, `WP-003`, `WP-004`, `WP-005`, `WP-006`, `WP-007` | `G1` | `G2` | `G2` |
+| [WP-015](015-windows-conformance/spec.md): native Windows 10 x64 conformance, real VS Code Dev Containers entry, Spacesuit self-host development, packaging, and recovery | `WP-001`, `WP-002`, `WP-003`, `WP-004`, `WP-005`, `WP-006`, `WP-007`, `WP-008`, `WP-009`, `WP-010`, `WP-011`, `WP-012`, `WP-013`, `WP-016` | `G1` | `G3` | `G3` |
 | [WP-016](016-operations-recovery-update-cleanup/spec.md): real list/stop/sync/auth-refresh plus doctor, diagnostics, recovery, export, retention, and ownership-proven cleanup; native update/rollback stays package-owned | `WP-002`, `WP-003`, `WP-005`, `WP-008` | `G1` | `G4` | `G4` |
-| [WP-017](017-release-qualification/spec.md): Windows-first and platform-independent prequalification followed by full security, platform, Radio, failure, documentation, supply-chain, dogfood, and v1 qualification | `WP-002`, `WP-003`, `WP-004`, `WP-005`, `WP-006`, `WP-007`, `WP-008`, `WP-009`, `WP-010`, `WP-011`, `WP-012`, `WP-013`, `WP-014`, `WP-015`, `WP-016`, `WP-019`, `WP-020`, `WP-021` | `G1R`, `G3`, `G4`, `G5`, `G6`, `G7`, `G8`; `G2`, `G8R`, and `G10` remain mandatory for final `G9` | `G9` | `G9` |
+| [WP-017](017-release-qualification/spec.md): Windows-first and platform-independent prequalification followed by full security, platform, Radio, failure, documentation, supply-chain, and signed release-pipeline verification | `WP-002`, `WP-003`, `WP-004`, `WP-005`, `WP-006`, `WP-007`, `WP-008`, `WP-009`, `WP-010`, `WP-011`, `WP-012`, `WP-013`, `WP-014`, `WP-015`, `WP-016`, `WP-019`, `WP-020`, `WP-021` | T009 owner-authorized October 30; existing implementation gates retain their own scope | `G9` | `G9` |
 | [WP-019](019-radio-feasibility/spec.md): bounded direct Radio app-server control, native steer/interrupt, conditional path metadata, and ordered same-thread reuse | `WP-001` | `G1` | `G1R` | `G1R` |
 | [WP-020](020-radio-and-slack/spec.md): production provider-neutral Radio, trusted service, Slack adapter, safe attachments, and native Rust app-server driver | `WP-002`, `WP-003`, `WP-005`, `WP-006`, `WP-007`, `WP-008`, `WP-009`, `WP-010`, `WP-019` | `G1`, `G1R`, `G5` | `G8R` | `G8R` |
 | [WP-021](021-multi-project-mission-control/spec.md): installation-scoped unprivileged Radio Hub, optional isolated Runtime Controller, private agent sessions, and single-owner multi-project Slack Mission Control | `WP-013`, `WP-016`, `WP-020` | `G1R`, `G5`, `G6`, `G8`; owner activation recorded | `G8R`, `G10` | `G10` |
@@ -272,16 +270,15 @@ through `spacesuit launch` in v1. WP-023 will add the remote equivalent only
 after an owner-approved design connects the Runtime Controller to the native
 fresh-admission authority without adding a general lifecycle or policy API.
 
-## G9 aggregation
+## G9 pipeline verification
 
-WP-017 is the sole direct contributor to and report owner for G9. It may run
-Windows and platform-independent prequalification after its declared entry
-gates are accepted. Before any G9 verdict, it consumes the immutable package
-reports from WP-002 through WP-016 plus WP-019 through WP-021, and the accepted
-G1R, G2-G8, G8R, and G10 gate reports, then completes the release matrix.
-Earlier packages retain their original contribution gates; reusing their
-accepted evidence at G9 does not relabel them as G9 contributors or reopen an
-earlier verdict.
+WP-017 is the sole direct contributor to and report owner for G9. T009 is
+owner-authorized to finish the signed release pipeline. G9 records its
+automated artifact and distribution checks without sustained-use quotas or a
+separate aggregate owner verdict. Existing package and platform evidence keeps
+its original attribution; reusing it does not relabel contributors or reopen
+earlier results. Signed packages and public delivery are claimed only after
+the corresponding checks pass.
 
 Package reports live under
 `spec/reports/work-packages/WP-NNN/`. A designated gate owner writes

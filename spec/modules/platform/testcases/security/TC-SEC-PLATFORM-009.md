@@ -148,3 +148,16 @@ SBOM, provenance, license, notice, or vulnerability release checks. The
 applicable production and distribution packages add those unchanged steps,
 and WP-017 accumulates all frozen results and finalizes canonical linkage.
 This testcase remains in review until that full evidence set passes.
+
+## Signed public publication
+
+Verify that missing signing configuration fails before package output; both
+Windows executables have a valid timestamped signature from the configured
+publisher before hashes are frozen. Verify notarized/stapled Mac artifacts on
+both architectures. Exercise altered package bytes, wrong source/target, missing
+platform images, failed candidate checks, incomplete Homebrew publication and
+conflicting version tags. Identical retries may fill missing draft assets and
+reuse matching images; failures must not report a complete public release.
+Verify final package downloads and both image architectures without maintainer
+credentials. These are artifact checks, with no sustained-use quota or separate
+aggregate owner acceptance.

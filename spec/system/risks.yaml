@@ -247,7 +247,7 @@ risks:
     likelihood: "medium"
     impact: "high"
     trigger: "Warm attach, cached cold start, status, reconnect, controller overhead, queue growth, or resource use misses its ratified budget."
-    mitigation: "Per-cell distributions, phase timing, provider-delay separation, profiling, bounded caches and queues, and release-candidate dogfood."
+    mitigation: "Per-cell distributions, phase timing, provider-delay separation, profiling, bounded caches and queues, and targeted release-candidate verification."
     stop_or_release_condition: "A missed release-blocking budget or unbounded resource path blocks release."
     requirements: ["NFR-PLATFORM-PERF-001", "NFR-PLATFORM-PERF-002"]
     adrs: ["ADR-012"]

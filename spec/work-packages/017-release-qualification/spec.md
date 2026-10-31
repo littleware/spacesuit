@@ -129,9 +129,9 @@ WP-017 delivers this outcome: Qualify and publish v1 only when every requirement
 
 It may start bounded Windows and platform-independent prequalification only
 after every hard work-package dependency and entry gate listed below is
-complete or accepted. G2, G8R, and G10 remain mandatory finalization dependencies of
-G9: their owner-deferred macOS cells block a G9/v1 verdict, but do not block
-work that can be proven independently on Windows. A failed or unavailable
+complete or accepted. The owner confirmed physical Mac completion on October 30. G9 records
+automatic artifact/pipeline verification and requires no separate aggregate
+owner verdict. A failed or unavailable
 criterion never authorizes reduced scope, silent fallback, or a weaker
 realization.
 
@@ -168,9 +168,7 @@ realization.
 Given WP-002 through WP-016 are complete and WP-019 is complete and WP-020 is
 complete and WP-021 is implementation-complete and G1R G2 through G8 G8R and G10 are accepted
 When all required predecessor reports and the full release, security, failure,
-performance, documentation, packaging, supply-chain, and dogfood matrices pass
-across two distinct substantive real projects including one large repository
-and a separate large multi-service Kubernetes project plus concurrent revisions
+performance, documentation, packaging, and supply-chain checks pass
 with no claim beyond evidence
 Then the package records a successful outcome without broadening any frozen contract
 And every declared test and required package cell produces reviewable evidence
@@ -183,7 +181,7 @@ Given every WP-017 hard dependency is implementation-complete and G1R G3 G4 G5 G
 And the owner has deferred the remaining G2 and G8R native-macOS cells
 When Windows and platform-independent release checks run
 Then their exact results are retained as WP-017 prequalification evidence
-And G2 G8R G10 G9 and v1 remain unaccepted until every deferred required cell passes
+And the result states its tested artifact scope without a separate aggregate release acceptance
 ```
 
 ### Scenario 2: Required behavior fails or is unverifiable
@@ -350,14 +348,12 @@ And no dependent package or contributed gate is unlocked
 - `G8` must be accepted before this package starts.
 - `G1R` must be accepted before this package starts.
 
-### Finalization gates
+### Finalization
 
-- `G2` must be accepted before this package can submit or imply a `G9` verdict.
-- `G8R` must be accepted before this package can submit or imply a `G9` verdict.
-- `G10` must be accepted before this package can submit or imply a `G9` verdict.
-- Deferral authorizes only independently provable Windows and
-  platform-independent prequalification; it does not waive, replace, infer,
-  or weaken any finalization gate.
+Existing implementation gates retain their own evidence and ownership.
+The October 30 owner direction removes a separate aggregate release-acceptance
+verdict. T009 completes when its signed artifact and publication checks pass;
+G9 records those automated outcomes.
 
 ### Gate contributions
 
@@ -366,8 +362,7 @@ And no dependent package or contributed gate is unlocked
 ### Required cells and evidence scope
 
 - Run independently provable Windows and platform-independent cells while the
-  owner-deferred macOS cells remain pending; retain exact failures and skips
-  and make no aggregate release claim.
+  artifact-signing configuration is pending; retain exact failures and skips.
 - Replay every required matrix cell on real hosts and targets, freeze exact version windows and reference hardware, and bind all evidence to signed immutable release artifacts.
 - Replay the required Slack-first Radio corpus on every declared macOS and
   native-Windows cell, including native Rust app-server operations, principal denials,
@@ -376,9 +371,6 @@ And no dependent package or contributed gate is unlocked
 - Validate `IFC-PLATFORM-PUBLIC-CONTENT-001`, publish the final README without a
   maturity note or legend, execute every runnable example, and reconcile all
   page, claim, and asset records with accepted evidence.
-- Complete at least ten macOS daily-use days, five substantive native-Windows
-  workflows, and 100 aggregate active agent session-hours on the fixed release
-  candidate. Idle and synthetic-only time does not count.
 - Run credential-bearing live Codex, Slack, and external-provider checks only
   on protected scheduled or release-candidate infrastructure; retain redacted
   metadata rather than user content.
@@ -471,7 +463,7 @@ Radio Hub, and Runtime Controller for both Linux AMD64 and ARM64. Unknown or
 missing platform digests and every unresolved high/critical finding, including
 those without a fix, fail. The unsigned Windows package remains explicitly a
 precheck. Final signatures, notarization, inventories, native journeys,
-rollback/uninstall, sustained use, and accepted G2/G8R/G10/G9 evidence must all
+rollback/uninstall and applicable implementation evidence must all
 precede final publication of the exact qualified artifacts.
 
 This correction changes the existing workflow and its release-evidence guide,
@@ -582,8 +574,12 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `SPEC-PLATFORM-001-RELEASE`: remove sustained-use quotas and the separate
+  aggregate owner verdict; specify the signed artifact/publication pipeline.
+
 - `TC-ACC-PLATFORM-001`: add Homebrew installation, identity and owned-removal
-  checks for T009 using the same Mac release artifacts.
+  checks for T009, including complete collaboration payload delivery and the
+  existing installation-manifest binding after bottle relocation.
 - `TC-SEC-PLATFORM-009`: add the direct native/image notice presence,
   attribution, manifest-binding and missing-input checks for checkpoint H.
 
@@ -593,8 +589,20 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 - WP-017 is the sole canonical TESTCASE-linkage synchronization owner. It verifies frozen package reports, then finalizes each canonical `automated_by` and evidence link without taking over another package's automation source or report.
 - WP-017 adds no parallel package-local TESTCASE automation; it consumes the frozen direct and replay results produced by predecessor packages and writes only its release report plus canonical linkage updates.
-- No requirement, interface, detailed specification, or ADR behavior changes are authorized by this implementation package.
+- The October 30 amendment authorizes the directly named release SPEC and
+  testcase changes. No product runtime interface or ADR change is authorized.
 
 ## REMOVED
 
-- None. Any removal requires an owner-ratified scope and trace amendment.
+- Sustained-use quotas, the substantive-project corpus quota, and a separate
+  aggregate owner release-acceptance requirement, by October 30 owner direction.
+
+## Owner-directed release completion — 2026-10-30
+
+The owner authorizes completing T009 and confirms both recorded runtime
+findings and physical Mac coverage are done. No sustained-use quota, project
+corpus quota or separate aggregate owner release acceptance is required. G9
+records automatic artifact/pipeline checks only. Use the owner's existing
+Apple membership and US individual Azure Artifact Signing identity. Account
+setup, credentials and visibility changes remain owner actions. The plan and
+TC-SEC-PLATFORM-009 define signed publication and failure/retry verification.

@@ -8,6 +8,12 @@ fail() {
 
 homebrew=false
 artifact_directory=
+signing_identity=
+notary_profile=
+expected_team=
+input_package=
+expected_manifest=
+expected_revision=
 while (($#)); do
   case "$1" in
     --homebrew) homebrew=true; shift ;;
@@ -16,6 +22,17 @@ while (($#)); do
       artifact_directory=$2
       [[ $artifact_directory == /* && ! -e $artifact_directory ]] || fail 'artifact directory must be absolute and absent'
       shift 2 ;;
+    --signing-identity|--notary-profile|--expected-team|--package|--manifest|--revision)
+      (($# >= 2)) || fail 'missing package verification argument'
+      case "$1" in
+        --signing-identity) signing_identity=$2 ;;
+        --notary-profile) notary_profile=$2 ;;
+        --expected-team) expected_team=$2 ;;
+        --package) input_package=$2 ;;
+        --manifest) expected_manifest=$2 ;;
+        --revision) expected_revision=$2 ;;
+      esac
+      shift 2 ;;
     *) fail 'unknown package smoke argument' ;;
   esac
 done
@@ -23,6 +40,13 @@ done
 [[ $(uname -s) == Darwin ]] || fail 'a native Mac is required'
 script_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repository=$(cd "$script_directory/../../.." && pwd -P)
+if [[ -n $input_package ]]; then
+  [[ $input_package == /* && -f $input_package && -f $expected_manifest && -n $expected_revision && -n $expected_team ]] ||
+    fail 'downloaded-package checks require an absolute DMG, manifest, revision and expected Apple team'
+  [[ -z $signing_identity && -z $notary_profile ]] || fail 'downloaded-package checks do not rebuild or sign'
+else
+  expected_revision=$(git -C "$repository" rev-parse HEAD)
+fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/spacesuit-macos-package.XXXXXX")
 mount_point="$scratch/mount"
 mounted=false
@@ -51,6 +75,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [[ -z $input_package ]]; then
 if bash "$repository/packaging/macos/package.sh" \
   --output-directory "$scratch/rejected" >/dev/null 2>&1; then
   fail 'packaging without release trust or explicit precheck mode was accepted'
@@ -66,21 +91,49 @@ fi
 rm -f "$dirty_probe"
 [[ ! -e $scratch/rejected-dirty ]] || fail 'dirty-source rejection mutated the output path'
 
+package_arguments=(--unsigned-precheck)
+if [[ -n $signing_identity || -n $notary_profile ]]; then
+  [[ -n $signing_identity && -n $notary_profile && -n $expected_team ]] || fail 'signed builds require identity, notary profile and expected Apple team'
+  package_arguments=(--signing-identity "$signing_identity" --notary-profile "$notary_profile")
+fi
 package_json=$(bash "$repository/packaging/macos/package.sh" \
-  --output-directory "$scratch/dist" \
-  --unsigned-precheck)
+  --output-directory "$scratch/dist" "${package_arguments[@]}")
 
 read_json() {
   printf '%s' "$package_json" | python3 -c "import json,sys; print(json.load(sys.stdin)[$1])"
 }
 name=$(read_json '"name"')
-package_root=$(read_json '"packageRoot"')
 dmg=$(read_json '"dmg"')
-trust=$(read_json '"distributionTrust"')
-[[ $trust == unsigned-precheck && $name == *-unsigned-precheck ]] ||
-  fail 'the precheck artifact is not unmistakably marked unsigned'
+else
+  dmg=$input_package
+  name=$(basename "$dmg" .dmg)
+fi
 
-python3 - "$package_root/release-manifest.json" "$(git -C "$repository" rev-parse HEAD)" <<'PY'
+(cd "$(dirname "$dmg")" && shasum -a 256 -c "$(basename "$dmg").sha256")
+hdiutil verify -quiet "$dmg"
+mkdir "$mount_point"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+mounted=true
+package_root=$mount_point
+[[ -f $package_root/release-manifest.json ]] || fail 'the DMG omitted its release manifest'
+if [[ -n $expected_manifest ]]; then
+  cmp -s "$expected_manifest" "$package_root/release-manifest.json" || fail 'the downloaded DMG and manifest differ'
+fi
+trust=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["distributionTrust"])' "$package_root/release-manifest.json")
+if [[ -n $input_package || -n $signing_identity ]]; then
+  [[ $trust == developer-id-notarized ]] || fail 'signed package verification requires Developer ID and notarization'
+  for executable in "$dmg" "$package_root/spacesuit-setup" "$package_root/payload/spacesuit"; do
+    codesign --verify --strict --verbose=2 "$executable"
+    team=$(codesign --display --verbose=4 "$executable" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+    [[ $team == "$expected_team" ]] || fail 'the package was signed by a different Apple team'
+  done
+  xcrun stapler validate "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+else
+  [[ $trust == unsigned-precheck && $name == *-unsigned-precheck ]] || fail 'the precheck artifact is not unmistakably marked unsigned'
+fi
+
+python3 - "$package_root/release-manifest.json" "$expected_revision" <<'PY'
 import json
 import hashlib
 from pathlib import Path
@@ -88,17 +141,18 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as stream:
     manifest = json.load(stream)
-if manifest["sourceRevision"] != sys.argv[2]:
+if manifest["schema"] != "spacesuit.release-package/v2" or manifest["sourceRevision"] != sys.argv[2]:
     raise SystemExit("the package source revision does not match the clean checkout")
 files = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
 root = Path(sys.argv[1]).parent
-for notice in ("THIRD_PARTY_NOTICES.txt", "RUST_LIBRARY_LICENSES.html"):
-    if notice not in files or hashlib.sha256((root / notice).read_bytes()).hexdigest() != files[notice]:
-        raise SystemExit(f"the package attribution is missing or unbound: {notice}")
+expected = {"LICENSE", "THIRD_PARTY_NOTICES.txt", "RUST_LIBRARY_LICENSES.html", "spacesuit-setup",
+            "payload/spacesuit", "payload/spacesuit.bash", "payload/_spacesuit", "payload/collaboration.bundle.json"}
+if set(files) != expected or len(files) != len(manifest["files"]):
+    raise SystemExit("the package inventory differs")
+for path, digest in files.items():
+    if (root / path).is_symlink() or hashlib.sha256((root / path).read_bytes()).hexdigest() != digest:
+        raise SystemExit("the package file is missing or its digest differs")
 PY
-
-(cd "$(dirname "$dmg")" && shasum -a 256 -c "$(basename "$dmg").sha256")
-hdiutil verify -quiet "$dmg"
 
 case $(uname -m) in
   arm64) expected_architecture=arm64 ;;
@@ -124,15 +178,22 @@ fi
 [[ ! -e $scratch/tampered-install/install-manifest.json ]] ||
   fail 'rejected substituted payload created an ownership manifest'
 
-mkdir "$mount_point"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
-mounted=true
 mounted_root="$mount_point"
 [[ -f $mounted_root/release-manifest.json ]] || fail 'the DMG omitted its release manifest'
 
 install_root="$scratch/installed/Spacesuit"
 "$mounted_root/spacesuit-setup" install --root "$install_root"
-"$install_root/bin/spacesuit" --version >/dev/null
+"$install_root/bin/spacesuit" --version --format json >"$scratch/installed-version.json"
+python3 - "$package_root/release-manifest.json" "$scratch/installed-version.json" <<'PY'
+import json, platform, sys
+manifest = json.load(open(sys.argv[1]))
+identity = json.load(open(sys.argv[2]))["product"]
+architecture = {"arm64": "arm64", "x86_64": "amd64"}[platform.machine()]
+target = {"arm64": "aarch64-apple-darwin", "amd64": "x86_64-apple-darwin"}[architecture]
+if (identity["sourceRevision"] != manifest["sourceRevision"] or identity["productVersion"] != manifest["productVersion"]
+        or identity["targetOs"] != "macos" or identity["targetArchitecture"] != architecture or manifest["target"] != target):
+    raise SystemExit("installed command does not match the frozen native package")
+PY
 "$install_root/bin/spacesuit" completion bash >"$scratch/generated.bash"
 "$install_root/bin/spacesuit" completion zsh >"$scratch/generated.zsh"
 cmp -s "$scratch/generated.bash" "$install_root/completions/spacesuit.bash" ||
@@ -168,4 +229,4 @@ if [[ -n $artifact_directory ]]; then
   cp "$package_root/release-manifest.json" "$artifact_directory/$name.manifest.json"
 fi
 
-printf 'macOS unsigned package assertions passed for %s\n' "$expected_architecture"
+printf 'macOS package assertions passed for %s (%s)\n' "$expected_architecture" "$trust"

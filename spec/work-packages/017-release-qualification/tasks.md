@@ -27,7 +27,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      owner-selected physical Apple Silicon/OrbStack replay is complete, while
      other Mac cells and signing access remain separate inputs.
      Use the [September 24 checkpoint](../../reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
-     to reconcile historical status before addressing residual items A–R in
+     to reconcile historical status before addressing residual items Aâ€“R in
      order. Preserve existing deferrals and exact evidence scopes.
   2. Freeze interface fingerprints, requirement/test IDs, package cells, fixtures, and owned paths.
   3. Record any discovered planning conflict before code changes.
@@ -97,13 +97,8 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   4. Validate that required results have no skips or quarantines and every
      diagnostic quarantine has a bounded owner, issue, reason, trace set, and
      expiry.
-  5. Complete and verify ten macOS daily-use days, five substantive native
-     Windows workflows, and at least 100 active agent session-hours on the
-     fixed release candidate. Cover two distinct substantive real projects:
-     one large repository and a separate large multi-service Kubernetes
-     project, each with real build/test/run/debug work and an accepted
-     substantive change; also run two revisions of the same project
-     concurrently and prove state isolation.
+  5. Verify the exact signed artifacts and publication pipeline; no elapsed-use
+     quota, project corpus quota or separate aggregate acceptance is required.
   6. Run credential-bearing provider checks only on protected infrastructure
      and prove reports contain metadata rather than prompts, answers,
      attachments, messages, or credentials.
@@ -134,14 +129,14 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   - Tests: ["TC-ACC-BACKEND-DOCKER-001", "TC-ACC-KUBERNETES-TARGETS-001", "TC-ACC-CODEX-001", "TC-ACC-CONFIGURATION-POLICY-001", "TC-ACC-ENVIRONMENT-001", "TC-ACC-HOST-CONTROL-001", "TC-ACC-NETWORK-CONTROL-001", "TC-ACC-PLATFORM-001", "TC-ACC-PLATFORM-002", "TC-ACC-PROJECTIONS-001", "TC-ACC-WORKSPACE-001", "TC-CON-BACKEND-DOCKER-001", "TC-CON-KUBERNETES-TARGETS-001", "TC-CON-CODEX-001", "TC-CON-CONFIGURATION-POLICY-001", "TC-CON-ENVIRONMENT-001", "TC-CON-HOST-CONTROL-001", "TC-CON-NETWORK-CONTROL-001", "TC-CON-PLATFORM-001", "TC-CON-PROJECTIONS-001", "TC-CON-WORKSPACE-001", "TC-PERF-PLATFORM-001", "TC-PERF-PLATFORM-002", "TC-SEC-PLATFORM-001", "TC-SEC-PLATFORM-002", "TC-SEC-PLATFORM-003", "TC-SEC-PLATFORM-004", "TC-SEC-PLATFORM-005", "TC-SEC-PLATFORM-006", "TC-SEC-PLATFORM-007", "TC-SEC-PLATFORM-008", "TC-SEC-PLATFORM-009"]
 - Steps:
   1. Run all acceptance commands from spec.md.
-  2. Generate trace, coverage, interface, risk, quarantine, dogfood, security,
+  2. Generate trace, coverage, interface, risk, quarantine, security,
      performance, public-content, link, license, secret, and repository reports.
   3. Replay `TC-ACC-CODEX-003` from WP-006 and prove the optional `codex` shim
      remains project-local in the release candidate without global PATH or
      upstream-installation mutation.
   4. Freeze the immutable package report and submit only the declared contribution to each gate owner.
 - Definition of done:
-  - All checks pass, the package report is frozen, and the owner records an accepted, blocked, or rejected G9 verdict without automatically starting dependents.
+  - All applicable checks pass and the package report records their outcome. No separate aggregate owner G9 verdict is required.
 
 
 ### T007 - Qualify candidate images and independent Windows packages
@@ -282,3 +277,17 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   draft. Its identical retry preserves the published assets and image digests.
   This supersedes the historical private-publisher blockers above. Public
   publication, signing and remaining owner-deferred acceptance are still open.
+
+## Owner-directed release completion — 2026-10-30
+
+T009 is authorized under the October 30 plan amendment. Record the runtime
+findings and physical Mac coverage as owner-completed. Remove sustained-use
+quotas and separate aggregate acceptance. Implement signed candidate builds,
+public publication and focused failure/retry checks; record live signing and
+anonymous-download outcomes only after execution.
+
+The [October 30 pipeline preparation](../../reports/work-packages/WP-017/public-pipeline-2026-10-30.md)
+records implementation, local validation and the remaining account-dependent
+runs. Homebrew includes the same collaboration payload and verifies the existing
+installation binding after bottle relocation. T009 remains open until the
+signed candidate, both actual published bottles and final public delivery pass.

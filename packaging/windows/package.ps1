@@ -1,10 +1,28 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string] $OutputDirectory
+    [string] $OutputDirectory,
+    [switch] $Sign,
+    [string] $SigningEndpoint = $env:AZURE_SIGNING_ENDPOINT,
+    [string] $SigningAccount = $env:AZURE_SIGNING_ACCOUNT,
+    [string] $CertificateProfile = $env:AZURE_SIGNING_PROFILE,
+    [string] $SignerSubject = $env:WINDOWS_SIGNER_SUBJECT
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Sign) {
+    if (-not $IsWindows) { throw 'Release signing requires native Windows.' }
+    if ([string]::IsNullOrWhiteSpace($SigningEndpoint) -or
+        [string]::IsNullOrWhiteSpace($SigningAccount) -or
+        [string]::IsNullOrWhiteSpace($CertificateProfile) -or
+        [string]::IsNullOrWhiteSpace($SignerSubject)) {
+        throw 'Signed packaging requires the Azure endpoint, account, certificate profile and expected publisher subject.'
+    }
+    if ($SigningEndpoint -notmatch '^https://[a-z0-9]+\.codesigning\.azure\.net/?$') {
+        throw 'Use the regional Azure Artifact Signing HTTPS endpoint.'
+    }
+    Import-Module ArtifactSigning -RequiredVersion 0.1.20 -ErrorAction Stop
+}
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $sourceStatus = git -C $repository status --porcelain --untracked-files=all
@@ -85,6 +103,21 @@ if ($LASTEXITCODE -ne 0) {
     throw 'PowerShell completion generation failed.'
 }
 
+if ($Sign) {
+    Invoke-ArtifactSigning -Endpoint $SigningEndpoint -CodeSigningAccountName $SigningAccount `
+        -CertificateProfileName $CertificateProfile -FilesFolder $root `
+        -FilesFolderFilter 'exe' -FilesFolderRecurse $true -FileDigest SHA256 `
+        -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256
+    foreach ($executable in @((Join-Path $payload 'spacesuit.exe'), (Join-Path $root 'spacesuit-setup.exe'))) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $executable
+        if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate -or
+            $signature.SignerCertificate.Subject -cne $SignerSubject) {
+            throw 'The signed executable failed publisher, timestamp or Authenticode verification.'
+        }
+    }
+}
+
+# Sign first: the manifest and ZIP must identify the final signed bytes.
 $artifacts = @(
     'LICENSE'
     'THIRD_PARTY_NOTICES.txt'
@@ -107,6 +140,7 @@ $artifacts = @(
     productVersion = $version
     sourceRevision = $revision.Trim()
     target = 'x86_64-pc-windows-msvc'
+    distributionTrust = $(if ($Sign) { 'authenticode' } else { 'unsigned-precheck' })
     firstPartyExecutables = @('spacesuit-setup.exe', 'payload/spacesuit.exe')
     files = $artifacts
 } | ConvertTo-Json -Depth 10 |

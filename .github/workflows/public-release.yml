@@ -1,0 +1,99 @@
+name: Public release publication
+run-name: Public candidate ${{ inputs.candidate_run }} (execute=${{ inputs.execute }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Successful signed candidate run ID
+        required: true
+      source_revision:
+        description: Full frozen source commit SHA
+        required: true
+      checksums_sha256:
+        description: Reviewed SHA256SUMS SHA-256 from the signed candidate
+        required: true
+      tap_repository:
+        description: Public source-built Homebrew tap repository
+        required: true
+        default: littleware/homebrew-spacesuit
+      tap_head:
+        description: Reviewed and merged bottle formula commit
+        required: false
+      tap_run:
+        description: Successful Homebrew public anonymous-install run ID
+        required: false
+        default: '0'
+      stage_only:
+        description: Expose the signed prerelease for Homebrew builds without promoting final aliases
+        type: boolean
+        default: true
+      execute:
+        description: Publish the verified public release; false only checks
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: public-release-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release-publication
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+      packages: write
+    steps:
+      - name: Require the protected main workflow
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: test "$WORKFLOW_REF" = refs/heads/main
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check the publisher
+        run: python3 -B -m unittest discover -s release -p 'test_*.py'
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      - name: Download the frozen candidate attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
+          attempt=$(gh api "repos/$GH_REPO/actions/runs/$CANDIDATE_RUN" --jq .run_attempt)
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          gh run download "$CANDIDATE_RUN" --name "spacesuit-release-$CANDIDATE_RUN-$attempt" --dir "$RUNNER_TEMP/release"
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify or publish exact signed bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          CHECKSUMS_SHA256: ${{ inputs.checksums_sha256 }}
+          TAP_REPOSITORY: ${{ inputs.tap_repository }}
+          TAP_HEAD: ${{ inputs.tap_head }}
+          TAP_RUN: ${{ inputs.tap_run }}
+          EXECUTE: ${{ inputs.execute }}
+          STAGE_ONLY: ${{ inputs.stage_only }}
+        run: |
+          set -euo pipefail
+          arguments=(--repository "$REPOSITORY" --assets "$RUNNER_TEMP/release"
+            --candidate-run "$CANDIDATE_RUN" --revision "$SOURCE_REVISION"
+            --checksums-sha256 "$CHECKSUMS_SHA256" --tap-repository "$TAP_REPOSITORY"
+            --tap-head "$TAP_HEAD" --tap-run "$TAP_RUN")
+          if [[ "$EXECUTE" == true ]]; then arguments+=(--execute); fi
+          if [[ "$STAGE_ONLY" == true ]]; then arguments+=(--stage-only); fi
+          python3 -B release/public.py "${arguments[@]}" | tee "$RUNNER_TEMP/publication.json"
+          cat "$RUNNER_TEMP/publication.json" >> "$GITHUB_STEP_SUMMARY"

@@ -111,6 +111,13 @@ mod setup {
 
     #[derive(Subcommand)]
     enum Action {
+        /// Register or verify the payload installed by Homebrew.
+        #[cfg(target_os = "macos")]
+        #[command(hide = true)]
+        Homebrew {
+            #[arg(long)]
+            verify: bool,
+        },
         /// Install or update the package beside this setup executable.
         Install {
             /// Absolute user-owned destination; defaults below the native per-user data root.
@@ -191,6 +198,17 @@ mod setup {
             .ok_or(SetupError("setup executable location is invalid"))?
             .to_owned();
         match Cli::parse().action {
+            #[cfg(target_os = "macos")]
+            Action::Homebrew { verify } => {
+                let location = fs::canonicalize(&package_root)
+                    .map_err(|_| SetupError("Homebrew setup location is unavailable"))?;
+                let root = location
+                    .parent()
+                    .filter(|_| location.file_name().is_some_and(|name| name == "libexec"))
+                    .ok_or(SetupError("Homebrew setup must be installed in libexec"))?;
+                homebrew_manifest(root, verify)?;
+                Ok("Homebrew collaboration payload is verified")
+            }
             Action::Install { root } => {
                 install(&package_root, &resolve_root(root)?)?;
                 Ok(INSTALL_SUCCESS)
@@ -200,6 +218,86 @@ mod setup {
                 Ok("Spacesuit owned application files were removed")
             }
         }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn homebrew_manifest(root: &Path, verify: bool) -> Result<(), SetupError> {
+        use spacesuit_collaboration_protocol::payload::{Bundle, MAX_BUNDLE_BYTES};
+
+        let canonical_root =
+            fs::canonicalize(root).map_err(|_| SetupError("Homebrew prefix is unavailable"))?;
+        for directory in ["bin", "share"] {
+            let metadata = fs::symlink_metadata(root.join(directory))
+                .map_err(|_| SetupError("Homebrew payload directory is unavailable"))?;
+            if !metadata.is_dir() || is_unsafe_link(&metadata) {
+                return Err(SetupError("Homebrew payload directory is unsafe"));
+            }
+        }
+        let bundle_path = root.join("share/collaboration.bundle.json");
+        inspect_regular_file(
+            &bundle_path,
+            "Homebrew collaboration payload is unavailable",
+        )?;
+        let mut bytes = Vec::new();
+        File::open(&bundle_path)
+            .and_then(|file| {
+                file.take(MAX_BUNDLE_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| SetupError("Homebrew collaboration payload could not be read"))?;
+        if bytes.len() > MAX_BUNDLE_BYTES {
+            return Err(SetupError(
+                "Homebrew collaboration payload exceeds its size limit",
+            ));
+        }
+        let bundle: Bundle = serde_json::from_slice(&bytes)
+            .map_err(|_| SetupError("Homebrew collaboration payload is invalid"))?;
+        bundle.validate().map_err(|_| {
+            SetupError("Homebrew collaboration payload does not match this release")
+        })?;
+        let expected = InstallationManifest {
+            schema: "spacesuit.macos-installation/v1".to_owned(),
+            product_version: env!("CARGO_PKG_VERSION").to_owned(),
+            canonical_root,
+            files: vec![
+                OwnedFile {
+                    path: "bin/spacesuit".to_owned(),
+                    sha256: sha256_regular(
+                        &root.join("bin/spacesuit"),
+                        "Homebrew CLI is unavailable or unsafe",
+                    )?,
+                },
+                OwnedFile {
+                    path: "share/collaboration.bundle.json".to_owned(),
+                    sha256: spacesuit_collaboration_protocol::digest(&bytes),
+                },
+            ],
+            user_path_entry: None,
+        };
+        let prior = read_manifest(root)?;
+        if verify {
+            if prior.as_ref() != Some(&expected) {
+                return Err(SetupError(
+                    "Homebrew installation binding differs from its payload",
+                ));
+            }
+            return Ok(());
+        }
+        if prior.as_ref().is_some_and(|manifest| {
+            manifest.schema != expected.schema
+                || manifest.product_version != expected.product_version
+                || manifest.user_path_entry.is_some()
+                || !manifest
+                    .files
+                    .iter()
+                    .map(|file| &file.path)
+                    .eq(expected.files.iter().map(|file| &file.path))
+        }) {
+            return Err(SetupError(
+                "Refusing to replace a different installation's manifest",
+            ));
+        }
+        write_manifest(root, &expected)
     }
 
     fn resolve_root(root: Option<PathBuf>) -> Result<PathBuf, SetupError> {
@@ -1477,6 +1575,89 @@ mod setup {
             fn drop(&mut self) {
                 fs::remove_dir_all(&self.0).unwrap();
             }
+        }
+
+        fn homebrew_bundle() -> Vec<u8> {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            use serde_json::json;
+            use sha2::{Digest as _, Sha256};
+
+            let mut targets = Vec::new();
+            let mut files = Vec::new();
+            for (architecture, machine) in [("x86-64", 62_u16), ("aarch64", 183_u16)] {
+                let mut artifacts = Vec::new();
+                for (name, mode) in [
+                    ("spacesuit-collaboration-worker", 0o500),
+                    ("spacesuit-collaborate", 0o555),
+                    ("SKILL.md", 0o444),
+                ] {
+                    let mut data = vec![0; 120];
+                    data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+                    data[16..18].copy_from_slice(&2_u16.to_le_bytes());
+                    data[18..20].copy_from_slice(&machine.to_le_bytes());
+                    data[32..40].copy_from_slice(&64_u64.to_le_bytes());
+                    data[54..56].copy_from_slice(&56_u16.to_le_bytes());
+                    data[56..58].copy_from_slice(&1_u16.to_le_bytes());
+                    data[64..68].copy_from_slice(&1_u32.to_le_bytes());
+                    if name == "SKILL.md" {
+                        data = b"Communication instructions".to_vec();
+                    }
+                    artifacts.push(json!({"name": name, "mode": mode, "bytes": data.len(), "sha256": Sha256::digest(&data).iter().map(|byte| format!("{byte:02x}")).collect::<String>()}));
+                    files.push(json!({"architecture": architecture, "name": name, "data": STANDARD.encode(data)}));
+                }
+                targets.push(json!({"architecture": architecture, "artifacts": artifacts}));
+            }
+            serde_json::to_vec(&json!({"manifest": {"version": 1, "release_version": env!("CARGO_PKG_VERSION"), "targets": targets}, "files": files})).unwrap()
+        }
+
+        #[test]
+        fn homebrew_registration_verifies_payload_and_rebinds_a_relocated_bottle() {
+            let directory = TestDirectory::new("homebrew");
+            let root = directory.0.join("prefix");
+            fs::create_dir_all(root.join("bin")).unwrap();
+            fs::create_dir_all(root.join("share")).unwrap();
+            fs::write(root.join("bin/spacesuit"), b"native CLI").unwrap();
+            fs::write(
+                root.join("share/collaboration.bundle.json"),
+                homebrew_bundle(),
+            )
+            .unwrap();
+            fs::write(root.join("unrelated.txt"), b"preserve").unwrap();
+            assert!(super::homebrew_manifest(&root, true).is_err());
+            assert!(!root.join("install-manifest.json").exists());
+            super::homebrew_manifest(&root, false).unwrap();
+            super::homebrew_manifest(&root, true).unwrap();
+            let manifest = read_manifest(&root).unwrap().unwrap();
+            assert_eq!(manifest.schema, "spacesuit.macos-installation/v1");
+            assert_eq!(manifest.canonical_root, root);
+            assert_eq!(
+                manifest
+                    .files
+                    .iter()
+                    .map(|file| file.path.as_str())
+                    .collect::<Vec<_>>(),
+                ["bin/spacesuit", "share/collaboration.bundle.json"]
+            );
+            let relocated = directory.0.join("relocated");
+            fs::rename(&root, &relocated).unwrap();
+            assert!(super::homebrew_manifest(&relocated, true).is_err());
+            super::homebrew_manifest(&relocated, false).unwrap();
+            super::homebrew_manifest(&relocated, true).unwrap();
+            let original = fs::read(relocated.join("install-manifest.json")).unwrap();
+            fs::write(
+                relocated.join("share/collaboration.bundle.json"),
+                b"invalid bundle",
+            )
+            .unwrap();
+            assert!(super::homebrew_manifest(&relocated, false).is_err());
+            assert_eq!(
+                fs::read(relocated.join("install-manifest.json")).unwrap(),
+                original
+            );
+            assert_eq!(
+                fs::read(relocated.join("unrelated.txt")).unwrap(),
+                b"preserve"
+            );
         }
 
         fn package(directory: &TestDirectory, binary: &[u8], completion: &[u8]) -> PathBuf {
