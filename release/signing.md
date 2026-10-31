@@ -20,6 +20,13 @@ Create a separate `release-publication` environment restricted to `main` for
 the manual publisher. Its workflow uses only the repository token, not signing
 keys. Apply the owner's chosen environment reviewers before enabling writes.
 
+GitHub Free/Pro/Team supports required environment reviewers only for public
+repositories ([GitHub environment rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
+While preparation remains private, keep both environments
+restricted to the exact `main` branch and leave signing permission unassigned
+until the certificate profile is verified. At the approved public cutover,
+configure the owner's review rule before dispatching publication.
+
 | Environment variable | Value |
 | --- | --- |
 | `AZURE_CLIENT_ID` | Application/client ID of the signing identity |
@@ -99,3 +106,26 @@ A configured workflow is not proof of working credentials. Record a successful
 signed Windows build, both notarized Mac builds, artifact verification and
 anonymous package/image/Homebrew consumption before describing the release
 pipeline as operational.
+
+## Resume after account preparation
+
+1. In the owner's existing Artifact Signing account, complete individual Public
+   Trust identity validation. Use the existing account and subscription; do not
+   create a second billing scope or signing account.
+2. Create the Public Trust certificate profile. Record its exact certificate
+   subject and set `AZURE_SIGNING_PROFILE` and `WINDOWS_SIGNER_SUBJECT` in
+   `release-signing`.
+3. Grant the existing GitHub signing service principal **Artifact Signing
+   Certificate Profile Signer** on that profile only. Verify its federated
+   subject still names this repository and `release-signing`; repository
+   transfer or renaming requires updating this subject deliberately.
+4. Add the Apple team, Developer ID Application identity and three secrets
+   listed above. Confirm the certificate contains the private key and belongs
+   to the intended team before uploading it.
+5. Complete the source-publication review and environment review rule before
+   running the signed candidate from the reviewed `main`. Do not turn a
+   private attestation limitation into an unsigned public release.
+
+The account identifiers and exact profile-scope command are kept in the local
+account handoff, outside the product repository. Values that require identity
+verification are deliberately unset, so incomplete setup fails closed.

@@ -1,7 +1,8 @@
 # Security reporting
 
-Report a suspected vulnerability privately to the repository owner or through
-the repository's private vulnerability-reporting channel. Do not open a public
+Report a suspected vulnerability through the repository's
+[private vulnerability report form](https://github.com/littleware/spacesuit/security/advisories/new).
+Do not open a public
 issue containing credentials, private source, prompts, model output, target
 identities, or a sensitive diagnostic archive.
 

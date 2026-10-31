@@ -41,16 +41,53 @@ owner-completed in [PR #221](https://github.com/littleware/spacesuit/pull/221).
 Sustained-use quotas and a separate aggregate owner verdict were removed by
 owner direction. These are not prerequisites for the pipeline work.
 
+## Preparation completed before the signing session
+
+The owner's individual Azure Basic signing account is provisioned. A dedicated
+GitHub OIDC application/service principal is restricted to this repository's
+`release-signing` environment. Its federated issuer, audience and subject were
+read back; no signing role is assigned before the exact certificate profile
+exists. The shared signing account remains available to the owner's other
+projects through their own narrowly scoped identities.
+
+Both `release-signing` and `release-publication` now exist and allow only the
+exact `main` branch. The known Azure variables and Apple account email are set.
+Certificate profile/subject, Apple team/identity and private credentials remain
+unset. GitHub's required-reviewer feature is unavailable for private
+repositories on Free/Pro/Team; configure the owner's review rule at the approved
+public cutover. This does not require changing visibility during preparation.
+
+The private Homebrew precheck uses the same source formula and collaboration
+payload as publication, with a verified local resource URL. Its source-build
+workflow tests the installation only after pouring the bottle, because
+Homebrew skips post-install while building bottles. Local formula generation,
+workflow lint, shell parsing and the existing 11 installation tests pass.
+Actual execution on the owner's physical Mac is scheduled by the owner for
+the next session; it has not run.
+
+The public-content checksum and registry summary are reconciled with the
+owner's October 30 direction. `SECURITY.md` and the reporting guide provide a
+direct private-advisory URL. GitHub currently returns 404 for enabling or
+reading private vulnerability reporting on this private repository; enable
+and verify the reporting form at the approved public cutover.
+
+The current tracked-tree and locally reachable-history scans found no real
+credentials using the reviewed token/private-key patterns. This is bounded
+source evidence, not proof of credential revocation or clearance of issue
+revisions, Actions artifacts or old release archives. Historical commits retain
+the imported private authoring toolchain. A separate clean current-tree export
+is prepared for review; publishing the existing repository's history still
+requires a deliberate owner decision. No history is rewritten.
+
 ## Remaining execution
 
-No hosted workflow, signing operation, account provisioning, credential upload,
-visibility change or public publication was performed during this preparation.
-The Azure signing account/profile and individual identity validation are not
-configured. Apple certificate/notarization secrets and the protected signing
-and publication environments are not configured. Hosted billing availability
-has not been established by a new run.
+Complete individual Public Trust identity validation and create the certificate
+profile. Grant the prepared GitHub identity signing access on that exact
+profile, record its certificate subject, then add the Apple Developer ID and
+notarization credentials. The local account handoff contains the account
+identifiers and exact resume commands without private credential values.
 
-After those owner actions and the approved public-source cutover, execute one
+After the approved source-publication route and public cutover, execute one
 signed candidate, stage its immutable public prerelease, render/review/build
 the current-source tap formula, and verify both published bottles before final
 promotion. GitHub Free/Pro/Team attestation generation requires a public source
@@ -60,5 +97,7 @@ published as a working formula.
 
 Actual signed native packages, native Mac Homebrew execution of the new
 post-install adapter, and end-to-end public delivery remain unverified.
-T009 is not operationally complete until those runs pass. The setup guide and
-publication commands are in `release/signing.md` and `release/README.md`.
+No public visibility change, public release or hosted workflow was started
+by this preparation. T009 is not operationally complete until the remaining
+runs pass. The setup guide and publication commands are in
+`release/signing.md` and `release/README.md`.
