@@ -303,3 +303,12 @@ signing; it fails for the former call and passes for the corrected call. The
 signed Windows candidate runs this check before packaging. This provides
 TC-SEC-PLATFORM-009 preparation evidence; actual signing and installation of
 the complete package remain unverified.
+
+### T009 physical Mac release preparation - 2026-11-01
+
+The [physical Mac precheck](../../reports/work-packages/WP-017/mac-precheck-2026-11-01.md)
+records Issue #224's two-architecture collaboration payload, source-export
+review and native Mac packaging checks. Tap repairs stay in the separate
+Homebrew repository. Signing credentials, final source destination, the signed
+candidate and authorized public delivery remain separate outstanding steps;
+this evidence does not close T009 or reopen the accepted WP-026 client checks.
