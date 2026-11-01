@@ -857,6 +857,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Install-Module ArtifactSigning -RequiredVersion 0.1.20 -Scope CurrentUser -Force -Repository PSGallery
+          ./tests/platform/windows/signing-command-test.ps1
           cargo install cargo-about --version 0.9.2 --locked --features cli
           if ($LASTEXITCODE -ne 0) { throw 'Notice tool installation failed.' }
           ./packaging/windows/package.ps1 -OutputDirectory ./dist/windows -Sign

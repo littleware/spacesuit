@@ -106,7 +106,7 @@ if ($LASTEXITCODE -ne 0) {
 if ($Sign) {
     Invoke-ArtifactSigning -Endpoint $SigningEndpoint -CodeSigningAccountName $SigningAccount `
         -CertificateProfileName $CertificateProfile -FilesFolder $root `
-        -FilesFolderFilter 'exe' -FilesFolderRecurse $true -FileDigest SHA256 `
+        -FilesFolderFilter 'exe' -FilesFolderRecurse -FileDigest SHA256 `
         -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256
     foreach ($executable in @((Join-Path $payload 'spacesuit.exe'), (Join-Path $root 'spacesuit-setup.exe'))) {
         $signature = Get-AuthenticodeSignature -LiteralPath $executable
