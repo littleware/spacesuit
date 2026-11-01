@@ -626,7 +626,7 @@ built; require both published-bottle checks before final release promotion.
 ### Physical Mac validation before the future repository - 2026-11-01
 
 The owner limits this session to validation. A fresh source repository,
-Apple credential upload and publication are future steps. Run the existing
+Apple credential upload and public publication are future steps. Run the existing
 unsigned package lifecycle checks and repository-pinned native Rust checks
 locally, retaining their exact source and trust attribution. Do not reopen
 the accepted runtime, Desktop or phone campaign.
@@ -637,3 +637,16 @@ directory alias must not make the valid fixture itself a linked-ancestor
 denial case. Preserve every existing production rejection and the explicit
 linked-file/ancestor assertions. This is test portability work, with no
 runtime behavior, interface or authority change.
+
+The owner subsequently extends this validation to a published test version in
+the existing private repository and actual local Homebrew installation of that
+version. Keep it a source-derived, non-latest unsigned prerelease. Publish the
+tested Mac artifacts and exact collaboration payload; render the separate
+source-built tap formula with a prerelease version and authenticated access to
+that frozen payload. Build and publish a standard bottle, then use an empty
+cache for local download, installation, binding/configuration/completion/notice
+checks, reinstall and owned-only removal. Preserve source and architecture
+attribution; this Mac cannot provide native Intel execution. Keep tap repairs
+and formula metadata in the independent tap's PRs. No public visibility change,
+new repository, new runtime component, Apple credential upload or claim of
+signed-release acceptance is authorized by this private delivery check.

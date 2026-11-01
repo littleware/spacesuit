@@ -4,10 +4,12 @@ WP-017 T009 execution for [Issue #224](https://github.com/littleware/spacesuit/i
 Product source: `0b74dbc78e78f6adfa29eb46eb4b27abe66cfbc5`.
 Tap base: `5a7bff2a25ba79dceab274c6d8e08ef487c5ef1b`; corrected helper,
 template and tests: `e88d4a07ee63c7d2c548a7562d443332a82a350b`
-([tap PR #24](https://github.com/littleware/homebrew-spacesuit/pull/24)).
-No production runtime behavior changed. The owner subsequently limited this
-session to validation; a fresh repository, Apple credential upload and
-publication remain future steps.
+([tap PR #24](https://github.com/littleware/homebrew-spacesuit/pull/24), merged as
+`51a51b288e4aaf57d61a2ccfdd38792d98dc6b09`).
+No production runtime behavior changed. A fresh repository, Apple credential
+upload and public publication remain future steps. The owner subsequently
+requested a published private test version and actual local Homebrew download;
+that additional delivery check is recorded separately from these local prechecks.
 
 The physical host is macOS 27.0.1 (26A434), Apple Silicon ARM64, Homebrew
 7.0.10, Python 3.13.18, native Homebrew Rust/Cargo 1.99.1 and cargo-about 0.9.3.
@@ -68,6 +70,35 @@ build-prefix installation manifest. The installed binding was created and
 verified after each pour. Re-pouring at the current prefix does not prove
 changed-prefix relocation, native Intel execution, signing or public delivery.
 
+## Pinned native Rust and DMG verification
+
+The pinned native Rust 1.94.1 run exposed a macOS fixture portability defect:
+the filesystem-security tests used the temporary directory's `/var` alias,
+so the valid fixture itself triggered the linked-ancestor rejection. The
+test-only correction canonicalizes its owned directory. Production rejection
+logic and the explicit linked-file/ancestor assertions are unchanged.
+
+At `5627d0004cfc8a7337af0dff93278dc1a34a1066`,
+`cargo fmt --all -- --check` and
+`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+passed. `cargo test --locked --workspace --all-features` passed 1,662 tests
+across 35 groups, with zero failures and 32 existing opt-in tests ignored.
+The focused collaboration command fixture tests also passed all three cases.
+
+At the original product revision `0b74dbc78e78f6adfa29eb46eb4b27abe66cfbc5`,
+using the matching collaboration bundle above, pinned Rust 1.94.1 and
+cargo-about 0.9.2,
+`bash tests/platform/macos/package-smoke.sh --artifact-directory "$ARTIFACTS"`
+passed the native ARM64 unsigned DMG lifecycle. Checks cover checksum and
+mounted payload integrity, source/architecture identity, completion syntax,
+tampered-payload rejection, install, reinstall, refusal to remove modified
+owned files, preservation of unrelated files and owned-only removal.
+The DMG is 24,749,284 bytes, SHA-256
+`c806d3c6ec27e4a109b2c58b60137c2de341981f82b29dde59fcea494cab92a0`.
+Its manifest identifies the original source and `unsigned-precheck` trust;
+the embedded payload matches the recorded bundle. The test detached its
+mount and removed its scratch installation. This is not notarization evidence.
+
 ## Signing and publication boundary
 
 The actual native Mac packager rejects both missing release signing options
@@ -90,8 +121,9 @@ requires Enterprise Cloud for private-repository attestations. Do not dispatch
 the full signed candidate until the chosen destination has a supported path.
 
 Both repositories remain private. The source export is a review tree only.
-No repository, tag, release, package visibility, billing or Azure identity was
-changed by the validation. The final destination, Apple credential configuration, supported
+No repository was created or made public; billing and Azure identity were
+unchanged. Private test publication is separately owner-authorized. The final
+source destination, Apple credential configuration, supported
 attestation path, full signed candidate, both published native bottles and
 anonymous public delivery remain outstanding. The source-review checks do not
 authorize public cutover.
