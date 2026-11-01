@@ -309,6 +309,9 @@ the complete package remain unverified.
 The [physical Mac precheck](../../reports/work-packages/WP-017/mac-precheck-2026-11-01.md)
 records Issue #224's two-architecture collaboration payload, source-export
 review and native Mac packaging checks. Tap repairs stay in the separate
-Homebrew repository. Signing credentials, final source destination, the signed
+Homebrew repository. The later owner-authorized private GitHub Release bottle
+also passed actual empty-cache installation, tests, reinstall and removal on
+the physical ARM64 Mac, without a compiler installed. No GHCR publication or
+visibility change was used. Signing credentials, final source destination, the signed
 candidate and authorized public delivery remain separate outstanding steps;
 this evidence does not close T009 or reopen the accepted WP-026 client checks.
