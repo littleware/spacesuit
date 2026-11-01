@@ -124,12 +124,60 @@ Both repositories remain private. The source export is a review tree only.
 No repository was created or made public; billing and Azure identity were
 unchanged. Private test publication is separately owner-authorized. The final
 source destination, Apple credential configuration, supported
-attestation path, full signed candidate, both published native bottles and
+attestation path, full signed candidate, the current native Intel bottle and
 anonymous public delivery remain outstanding. The source-review checks do not
 authorize public cutover.
 
 The October 30 WP-026 runtime and manual Mac/Desktop/phone closeout remains
 accepted. This work adds packaging evidence without repeating that campaign.
+
+## Published private Homebrew delivery
+
+The owner subsequently required local builds, GitHub Release asset hosting in
+the existing private repository and actual local Homebrew installation. Signing
+is deferred until public release. Both repositories were re-read as private;
+no hosted workflow, GHCR upload, public visibility change or Apple credential
+upload occurred.
+
+- The [Mac/payload test prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-0b74dbc78e78)
+  contains seven frozen assets from source
+  `0b74dbc78e78f6adfa29eb46eb4b27abe66cfbc5`. Checksum-list SHA-256:
+  `aee108e260a8c8c887aee0a5d59a41f1c82b787ce943091fcf968285cffb78e7`.
+- The separate [Homebrew bottle prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-bottles-0b74dbc78e78)
+  contains the standard ARM64 macOS 27 bottle, its metadata, notes and checksum
+  list. Its four assets are immutable inputs to the delivery check. Checksum-list
+  SHA-256: `d208e6ae766d5e82a5820b67b73cf0060ad29857feca0de5888443b000006504`.
+  Both releases are non-latest private prereleases. The existing
+  `python3 -B release/stage.py --repository littleware/spacesuit --tag "$TAG" --revision "$SOURCE_REVISION" --assets "$ASSETS"`
+  verifies uploaded metadata and actual downloaded bytes; checking retries
+  upload nothing.
+- [Tap PR #25](https://github.com/littleware/homebrew-spacesuit/pull/25), merged as
+  `427e7b2ebf934010d735ab7cab4ab0fcc251d757`, adds private release rendering and
+  a small Homebrew downloader that resolves an exact tag/filename to the
+  authenticated asset API. Repository read access is sufficient. Two renderer
+  tests, eight download boundary checks, actual private asset download/hash,
+  Ruby style, workflow parsing and strict formula audit passed.
+- The bottle was built locally from the frozen product source using formula
+  commit `f2e663678970c4db41e8f1095e21881386e38975`. It is 20,655,912 bytes,
+  SHA-256 `559fce3d6b08b88ba9193893632dbab09fd51e7ad4fbe676c3c27186f05b55eb`.
+  Inspection of its 24 entries found no credential, Git/build cache or
+  pre-pour installation manifest.
+- At tap head `8fcb1c0843758bd225c061893c6f9ca6826dc191`, with an empty
+  Homebrew cache and Rust/cargo-about uninstalled,
+  `brew install littleware/spacesuit/spacesuit` downloaded and poured that exact
+  published bottle. Its receipt reports `poured_from_bottle=true`; independent
+  cache/hash verification passed. `brew test littleware/spacesuit/spacesuit`,
+  `brew reinstall --force-bottle littleware/spacesuit/spacesuit`, repeat tests and
+  `brew uninstall littleware/spacesuit/spacesuit` all passed. These cover exact
+  product/source/architecture, installed CLI/payload binding, valid and invalid
+  configuration, completions and all notices. The keg and CLI link were removed,
+  and every baseline Homebrew formula/version was preserved.
+- [Tap PR #26](https://github.com/littleware/homebrew-spacesuit/pull/26) merges the
+  verified formula and installation instructions as
+  `ebf7385f3024ff8310ffc3afcb8a5348e38239aa`. The served version is
+  `0.1.0-pre.0b74dbc78e78`, below the eventual stable release. This proves private
+  bottle delivery on this physical ARM64 Mac; it does not establish native
+  Intel execution, signing/notarization or public delivery for this candidate.
 
 ## Cleanup and validation
 
@@ -137,8 +185,10 @@ The completed export build caches and both Linux build caches have been removed.
 The temporary Rust image was removed; Docker's original four containers, three
 images, three networks and zero volumes were independently compared with the
 starting inventory and match exactly. The helper removed its installation and
-tap. Temporary bottles, payload, source review, downloaded tools and validator
+tap. Local bottles, payload, source review, downloaded tools and validator
 files are disposable; retain only this concise record and the issue/PR receipts.
+The owner-requested private release assets remain in GitHub; local copies are
+removed after verification.
 The evidence PR records trusted full specification validation against the
 unchanged enforcement root and the exact checked commit. Issue #224 records
 the final cleanup inventory.
