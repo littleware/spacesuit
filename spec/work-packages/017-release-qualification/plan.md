@@ -650,3 +650,13 @@ attribution; this Mac cannot provide native Intel execution. Keep tap repairs
 and formula metadata in the independent tap's PRs. No public visibility change,
 new repository, new runtime component, Apple credential upload or claim of
 signed-release acceptance is authorized by this private delivery check.
+
+The owner further specifies local builds and GitHub Release asset hosting for
+this private validation, including the standard Homebrew bottle. Do not publish
+these bottles to GHCR or require GitHub Packages access. Keep source and tap
+repositories private and use repository-read authentication for private asset
+downloads. The tap may resolve its exact release tag/filename to GitHub's asset
+API using Homebrew's existing downloader and API credential; Homebrew still
+verifies the bottle checksum. Record real download/install/reinstall/removal
+from an empty cache. Signing is explicitly deferred until public release;
+this private test must continue to identify its artifacts as unsigned.
