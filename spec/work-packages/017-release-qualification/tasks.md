@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-10-14'
+updated: '2026-11-01'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -291,3 +291,15 @@ records implementation, local validation and the remaining account-dependent
 runs. Homebrew includes the same collaboration payload and verifies the existing
 installation binding after bottle relocation. T009 remains open until the
 signed candidate, both actual published bottles and final public delivery pass.
+
+### T009 Windows signing preparation - 2026-11-01
+
+The native Windows preflight found that passing `$true` after the pinned
+ArtifactSigning module's `FilesFolderRecurse` switch bound an unintended
+positional `Files` input. The packager now uses the bare switch. The focused
+`tests/platform/windows/signing-command-test.ps1` regression binds the actual
+packaging arguments against ArtifactSigning 0.1.20's parameter metadata without
+signing; it fails for the former call and passes for the corrected call. The
+signed Windows candidate runs this check before packaging. This provides
+TC-SEC-PLATFORM-009 preparation evidence; actual signing and installation of
+the complete package remain unverified.
