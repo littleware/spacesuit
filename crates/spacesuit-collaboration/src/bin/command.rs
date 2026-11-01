@@ -186,7 +186,7 @@ mod tests {
             let root = std::env::temp_dir().join(format!("spacesuit-helper-{name}"));
             fs::create_dir(&root).unwrap();
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-            Self(root)
+            Self(fs::canonicalize(root).unwrap())
         }
         fn write(&self, name: &str, content: &[u8]) -> std::path::PathBuf {
             let path = self.0.join(name);
