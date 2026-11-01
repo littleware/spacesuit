@@ -622,3 +622,18 @@ for the formula test. It does not add another runtime executable or store.
 Publish verified candidate assets as
 a non-latest prerelease first so the formula's checksummed resource can be
 built; require both published-bottle checks before final release promotion.
+
+### Physical Mac validation before the future repository - 2026-11-01
+
+The owner limits this session to validation. A fresh source repository,
+Apple credential upload and publication are future steps. Run the existing
+unsigned package lifecycle checks and repository-pinned native Rust checks
+locally, retaining their exact source and trust attribution. Do not reopen
+the accepted runtime, Desktop or phone campaign.
+
+Mac qualification may correct the existing filesystem-security test fixture
+to use the physical path of its owned temporary directory. macOS's temporary
+directory alias must not make the valid fixture itself a linked-ancestor
+denial case. Preserve every existing production rejection and the explicit
+linked-file/ancestor assertions. This is test portability work, with no
+runtime behavior, interface or authority change.

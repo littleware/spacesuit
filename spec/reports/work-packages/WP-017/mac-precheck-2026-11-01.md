@@ -5,7 +5,9 @@ Product source: `0b74dbc78e78f6adfa29eb46eb4b27abe66cfbc5`.
 Tap base: `5a7bff2a25ba79dceab274c6d8e08ef487c5ef1b`; corrected helper,
 template and tests: `e88d4a07ee63c7d2c548a7562d443332a82a350b`
 ([tap PR #24](https://github.com/littleware/homebrew-spacesuit/pull/24)).
-No production runtime source changed.
+No production runtime behavior changed. The owner subsequently limited this
+session to validation; a fresh repository, Apple credential upload and
+publication remain future steps.
 
 The physical host is macOS 27.0.1 (26A434), Apple Silicon ARM64, Homebrew
 7.0.10, Python 3.13.18, native Homebrew Rust/Cargo 1.99.1 and cargo-about 0.9.3.
@@ -89,7 +91,7 @@ the full signed candidate until the chosen destination has a supported path.
 
 Both repositories remain private. The source export is a review tree only.
 No repository, tag, release, package visibility, billing or Azure identity was
-changed. The final destination, Apple credential configuration, supported
+changed by the validation. The final destination, Apple credential configuration, supported
 attestation path, full signed candidate, both published native bottles and
 anonymous public delivery remain outstanding. The source-review checks do not
 authorize public cutover.
