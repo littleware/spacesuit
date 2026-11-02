@@ -660,3 +660,23 @@ API using Homebrew's existing downloader and API credential; Homebrew still
 verifies the bottle checksum. Record real download/install/reinstall/removal
 from an empty cache. Signing is explicitly deferred until public release;
 this private test must continue to identify its artifacts as unsigned.
+
+### Intel execution through Rosetta - 2026-11-01
+
+Run the pinned x86_64 Rust checks and the existing unsigned Mac package and
+Homebrew lifecycle checks under Rosetta on the available Apple Silicon Mac.
+Record the actual translated execution and toolchain/source identities; do not
+claim native Intel hardware, signing or public delivery from these results.
+Use disposable local tooling and retain only concise evidence after cleanup.
+
+This replay exposed a reproducible runtime-settings lock-lifetime failure.
+Correct the private operations-store lock ownership in
+`crates/spacesuit-core/src/operations/store.rs`: release the advisory lock when
+its owning operation exits, including failure paths, even when a duplicate
+file descriptor remains alive. Preserve denial while another operation owns
+the lock, explicit unlock error handling, existing acquisition deadlines and
+all state/cleanup checks. Add a deterministic regression using a retained
+duplicate descriptor, then replay the failing parallel suite and native ARM
+core tests. This is a bounded implementation correction to the existing
+concurrency contract, with no new interface, wait policy or runtime component.
+Keep product corrections and any tap/harness corrections in separate PRs.

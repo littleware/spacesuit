@@ -30,12 +30,29 @@ pub struct OperationsStore {
 /// against removal of the complete environment set.
 #[must_use]
 pub struct EnvironmentSetGuard {
-    lock: File,
+    _lock: OperationLock,
 }
 
-impl Drop for EnvironmentSetGuard {
+struct OperationLock {
+    file: File,
+    held: bool,
+}
+
+impl OperationLock {
+    fn unlock(mut self) -> std::io::Result<()> {
+        self.file.unlock()?;
+        self.held = false;
+        Ok(())
+    }
+}
+
+impl Drop for OperationLock {
     fn drop(&mut self) {
-        let _ = self.lock.unlock();
+        if self.held {
+            // Closing one descriptor is insufficient while a duplicate remains
+            // alive, for example during concurrent child process creation.
+            let _ = self.file.unlock();
+        }
     }
 }
 
@@ -96,7 +113,7 @@ impl OperationsStore {
         Ok(result)
     }
 
-    fn lock_diagnostic_snapshot(&self) -> Result<(File, PathBuf), HostControlError> {
+    fn lock_diagnostic_snapshot(&self) -> Result<(OperationLock, PathBuf), HostControlError> {
         ensure_directory(&self.root)?;
         let lock = locked_file(
             &self.root.join("diagnostic-preview.lock"),
@@ -110,7 +127,7 @@ impl OperationsStore {
     pub fn lock_environment_set(&self) -> Result<EnvironmentSetGuard, HostControlError> {
         ensure_directory(&self.root)?;
         Ok(EnvironmentSetGuard {
-            lock: locked_file(
+            _lock: locked_file(
                 &self.root.join("environment-set.lock"),
                 "environment state is being changed by another operation",
             )?,
@@ -903,7 +920,7 @@ fn inspect_optional_directory(path: &Path) -> Result<(), HostControlError> {
     }
 }
 
-fn locked_file(path: &Path, contention: &'static str) -> Result<File, HostControlError> {
+fn locked_file(path: &Path, contention: &'static str) -> Result<OperationLock, HostControlError> {
     reject_existing_non_file(path)?;
     let file = OpenOptions::new()
         .create(true)
@@ -918,7 +935,7 @@ fn locked_file(path: &Path, contention: &'static str) -> Result<File, HostContro
             HostControlError::io("state lock acquisition", &error)
         }
     })?;
-    Ok(file)
+    Ok(OperationLock { file, held: true })
 }
 
 fn recover_interrupted_replace(path: &Path) -> Result<(), HostControlError> {
@@ -1066,6 +1083,26 @@ mod tests {
             "2026-08-22T12:00:00Z",
         )
         .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn operation_lock_ends_with_owner_even_when_descriptor_is_retained() {
+        // FR-HOST-CONTROL-005-CONCURRENCY: a duplicated descriptor, including
+        // one temporarily retained during child creation, is not a lock owner.
+        let directory = TestDirectory::new();
+        let path = directory.path().join("state.lock");
+        let owner = super::locked_file(&path, "busy").unwrap();
+        let retained_descriptor = owner.file.try_clone().unwrap();
+        assert!(super::locked_file(&path, "busy").is_err());
+
+        drop(owner);
+        let next_owner = super::locked_file(&path, "busy")
+            .expect("the completed operation must release its lock");
+        drop(retained_descriptor);
+        assert!(super::locked_file(&path, "busy").is_err());
+        drop(next_owner);
+        assert!(super::locked_file(&path, "busy").is_ok());
     }
 
     #[test]
