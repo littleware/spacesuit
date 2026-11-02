@@ -315,3 +315,15 @@ the physical ARM64 Mac, without a compiler installed. No GHCR publication or
 visibility change was used. Signing credentials, final source destination, the signed
 candidate and authorized public delivery remain separate outstanding steps;
 this evidence does not close T009 or reopen the accepted WP-026 client checks.
+
+### T009 Intel execution through Rosetta - 2026-11-01
+
+The [Intel Rosetta verification](../../reports/work-packages/WP-017/intel-rosetta-2026-11-01.md)
+records the corrected x86_64 Rust suite, native ARM core cross-check, repeated
+parallel lock tests, Intel DMG lifecycle and actual private GitHub Release
+bottle download/install/test/reinstall/removal at a different prefix without
+Rust on PATH. Product lock ownership and tap formula relocation repairs remain
+separate PRs. Main's ARM64 bottle is preserved; the Intel recipe stays a draft
+validation branch. These are translated execution results, not native Intel
+hardware or signed/public release qualification. Existing WP-026 Desktop and
+phone evidence remains accepted; T009 remains open.
