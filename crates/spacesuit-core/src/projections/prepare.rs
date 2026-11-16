@@ -172,12 +172,34 @@ fn resolve_ssh_material_from_declaration(
         true,
     )?
     .expect("a required SSH context source is present");
-    let mut selected = read_selected_context_tree(
-        &source,
-        &string_array(declaration, "includes")?,
-        &string_array(declaration, "excludes")?,
-        false,
-    )?;
+    let includes = string_array(declaration, "includes")?;
+    let excludes = string_array(declaration, "excludes")?;
+    let mut selected = if !includes.is_empty()
+        && includes.iter().all(|name| {
+            !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains(['/', '\\', '*', '?', ':'])
+        }) {
+        // Public key/known-hosts settings select exact files. Do not enumerate
+        // adjacent keys, configurations, agent sockets, or nested directories.
+        let mut selected = BTreeMap::new();
+        for name in &includes {
+            if !excludes
+                .iter()
+                .any(|pattern| wildcard_matches(pattern, name))
+            {
+                selected.insert(
+                    name.clone(),
+                    read_stable_allow_empty(&source.join(name)).map_err(map_source_warning)?,
+                );
+            }
+        }
+        enforce_context_bounds(&selected)?;
+        selected
+    } else {
+        read_selected_context_tree(&source, &includes, &excludes, false)?
+    };
     let known_hosts = selected
         .remove("known_hosts")
         .ok_or_else(|| ProjectionError::context("the selected SSH context has no known_hosts"))?;
@@ -404,6 +426,16 @@ pub(super) fn prepare_selected_sources(
                     runtime_user,
                     descriptors,
                     git_contexts,
+                    &mut files,
+                )?;
+            }
+            ProjectionDeclaration::SshContext { value, host } => {
+                prepare_ssh_context(
+                    value,
+                    host,
+                    &project_root,
+                    runtime_user,
+                    descriptors,
                     &mut files,
                 )?;
             }
@@ -1173,6 +1205,52 @@ pub(super) fn host_path_identity_text(path: &Path) -> Result<String, ProjectionE
     {
         Ok(value.to_owned())
     }
+}
+
+fn prepare_ssh_context(
+    value: &Value,
+    host: &str,
+    project_root: &Path,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-_:".contains(&byte))
+    {
+        return Err(ProjectionError::context(
+            "an SSH authentication host must be an exact host name",
+        ));
+    }
+    let (private_key, known_hosts) = resolve_ssh_material_from_declaration(value, project_root)?;
+    let id = text(value, "id")?;
+    let claim = descriptor_claim(descriptors, id, ProjectionTargetMechanism::Context, 0)?;
+    let target = format!("/home/{runtime_user}/.ssh");
+    // Controlled consumer filenames avoid interpreting source filename tokens
+    // in OpenSSH. The host key and private key remain explicitly selected.
+    let configuration = format!(
+        "Host {host}\n  IdentityFile ~/.ssh/id_spacesuit\n  UserKnownHostsFile ~/.ssh/known_hosts\n\
+         Host *\n  IdentityFile none\n  IdentitiesOnly yes\n  IdentityAgent none\n\
+           BatchMode yes\n  StrictHostKeyChecking yes\n  GlobalKnownHostsFile /dev/null\n\
+           UserKnownHostsFile /dev/null\n"
+    );
+    for (name, content) in [
+        ("id_spacesuit", private_key),
+        ("known_hosts", known_hosts),
+        ("config", SecretBytes::new(configuration.into_bytes())?),
+    ] {
+        push_file(
+            id,
+            claim.clone(),
+            format!("{target}/{name}"),
+            0o400,
+            content,
+            files,
+        )?;
+    }
+    Ok(())
 }
 
 fn prepare_file_context(
@@ -2052,6 +2130,39 @@ mod tests {
 
         fs::write(source.join("id_second"), b"second-private-key").unwrap();
         declaration["includes"] = json!(["id_test", "id_second", "known_hosts"]);
+        assert!(resolve_ssh_material_from_declaration(&declaration, root.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn selected_ssh_files_ignore_adjacent_sockets_and_links_but_reject_selected_links() {
+        // TC-ACC-PROJECTIONS-001 / FR-PROJECTIONS-002-CONTEXT AC-2 and AC-4.
+        use std::os::unix::{fs::symlink, net::UnixListener};
+
+        let root = TestDirectory::new();
+        let source = root.path().join("ssh");
+        fs::create_dir_all(source.join("agent")).unwrap();
+        let _agent = UnixListener::bind(source.join("agent/socket")).unwrap();
+        symlink("absent", source.join("unselected-link")).unwrap();
+        fs::write(source.join("named_key"), b"selected-private-key").unwrap();
+        fs::write(source.join("known_hosts"), b"selected-known-hosts").unwrap();
+        let declaration = json!({
+            "kind": "ssh",
+            "source": {"base": "absolute", "path": source.to_string_lossy()},
+            "target": {"base": "environment-home", "path": ".ssh"},
+            "includes": ["named_key", "known_hosts"],
+            "excludes": [],
+            "permissions": "0400"
+        });
+        let (key, hosts) =
+            resolve_ssh_material_from_declaration(&declaration, root.path()).unwrap();
+        key.expose(|bytes| assert_eq!(bytes, b"selected-private-key"));
+        hosts.expose(|bytes| assert_eq!(bytes, b"selected-known-hosts"));
+
+        fs::rename(source.join("named_key"), source.join("other-key")).unwrap();
+        symlink("other-key", source.join("named_key")).unwrap();
+        assert!(resolve_ssh_material_from_declaration(&declaration, root.path()).is_err());
+        fs::remove_file(source.join("named_key")).unwrap();
         assert!(resolve_ssh_material_from_declaration(&declaration, root.path()).is_err());
     }
 

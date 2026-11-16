@@ -1173,7 +1173,7 @@ fn add_items(parent: &mut Value, name: &str, items: Vec<Value>) {
     }
 }
 
-fn identifier(value: &str) -> String {
+pub(super) fn identifier(value: &str) -> String {
     let mut result = value
         .chars()
         .map(|character| {

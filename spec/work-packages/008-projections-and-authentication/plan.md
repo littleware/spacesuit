@@ -69,6 +69,10 @@ rollout_strategy: staged
   refusal, missing/empty/oversized/unstable source, zeroizing secret behavior,
   source-to-target mismatches, mount access, instruction composition, skill
   injection, Codex defaults, and the three refresh decisions.
+- The named SSH-key correction covers exact selected-file capture in a populated
+  host SSH directory and native, host-scoped key selection for subsequent Git
+  operations. It reuses the existing SSH context claim and publication boundary;
+  no project setting, provider interface, dependency, or process is added.
 - Provider tests prove secret bytes never occur in Docker argv or diagnostics,
   ownership mismatches fail before stdin is released, and cleanup names only
   the owned staging target.

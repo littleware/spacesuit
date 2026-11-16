@@ -732,6 +732,21 @@ impl ConfigurationDocument {
         &self.value
     }
 
+    /// Host bound to an SSH context expanded from public authentication settings.
+    /// Generic contexts do not acquire an implicit host or ambient SSH authority.
+    pub(crate) fn ssh_authentication_host(&self, projection_id: &str) -> Option<&str> {
+        self.authored_value
+            .pointer("/authentication/hosts")?
+            .as_object()?
+            .iter()
+            .find(|(host, settings)| {
+                settings.get("private_key_file").is_some()
+                    && settings.get("known_hosts_file").is_some()
+                    && projection_id == format!("workspace-{}", super::project::identifier(host))
+            })
+            .map(|(host, _)| host.as_str())
+    }
+
     /// Bind a resolved installation without changing public configuration identity.
     /// The private prepared document retains this binding.
     pub fn with_kubernetes_backend(
