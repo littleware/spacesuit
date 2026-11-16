@@ -8023,6 +8023,17 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         } else {
             None
         };
+        if survey.hub_attachment_required && process.as_ref().is_some_and(Option::is_some) {
+            // Radio may have fenced the unreachable route before this recovery
+            // restored the Hub's network attachment. The current native process
+            // was verified above; restore the exact route without restarting it.
+            refresh_hub_environment(
+                self.backend.provider.as_mut(),
+                &environment.resources,
+                environment.environment_generation,
+                &environment.readiness,
+            )?;
+        }
         if !environment.resources.running()
             || environment.resources.requires_native_lifecycle()
             || process != Some(None)
@@ -16515,7 +16526,14 @@ agents:
             // A recreated Hub has lost its endpoints while compute and Codex
             // remain healthy. Reattachment must not restart either of them.
             if radio {
-                fake.lock().unwrap().hub_attachment_missing = true;
+                let project = service.prepared_project(retained.project_id()).unwrap();
+                let connection = service
+                    .environment_connection(retained.project_id(), &retained.environment_id)
+                    .unwrap();
+                let mut state = fake.lock().unwrap();
+                state.hub_route = Some(current_hub_route(&project, &connection));
+                state.hub_attachment_missing = true;
+                state.hub_unavailable = true;
             }
 
             assert!(
@@ -16525,6 +16543,7 @@ agents:
                     .is_none()
             );
             assert!(!fake.lock().unwrap().hub_attachment_missing);
+            assert!(!fake.lock().unwrap().hub_unavailable);
             let capability = service.capability_snapshot().unwrap();
             drop(service);
             let mut service = open_recovery_service(&root, &fake);

@@ -374,7 +374,10 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    completes without interruption or replay. If Radio previously fenced the
    route unavailable, a confirmed successful registration of the same current
    environment must restore readiness through ordinary exact-route revalidation,
-   preserving lifecycle/cleanup fences and all task attachments. Let overlapping native clients
+   preserving lifecycle/cleanup fences and all task attachments. Recreate the
+   Hub while the native process remains healthy, then verify that automatic
+   network-attachment recovery restores Radio readiness without a local launch
+   or native process restart. Let overlapping native clients
    exit successfully in either order; preserve the current compatibility
    observation without reverting unrelated state. Change the selected image,
    configuration/projection inputs or lifecycle identity and verify normal

@@ -44,6 +44,9 @@ The Runtime Controller's verified launch-reuse path must also revalidate the
 unchanged route through that existing registration operation before reporting
 Ready. Matching route metadata alone does not clear an unavailable fence;
 rejected revalidation must remain a visible launch failure.
+After the existing automatic recovery repairs a lost Hub network attachment,
+revalidate the route for the proven healthy native process as well. Do not
+require a local launch, restart healthy compute, or change either recovery timer.
 Initialize a newly attached native task through that same controller recovery
 path so its current history/status is available before provider input, without
 starting a turn or waiting for a Hub restart.
