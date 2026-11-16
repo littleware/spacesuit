@@ -15,6 +15,26 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T004 native-task discovery regression repair (2026-11-15)
+
+FR-RADIO-008 already requires every registered environment's Codex tasks to
+appear in Mission Control. Restore automatic catalog reconciliation when a
+native client starts a task before any provider attachment exists. Use the
+existing authenticated environment session, all-source paginated thread
+catalog and exact-thread attachment path; do not require an owner Resume
+command, a client disconnect, or provider reconfiguration.
+
+Expected footprint: the existing Radio Hub/driver catalog path, one private
+bounded background catalog operation so discovery cannot stall provider input,
+colocated regression tests and the direct acceptance intent. Reuse existing
+attachment storage and provider root delivery; add no process, dependency,
+task store, transcript copy or public interface. Revalidate the owner, project,
+environment and route before attaching observed work. Preserve existing roots
+and exact native threads across repeated scans and Hub restart, and never
+replay a prompt or create a replacement Codex task. Validate the focused
+artifacts before implementation, then run Radio and workspace tests, formatting,
+strict Clippy, and an installed native-client/Slack continuation check.
+
 ## Issue 180 structured-question amendment (2026-10-07)
 
 The owner requested full implementation and testing of issue 180. Qualification
