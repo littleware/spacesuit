@@ -88,18 +88,19 @@ use crate::state::PendingOwnerRequestKind;
 #[cfg(unix)]
 use crate::{
     AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore, DriverBinding,
-    DriverCommand, DriverCommandEnvelope, DriverEvent, DriverThreadState, EncryptedSpool,
-    HubAttachmentTarget, HubLifecycleAction, HubLifecycleJob, HubLifecycleResult, HubOwnerLease,
-    HubProjectRoute, HubProjectSetupFailure, HubProviderAttachment, HubProviderRegistration,
-    HubSshCredentialStore, HubState, HubStateStore, InboundAction, LocalBindingTarget,
-    MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS, MappedAttachmentResolver, NativeCodexDriver,
-    NotificationHint, OpaqueRef, OutboundPresentation, PendingDriverRouteBinding,
-    ProjectNotificationPolicy, ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity,
-    ProviderOutboundEnvelope, ProviderPoll, ProviderReconciliation, ProviderRouteCandidate,
-    ProviderWatermark, RadioBinding, RadioController, RadioCore, RadioErrorCode, RadioFence,
-    RadioProviderPort, RadioService, RadioServiceStep, RadioStateStore, RadioTimestamp,
-    ResultArtifactSource, RuntimeControllerClientError, RuntimeControllerClientErrorCode,
-    SlackConnection, SlackCredentials, SlackHubLifecycleDelivery, SlackHubResumeDelivery,
+    DriverCommand, DriverCommandEnvelope, DriverEvent, DriverThreadRecord, DriverThreadState,
+    EncryptedSpool, HubAttachmentTarget, HubLifecycleAction, HubLifecycleJob, HubLifecycleResult,
+    HubOwnerLease, HubProjectRoute, HubProjectSetupFailure, HubProviderAttachment,
+    HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore, InboundAction,
+    LocalBindingTarget, MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS, MappedAttachmentResolver,
+    NativeCodexDriver, NotificationHint, OpaqueRef, OutboundPresentation,
+    PendingDriverRouteBinding, ProjectNotificationPolicy, ProviderConversation,
+    ProviderDeliveryReceipt, ProviderIdentity, ProviderOutboundEnvelope, ProviderPoll,
+    ProviderReconciliation, ProviderRouteCandidate, ProviderWatermark, RadioBinding,
+    RadioController, RadioCore, RadioErrorCode, RadioFence, RadioProviderPort, RadioService,
+    RadioServiceStep, RadioStateStore, RadioTimestamp, ResultArtifactSource,
+    RuntimeControllerClientError, RuntimeControllerClientErrorCode, SlackConnection,
+    SlackCredentials, SlackHubLifecycleDelivery, SlackHubResumeDelivery,
     SlackMissionControlAgentAction, SlackMissionControlAgentControl, SlackReceive,
     SlackRouteReceive, SlackTransport, ThreadLifecycle,
 };
@@ -108,6 +109,10 @@ use crate::{HubEnvironmentRoute, HubProjectSetup, RadioError, RadioId, RuntimeCo
 #[cfg(unix)]
 #[path = "hub_collaboration.rs"]
 mod collaboration;
+
+#[cfg(unix)]
+#[path = "hub_discovery.rs"]
+mod discovery;
 
 #[cfg(unix)]
 mod private_control;
@@ -2002,10 +2007,46 @@ fn inspect_hub_resume_thread(
     context: &HubResumeContext,
     delivery: &SlackHubResumeDelivery,
 ) -> Result<HubResumeThreadObservation, RadioError> {
-    let environment = &context.environment;
-    runtime
-        .ssh_credentials
-        .ensure_complete(&environment.session.credential_ref)?;
+    let threads = inspect_hub_thread_catalog(
+        &runtime.ssh_credentials,
+        &context.environment,
+        &context.attachment.provider_attachment_id,
+        &delivery.delivery_id,
+        None,
+    )?;
+    let mut matching = threads
+        .iter()
+        .filter(|record| record.thread_ref.as_str() == delivery.codex_thread_id.as_str());
+    let record = matching.next().ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Codex thread is unavailable in the selected environment",
+        )
+    })?;
+    if matching.next().is_some() {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Slack resume thread identity is ambiguous",
+        ));
+    }
+    Ok(HubResumeThreadObservation {
+        codex_thread_id: delivery.codex_thread_id.clone(),
+        thread_generation: record.thread_generation,
+        state: record.state,
+    })
+}
+
+#[cfg(unix)]
+fn inspect_hub_thread_catalog(
+    credentials: &HubSshCredentialStore,
+    environment: &HubEnvironmentRoute,
+    route_id: &RadioId,
+    request_id: &RadioId,
+    deadline: Option<Arc<crate::hub_ssh::SshIoDeadline>>,
+) -> Result<Vec<DriverThreadRecord>, RadioError> {
+    credentials.ensure_complete(&environment.session.credential_ref)?;
     #[cfg(test)]
     let injected_input = TEST_HUB_RESUME_SESSION_INPUT.with(|input| input.borrow_mut().take());
     #[cfg(test)]
@@ -2016,12 +2057,22 @@ fn inspect_hub_resume_thread(
                 Box::new(std::io::sink()),
             )
         } else {
-            let connection = runtime.ssh_credentials.connect(&environment.session)?;
+            let connection = credentials.connect(&environment.session)?;
+            let connection = if let Some(deadline) = deadline.clone() {
+                connection.bounded(deadline)?
+            } else {
+                connection
+            };
             (Box::new(connection.reader), Box::new(connection.writer))
         };
     #[cfg(not(test))]
     let (input, output): (Box<dyn Read + Send>, Box<dyn Write + Send>) = {
-        let connection = runtime.ssh_credentials.connect(&environment.session)?;
+        let connection = credentials.connect(&environment.session)?;
+        let connection = if let Some(deadline) = deadline.clone() {
+            connection.bounded(deadline)?
+        } else {
+            connection
+        };
         (Box::new(connection.reader), Box::new(connection.writer))
     };
     let expected_identity = AgentSessionIdentity::new(
@@ -2034,11 +2085,11 @@ fn inspect_hub_resume_thread(
         radio_error(
             RadioErrorCode::DriverSession,
             false,
-            "Slack resume environment identity is invalid",
+            "Radio catalog environment identity is invalid",
         )
     })?;
     let pending_route = PendingDriverRouteBinding::new(
-        context.attachment.provider_attachment_id.clone(),
+        route_id.clone(),
         environment.project_id.clone(),
         environment.environment_id.clone(),
         environment.environment_generation,
@@ -2048,20 +2099,17 @@ fn inspect_hub_resume_thread(
         environment.plan_fingerprint.clone(),
         environment.driver_compatibility.digest()?,
     )?;
-    let inspection_digest = Digest::of_text(&format!(
-        "{}:{}",
-        delivery.delivery_id, delivery.codex_thread_id
-    ));
+    let inspection_digest = Digest::of_text(&format!("{route_id}:{request_id}"));
     let component = inspection_digest
         .as_str()
         .strip_prefix("sha256:")
         .expect("Digest uses the canonical sha256 prefix");
-    let inspection_root = std::env::temp_dir().join(format!("spacesuit-radio-resume-{component}"));
+    let inspection_root = std::env::temp_dir().join(format!("spacesuit-radio-catalog-{component}"));
     ensure_private_directory(&inspection_root).map_err(|_| {
         radio_error(
             RadioErrorCode::Storage,
             true,
-            "Slack resume inspection staging is unavailable",
+            "Radio catalog inspection staging is unavailable",
         )
     })?;
     let result = (|| {
@@ -2074,8 +2122,8 @@ fn inspect_hub_resume_thread(
             Box::<MappedAttachmentResolver>::default(),
             inspection_root.clone(),
         )?;
-        let command_id = RadioId::new(format!("resume-inspect:{component}"))?;
-        let idempotency_key = RadioId::new(format!("resume-inspect-key:{component}"))?;
+        let command_id = RadioId::new(format!("catalog-inspect:{component}"))?;
+        let idempotency_key = RadioId::new(format!("catalog-inspect-key:{component}"))?;
         let envelope = DriverCommandEnvelope::new(
             command_id,
             idempotency_key,
@@ -2087,14 +2135,14 @@ fn inspect_hub_resume_thread(
             radio_error(
                 RadioErrorCode::DriverSession,
                 false,
-                "Slack resume could not inspect the environment thread catalog",
+                "Radio catalog could not inspect the environment thread catalog",
             )
         })?;
         let [event] = events.as_slice() else {
             return Err(radio_error(
                 RadioErrorCode::Conflict,
                 false,
-                "Slack resume thread catalog response is ambiguous",
+                "Radio catalog thread catalog response is ambiguous",
             ));
         };
         let DriverEvent::ThreadList {
@@ -2106,38 +2154,28 @@ fn inspect_hub_resume_thread(
             return Err(radio_error(
                 RadioErrorCode::Conflict,
                 false,
-                "Slack resume received an unexpected thread catalog response",
+                "Radio catalog received an unexpected thread catalog response",
             ));
         };
         if !complete || next_cursor.is_some() {
             return Err(radio_error(
                 RadioErrorCode::Conflict,
                 false,
-                "Slack resume thread catalog is incomplete",
+                "Radio catalog thread catalog is incomplete",
             ));
         }
-        let mut matching = threads
+        let mut identities = BTreeSet::new();
+        if threads
             .iter()
-            .filter(|record| record.thread_ref.as_str() == delivery.codex_thread_id.as_str());
-        let record = matching.next().ok_or_else(|| {
-            radio_error(
-                RadioErrorCode::Binding,
-                false,
-                "Codex thread is unavailable in the selected environment",
-            )
-        })?;
-        if matching.next().is_some() {
+            .any(|record| !identities.insert(&record.thread_ref))
+        {
             return Err(radio_error(
                 RadioErrorCode::Conflict,
                 false,
-                "Slack resume thread identity is ambiguous",
+                "Radio catalog contains ambiguous thread identities",
             ));
         }
-        Ok(HubResumeThreadObservation {
-            codex_thread_id: delivery.codex_thread_id.clone(),
-            thread_generation: record.thread_generation,
-            state: record.state,
-        })
+        Ok(threads.clone())
     })();
     let cleanup = fs::remove_dir(&inspection_root);
     match (result, cleanup) {
@@ -2146,7 +2184,7 @@ fn inspect_hub_resume_thread(
         (Ok(_), Err(_)) => Err(radio_error(
             RadioErrorCode::Storage,
             true,
-            "Slack resume inspection staging could not be removed",
+            "Radio catalog inspection staging could not be removed",
         )),
     }
 }
@@ -3622,6 +3660,7 @@ struct HubLiveSlack {
     provider_registration_id: RadioId,
     router: HubSlackRouter,
     runtime_controller: RuntimeControllerWorker,
+    native_tasks: discovery::Discovery,
     services: BTreeMap<RadioId, HubRadioService>,
     retry_after: BTreeMap<RadioId, Instant>,
     retry_started_at: BTreeMap<RadioId, Instant>,
@@ -3680,6 +3719,7 @@ impl HubLiveSlack {
             provider_registration_id,
             router,
             runtime_controller,
+            native_tasks: discovery::Discovery::default(),
             services: BTreeMap::new(),
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
@@ -3797,6 +3837,15 @@ impl HubLiveSlack {
         self.drain_runtime_controller_results(runtime)?;
         self.drive_one_creation(runtime, config, &observed_at)?;
         self.drive_one_lifecycle(runtime, config, observed_at.clone())?;
+        self.native_tasks.step(
+            runtime,
+            config,
+            &self.provider_registration_id,
+            |channel, request, text| {
+                self.router
+                    .post_mission_control_root(channel, request, text)
+            },
+        )?;
         self.ensure_persisted_services(runtime, config);
         let runtime_controller_capability = self.fresh_runtime_controller_capability().cloned();
         let routed = self.router.route_once(
@@ -6937,6 +6986,7 @@ impl HubLiveSlack {
     /// shared Slack connection. Only services whose exact environment route is
     /// no longer eligible or has moved are dropped.
     fn reconcile_committed_routes(&mut self, state: &HubState) {
+        self.native_tasks.reconcile(state);
         let eligible = state
             .provider_attachments()
             .filter(|attachment| {
@@ -12526,7 +12576,7 @@ mod tests {
         },
     };
 
-    fn root(name: &str) -> PathBuf {
+    pub(super) fn root(name: &str) -> PathBuf {
         // Leave room for socket filenames under macOS's long temporary root.
         let digest = Digest::of_bytes(name.as_bytes());
         std::env::temp_dir().join(format!(
@@ -12536,7 +12586,7 @@ mod tests {
         ))
     }
 
-    fn config(name: &str) -> HubConfig {
+    pub(super) fn config(name: &str) -> HubConfig {
         let root = root(name);
         let _ = fs::remove_dir_all(&root);
         HubConfig::new(
@@ -12751,6 +12801,7 @@ mod tests {
             .register_setup_connection(&setup, &mut connection)
             .unwrap();
         let live = |connection| HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: provider.provider_registration_id.clone(),
             router: HubSlackRouter::new(connection),
             runtime_controller: RuntimeControllerWorker::start(
@@ -13952,7 +14003,7 @@ mod tests {
         fs::remove_dir_all(root(test_name)).unwrap();
     }
 
-    fn provider() -> HubProviderRegistration {
+    pub(super) fn provider() -> HubProviderRegistration {
         HubProviderRegistration {
             provider_registration_id: RadioId::new("provider-1").unwrap(),
             provider_kind: RadioId::new("slack").unwrap(),
@@ -13989,7 +14040,7 @@ mod tests {
         value
     }
 
-    fn project() -> HubProjectRoute {
+    pub(super) fn project() -> HubProjectRoute {
         HubProjectRoute {
             project_id: RadioId::new("project-1").unwrap(),
             display_name: Some("Project One".to_owned()),
@@ -14002,7 +14053,7 @@ mod tests {
         }
     }
 
-    fn environment() -> HubEnvironmentRoute {
+    pub(super) fn environment() -> HubEnvironmentRoute {
         HubEnvironmentRoute {
             project_id: RadioId::new("project-1").unwrap(),
             environment_id: RadioId::new("environment-1").unwrap(),
@@ -14238,7 +14289,10 @@ mod tests {
         )
     }
 
-    fn resume_session_input(identity: &AgentSessionIdentity, codex_thread_id: &RadioId) -> Vec<u8> {
+    pub(super) fn resume_session_input(
+        identity: &AgentSessionIdentity,
+        codex_thread_id: &RadioId,
+    ) -> Vec<u8> {
         let mut input = resume_session_frame(
             serde_json::json!({
                 "kind": "session-accepted",
@@ -14312,7 +14366,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct CapturedSessionOutput(Arc<Mutex<Vec<u8>>>);
+    pub(super) struct CapturedSessionOutput(Arc<Mutex<Vec<u8>>>);
 
     impl Write for CapturedSessionOutput {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -14404,13 +14458,13 @@ mod tests {
         input
     }
 
-    fn idle_thread(thread: &str) -> Value {
+    pub(super) fn idle_thread(thread: &str) -> Value {
         serde_json::json!({
             "thread": {"id": thread, "status": {"type": "idle"}, "turns": []},
         })
     }
 
-    fn resumed_thread(thread: &str) -> Value {
+    pub(super) fn resumed_thread(thread: &str) -> Value {
         serde_json::json!({
             "thread": {"id": thread, "status": {"type": "idle"}, "turns": []},
             "model": "gpt-test",
@@ -14421,7 +14475,7 @@ mod tests {
         })
     }
 
-    fn scripted_driver(
+    pub(super) fn scripted_driver(
         binding: &RadioBinding,
         compatibility: crate::AcceptedDriverCompatibility,
         results: Vec<Value>,
@@ -14480,7 +14534,7 @@ mod tests {
         (driver, output, input)
     }
 
-    fn existing_driver_binding(
+    pub(super) fn existing_driver_binding(
         driver: &NativeCodexDriver,
         binding: &RadioBinding,
     ) -> DriverBinding {
@@ -14529,7 +14583,10 @@ mod tests {
         .to_string()
     }
 
-    fn assert_exact_thread_resume_requests(output: &CapturedSessionOutput, thread: &str) {
+    pub(super) fn assert_exact_thread_resume_requests(
+        output: &CapturedSessionOutput,
+        thread: &str,
+    ) {
         let requests = output
             .app_server_sends()
             .into_iter()
@@ -14554,7 +14611,7 @@ mod tests {
         );
     }
 
-    fn install_environment_credential_for(
+    pub(super) fn install_environment_credential_for(
         config: &HubConfig,
         credential_ref: &RadioId,
         host: &RadioId,
@@ -16631,6 +16688,7 @@ mod tests {
             settings_view: None,
         };
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: provider().provider_registration_id,
             router,
             runtime_controller: RuntimeControllerWorker::start(
@@ -17729,6 +17787,7 @@ mod tests {
             RadioId::new("application-1").unwrap(),
         );
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: provider.provider_registration_id,
             router: HubSlackRouter::new(connection),
             runtime_controller: RuntimeControllerWorker::start(
@@ -17950,6 +18009,7 @@ mod tests {
         let (sender, requests) = mpsc::sync_channel(1);
         let (_results, receiver) = mpsc::channel();
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: provider().provider_registration_id,
             router,
             runtime_controller: RuntimeControllerWorker {
@@ -19529,6 +19589,7 @@ mod tests {
             RadioId::new("application-1").unwrap(),
         );
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: registration.provider_registration_id,
             router: HubSlackRouter::new(connection),
             runtime_controller: RuntimeControllerWorker::start(
@@ -20035,6 +20096,7 @@ mod tests {
             settings_view: None,
         };
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: provider().provider_registration_id,
             router,
             runtime_controller: RuntimeControllerWorker::start(
@@ -21050,6 +21112,7 @@ mod tests {
         let (sender, requests) = mpsc::sync_channel(1);
         let (results, receiver) = mpsc::channel();
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: registration.provider_registration_id,
             router: HubSlackRouter::new(SlackConnection::local_test_connection(
                 client,
@@ -21239,6 +21302,7 @@ mod tests {
         let controller = UnixListener::bind(&controller_socket).unwrap();
         controller.set_nonblocking(true).unwrap();
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: registration.provider_registration_id.clone(),
             router: HubSlackRouter::new(SlackConnection::local_test_connection(
                 client,
@@ -22830,6 +22894,7 @@ mod tests {
         let listener = UnixListener::bind(&controller_socket).unwrap();
         listener.set_nonblocking(true).unwrap();
         let mut live = HubLiveSlack {
+            native_tasks: discovery::Discovery::default(),
             provider_registration_id: provider().provider_registration_id,
             router,
             runtime_controller: RuntimeControllerWorker::start(

@@ -43,6 +43,19 @@ automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_
 
 ## Steps
 
+For native-task discovery, start several tasks through official clients in an
+already registered environment with no Radio attachments. Without a Slack
+Resume command or provider configuration change, verify that each active task
+appears in All work and has one exact project-channel conversation. Include
+tasks created after the initial catalog scan and on later catalog pages, with
+different native source kinds. Continue one task from its provider conversation
+and verify that the original native task shows the exchange; no replacement
+task or prompt replay is permitted. Repeat catalog reconciliation and restart
+the Hub: task IDs, roots and history remain unchanged. Cover unavailable
+environments, owner/project changes during discovery, duplicate catalog IDs,
+archived tasks and an already attached task. A delayed catalog request must
+not block provider input or another task's progress.
+
 For the owner-approved Fresh/Reuse increment, additionally prove:
 
 - Fresh and Reuse roots identify the configured project and exact default/named
