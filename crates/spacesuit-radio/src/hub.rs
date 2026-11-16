@@ -2039,14 +2039,14 @@ fn inspect_hub_resume_thread(
 }
 
 #[cfg(unix)]
-fn inspect_hub_thread_catalog(
+type HubSessionIo = (Box<dyn Read + Send>, Box<dyn Write + Send>);
+
+#[cfg(unix)]
+fn connect_hub_session(
     credentials: &HubSshCredentialStore,
     environment: &HubEnvironmentRoute,
-    route_id: &RadioId,
-    request_id: &RadioId,
     deadline: Option<Arc<crate::hub_ssh::SshIoDeadline>>,
-) -> Result<Vec<DriverThreadRecord>, RadioError> {
-    credentials.ensure_complete(&environment.session.credential_ref)?;
+) -> Result<HubSessionIo, RadioError> {
     #[cfg(test)]
     let injected_input = TEST_HUB_RESUME_SESSION_INPUT.with(|input| input.borrow_mut().take());
     #[cfg(test)]
@@ -2075,6 +2075,19 @@ fn inspect_hub_thread_catalog(
         };
         (Box::new(connection.reader), Box::new(connection.writer))
     };
+    Ok((input, output))
+}
+
+#[cfg(unix)]
+fn inspect_hub_thread_catalog(
+    credentials: &HubSshCredentialStore,
+    environment: &HubEnvironmentRoute,
+    route_id: &RadioId,
+    request_id: &RadioId,
+    deadline: Option<Arc<crate::hub_ssh::SshIoDeadline>>,
+) -> Result<Vec<DriverThreadRecord>, RadioError> {
+    credentials.ensure_complete(&environment.session.credential_ref)?;
+    let (input, output) = connect_hub_session(credentials, environment, deadline)?;
     let expected_identity = AgentSessionIdentity::new(
         session_identifier(&environment.project_id)?,
         session_identifier(&environment.environment_id)?,
@@ -3285,7 +3298,7 @@ fn open_hub_radio_service_with_recovery(
     let restoring = persisted_core.is_some();
     let ssh = HubSshCredentialStore::open(secrets_root)?;
     ssh.ensure_complete(&environment.session.credential_ref)?;
-    let connection = ssh.connect(&environment.session)?;
+    let (input, output) = connect_hub_session(&ssh, environment, None)?;
     let expected_identity = AgentSessionIdentity::new(
         session_identifier(&environment.project_id)?,
         session_identifier(&environment.environment_id)?,
@@ -3311,8 +3324,8 @@ fn open_hub_radio_service_with_recovery(
         environment.driver_compatibility.digest()?,
     )?;
     let mut driver = NativeCodexDriver::connect_environment_session(
-        connection.reader,
-        connection.writer,
+        input,
+        output,
         expected_identity,
         pending_route,
         environment.driver_compatibility.clone(),
@@ -3325,7 +3338,14 @@ fn open_hub_radio_service_with_recovery(
 
     let content_keys = HubContentKeyStore::open(secrets_root, &binding.binding_id)?;
     let spool = EncryptedSpool::open(spool_path, &content_keys, !restoring)?;
-    let mut controller = match (restoring, recovery_observed_at) {
+    // A newly discovered native task already has history and may have an active
+    // turn or pending request. Adopt it through the same read/resume recovery
+    // used by retained attachments before accepting provider input.
+    let existing_thread = binding.codex_thread_ref.is_some();
+    if !restoring && existing_thread {
+        state_store.write(&RadioCore::new(binding.clone()))?;
+    }
+    let mut controller = match (restoring || existing_thread, recovery_observed_at) {
         (true, Some(observed_at)) => {
             RadioController::restore_after_app_server_restart(
                 state_store,
@@ -10834,7 +10854,7 @@ impl HubRuntime {
                     .as_ref()
                     .is_none_or(|name| route.session_name.as_ref() == Some(name))
             {
-                return Ok(());
+                return next.bind_environment(Some(route.route_generation), route.clone());
             }
         }
         let credential_ref = RadioId::new(format!(
@@ -14261,7 +14281,7 @@ mod tests {
         ));
     }
 
-    fn resume_session_frame(header: Value, body: &[u8]) -> Vec<u8> {
+    pub(super) fn resume_session_frame(header: Value, body: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::new();
         FrameWriter::new(&mut bytes)
             .write(
@@ -14400,7 +14420,7 @@ mod tests {
         }
     }
 
-    fn scripted_session_input(
+    pub(super) fn scripted_session_input(
         identity: &AgentSessionIdentity,
         app_server_results: Vec<Value>,
     ) -> Vec<u8> {
@@ -14549,7 +14569,7 @@ mod tests {
         )
     }
 
-    fn slack_identity() -> SlackAuthIdentity {
+    pub(super) fn slack_identity() -> SlackAuthIdentity {
         SlackAuthIdentity {
             team_id: RadioId::new("tenant-1").unwrap(),
             bot_user_id: RadioId::new("bot-user-1").unwrap(),
@@ -21181,6 +21201,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(registration.session_name.unwrap().as_str(), "review.one");
+        let revalidation = RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone()));
         results
             .send(RuntimeControllerWorkerResult::Fresh {
                 job_id,
@@ -21212,6 +21233,18 @@ mod tests {
         assert_eq!(runtime.state.thread_count(), 0);
         assert!(live.services.is_empty());
         assert!(requests.try_recv().is_err());
+        let environment_id = RadioId::new("original-environment").unwrap();
+        let original_route = runtime.state.environment(&environment_id).unwrap().clone();
+        let mut next = runtime.state.clone();
+        next.set_environment_ready(&project.project_id, &environment_id, false)
+            .unwrap();
+        assert!(!next.environment_ready(&environment_id));
+        runtime
+            .bind_created_environment(&mut next, &revalidation, None)
+            .unwrap();
+        assert!(next.environment_ready(&environment_id));
+        assert_eq!(next.environment(&environment_id), Some(&original_route));
+        assert_eq!(next, runtime.state);
         drop(live);
         drop(runtime);
         fs::remove_dir_all(root(test_name)).unwrap();

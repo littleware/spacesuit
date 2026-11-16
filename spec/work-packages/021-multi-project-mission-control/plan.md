@@ -35,6 +35,22 @@ replay a prompt or create a replacement Codex task. Validate the focused
 artifacts before implementation, then run Radio and workspace tests, formatting,
 strict Clippy, and an installed native-client/Slack continuation check.
 
+The owner corrected the discovery root copy: use only the native task title.
+Also cover recovery of a fenced route through a confirmed registration of the
+same current environment. Reuse `HubState::bind_environment` exact revalidation
+instead of returning early from the matching Runtime Controller receipt path;
+retain its pending lifecycle/cleanup checks and existing route identities.
+The Runtime Controller's verified launch-reuse path must also revalidate the
+unchanged route through that existing registration operation before reporting
+Ready. Matching route metadata alone does not clear an unavailable fence;
+rejected revalidation must remain a visible launch failure.
+After the existing automatic recovery repairs a lost Hub network attachment,
+revalidate the route for the proven healthy native process as well. Do not
+require a local launch, restart healthy compute, or change either recovery timer.
+Initialize a newly attached native task through that same controller recovery
+path so its current history/status is available before provider input, without
+starting a turn or waiting for a Hub restart.
+
 ## Issue 180 structured-question amendment (2026-10-07)
 
 The owner requested full implementation and testing of issue 180. Qualification

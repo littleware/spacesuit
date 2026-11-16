@@ -57,7 +57,7 @@ fn native_tasks_are_discovered_once_and_continue_the_exact_thread_after_restart(
                 &context.provider.provider_registration_id,
                 |channel, request, text| {
                     assert_eq!(channel, &context.project.conversation_id);
-                    assert!(text.starts_with("Native task "));
+                    assert_eq!(text, format!("Native task {}", posted.len() + 1));
                     assert!(!posted.contains(request));
                     posted.push(request.clone());
                     RadioId::new(format!("1700000000.00000{}", posted.len()))
@@ -284,6 +284,97 @@ fn native_catalog_rejects_ambiguous_thread_identities() {
     .unwrap_err();
     assert_eq!(error.code, RadioErrorCode::Conflict);
     assert_eq!(runtime.state.thread_count(), 0);
+    drop(runtime);
+    fs::remove_dir_all(root(name)).unwrap();
+}
+
+#[test]
+fn first_native_attachment_reads_its_current_task_before_provider_input() {
+    use crate::hub::tests::{
+        install_environment_credential_for, resume_session_frame, scripted_session_input,
+        slack_identity,
+    };
+    use std::net::{TcpListener, TcpStream};
+    let name = "native-task-first-attachment";
+    let (config, mut runtime, context) = fixture(name);
+    let record = task(1, DriverThreadState::Active);
+    attach_native_task(&mut runtime, &context, &record, |_, _, text| {
+        assert_eq!(text, "Native task 1");
+        RadioId::new("1700000000.000001")
+    })
+    .unwrap();
+    let attachment = runtime.state.provider_attachments().next().unwrap();
+    let binding = persisted_attachment_binding(&runtime.state, attachment).unwrap();
+    install_environment_credential_for(
+        &config,
+        &context.environment.session.credential_ref,
+        &context.environment.session.host,
+    );
+    let identity = AgentSessionIdentity::new(
+        session_identifier(&context.project.project_id).unwrap(),
+        session_identifier(&context.environment.environment_id).unwrap(),
+        session_identifier(&context.environment.app_server_instance_id).unwrap(),
+        context.environment.environment_generation,
+    )
+    .unwrap();
+    let mut read = idle_thread(record.thread_ref.as_str());
+    let mut resume = resumed_thread(record.thread_ref.as_str());
+    read["thread"]["name"] = json!("Native task 1");
+    resume["thread"]["name"] = json!("Native task 1");
+    let mut input = scripted_session_input(&identity, vec![read, resume]);
+    input.extend(resume_session_frame(
+        json!({
+            "kind": "session-response",
+            "requestId": "request-10",
+            "outcome": "idle",
+            "bodyLength": 0,
+        }),
+        &[],
+    ));
+    TEST_HUB_RESUME_SESSION_INPUT.with(|slot| {
+        *slot.borrow_mut() = Some(input);
+    });
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+    let (_server, _) = socket.accept().unwrap();
+    let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+        client,
+        http.local_addr().unwrap(),
+        slack_identity(),
+        RadioId::new("application-1").unwrap(),
+    ));
+    let port = router
+        .route_port(
+            binding.binding_id.clone(),
+            context.project.notification_policy,
+            context.provider.owner_user_id.clone(),
+        )
+        .unwrap();
+    let service = open_hub_radio_service(
+        &config.state_root,
+        &config.secrets_root,
+        &runtime.state,
+        binding.clone(),
+        port,
+    )
+    .unwrap();
+    let snapshot = service
+        .mission_control_agent()
+        .expect("native task is observed before a provider message");
+    assert_eq!(snapshot.title.as_deref(), Some("Native task 1"));
+    assert_eq!(
+        service
+            .service
+            .controller()
+            .core()
+            .binding()
+            .codex_thread_ref,
+        Some(record.thread_ref)
+    );
+    assert!(service.service.controller().core().active_turn().is_none());
+    assert_eq!(runtime.state.thread_count(), 1);
+    drop(service);
     drop(runtime);
     fs::remove_dir_all(root(name)).unwrap();
 }

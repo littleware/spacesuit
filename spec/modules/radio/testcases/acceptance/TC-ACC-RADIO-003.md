@@ -47,6 +47,8 @@ For native-task discovery, start several tasks through official clients in an
 already registered environment with no Radio attachments. Without a Slack
 Resume command or provider configuration change, verify that each active task
 appears in All work and has one exact project-channel conversation. Include
+only the native task title in the discovered conversation root, so provider
+thread navigation does not turn helper instructions into the task title. Include
 tasks created after the initial catalog scan and on later catalog pages, with
 different native source kinds. Continue one task from its provider conversation
 and verify that the original native task shows the exchange; no replacement
@@ -369,7 +371,13 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    Include ordinary repeated native launch with unchanged inputs, both with and
    without `--connect`, during an active Radio turn. Verify the accepted plan,
    route, environment and app-server identities remain unchanged and the turn
-   completes without interruption or replay. Let overlapping native clients
+   completes without interruption or replay. If Radio previously fenced the
+   route unavailable, a confirmed successful registration of the same current
+   environment must restore readiness through ordinary exact-route revalidation,
+   preserving lifecycle/cleanup fences and all task attachments. Recreate the
+   Hub while the native process remains healthy, then verify that automatic
+   network-attachment recovery restores Radio readiness without a local launch
+   or native process restart. Let overlapping native clients
    exit successfully in either order; preserve the current compatibility
    observation without reverting unrelated state. Change the selected image,
    configuration/projection inputs or lifecycle identity and verify normal

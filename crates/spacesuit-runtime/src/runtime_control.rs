@@ -5301,6 +5301,29 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             {
                 return Ok(None);
             }
+            // The exact route can still be fenced unavailable after Hub recovery.
+            // Revalidate only after proving this current process and endpoint;
+            // the Hub retains its lifecycle and cleanup admission checks.
+            let route_generation = route["routeGeneration"]
+                .as_u64()
+                .filter(|generation| *generation > 0)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let result = hub_admin(
+                self.backend.provider.as_mut(),
+                "register-environment",
+                &serde_json::json!({
+                    "expectedRouteGeneration": route_generation,
+                    "route": route,
+                }),
+            )?;
+            if result["ok"] != true
+                || result["result"]["kind"] != "accepted"
+                || result["result"]["action"] != "register-environment"
+            {
+                return Err(HostControlError::backend_rejected(
+                    "Hub route revalidation did not complete",
+                ));
+            }
         }
         Ok(Some(connection))
     }
@@ -8000,6 +8023,17 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
         } else {
             None
         };
+        if survey.hub_attachment_required && process.as_ref().is_some_and(Option::is_some) {
+            // Radio may have fenced the unreachable route before this recovery
+            // restored the Hub's network attachment. The current native process
+            // was verified above; restore the exact route without restarting it.
+            refresh_hub_environment(
+                self.backend.provider.as_mut(),
+                &environment.resources,
+                environment.environment_generation,
+                &environment.readiness,
+            )?;
+        }
         if !environment.resources.running()
             || environment.resources.requires_native_lifecycle()
             || process != Some(None)
@@ -9469,6 +9503,8 @@ mod tests {
         collaboration: CollaborationFake,
         hub_attachment_missing: bool,
         hub_route: Option<serde_json::Value>,
+        hub_unavailable: bool,
+        reject_hub_registration: bool,
         calls: Vec<&'static str>,
         workspace_effects: Vec<(Id, Id)>,
         environments: BTreeMap<Id, DockerResourceSet>,
@@ -10287,7 +10323,21 @@ mod tests {
                     )
                 }
                 "mark-environment-unavailable" => {
-                    self.state.lock().unwrap().calls.push("fence-hub");
+                    let mut state = self.state.lock().unwrap();
+                    state.calls.push("fence-hub");
+                    state.hub_unavailable = true;
+                    Ok(serde_json::json!({"ok":true,"result":{"kind":"accepted","action":action}}))
+                }
+                "register-environment" => {
+                    let mut state = self.state.lock().unwrap();
+                    state.calls.push("register-hub-route");
+                    let route = state.hub_route.as_ref().unwrap();
+                    assert_eq!(body["expectedRouteGeneration"], route["routeGeneration"]);
+                    assert_eq!(&body["route"], route);
+                    if state.reject_hub_registration {
+                        return Ok(serde_json::json!({"ok":false}));
+                    }
+                    state.hub_unavailable = false;
                     Ok(serde_json::json!({"ok":true,"result":{"kind":"accepted","action":action}}))
                 }
                 _ => panic!("unexpected Hub action: {action}"),
@@ -16024,12 +16074,25 @@ agents:
         ).unwrap();
         let route = current_hub_route(&project, &connection);
         fake.lock().unwrap().hub_route = Some(route.clone());
+        fake.lock().unwrap().hub_unavailable = true;
         assert!(
             service
                 .launch_connection_if_available(&project, &environment, None)
                 .unwrap()
                 .is_some()
         );
+        assert!(!fake.lock().unwrap().hub_unavailable);
+        assert_eq!(fake.lock().unwrap().hub_route, Some(route.clone()));
+
+        fake.lock().unwrap().hub_unavailable = true;
+        fake.lock().unwrap().reject_hub_registration = true;
+        assert!(
+            service
+                .launch_connection_if_available(&project, &environment, None)
+                .is_err()
+        );
+        assert!(fake.lock().unwrap().hub_unavailable);
+        fake.lock().unwrap().reject_hub_registration = false;
 
         // A completed retained restart advances the process and environment,
         // while the old route still exists. It must not yield launch readiness.
@@ -16463,7 +16526,14 @@ agents:
             // A recreated Hub has lost its endpoints while compute and Codex
             // remain healthy. Reattachment must not restart either of them.
             if radio {
-                fake.lock().unwrap().hub_attachment_missing = true;
+                let project = service.prepared_project(retained.project_id()).unwrap();
+                let connection = service
+                    .environment_connection(retained.project_id(), &retained.environment_id)
+                    .unwrap();
+                let mut state = fake.lock().unwrap();
+                state.hub_route = Some(current_hub_route(&project, &connection));
+                state.hub_attachment_missing = true;
+                state.hub_unavailable = true;
             }
 
             assert!(
@@ -16473,6 +16543,7 @@ agents:
                     .is_none()
             );
             assert!(!fake.lock().unwrap().hub_attachment_missing);
+            assert!(!fake.lock().unwrap().hub_unavailable);
             let capability = service.capability_snapshot().unwrap();
             drop(service);
             let mut service = open_recovery_service(&root, &fake);
