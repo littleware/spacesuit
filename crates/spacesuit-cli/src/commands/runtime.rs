@@ -5396,6 +5396,7 @@ mod tests {
         resources.environment_id =
             Id::new(derive_environment_id("project-1", &instance).unwrap()).unwrap();
         let connection = LaunchedEnvironment {
+            native_client_configuration: None,
             environment_generation: 1,
             runtime: CodexRuntimeIdentity {
                 primary_container_id: resources.container_ownership.resource_id.clone(),

@@ -685,12 +685,62 @@ impl RuntimeBackendStore {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[serde(bound = "")]
 pub struct LaunchedEnvironment<R: RuntimeResources = DockerResourceSet> {
+    /// Selected client settings from the applied project, never the caller's CWD.
+    /// Native strong imports without retained prepared inputs may omit this view.
+    pub native_client_configuration: Option<serde_json::Map<String, serde_json::Value>>,
     pub environment_generation: u64,
     pub resources: R,
     pub runtime: crate::CodexRuntimeIdentity,
     pub process: AppServerProcess,
     pub ssh: RuntimeSshReady,
     pub last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
+}
+
+fn native_client_configuration(
+    configuration: &spacesuit_core::configuration::ConfigurationDocument,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut selected = serde_json::Map::new();
+    if let Some(configuration) = configuration.codex_configuration() {
+        for key in [
+            "model",
+            "model_reasoning_effort",
+            "model_reasoning_summary",
+            "model_verbosity",
+            "service_tier",
+            "personality",
+            "web_search",
+            "features",
+            "tui",
+            "approval_policy",
+            "approvals_reviewer",
+            "sandbox_mode",
+            "sandbox_workspace_write",
+            "default_permissions",
+            "permissions",
+        ] {
+            if let Some(value) = configuration.get(key) {
+                selected.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    if let Some(statusline) = configuration.codex_statusline() {
+        let items = if statusline.enabled {
+            statusline.items
+        } else {
+            Some(Vec::new())
+        };
+        if let Some(items) = items {
+            // The selected upstream tui object is validated with the configuration.
+            if let Some(tui) = selected
+                .entry("tui")
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+            {
+                tui.insert("status_line".to_owned(), serde_json::json!(items));
+            }
+        }
+    }
+    selected
 }
 
 /// A transient observation of usable normal-mode storage, not client readiness.
@@ -1025,6 +1075,7 @@ fn launch_environment<P: RuntimeProvider + ?Sized>(
         .map_err(|failure| at_step("start-ssh", effect_failure(failure)))?;
     Ok((
         LaunchedEnvironment {
+            native_client_configuration: Some(native_client_configuration(&project.configuration)),
             environment_generation,
             resources,
             runtime,
@@ -5391,7 +5442,11 @@ impl<R: RuntimeResources> RuntimeControllerService<R> {
             .as_ref()
             .map(|_| resources.radio_ssh_endpoint())
             .transpose()?;
+        let native_client_configuration = self
+            .applied_project(resources.project_id(), resources.environment_instance_id())?
+            .map(|project| native_client_configuration(&project.configuration));
         Ok(Some(LaunchedEnvironment {
+            native_client_configuration,
             environment_generation: environment.environment_generation,
             last_launch_codex_update: environment.last_launch_codex_update.clone(),
             resources,
@@ -11752,6 +11807,79 @@ mod tests {
     }
 
     #[test]
+    fn connection_client_settings_follow_applied_inputs_not_registration() {
+        let (mut fixture, mut saved) = exec_fixture();
+        let path = fixture
+            .service
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{}.json", fixture.claim.environment_id));
+        let mut applied: crate::PreparedLaunch = crate::project::read(&path).unwrap();
+        applied.project.configuration =
+            spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                br#"schema_version: '1'
+project: {name: project-1}
+workspace: {mode: local-only}
+network: {mode: default-allow}
+agents:
+  codex:
+    statusline: {enabled: false}
+    configuration:
+      sandbox_mode: workspace-write
+      approval_policy: on-request
+      sandbox_workspace_write: {network_access: false}
+      model: selected-model
+      mcp_servers: {private: {command: private-helper}}
+      model_providers: {private: {base_url: 'https://private.invalid'}}
+"#,
+            )
+            .unwrap();
+        applied.project.plan = plan_fixture::compile(&applied.project.configuration);
+        applied.project.plan_fingerprint = applied.project.plan.fingerprint().clone();
+        crate::project::write(&path, &applied).unwrap();
+        saved.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: '1'\nproject: {name: project-1}\nworkspace: {mode: local-only}\nnetwork: {mode: default-allow}\nagents: {codex: {configuration: {sandbox_mode: danger-full-access}}}\n"
+        ).unwrap();
+        saved.plan = plan_fixture::compile(&saved.configuration);
+        saved.plan_fingerprint = saved.plan.fingerprint().clone();
+        fixture.service.register_project(saved).unwrap();
+        let connection = fixture
+            .service
+            .environment_connection(&fixture.claim.project_id, &fixture.claim.environment_id)
+            .unwrap();
+        assert_eq!(
+            connection.native_client_configuration.unwrap(),
+            serde_json::json!({
+                "features": applied.project.configuration.codex_configuration().unwrap()["features"],
+                "sandbox_mode": "workspace-write", "approval_policy": "on-request",
+                "sandbox_workspace_write": {"network_access": false},
+                "model": "selected-model", "tui": {"status_line": []}
+            })
+            .as_object()
+            .unwrap()
+            .clone()
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(
+            fixture
+                .service
+                .environment_connection(&fixture.claim.project_id, &fixture.claim.environment_id)
+                .unwrap()
+                .native_client_configuration
+                .is_none()
+        );
+        fs::write(&path, b"invalid").unwrap();
+        assert!(
+            fixture
+                .service
+                .environment_connection(&fixture.claim.project_id, &fixture.claim.environment_id)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn open_exec_preserves_selection_references_and_root_ownership() {
         let (mut fixture, original) = exec_fixture();
         let mut changed = original.clone();
@@ -16028,6 +16156,7 @@ mod tests {
                 _ => (),
             }
             let launched = LaunchedEnvironment {
+                native_client_configuration: None,
                 environment_generation: registered.environment_generation,
                 resources: resources.clone(),
                 runtime: runtime.clone(),

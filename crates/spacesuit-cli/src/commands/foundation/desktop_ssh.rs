@@ -45,6 +45,31 @@ pub(super) struct ClientRegistration {
     container: Option<ConnectionContainer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kubernetes: Option<spacesuit_provider_kubernetes::KubernetesResourceSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_client: Option<super::native_client::NativeClientObservation>,
+}
+
+pub(super) fn native_client_observation<R: RuntimeResources>(
+    resources: &R,
+) -> Result<Option<super::native_client::NativeClientObservation>, CommandError> {
+    let (key, _) = identity_names(
+        resources.project_id().as_str(),
+        resources.environment_instance_id(),
+        resources.environment_id(),
+    );
+    let home = dirs::home_dir().ok_or_else(|| ssh_io("native user home discovery"))?;
+    let path = home.join(".ssh/spacesuit").join(format!("{key}.conf"));
+    let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+        return Ok(None);
+    };
+    let selector =
+        read_selector(&bytes)?.ok_or_else(|| ssh_io("SSH connection selector is missing"))?;
+    if selector.project_id != *resources.project_id()
+        || selector.environment_id != *resources.environment_id()
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok(read_client_registration(&bytes)?.native_client)
 }
 
 /// Connection cleanup facts only; the Controller owns environment lifecycle.

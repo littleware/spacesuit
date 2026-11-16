@@ -3202,12 +3202,14 @@ fn selected_observation(
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
         })?;
-        return controller_observation(
+        let (mut state, enforcement) = controller_observation(
             response,
             ProviderKind::Kubernetes,
             &project_id,
             &environment_id,
-        );
+        )?;
+        crate::commands::foundation::observe_native_compatibility(&system, &mut state)?;
+        return Ok((state, enforcement));
     }
     let store = OperationsStore::for_current_user()?;
     if let Some(state) = store.read_environment(&project_id, &environment_id)?
@@ -3230,7 +3232,16 @@ fn selected_observation(
             environment_id: environment_id.clone(),
         },
     )?;
-    controller_observation(response, ProviderKind::Docker, &project_id, &environment_id)
+    let (mut state, enforcement) =
+        controller_observation(response, ProviderKind::Docker, &project_id, &environment_id)?;
+    crate::commands::foundation::observe_native_compatibility(
+        &radio::ControllerReconciliation {
+            system: &system,
+            transport,
+        },
+        &mut state,
+    )?;
+    Ok((state, enforcement))
 }
 
 fn controller_observation<R: RuntimeResources>(

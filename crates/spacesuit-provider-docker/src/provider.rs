@@ -6515,6 +6515,23 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             && package::valid_root_protection_check(&outcome.stdout);
         outcome.stdout.zeroize();
         outcome.stderr.zeroize();
+        if !valid {
+            return Err(provider_contract());
+        }
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+        ]);
+        arguments.extend(package::private_directory_check_command());
+        let mut outcome = self.docker(arguments)?;
+        let valid = outcome.exit_code == Some(0)
+            && outcome.stderr.is_empty()
+            && package::valid_private_directory_check(&outcome.stdout);
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
         let after =
             self.current_primary(&resources, Instant::now() + CURRENT_OBSERVATION_WINDOW)?;
         if !valid
@@ -22291,6 +22308,7 @@ mod tests {
             network: Vec<u8>,
             permissions: Vec<u8>,
             unavailable: bool,
+            private_permissions: Vec<u8>,
             checks: Arc<Mutex<usize>>,
         }
         impl CommandRunner for ProtectionRunner {
@@ -22308,12 +22326,21 @@ mod tests {
                     ("container", "inspect") => self.primary.clone(),
                     ("network", "inspect") => self.network.clone(),
                     ("container", "exec") => {
-                        assert!(arguments.ends_with(&super::package::protection_check_command()));
                         *self.checks.lock().unwrap() += 1;
-                        if self.unavailable {
-                            return Err(());
+                        if arguments.ends_with(&super::package::protection_check_command()) {
+                            assert_eq!(arguments[5], "root");
+                            self.permissions.clone()
+                        } else {
+                            assert!(
+                                arguments
+                                    .ends_with(&super::package::private_directory_check_command())
+                            );
+                            assert_eq!(arguments[5], "developer");
+                            if self.unavailable {
+                                return Err(());
+                            }
+                            self.private_permissions.clone()
                         }
-                        self.permissions.clone()
                     }
                     _ => panic!("unexpected security observation command"),
                 };
@@ -22325,13 +22352,12 @@ mod tests {
             }
         }
         let modes = "codex-package-image\n\0\
-0:555\n0:555\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
+0:555\n0:555\n0:444\n0:444\n0:555\n";
         for case in ["healthy", "package-mode", "radio-mode", "unavailable"] {
             let (resources, volume, sessions, primary, network) = recorded_resources();
             let checks = Arc::new(Mutex::new(0));
             let permissions = match case {
                 "package-mode" => modes.replacen("0:555", "0:755", 1),
-                "radio-mode" => modes.replacen("1000:700", "1000:777", 1),
                 _ => modes.to_owned(),
             }
             .into_bytes();
@@ -22349,12 +22375,21 @@ mod tests {
                     network,
                     permissions,
                     unavailable: case == "unavailable",
+                    private_permissions: if case == "radio-mode" {
+                        b"1000:777\n1000:700\n".to_vec()
+                    } else {
+                        b"1000:700\n1000:700\n".to_vec()
+                    },
                     checks: Arc::clone(&checks),
                 }),
             );
             let result = provider.observe_retained_protection(&resources);
             assert_eq!(result.is_ok(), case == "healthy", "{case}");
-            assert_eq!(*checks.lock().unwrap(), 1, "{case}");
+            assert_eq!(
+                *checks.lock().unwrap(),
+                if case == "package-mode" { 1 } else { 2 },
+                "{case}"
+            );
             if let Err(failure) = result {
                 assert!(!failure.may_have_mutated);
             }

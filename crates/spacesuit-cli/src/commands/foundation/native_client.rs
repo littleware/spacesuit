@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     codex::{ArgumentPassthrough, protect_remote_arguments},
     configuration::StatuslineConfiguration,
@@ -22,6 +22,125 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::commands::CommandError;
 
 use super::controller::ControllerHandle;
+
+/// A host-client observation, never an environment lifecycle record.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct NativeClientObservation {
+    binding: spacesuit_core::configuration::Digest,
+    executable_digest: spacesuit_core::configuration::Digest,
+    compatibility: spacesuit_core::operations::CodexCompatibility,
+}
+
+fn connection_binding<R: spacesuit_core::backend::RuntimeResources>(
+    connection: &spacesuit_runtime::LaunchedEnvironment<R>,
+) -> Result<spacesuit_core::configuration::Digest, CommandError> {
+    Ok(spacesuit_core::configuration::Digest::of_json(
+        &serde_json::json!({
+            "project": connection.resources.project_id(),
+            "environment": connection.resources.environment_id(),
+            "generation": connection.environment_generation,
+            "target": connection.resources.target_fingerprint(),
+            "compute": connection.resources.primary_ownership(),
+            "runtime": connection.runtime,
+        }),
+    )?)
+}
+
+fn executable_digest(path: &Path) -> Result<spacesuit_core::configuration::Digest, CommandError> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read;
+    let failure = || HostControlError::invalid("native Codex executable identity is unavailable");
+    let mut file = std::fs::File::open(path).map_err(|_| failure())?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let length = file.read(&mut buffer).map_err(|_| failure())?;
+        if length == 0 {
+            break;
+        }
+        hash.update(&buffer[..length]);
+    }
+    let hex = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("sha256:{hex}")
+        .try_into()
+        .map_err(|_| failure().into())
+}
+
+pub(crate) fn observe_native_compatibility<C: spacesuit_runtime::ControllerAdministration>(
+    system: &C,
+    state: &mut spacesuit_core::operations::EnvironmentStateRecord,
+) -> Result<(), CommandError> {
+    use spacesuit_core::backend::RuntimeResources;
+    use spacesuit_core::operations::LifecycleState;
+    use spacesuit_runtime::{ControllerAdminRequest, ControllerAdminResponse};
+    if state.lifecycle != LifecycleState::Ready || state.backend.is_none() || state.image.is_none()
+    {
+        return Ok(());
+    }
+    let ControllerAdminResponse::EnvironmentConnection { connection } =
+        system.controller_admin(&ControllerAdminRequest::EnvironmentConnection {
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
+        })?
+    else {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    };
+    if connection.resources.project_id() != &state.project_id
+        || connection.resources.environment_id() != &state.environment_id
+        || state.backend.as_ref().is_none_or(|backend| {
+            &backend.target_fingerprint != connection.resources.target_fingerprint()
+        })
+        || !state.resources.iter().any(|resource| {
+            &resource.recorded_ownership == connection.resources.primary_ownership()
+                && resource.observed_ownership.as_ref()
+                    == Some(connection.resources.primary_ownership())
+                && resource.activity == spacesuit_core::operations::ResourceActivity::Active
+        })
+    {
+        return Ok(());
+    }
+    let Some(observed) = super::desktop_ssh::native_client_observation(&connection.resources)?
+    else {
+        return Ok(());
+    };
+    let Ok(installed) = discover_native_codex() else {
+        return Ok(());
+    };
+    let Ok(digest) = executable_digest(&installed.path) else {
+        return Ok(());
+    };
+    if observed.matches(
+        &connection_binding(&connection)?,
+        &digest,
+        &installed.release,
+    ) && observed.compatibility.environment_runtime_version == connection.runtime.release
+        && observed.compatibility.environment_runtime_digest == connection.runtime.runtime_digest
+    {
+        state.codex = Some(observed.compatibility);
+        state.validate()?;
+    }
+    Ok(())
+}
+
+impl NativeClientObservation {
+    fn matches(
+        &self,
+        binding: &spacesuit_core::configuration::Digest,
+        executable: &spacesuit_core::configuration::Digest,
+        release: &str,
+    ) -> bool {
+        self.binding == *binding
+            && self.executable_digest == *executable
+            && self.compatibility.native_client_version == release
+            && self.compatibility.verdict
+                == spacesuit_core::operations::CompatibilityVerdict::Compatible
+    }
+}
 
 struct InstalledNativeCodex {
     path: PathBuf,
@@ -45,6 +164,61 @@ pub(crate) fn prepare(
 }
 
 impl PreparedNativeClient {
+    pub(super) fn apply_registered_configuration<R: spacesuit_core::backend::RuntimeResources>(
+        &mut self,
+        connection: &spacesuit_runtime::LaunchedEnvironment<R>,
+        user_arguments: &[OsString],
+    ) -> Result<(), CommandError> {
+        let configuration = connection
+            .native_client_configuration
+            .as_ref()
+            .ok_or_else(|| {
+                HostControlError::invalid(
+                    "applied project settings are unavailable for native Codex",
+                )
+            })?;
+        self.arguments = native_codex_arguments(Some(configuration), None, user_arguments)?;
+        Ok(())
+    }
+
+    pub(super) fn observation<R: spacesuit_core::backend::RuntimeResources>(
+        &self,
+        connection: &spacesuit_runtime::LaunchedEnvironment<R>,
+    ) -> Result<NativeClientObservation, CommandError> {
+        use spacesuit_core::operations::{
+            CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
+        };
+        let binding = connection_binding(connection)?;
+        let executable_digest = executable_digest(&self.installed.path)?;
+        let evidence = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
+            "binding": binding, "executable": executable_digest,
+            "nativeRelease": self.installed.release,
+        }))?;
+        Ok(NativeClientObservation {
+            binding,
+            executable_digest,
+            compatibility: CodexCompatibility {
+                native_client_version: self.installed.release.clone(),
+                environment_runtime_version: connection.runtime.release.clone(),
+                environment_runtime_digest: connection.runtime.runtime_digest.clone(),
+                evidence: ContractRecordReference::new(
+                    "IFC-CODEX-SESSION-001",
+                    "5.0.0",
+                    "native-client-attachment",
+                    connection.process.app_server_instance_id.as_str(),
+                    evidence,
+                )?,
+                verdict: CompatibilityVerdict::Compatible,
+            },
+        })
+    }
+
+    pub(super) fn unchanged(
+        &self,
+        observation: &NativeClientObservation,
+    ) -> Result<bool, CommandError> {
+        Ok(executable_digest(&self.installed.path)? == observation.executable_digest)
+    }
     fn remote_arguments(&self, host_workspace: &Path) -> Result<ArgumentPassthrough, CommandError> {
         // The TUI waits for config-backed host MCP names, although Remote MCP
         // startup belongs to the environment. Exclude plugin contributions
@@ -95,12 +269,12 @@ impl PreparedNativeClient {
         resources: P::ResourceSet,
         process: spacesuit_core::codex::AppServerProcess,
         host_workspace: PathBuf,
-    ) -> Result<(), CommandError> {
+    ) -> Result<bool, CommandError> {
         let arguments = self.remote_arguments(&host_workspace)?;
         let tunnel = RemoteTunnel::start(provider, resources, process, host_workspace)?;
         let exit = tunnel.run_native_client(&self.installed.path, &arguments)?;
         if exit.exit_code == Some(0) {
-            Ok(())
+            Ok(tunnel.native_attachment_observed())
         } else {
             Err(HostControlError::process_exit().into())
         }
@@ -114,6 +288,17 @@ fn native_codex_arguments(
 ) -> Result<ArgumentPassthrough, spacesuit_core::codex::CodexError> {
     let mut arguments = Vec::with_capacity(user_arguments.len() + 2);
     if let Some(configuration) = configuration {
+        // New Remote threads derive permissions from the native config. Saved
+        // Remote tasks own theirs and can reject even matching launch overrides.
+        let permission_fields = [
+            "approval_policy",
+            "approvals_reviewer",
+            "sandbox_mode",
+            "sandbox_workspace_write",
+            "default_permissions",
+            "permissions",
+        ];
+        let saved_thread = selects_saved_native_thread(user_arguments);
         // These settings belong to the client/session as well as the remote
         // runtime. Environment paths, providers and MCP transports stay in
         // the environment's complete config.toml.
@@ -127,7 +312,10 @@ fn native_codex_arguments(
             "web_search",
             "features",
             "tui",
-        ] {
+        ]
+        .into_iter()
+        .chain(permission_fields.into_iter().filter(|_| !saved_thread))
+        {
             if let Some(value) = configuration.get(key).and_then(native_toml_value) {
                 arguments.extend([
                     OsString::from("-c"),
@@ -152,6 +340,25 @@ fn native_codex_arguments(
     }
     arguments.extend_from_slice(user_arguments);
     protect_remote_arguments(&arguments)
+}
+
+fn selects_saved_native_thread(arguments: &[OsString]) -> bool {
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next().and_then(|argument| argument.to_str()) {
+        match argument {
+            "resume" | "fork" => return true,
+            "--" => return false,
+            // These native global options consume a value before the command.
+            // Leave every argument untouched, including attached/equal forms.
+            "-c" | "--config" | "-m" | "--model" | "-p" | "--profile" | "-i" | "--image"
+            | "--enable" | "--disable" | "--local-provider" => {
+                arguments.next();
+            }
+            value if value.starts_with('-') => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn native_toml_value(value: &serde_json::Value) -> Option<String> {
@@ -363,6 +570,48 @@ fn native_mcp_expectations(output: &[u8]) -> Result<Option<String>, HostControlE
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_observation_requires_the_same_environment_and_executable() {
+        use spacesuit_core::{
+            configuration::Digest,
+            operations::{CodexCompatibility, CompatibilityVerdict, ContractRecordReference},
+        };
+        let binding = Digest::of_text("environment-generation-compute-runtime");
+        let executable_digest = Digest::of_text("native executable bytes");
+        let mut observation = super::NativeClientObservation {
+            binding: binding.clone(),
+            executable_digest: executable_digest.clone(),
+            compatibility: CodexCompatibility {
+                native_client_version: "1.2.3".into(),
+                environment_runtime_version: "2.3.4".into(),
+                environment_runtime_digest: Digest::of_text("runtime"),
+                evidence: ContractRecordReference::new(
+                    "IFC-CODEX-SESSION-001",
+                    "5.0.0",
+                    "native-client-attachment",
+                    "server-a",
+                    Digest::of_text("evidence"),
+                )
+                .unwrap(),
+                verdict: CompatibilityVerdict::Compatible,
+            },
+        };
+        assert!(observation.matches(&binding, &executable_digest, "1.2.3"));
+        assert!(!observation.matches(
+            &Digest::of_text("replacement environment"),
+            &executable_digest,
+            "1.2.3"
+        ));
+        assert!(!observation.matches(
+            &binding,
+            &Digest::of_text("replaced binary with same version"),
+            "1.2.3"
+        ));
+        assert!(!observation.matches(&binding, &executable_digest, "1.2.4"));
+        observation.compatibility.verdict = CompatibilityVerdict::Unverified;
+        assert!(!observation.matches(&binding, &executable_digest, "1.2.3"));
+    }
+
     use std::{cell::Cell, ffi::OsString, fs, time::SystemTime};
 
     use spacesuit_core::{
@@ -593,6 +842,143 @@ mod tests {
                 "--model",
                 "gpt-explicit",
             ]
+        );
+    }
+
+    /// FR-CODEX-001-PAIR / TC-CON-CODEX-001: the project selects the policy.
+    #[test]
+    fn project_permission_values_reach_the_native_invocation_without_mode_substitution() {
+        for (policy, mode) in [
+            ("on-request", "read-only"),
+            ("never", "workspace-write"),
+            ("on-request", "danger-full-access"),
+        ] {
+            let configuration = serde_json::json!({
+                "approval_policy": policy, "sandbox_mode": mode,
+                "sandbox_workspace_write": {"network_access": false, "writable_roots": ["/workspace/output"]}
+            });
+            let arguments = native_codex_arguments(configuration.as_object(), None, &[]).unwrap();
+            assert_eq!(
+                arguments.arguments(),
+                [
+                    "-c",
+                    &format!("approval_policy=\"{policy}\""),
+                    "-c",
+                    &format!("sandbox_mode=\"{mode}\""),
+                    "-c",
+                    "sandbox_workspace_write={\"network_access\"=false,\"writable_roots\"=[\"/workspace/output\"]}"
+                ]
+            );
+        }
+        for configuration in [None, Some(serde_json::Map::new()).as_ref()] {
+            assert!(
+                native_codex_arguments(configuration, None, &[])
+                    .unwrap()
+                    .arguments()
+                    .is_empty()
+            );
+        }
+    }
+
+    /// Structured approval and named-profile values remain upstream-owned.
+    #[test]
+    fn project_permission_profiles_preserve_nested_values() {
+        let configuration = serde_json::json!({
+            "approval_policy": {"granular": {"mcp_elicitations": false, "rules": false, "sandbox_approval": true}},
+            "approvals_reviewer": "user",
+            "default_permissions": "project-reader",
+            "permissions": {"project-reader": {"filesystem": {"/workspace": "read"}, "network": {"enabled": false}}}
+        });
+        let arguments = native_codex_arguments(configuration.as_object(), None, &[]).unwrap();
+        assert_eq!(
+            arguments.arguments(),
+            [
+                "-c",
+                "approval_policy={\"granular\"={\"mcp_elicitations\"=false,\"rules\"=false,\"sandbox_approval\"=true}}",
+                "-c",
+                "approvals_reviewer=\"user\"",
+                "-c",
+                "default_permissions=\"project-reader\"",
+                "-c",
+                "permissions={\"project-reader\"={\"filesystem\"={\"/workspace\"=\"read\"},\"network\"={\"enabled\"=false}}}"
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_native_config_overrides_follow_project_permission_defaults() {
+        let configuration =
+            serde_json::json!({"approval_policy": "never", "sandbox_mode": "workspace-write"});
+        let overrides = [
+            "-c",
+            "approval_policy=\"on-request\"",
+            "-c",
+            "sandbox_mode=\"read-only\"",
+        ]
+        .map(OsString::from);
+        let arguments =
+            native_codex_arguments(configuration.as_object(), None, &overrides).unwrap();
+        assert_eq!(
+            arguments.arguments(),
+            [
+                "-c",
+                "approval_policy=\"never\"",
+                "-c",
+                "sandbox_mode=\"workspace-write\"",
+                "-c",
+                "approval_policy=\"on-request\"",
+                "-c",
+                "sandbox_mode=\"read-only\""
+            ]
+        );
+    }
+
+    /// Saved Remote tasks reject launch permission overrides, even matching ones.
+    #[test]
+    fn saved_native_threads_keep_upstream_permission_authority() {
+        let configuration = serde_json::json!({
+            "model": "gpt-test", "approval_policy": "never", "approvals_reviewer": "user",
+            "sandbox_mode": "workspace-write", "sandbox_workspace_write": {"network_access": false},
+            "default_permissions": "project-reader", "permissions": {}
+        });
+        for command in ["resume", "fork"] {
+            for prefix in [
+                vec![],
+                vec!["--no-alt-screen"],
+                vec!["--model", "gpt-test"],
+                vec!["--config", "model_verbosity=low"],
+            ] {
+                let mut input = prefix;
+                input.extend([command, "saved-thread", "prompt"]);
+                let input = input.into_iter().map(OsString::from).collect::<Vec<_>>();
+                let output =
+                    native_codex_arguments(configuration.as_object(), None, &input).unwrap();
+                let mut expected = vec!["-c".to_owned(), "model=\"gpt-test\"".to_owned()];
+                expected.extend(input.iter().map(|s| s.to_str().unwrap().to_owned()));
+                assert_eq!(output.arguments(), expected);
+            }
+        }
+        for input in [
+            vec!["--", "resume"],
+            vec!["--model", "fork", "new prompt"],
+            vec!["Please resume the work"],
+            vec!["--model=resume", "new prompt"],
+        ] {
+            let input = input.into_iter().map(OsString::from).collect::<Vec<_>>();
+            let output = native_codex_arguments(configuration.as_object(), None, &input).unwrap();
+            assert!(
+                output
+                    .arguments()
+                    .iter()
+                    .any(|s| s == "sandbox_mode=\"workspace-write\"")
+            );
+        }
+        let explicit =
+            ["resume", "saved-thread", "-c", "sandbox_mode=\"read-only\""].map(OsString::from);
+        let output = native_codex_arguments(configuration.as_object(), None, &explicit).unwrap();
+        assert_eq!(
+            &output.arguments()[2..],
+            ["resume", "saved-thread", "-c", "sandbox_mode=\"read-only\""]
         );
     }
 
