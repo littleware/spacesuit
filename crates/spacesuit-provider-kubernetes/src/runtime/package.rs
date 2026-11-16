@@ -324,7 +324,7 @@ mod tests {
                 " ".repeat(target_padding)
             ),
             manifest("0.154.0"),
-            format!("{}{}0:555\n", "0:555\n".repeat(9), "0:444\n".repeat(3)),
+            "0:555\n0:555\n0:444\n0:444\n0:555\n".to_owned(),
         ];
         (snapshot, fields.join("\0").into_bytes())
     }

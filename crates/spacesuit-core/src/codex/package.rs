@@ -11,26 +11,9 @@ pub const CODEX_RUNTIME_PACKAGE_PREFIX: &str = "codex-package-runtime-";
 pub const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex-package/bin/codex";
 pub const CODEX_PACKAGE_MANIFEST_PATH: &str = "/opt/spacesuit/codex-package/codex-package.json";
 
-const ROOT_PATHS: [(&str, &str); 13] = [
+const ROOT_PATHS: [(&str, &str); 5] = [
     (CODEX_PACKAGE_PATH, "0:555"),
-    ("/opt/spacesuit/codex-package/bin", "0:555"),
-    ("/opt/spacesuit/codex-package/codex-path", "0:555"),
-    ("/opt/spacesuit/codex-package/codex-resources", "0:555"),
     (CODEX_INSTALL_PATH, "0:555"),
-    (
-        "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
-        "0:555",
-    ),
-    ("/opt/spacesuit/codex-package/codex-path/rg", "0:555"),
-    (
-        "/opt/spacesuit/codex-package/codex-resources/bwrap",
-        "0:555",
-    ),
-    (
-        "/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh",
-        "0:555",
-    ),
-    (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
     (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
     (IMAGE_CONTRACT_PATH, "0:444"),
     ("/usr/local/bin/spacesuit-agent-session", "0:555"),
@@ -49,6 +32,7 @@ pub fn runtime_facts_command() -> Vec<String> {
     ]
     .into_iter()
     .chain(ROOT_PATHS.iter().map(|(path, _)| *path))
+    .chain(["/run/spacesuit/radio/inbox", "/run/spacesuit/radio/outbox"])
     .map(str::to_owned)
     .collect()
 }
@@ -66,7 +50,6 @@ pub fn protection_check_command() -> Vec<String> {
     ]
     .into_iter()
     .chain(ROOT_PATHS.iter().map(|(path, _)| *path))
-    .chain(["/run/spacesuit/radio/inbox", "/run/spacesuit/radio/outbox"])
     .map(str::to_owned)
     .collect()
 }
@@ -93,19 +76,11 @@ pub fn valid_root_protection_check(checks: &[u8]) -> bool {
 }
 
 const CODEX_PROTECTION_CHECK_SCRIPT: &str = r#"set -eu
-auxiliary="$1/codex-resources/zsh/bin/zsh"
-if test ! -e "$1/codex-resources/zsh" && test ! -L "$1/codex-resources/zsh"; then
-    auxiliary="$1/codex-resources/voice/bin/codex-voice-host"
-fi
-for path in "$1/codex-resources" "$(dirname "$(dirname "$auxiliary")")" "$(dirname "$auxiliary")" "$auxiliary"; do
-    test ! -L "$path"
-done
-test -f "$auxiliary"
+/usr/local/bin/spacesuit-admission-supervisor inspect-codex-package "$1" 0
 readlink -- "$1"
 printf '\0'
 shift
-stat --dereference --format=%u:%a -- "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" \
-    "$auxiliary" "${10}" "${11}" "${12}" "${13}" "${14}" "${15}"
+stat --dereference --format=%u:%a -- "$@"
 "#;
 
 /// The command returns fixed NUL framing; these are observations from a
@@ -208,14 +183,8 @@ PROCESSES
 exit 0
 "#;
 pub const CODEX_RUNTIME_FACTS_SCRIPT: &str = r#"set -eu
-auxiliary="$3/codex-resources/zsh/bin/zsh"
-if test ! -e "$3/codex-resources/zsh" && test ! -L "$3/codex-resources/zsh"; then
-    auxiliary="$3/codex-resources/voice/bin/codex-voice-host"
-fi
-for path in "$3/codex-resources" "$(dirname "$(dirname "$auxiliary")")" "$(dirname "$auxiliary")" "$auxiliary"; do
-    test ! -L "$path"
-done
-test -f "$auxiliary"
+owner=$(stat -Lc %u -- "$3")
+/usr/local/bin/spacesuit-admission-supervisor inspect-codex-package "$3" "$owner"
 cat -- "$1"
 printf '\0'
 cat -- "$2"
@@ -225,8 +194,7 @@ printf '\0'
 cat -- "$4"
 printf '\0'
 shift 4
-stat --dereference --format=%u:%a -- "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" \
-    "$auxiliary" "${10}" "${11}" "${12}" "${13}"
+stat --dereference --format=%u:%a -- "$@"
 "#;
 
 pub const CODEX_RUNTIME_USER_CHECK_SCRIPT: &str = r#"set -eu
@@ -262,25 +230,7 @@ inspect_codex_package() {
     jq -e --arg release "$inspect_release" --arg architecture "$inspect_arch" --arg digest "$inspect_digest" \
         '.kind == "spacesuit-codex-runtime" and .contractVersion == 1 and .release == $release and .architecture == $architecture and .packageDigest == $digest' \
         "$active/.spacesuit-runtime.json" >/dev/null || return 1
-    jq -e --arg release "$inspect_release" --arg target "$inspect_target" \
-        '.layoutVersion == 1 and .version == $release and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
-        "$active/codex-package.json" >/dev/null || return 1
-    auxiliary="$active/codex-resources/zsh/bin/zsh"
-    if test ! -e "$active/codex-resources/zsh" && test ! -L "$active/codex-resources/zsh"; then
-        auxiliary="$active/codex-resources/voice/bin/codex-voice-host"
-    fi
-    for path in "$active/codex-resources" "$(dirname "$(dirname "$auxiliary")")" "$(dirname "$auxiliary")" "$auxiliary"; do
-        test ! -L "$path" || return 1
-    done
-    test -f "$auxiliary" || return 1
-    for path in "$active" "$active/bin" "$active/codex-path" "$active/codex-resources" \
-        "$active/bin/codex" "$active/bin/codex-code-mode-host" "$active/codex-path/rg" \
-        "$active/codex-resources/bwrap" "$auxiliary"; do
-        test "$(stat -Lc '%u:%a' "$path")" = 0:555 || return 1
-    done
-    for path in "$active/.spacesuit-runtime.json" "$active/codex-package.json"; do
-        test "$(stat -Lc '%u:%a' "$path")" = 0:444 || return 1
-    done
+    /usr/local/bin/spacesuit-admission-supervisor inspect-codex-package "$active" 0 || return 1
     test "$("$active/bin/codex" --version)" = "codex-cli $inspect_release"
 }
 "#;
@@ -376,79 +326,7 @@ done
 umask 077
 cat > "$archive"
 printf '%s  %s\n' "$expected_digest" "$archive" | sha256sum --check --strict
-package_members=$(tar --list --gzip --file "$archive")
-package_members=$(printf '%s\n' "$package_members" | LC_ALL=C sort)
-core_members=$(printf '%s\n' \
-    'bin/' \
-    'bin/codex' \
-    'bin/codex-code-mode-host' \
-    'codex-package.json' \
-    'codex-path/' \
-    'codex-path/rg' \
-    'codex-resources/' \
-    'codex-resources/bwrap' | LC_ALL=C sort)
-zsh_members=$(printf '%s\n' \
-    'codex-resources/zsh/' \
-    'codex-resources/zsh/bin/' \
-    'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)
-voice_members=$(printf '%s\n' \
-    'codex-resources/voice/' \
-    'codex-resources/voice/NOTICE.md' \
-    'codex-resources/voice/bin/' \
-    'codex-resources/voice/bin/codex-voice-host' \
-    'codex-resources/voice/lib/' \
-    'codex-resources/voice/lib/gstreamer-1.0/' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstapp.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstopus.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstrtp.so' \
-    'codex-resources/voice/lib/gstreamer-1.0/libgstrtpmanager.so' \
-    'codex-resources/voice/lib/libffi.so.8' \
-    'codex-resources/voice/lib/libgio-2.0.so.0' \
-    'codex-resources/voice/lib/libglib-2.0.so.0' \
-    'codex-resources/voice/lib/libgmodule-2.0.so.0' \
-    'codex-resources/voice/lib/libgobject-2.0.so.0' \
-    'codex-resources/voice/lib/libgstallocators-1.0.so.0' \
-    'codex-resources/voice/lib/libgstapp-1.0.so.0' \
-    'codex-resources/voice/lib/libgstaudio-1.0.so.0' \
-    'codex-resources/voice/lib/libgstbase-1.0.so.0' \
-    'codex-resources/voice/lib/libgstnet-1.0.so.0' \
-    'codex-resources/voice/lib/libgstpbutils-1.0.so.0' \
-    'codex-resources/voice/lib/libgstreamer-1.0.so.0' \
-    'codex-resources/voice/lib/libgstrtp-1.0.so.0' \
-    'codex-resources/voice/lib/libgsttag-1.0.so.0' \
-    'codex-resources/voice/lib/libgstvideo-1.0.so.0' \
-    'codex-resources/voice/lib/libintl.so.8' \
-    'codex-resources/voice/lib/libopus.so.0' \
-    'codex-resources/voice/lib/libpcre2-8.so.0' \
-    'codex-resources/voice/lib/libz.so.1' \
-    'codex-resources/voice/licenses/' \
-    'codex-resources/voice/licenses/LGPL-2.1.txt' \
-    'codex-resources/voice/licenses/Opus.txt' \
-    'codex-resources/voice/licenses/PCRE2.md' \
-    'codex-resources/voice/licenses/libffi.txt' \
-    'codex-resources/voice/licenses/proxy-libintl.txt' \
-    'codex-resources/voice/licenses/sljit.txt' \
-    'codex-resources/voice/licenses/zlib.txt' \
-    'codex-resources/voice/manifest.json' \
-    'codex-resources/voice/runtime.json' \
-    'codex-resources/voice/sources.json')
-legacy_members=$(printf '%s\n' "$core_members" "$zsh_members" | LC_ALL=C sort)
-test "$package_members" = "$legacy_members" \
-    || test "$package_members" = "$(printf '%s\n' "$legacy_members" "$voice_members" | LC_ALL=C sort)" \
-    || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"
-package_listing=$(tar --list --verbose --gzip --file "$archive")
-test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"
-mkdir --mode 0700 -- "$stage"
-tar --extract --gzip --file "$archive" --directory "$stage" \
-    --no-same-owner --no-same-permissions
-jq -e \
-    --arg version "$release" \
-    --arg target "$target_triple" \
-    '.layoutVersion == 1 and .version == $version and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
-    "$stage/codex-package.json" >/dev/null
+/usr/local/bin/spacesuit-admission-supervisor install-codex-package "$archive" "$stage" "sha256:$expected_digest"
 test "$("$stage/bin/codex" --version)" = "codex-cli $release"
 jq -n \
     --arg release "$release" \
@@ -457,19 +335,8 @@ jq -n \
     '{kind: "spacesuit-codex-runtime", contractVersion: 1, release: $release, architecture: $architecture, packageDigest: $package_digest}' \
     > "$stage/.spacesuit-runtime.json"
 chown -R root:root -- "$stage"
-find "$stage" -type d -exec chmod 0555 '{}' +
-find "$stage" -type f -exec chmod 0444 '{}' +
-chmod 0555 \
-    "$stage/bin/codex" \
-    "$stage/bin/codex-code-mode-host" \
-    "$stage/codex-path/rg" \
-    "$stage/codex-resources/bwrap"
-if test -f "$stage/codex-resources/zsh/bin/zsh"; then
-    chmod 0555 "$stage/codex-resources/zsh/bin/zsh"
-fi
-if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
-    chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
-fi
+chmod 0444 "$stage/.spacesuit-runtime.json"
+chmod 0555 "$stage"
 
 if test "$mode" != stage; then /bin/sh -c "$quiescence"; fi
 publication_started=true
@@ -491,8 +358,7 @@ mod protection_tests {
     use super::*;
 
     const IMAGE: &str = "codex-package-image\n\0\
-0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n\
-0:444\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
+0:555\n0:555\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
 
     #[test]
     fn protection_checks_require_complete_expected_structure_owners_and_modes() {

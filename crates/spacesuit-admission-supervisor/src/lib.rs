@@ -1,6 +1,8 @@
 //! Fixed, bounded messages for the existing environment supervisor. The
 //! Kubernetes adapter binds these local facts to API-observed Pod/container IDs.
 mod facts;
+#[cfg(unix)]
+pub mod package;
 #[cfg(target_os = "linux")]
 pub use facts::network_facts;
 pub use facts::security_facts;

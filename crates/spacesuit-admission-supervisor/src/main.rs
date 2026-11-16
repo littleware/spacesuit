@@ -15,6 +15,23 @@ fn main() {
 fn run() -> std::io::Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     match arguments.as_slice() {
+        #[cfg(unix)]
+        [command, archive, destination, digest] if command == "install-codex-package" => {
+            spacesuit_admission_supervisor::package::install(
+                std::path::Path::new(archive),
+                std::path::Path::new(destination),
+                digest,
+            )
+        }
+        #[cfg(unix)]
+        [command, directory, owner] if command == "inspect-codex-package" => {
+            spacesuit_admission_supervisor::package::inspect(
+                std::path::Path::new(directory),
+                owner
+                    .parse()
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?,
+            )
+        }
         [] => docker::run(),
         [command] if command == "observe-network" => docker::observe_network(),
         #[cfg(target_os = "linux")]

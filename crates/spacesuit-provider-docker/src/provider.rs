@@ -15748,225 +15748,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn codex_package_layout_accepts_only_complete_supported_bundles() {
-        use std::process::Command;
-
-        let core: Vec<_> = "bin/ bin/codex bin/codex-code-mode-host codex-package.json
-            codex-path/ codex-path/rg codex-resources/ codex-resources/bwrap"
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        let zsh: Vec<_> =
-            "codex-resources/zsh/ codex-resources/zsh/bin/ codex-resources/zsh/bin/zsh"
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect();
-        let voice: Vec<_> = std::iter::once("codex-resources/voice/".to_owned()).chain(
-            "NOTICE.md bin/ bin/codex-voice-host lib/ lib/gstreamer-1.0/
-            lib/gstreamer-1.0/libgstapp.so lib/gstreamer-1.0/libgstaudioconvert.so
-            lib/gstreamer-1.0/libgstaudioresample.so lib/gstreamer-1.0/libgstcoreelements.so
-            lib/gstreamer-1.0/libgstopus.so lib/gstreamer-1.0/libgstrtp.so lib/gstreamer-1.0/libgstrtpmanager.so
-            lib/libffi.so.8 lib/libgio-2.0.so.0 lib/libglib-2.0.so.0 lib/libgmodule-2.0.so.0
-            lib/libgobject-2.0.so.0 lib/libgstallocators-1.0.so.0 lib/libgstapp-1.0.so.0
-            lib/libgstaudio-1.0.so.0 lib/libgstbase-1.0.so.0 lib/libgstnet-1.0.so.0
-            lib/libgstpbutils-1.0.so.0 lib/libgstreamer-1.0.so.0 lib/libgstrtp-1.0.so.0
-            lib/libgsttag-1.0.so.0 lib/libgstvideo-1.0.so.0 lib/libintl.so.8 lib/libopus.so.0
-            lib/libpcre2-8.so.0 lib/libz.so.1 licenses/ licenses/LGPL-2.1.txt licenses/Opus.txt
-            licenses/PCRE2.md licenses/libffi.txt licenses/proxy-libintl.txt licenses/sljit.txt
-            licenses/zlib.txt manifest.json runtime.json sources.json"
-                .split_whitespace().map(|path| format!("codex-resources/voice/{path}"))
-        ).collect();
-        assert_eq!((core.len(), zsh.len(), voice.len()), (8, 3, 43));
-        let legacy = [core.clone(), zsh].concat();
-        let current = [core.clone(), voice.clone()].concat();
-        let partial_zsh = legacy[..legacy.len() - 1].to_vec();
-        let missing = current[..current.len() - 1].to_vec();
-        let duplicate = [current.clone(), vec!["bin/codex".into()]].concat();
-        let unexpected = [current.clone(), vec!["unexpected".into()]].concat();
-        let dockerfile = include_str!("../../../images/base/Dockerfile")
-            .replace("\r\n", "\n")
-            .replace("\\\n", "");
-        for (name, members, linked, accepted) in [
-            ("legacy", legacy.clone(), false, true),
-            ("with-voice", [legacy, voice].concat(), false, true),
-            ("voice-only", current.clone(), false, true),
-            ("core-only", core, false, false),
-            ("partial-zsh", partial_zsh, false, false),
-            ("incomplete-voice", missing, false, false),
-            ("duplicate", duplicate, false, false),
-            ("unexpected", unexpected, false, false),
-            ("linked", current, true, false),
-        ] {
-            let mut members = members;
-            members.sort();
-            for (source, end) in [
-                (super::CODEX_UPDATE_SCRIPT, "mkdir --mode"),
-                (
-                    dockerfile.as_str(),
-                    "install -d -o root -g root -m 0555 /opt/spacesuit/codex-package-image",
-                ),
-            ] {
-                let gate = source
-                    .split_once("core_members=")
-                    .unwrap()
-                    .1
-                    .split_once(end)
-                    .unwrap()
-                    .0
-                    .replace("/tmp/codex-package.tar.gz", "\"$archive\"");
-                let script = format!(
-                    "set -eu\narchive=unused\ntar() {{ printf '%s\\n' \"$SPACESUIT_TEST_LISTING\"; }}\ncore_members={gate}"
-                );
-                let output = Command::new("/bin/sh")
-                    .args(["-c", &script])
-                    .env("package_members", members.join("\n"))
-                    .env(
-                        "SPACESUIT_TEST_LISTING",
-                        if linked {
-                            "- file\nd directory\nl linked"
-                        } else {
-                            "- file\nd directory"
-                        },
-                    )
-                    .output()
-                    .unwrap();
-                assert_eq!(output.status.success(), accepted, "{name}");
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn codex_runtime_facts_selects_only_a_complete_regular_auxiliary_path() {
-        use std::{
-            fs,
-            os::unix::fs::{MetadataExt, PermissionsExt, symlink},
-            process::Command,
-        };
-
-        let root =
-            std::env::temp_dir().join(format!("spacesuit-codex-facts-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        let result = std::panic::catch_unwind(|| {
-            for (name, zsh, voice, mutation, accepted) in [
-                ("legacy", true, false, "", true),
-                ("both", true, true, "", true),
-                ("voice-only", false, true, "", true),
-                ("neither", false, false, "", false),
-                ("incomplete-zsh", false, true, "incomplete", false),
-                ("dangling-zsh", false, true, "dangling", false),
-                ("linked-zsh", true, true, "zsh", false),
-                ("linked-zsh-bin", true, true, "zsh/bin", false),
-                ("linked-zsh-leaf", true, true, "zsh/bin/zsh", false),
-                ("linked-voice", false, true, "voice", false),
-                (
-                    "linked-voice-leaf",
-                    false,
-                    true,
-                    "voice/bin/codex-voice-host",
-                    false,
-                ),
-            ] {
-                let fixture = root.join(name);
-                let package = fixture.join("opt/spacesuit/codex-package-image");
-                fs::create_dir_all(&package).unwrap();
-                symlink(
-                    "codex-package-image",
-                    fixture.join("opt/spacesuit/codex-package"),
-                )
-                .unwrap();
-                for relative in [
-                    "bin/codex",
-                    "bin/codex-code-mode-host",
-                    "codex-path/rg",
-                    "codex-resources/bwrap",
-                    ".spacesuit-runtime.json",
-                    "codex-package.json",
-                ] {
-                    let path = package.join(relative);
-                    fs::create_dir_all(path.parent().unwrap()).unwrap();
-                    fs::write(path, b"fixture").unwrap();
-                }
-                for relative in [
-                    "opt/spacesuit/image-contract.json",
-                    "usr/local/bin/spacesuit-agent-session",
-                ] {
-                    let path = fixture.join(relative);
-                    fs::create_dir_all(path.parent().unwrap()).unwrap();
-                    fs::write(path, b"fixture").unwrap();
-                }
-                for relative in ["run/spacesuit/radio/inbox", "run/spacesuit/radio/outbox"] {
-                    fs::create_dir_all(fixture.join(relative)).unwrap();
-                }
-                for (present, relative, mode) in [
-                    (zsh, "codex-resources/zsh/bin/zsh", 0o555),
-                    (
-                        voice,
-                        "codex-resources/voice/bin/codex-voice-host",
-                        if name == "both" { 0o551 } else { 0o555 },
-                    ),
-                ] {
-                    if present {
-                        let path = package.join(relative);
-                        fs::create_dir_all(path.parent().unwrap()).unwrap();
-                        fs::write(&path, b"fixture").unwrap();
-                        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-                    }
-                }
-                let zsh = package.join("codex-resources/zsh");
-                match mutation {
-                    "" => (),
-                    "incomplete" => fs::create_dir(zsh).unwrap(),
-                    "dangling" => symlink("absent", zsh).unwrap(),
-                    relative => {
-                        let path = package.join("codex-resources").join(relative);
-                        let retained = fixture.join("retained-auxiliary");
-                        fs::rename(&path, &retained).unwrap();
-                        symlink(retained, path).unwrap();
-                    }
-                }
-                for (argv, fields_count) in [
-                    (super::package::runtime_facts_command(), 5),
-                    (super::package::protection_check_command(), 2),
-                ] {
-                    let output = Command::new(&argv[0])
-                        .args(&argv[1..4])
-                        .args(
-                            argv[4..]
-                                .iter()
-                                .map(|path| fixture.join(path.trim_start_matches('/'))),
-                        )
-                        .output()
-                        .unwrap();
-                    assert_eq!(output.status.success(), accepted, "{name}");
-                    if accepted {
-                        assert!(output.stderr.is_empty(), "{name}");
-                        let fields: Vec<_> = output.stdout.split(|byte| *byte == 0).collect();
-                        assert_eq!(fields.len(), fields_count, "{name}");
-                        let modes: Vec<_> = std::str::from_utf8(fields[fields_count - 1])
-                            .unwrap()
-                            .lines()
-                            .collect();
-                        assert_eq!(
-                            modes.len(),
-                            if fields_count == 5 { 13 } else { 15 },
-                            "{name}"
-                        );
-                        let uid = fs::metadata(&package).unwrap().uid();
-                        assert_eq!(modes[8], format!("{uid}:555"), "{name}");
-                    }
-                }
-            }
-        });
-        let cleanup = fs::remove_dir_all(&root);
-        if let Err(panic) = result {
-            std::panic::resume_unwind(panic);
-        }
-        cleanup.unwrap();
-    }
-
     #[test]
     fn codex_runtime_inspection_validates_packages_and_permissions_in_three_commands() {
         // TC-ACC-HOST-CONTROL-002: bounded observations preserve integrity checks.
@@ -16009,18 +15790,13 @@ mod tests {
                     if self.corrupt == Some("manifest") {
                         manifest["version"] = json!("9.9.9");
                     }
-                    let mut modes =
-                        format!("{}{}0:555\n", "0:555\n".repeat(9), "0:444\n".repeat(3));
+                    let mut modes = "0:555\n0:555\n0:444\n0:444\n0:555\n".to_owned();
                     if let Some(auxiliary) = match self.corrupt {
-                        Some("auxiliary-mode") => Some("0:444"),
-                        Some("aux-owner") => Some("1000:555"),
+                        Some("entrypoint-mode") => Some("0:444"),
+                        Some("entrypoint-owner") => Some("1000:555"),
                         _ => None,
                     } {
-                        modes = format!(
-                            "{}{auxiliary}\n{}0:555\n",
-                            "0:555\n".repeat(8),
-                            "0:444\n".repeat(3)
-                        );
+                        modes = format!("{}{auxiliary}\n{}0:555\n", "0:555\n", "0:444\n".repeat(2));
                     }
                     if self.corrupt == Some("root-mode") {
                         modes = modes.replacen("0:555", "1000:755", 1);
@@ -16095,14 +15871,14 @@ mod tests {
                 updated.as_str(),
                 "0.163.0",
                 "0.163.0",
-                Some("aux-owner"),
+                Some("entrypoint-owner"),
                 false,
             ),
             (
                 updated.as_str(),
                 "0.163.0",
                 "0.163.0",
-                Some("auxiliary-mode"),
+                Some("entrypoint-mode"),
                 false,
             ),
             (updated.as_str(), "0.154.0", "0.153.2", None, false),
@@ -22549,8 +22325,7 @@ mod tests {
             }
         }
         let modes = "codex-package-image\n\0\
-0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n0:555\n\
-0:444\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
+0:555\n0:555\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
         for case in ["healthy", "package-mode", "radio-mode", "unavailable"] {
             let (resources, volume, sessions, primary, network) = recorded_resources();
             let checks = Arc::new(Mutex::new(0));
