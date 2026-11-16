@@ -92,35 +92,17 @@ fn valid_release(release: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
 }
 
+// Upstream metadata is extensible. Only a supplied identity is cross-checked;
+// layout versions, resources, helpers and optional fields are upstream-owned.
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexPackageManifest {
-    layout_version: u8,
-    version: String,
-    target: String,
-    variant: String,
-    entrypoint: String,
-    resources_dir: String,
-    path_dir: String,
-}
+pub struct CodexPackageManifest(serde_json::Value);
 
 impl CodexPackageManifest {
     pub fn matches_runtime(&self, contract: &CodexRuntimeContract) -> bool {
-        self.matches_release(&contract.release, contract.architecture)
-    }
-
-    fn matches_release(&self, release: &str, architecture: TargetArchitecture) -> bool {
-        let expected_target = match architecture {
-            TargetArchitecture::Amd64 => "x86_64-unknown-linux-musl",
-            TargetArchitecture::Arm64 => "aarch64-unknown-linux-musl",
-        };
-        self.layout_version == 1
-            && self.version == release
-            && self.target == expected_target
-            && self.variant == "codex"
-            && self.entrypoint == "bin/codex"
-            && self.resources_dir == "codex-resources"
-            && self.path_dir == "codex-path"
+        self.0
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|version| version == contract.release)
     }
 }
 

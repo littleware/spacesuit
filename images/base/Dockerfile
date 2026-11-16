@@ -111,6 +111,8 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
 COPY --chmod=0444 release/os-package-sources.json /usr/share/licenses/os/SOURCE.json
 RUN install -m 0444 /lib/apk/db/installed /usr/share/licenses/os/installed.apk.txt
 
+COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
+
 ARG CODEX_RELEASE=latest
 
 ADD --chmod=0444 https://api.github.com/repos/openai/codex/releases/${CODEX_RELEASE} /tmp/spacesuit-codex-release.json
@@ -149,80 +151,9 @@ RUN set -eux; \
     curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         --output /tmp/codex-package.tar.gz "$package_url"; \
     echo "${package_digest#sha256:}  /tmp/codex-package.tar.gz" | sha256sum --check --strict; \
-    package_members="$(tar --list --gzip --file /tmp/codex-package.tar.gz)"; \
-    package_members="$(printf '%s\n' "$package_members" | LC_ALL=C sort)"; \
-    core_members="$(printf '%s\n' \
-        'bin/' \
-        'bin/codex' \
-        'bin/codex-code-mode-host' \
-        'codex-package.json' \
-        'codex-path/' \
-        'codex-path/rg' \
-        'codex-resources/' \
-        'codex-resources/bwrap' | LC_ALL=C sort)"; \
-    zsh_members="$(printf '%s\n' \
-        'codex-resources/zsh/' \
-        'codex-resources/zsh/bin/' \
-        'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)"; \
-    voice_members="$(printf '%s\n' \
-        'codex-resources/voice/' \
-        'codex-resources/voice/NOTICE.md' \
-        'codex-resources/voice/bin/' \
-        'codex-resources/voice/bin/codex-voice-host' \
-        'codex-resources/voice/lib/' \
-        'codex-resources/voice/lib/gstreamer-1.0/' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstapp.so' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstopus.so' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstrtp.so' \
-        'codex-resources/voice/lib/gstreamer-1.0/libgstrtpmanager.so' \
-        'codex-resources/voice/lib/libffi.so.8' \
-        'codex-resources/voice/lib/libgio-2.0.so.0' \
-        'codex-resources/voice/lib/libglib-2.0.so.0' \
-        'codex-resources/voice/lib/libgmodule-2.0.so.0' \
-        'codex-resources/voice/lib/libgobject-2.0.so.0' \
-        'codex-resources/voice/lib/libgstallocators-1.0.so.0' \
-        'codex-resources/voice/lib/libgstapp-1.0.so.0' \
-        'codex-resources/voice/lib/libgstaudio-1.0.so.0' \
-        'codex-resources/voice/lib/libgstbase-1.0.so.0' \
-        'codex-resources/voice/lib/libgstnet-1.0.so.0' \
-        'codex-resources/voice/lib/libgstpbutils-1.0.so.0' \
-        'codex-resources/voice/lib/libgstreamer-1.0.so.0' \
-        'codex-resources/voice/lib/libgstrtp-1.0.so.0' \
-        'codex-resources/voice/lib/libgsttag-1.0.so.0' \
-        'codex-resources/voice/lib/libgstvideo-1.0.so.0' \
-        'codex-resources/voice/lib/libintl.so.8' \
-        'codex-resources/voice/lib/libopus.so.0' \
-        'codex-resources/voice/lib/libpcre2-8.so.0' \
-        'codex-resources/voice/lib/libz.so.1' \
-        'codex-resources/voice/licenses/' \
-        'codex-resources/voice/licenses/LGPL-2.1.txt' \
-        'codex-resources/voice/licenses/Opus.txt' \
-        'codex-resources/voice/licenses/PCRE2.md' \
-        'codex-resources/voice/licenses/libffi.txt' \
-        'codex-resources/voice/licenses/proxy-libintl.txt' \
-        'codex-resources/voice/licenses/sljit.txt' \
-        'codex-resources/voice/licenses/zlib.txt' \
-        'codex-resources/voice/manifest.json' \
-        'codex-resources/voice/runtime.json' \
-        'codex-resources/voice/sources.json')"; \
-    legacy_members="$(printf '%s\n' "$core_members" "$zsh_members" | LC_ALL=C sort)"; \
-    test "$package_members" = "$legacy_members" \
-        || test "$package_members" = "$(printf '%s\n' "$legacy_members" "$voice_members" | LC_ALL=C sort)" \
-        || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"; \
-    package_listing="$(tar --list --verbose --gzip --file /tmp/codex-package.tar.gz)"; \
-    test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"; \
-    install -d -o root -g root -m 0555 /opt/spacesuit/codex-package-image; \
-    tar --extract --gzip --file /tmp/codex-package.tar.gz \
-        --directory /opt/spacesuit/codex-package-image \
-        --no-same-owner --no-same-permissions; \
-    jq -e \
-        --arg version "$codex_version" \
-        --arg target "$package_target" \
-        '.layoutVersion == 1 and .version == $version and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
-        /opt/spacesuit/codex-package-image/codex-package.json >/dev/null; \
+    install -d -o root -g root -m 0755 /opt/spacesuit; \
+    /usr/local/bin/spacesuit-admission-supervisor install-codex-package \
+        /tmp/codex-package.tar.gz /opt/spacesuit/codex-package-image "$package_digest"; \
     test "$(/opt/spacesuit/codex-package-image/bin/codex --version)" = "codex-cli $codex_version"; \
     jq -n \
         --arg release "$codex_version" \
@@ -236,19 +167,7 @@ RUN set -eux; \
         '{kind: "spacesuit-image-contract", contractVersion: 1, release: $release, environmentPlatform: "linux", architecture: $architecture, features: ["app-server", "network-control", "radio-session", "ssh"]}' \
         > /opt/spacesuit/image-contract.json; \
     chown -R root:root /opt/spacesuit; \
-    find /opt/spacesuit/codex-package-image -type d -exec chmod 0555 '{}' +; \
-    find /opt/spacesuit/codex-package-image -type f -exec chmod 0444 '{}' +; \
-    chmod 0555 \
-        /opt/spacesuit/codex-package-image/bin/codex \
-        /opt/spacesuit/codex-package-image/bin/codex-code-mode-host \
-        /opt/spacesuit/codex-package-image/codex-path/rg \
-        /opt/spacesuit/codex-package-image/codex-resources/bwrap; \
-    if test -f /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; then \
-        chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
-    fi; \
-    if test -f /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; then \
-        chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; \
-    fi; \
+    chmod 0555 /opt/spacesuit/codex-package-image; \
     chmod 0444 \
         /opt/spacesuit/codex-package-image/.spacesuit-runtime.json \
         /opt/spacesuit/image-contract.json; \
@@ -257,7 +176,6 @@ RUN set -eux; \
         /tmp/codex-package.tar.gz \
         /tmp/spacesuit-codex-release.json
 
-COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /spacesuit/admission-supervisor
 RUN install -d -m 0555 /spacesuit/image /spacesuit/ssh /spacesuit/keys \
     && cp /opt/spacesuit/image-contract.json /spacesuit/image/image-contract.json \
@@ -270,7 +188,6 @@ COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-age
 COPY --from=agent-session-builder /notices/ /usr/share/licenses/
 
 RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
-    && ln -s /opt/spacesuit/codex-package/codex-path/rg /usr/local/bin/rg \
     && git config --system credential.https://github.com.helper '!/usr/bin/gh auth git-credential' \
     && test -x /usr/local/bin/codex \
     && test -x /usr/local/bin/spacesuit-agent-session \
