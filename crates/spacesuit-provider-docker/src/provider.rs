@@ -2244,7 +2244,7 @@ impl DockerFoundationProvider {
         &mut self,
         recorded: &DockerResourceSet,
         argv: &[String],
-    ) -> Result<Child, ProviderFailure> {
+    ) -> Result<crate::DockerExecution, ProviderFailure> {
         CapturedExecRequest::new(recorded.clone(), argv.to_vec())
             .map_err(|_| provider_contract())?;
         let resources = self.running_owned_resources(recorded)?;
@@ -2252,6 +2252,7 @@ impl DockerFoundationProvider {
             return Err(provider_contract());
         }
         self.spawn_container_process(&resources, argv)
+            .map(crate::DockerExecution::new)
     }
 
     /// Spawn one host-controller command as root in the exact owned
@@ -2666,7 +2667,7 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         runtime: &CodexRuntimeIdentity,
         arguments: &[String],
-    ) -> Result<Child, ProviderFailure> {
+    ) -> Result<crate::DockerExecution, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources, WorkloadGate::Codex)? {
             return Err(provider_contract());
@@ -2683,6 +2684,7 @@ impl DockerFoundationProvider {
         CapturedExecRequest::new(resources.clone(), argv.clone())
             .map_err(|_| provider_contract())?;
         self.spawn_container_process(&resources, &argv)
+            .map(crate::DockerExecution::new)
     }
 
     /// Compare against the current owned target without exporting credentials,
