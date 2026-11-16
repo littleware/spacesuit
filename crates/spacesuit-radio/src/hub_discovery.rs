@@ -236,10 +236,7 @@ fn attach_native_task(
         .title
         .as_ref()
         .map_or("Codex task", BoundedText::as_str);
-    let text = format!(
-        "{title}\nReply here to continue this task. It shares this environment's workspace with Codex."
-    );
-    let root = post_root(&context.project.conversation_id, &request_id, &text)?;
+    let root = post_root(&context.project.conversation_id, &request_id, title)?;
     let mut next = runtime.state.clone();
     next.attach_existing_provider_root(attachment_for(root)?, thread_id, record.thread_generation)?;
     runtime.commit(next)?;
