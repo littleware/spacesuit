@@ -4,6 +4,7 @@ pub mod codex_image_job;
 mod contract;
 pub mod envelope;
 mod environment_build;
+mod execution;
 pub mod lifecycle;
 mod provider;
 pub mod radio_system;
@@ -29,6 +30,8 @@ pub use envelope::{
     DockerProviderRequest, DockerProviderRequestExtension, DockerProviderResponse,
     DockerProviderResponseExtension, validate_response as validate_provider_response,
 };
+pub use execution::DockerExecution;
+
 pub use environment_build::{
     DockerComposeProjectImageBuilder, DockerImageResolver, prepare_project_image,
 };

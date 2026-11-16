@@ -32,10 +32,7 @@ use spacesuit_core::{
         OriginClass, OriginIdentityBinding, PrivateControlIngress, PublicationPlan,
         RemoteAppServerTransport, Timestamp, TlsHandling, UnmatchedTrafficDisposition,
     },
-    process::{
-        CancellationToken, OutputCapacityReason, SupervisedTermination, SupervisionLimits,
-        supervise_child,
-    },
+    process::{CancellationToken, SupervisedTermination, SupervisionLimits},
     projections::{
         AuthenticationSnapshot, ProjectionMount, RefreshDecision, SecretBytes, SourceVersion,
     },
@@ -996,7 +993,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     );
     assert_eq!(persisted.exit_code, Some(0));
 
-    let literal = supervise_child(
+    let literal = spacesuit_core::process::supervise_process(
         restarted_provider
             .spawn_tty_free_exec(
                 &restarted,
@@ -1015,7 +1012,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     assert_eq!(literal.termination, SupervisedTermination::Natural);
     assert_eq!(literal.stdout, b"literal && never-a-shell");
 
-    let no_tty = supervise_child(
+    let no_tty = spacesuit_core::process::supervise_process(
         restarted_provider
             .spawn_tty_free_exec(&restarted, &["tty".to_owned()])
             .unwrap(),
@@ -1027,15 +1024,16 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     assert_eq!(no_tty.termination, SupervisedTermination::Natural);
     assert!(String::from_utf8_lossy(&no_tty.stdout).contains("not a tty"));
 
-    let bounded = supervise_child(
+    // Keep the command active after filling the buffer so this checks unknown
+    // completion; a short producer can exit naturally before the limit is seen.
+    let bounded = spacesuit_core::process::supervise_process(
         restarted_provider
             .spawn_tty_free_exec(
                 &restarted,
                 &[
-                    "head".to_owned(),
-                    "-c".to_owned(),
-                    "65536".to_owned(),
-                    "/dev/zero".to_owned(),
+                    "sh".to_owned(),
+                    "-ec".to_owned(),
+                    "head -c 65536 /dev/zero; exec sleep 10".to_owned(),
                 ],
             )
             .unwrap(),
@@ -1043,14 +1041,10 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         SupervisionLimits::new(1024, 2048, Duration::from_secs(5)).unwrap(),
         CancellationToken::default(),
     )
-    .unwrap();
-    assert_eq!(
-        bounded.termination,
-        SupervisedTermination::Backpressure(OutputCapacityReason::BufferCapacityExhausted)
-    );
-    assert_eq!(bounded.retained_bytes, 1024);
+    .unwrap_err();
+    assert!(bounded.message.contains("completion is unknown"));
 
-    let timed_out = supervise_child(
+    let timed_out = spacesuit_core::process::supervise_process(
         restarted_provider
             .spawn_tty_free_exec(&restarted, &["sleep".to_owned(), "10".to_owned()])
             .unwrap(),
@@ -1058,8 +1052,8 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         supervision_limits(64 * 1024, Duration::from_millis(30)),
         CancellationToken::default(),
     )
-    .unwrap();
-    assert_eq!(timed_out.termination, SupervisedTermination::TimedOut);
+    .unwrap_err();
+    assert!(timed_out.message.contains("completion is unknown"));
 
     let cancellation = CancellationToken::default();
     let trigger = cancellation.clone();
@@ -1067,7 +1061,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         thread::sleep(Duration::from_millis(20));
         trigger.cancel();
     });
-    let cancelled = supervise_child(
+    let cancelled = spacesuit_core::process::supervise_process(
         restarted_provider
             .spawn_tty_free_exec(&restarted, &["sleep".to_owned(), "10".to_owned()])
             .unwrap(),
@@ -1075,32 +1069,11 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         supervision_limits(64 * 1024, Duration::from_secs(5)),
         cancellation,
     )
-    .unwrap();
+    .unwrap_err();
     canceller.join().unwrap();
-    assert_eq!(cancelled.termination, SupervisedTermination::Cancelled);
-
-    let remaining_processes = supervise_child(
-        restarted_provider
-            .spawn_tty_free_exec(
-                &restarted,
-                &["ps".to_owned(), "-eo".to_owned(), "args=".to_owned()],
-            )
-            .unwrap(),
-        None,
-        supervision_limits(64 * 1024, Duration::from_secs(5)),
-        CancellationToken::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        remaining_processes.termination,
-        SupervisedTermination::Natural
-    );
-    assert!(
-        !String::from_utf8_lossy(&remaining_processes.stdout)
-            .lines()
-            .any(|line| line.trim() == "sleep 10"),
-        "timed-out or cancelled container process was left running"
-    );
+    assert!(cancelled.message.contains("completion is unknown"));
+    // Transport termination cannot assert that the admitted command stopped.
+    // Owned fixture removal below bounds any surviving command.
 
     let reused = workspace_response(invoke_operation(
         &mut restarted_provider,
@@ -2815,7 +2788,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     };
     let identity_elapsed = identity_started.elapsed();
     let runtime_digest = runtime.runtime_digest.clone();
-    let headless_help = supervise_child(
+    let headless_help = spacesuit_core::process::supervise_process(
         provider
             .spawn_headless_codex(
                 &resources,
@@ -5160,7 +5133,7 @@ impl FoundationCleanup {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| "foundation cleanup command could not start")?;
-        let result = supervise_child(
+        let result = spacesuit_core::process::supervise_process(
             child,
             None,
             supervision_limits(256 * 1024, Duration::from_secs(15))

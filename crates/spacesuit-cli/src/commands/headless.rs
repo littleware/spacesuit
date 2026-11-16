@@ -16,7 +16,7 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, MachineEnvelope, OperationOutcome},
     process::{
         CancellationToken, NativeProcessTermination, SupervisedProcessOutcome,
-        SupervisedTermination, SupervisionLimits, supervise_child,
+        SupervisedTermination, SupervisionLimits,
     },
 };
 use spacesuit_provider_docker::{CodexRuntimeIdentity, DockerFoundationProvider};
@@ -462,7 +462,12 @@ impl ExecCommand {
                 let child = provider
                     .spawn_tty_free_exec(&resources, &request.argv)
                     .map_err(runtime::provider_failure)?;
-                let outcome = supervise_child(child, None, limits, CancellationToken::default())?;
+                let outcome = spacesuit_core::process::supervise_process(
+                    child,
+                    None,
+                    limits,
+                    native_cancellation()?,
+                )?;
                 (resources.environment_id().clone(), started_at, outcome)
             } else {
                 let mut active = match prepared {
@@ -647,11 +652,11 @@ impl ActivatedProject {
                     provider.spawn_tty_free_exec(resources, argv)
                 }
                 .map_err(runtime::provider_failure)?;
-                Ok(supervise_child(
+                Ok(spacesuit_core::process::supervise_process(
                     child,
                     stdin,
                     limits,
-                    CancellationToken::default(),
+                    native_cancellation()?,
                 )?)
             }
             Self::Kubernetes(active) => {
