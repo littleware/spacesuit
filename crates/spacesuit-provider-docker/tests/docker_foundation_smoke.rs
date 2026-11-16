@@ -110,9 +110,7 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
         let temporary = temporary_directory(serial).with_extension(format!("storage-{index}"));
         fs::create_dir(&temporary).unwrap();
         let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-        let mut provider = DockerFoundationProvider::new(
-            DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap(),
-        );
+        let mut provider = DockerFoundationProvider::new(selected_native_target(context.clone()));
         let opposite = |mode| {
             if mode == StorageMode::Container {
                 StorageMode::Volume
@@ -248,7 +246,7 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
                     TIMESTAMP,
                     TIMESTAMP,
                     bind_request(
-                        &DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap(),
+                        &selected_native_target(context.clone()),
                         Id::new("interrupted-transfer").unwrap(),
                         Id::new("interrupted-transfer-key").unwrap(),
                         DockerFoundationRequest::EnsureWorkspace(request.clone()),
@@ -525,7 +523,7 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
 /// TC-ACC-NETWORK-CONTROL-001: time the real closed-start/read-back path and
 /// prove admitted execution across retained starts, using only owned resources.
 #[test]
-#[ignore = "requires the network-capable project image and an explicitly selected Docker Desktop context"]
+#[ignore = "requires the network-capable project image and an explicitly selected local Docker context"]
 fn native_network_launch_readback_timing() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT").unwrap();
     let image =
@@ -536,7 +534,7 @@ fn native_network_launch_readback_timing() {
         .as_millis();
     let owner = Id::new(format!("wp026-readback-{serial}")).unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = temporary_directory(serial).with_extension("readback-timing");
     fs::create_dir(&temporary).unwrap();
@@ -632,7 +630,7 @@ fn native_network_launch_readback_timing() {
 }
 
 #[test]
-#[ignore = "requires the network-capable project image and an explicitly selected Docker Desktop context"]
+#[ignore = "requires the network-capable project image and an explicitly selected local Docker context"]
 fn native_storage_replacement_requires_fresh_network_admission() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT").unwrap();
     let image =
@@ -643,7 +641,7 @@ fn native_storage_replacement_requires_fresh_network_admission() {
         .as_millis();
     let owner = Id::new(format!("wp016-admission-{serial}")).unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = temporary_directory(serial).with_extension("storage-admission");
     fs::create_dir(&temporary).unwrap();
@@ -742,9 +740,8 @@ fn native_storage_replacement_requires_fresh_network_admission() {
     // successful replacement is acknowledged or admitted. The old source
     // record must recover this partial graph and require another fresh epoch.
     drop(provider);
-    let mut provider = DockerFoundationProvider::new(
-        DockerTarget::new(DockerProduct::DockerDesktop, cleanup.context.clone()).unwrap(),
-    );
+    let mut provider =
+        DockerFoundationProvider::new(selected_native_target(cleanup.context.clone()));
     let mut retry_request = request(changed, 3);
     retry_request.retained_resources = Some(stopped);
     let replacement = networked_workspace_response(invoke_operation(
@@ -780,7 +777,7 @@ fn native_storage_replacement_requires_fresh_network_admission() {
         TIMESTAMP,
         TIMESTAMP,
         bind_request(
-            &DockerTarget::new(DockerProduct::DockerDesktop, cleanup.context.clone()).unwrap(),
+            &selected_native_target(cleanup.context.clone()),
             Id::new("before-admission").unwrap(),
             Id::new("before-admission-key").unwrap(),
             DockerFoundationRequest::Exec(
@@ -1193,7 +1190,7 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
     let owner = Id::new(format!("wp005-remote-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context.clone(), owner.clone(), nonce.clone());
     let temporary = temporary_directory(serial);
     fs::create_dir(&temporary).unwrap();
@@ -1560,7 +1557,7 @@ fn native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key() {
         .as_millis();
     let owner = Id::new(format!("wp008-ssh-{serial}")).unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = temporary_directory(serial);
     fs::create_dir(&temporary).unwrap();
@@ -1858,7 +1855,7 @@ fn native_docker_realizes_and_inspects_exact_runtime_security() {
         .as_millis();
     let owner = Id::new(format!("wp011-runtime-security-{serial}")).unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let runtime_security = DockerRuntimeSecurityIntent {
         privileged: true,
         no_new_privileges: false,
@@ -1924,7 +1921,7 @@ fn native_docker_exposes_only_explicit_selected_backend_raw_engine() {
     let owner = Id::new(format!("wp011-raw-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let authority = DockerEngineAuthorityRequest::new(
         DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(&target)),
         DockerPrivateEngineRequest::deny(),
@@ -1987,7 +1984,7 @@ fn native_docker_exposes_only_explicit_selected_backend_raw_engine() {
 }
 
 #[test]
-#[ignore = "requires the two WP-011 image digests and an explicitly selected Docker Desktop context"]
+#[ignore = "requires the two WP-011 image digests and an explicitly selected local Docker context"]
 fn native_docker_runs_one_exact_environment_private_engine() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
@@ -2019,7 +2016,7 @@ fn native_docker_runs_one_exact_environment_private_engine() {
     let owner = Id::new(format!("wp011-private-{host_mode}-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let plan = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
         private_image,
         storage_driver,
@@ -2201,7 +2198,7 @@ fn native_docker_runs_one_exact_environment_private_engine() {
 }
 
 #[test]
-#[ignore = "requires one project image, the installation Radio Hub, and an explicitly selected Docker Desktop context"]
+#[ignore = "requires one project image, the installation Radio Hub, and an explicitly selected local Docker context"]
 fn native_docker_keeps_two_owned_environments_independent() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
@@ -2218,7 +2215,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
     let owner_b = Id::new(format!("wp013-b-{serial}")).unwrap();
     let nonce_a = Id::new("creation-a").unwrap();
     let nonce_b = Id::new("creation-b").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let request_a = EnsureWorkspaceRequest::new(
         owner_a.clone(),
         Id::new("environment-a").unwrap(),
@@ -2613,7 +2610,7 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
     let owner = Id::new(format!("wp008-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp008-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();
@@ -2770,7 +2767,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     let owner = Id::new(format!("wp006-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let target = selected_native_target(context.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp006-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();
@@ -2929,11 +2926,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let owner = Id::new(format!("wp010-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
-    let target = DockerTarget::new(
-        DockerProduct::DockerDesktop,
-        observation_context.name.clone(),
-    )
-    .unwrap();
+    let target = selected_native_target(observation_context.name.clone());
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp010-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();

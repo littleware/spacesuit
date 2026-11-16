@@ -309,6 +309,7 @@ pub struct RemoteTunnel<R: RuntimeResources = DockerResourceSet> {
     host_workspace: PathBuf,
     shutdown: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<CodexError>>>,
+    native_attachment: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     provider: Arc<Mutex<Box<dyn RuntimeProvider<ResourceSet = R>>>>,
     resources: Arc<R>,
@@ -404,6 +405,8 @@ impl<R: RuntimeResources> RemoteTunnel<R> {
         }));
         let shutdown = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
+        let native_attachment = Arc::new(AtomicBool::new(false));
+        let worker_attachment = Arc::clone(&native_attachment);
         let worker_token = Arc::clone(&token);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_failure = Arc::clone(&failure);
@@ -427,6 +430,7 @@ impl<R: RuntimeResources> RemoteTunnel<R> {
                     worker_host_workspace,
                     worker_token,
                     worker_shutdown,
+                    worker_attachment,
                 ) && let Ok(mut slot) = worker_failure.lock()
                 {
                     *slot = Some(error);
@@ -439,6 +443,7 @@ impl<R: RuntimeResources> RemoteTunnel<R> {
             host_workspace,
             shutdown,
             failure,
+            native_attachment,
             worker: Some(worker),
             provider,
             resources,
@@ -487,6 +492,7 @@ impl<R: RuntimeResources> RemoteTunnel<R> {
         arguments: &ArgumentPassthrough,
     ) -> Result<RemoteClientExit, CodexError> {
         self.check_health()?;
+        self.native_attachment.store(false, Ordering::Release);
         let exit = run_native_remote_client(
             native_client,
             &self.host_workspace,
@@ -496,6 +502,12 @@ impl<R: RuntimeResources> RemoteTunnel<R> {
         )?;
         self.check_health()?;
         Ok(exit)
+    }
+
+    /// A correlated initialize and thread start/resume/fork succeeded on this route.
+    #[must_use]
+    pub fn native_attachment_observed(&self) -> bool {
+        self.native_attachment.load(Ordering::Acquire)
     }
 }
 
@@ -611,6 +623,7 @@ impl<R: RuntimeResources> Drop for RemoteTunnel<R> {
 }
 
 #[allow(clippy::result_large_err)] // Required by tungstenite's server callback signature.
+#[allow(clippy::too_many_arguments)]
 fn accept_loop<R: RuntimeResources>(
     listener: TcpListener,
     provider: Arc<Mutex<Box<dyn RuntimeProvider<ResourceSet = R>>>>,
@@ -619,6 +632,7 @@ fn accept_loop<R: RuntimeResources>(
     host_workspace: PathBuf,
     token: Arc<SecretToken>,
     shutdown: Arc<AtomicBool>,
+    native_attachment: Arc<AtomicBool>,
 ) -> Result<(), CodexError> {
     let host_workspace = Arc::new(host_workspace);
     serve_accepted_connections(listener, Arc::clone(&shutdown), move |stream| {
@@ -628,6 +642,7 @@ fn accept_loop<R: RuntimeResources>(
         let token = Arc::clone(&token);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_workspace = Arc::clone(&host_workspace);
+        let worker_attachment = Arc::clone(&native_attachment);
         let worker = thread::Builder::new()
             .name("spacesuit-codex-remote-client".to_owned())
             .spawn(move || {
@@ -675,12 +690,18 @@ fn accept_loop<R: RuntimeResources>(
                         RuntimeTransportAccess::Retained,
                     )
                     .map_err(|_| ConnectionWorkerFailure::Local)?;
-                bridge(websocket, connection, &worker_workspace, || {
-                    worker_shutdown.load(Ordering::Acquire)
-                        || process.lock().map_or(true, |current| {
-                            current.process_generation != attached_process.process_generation
-                        })
-                })
+                bridge(
+                    websocket,
+                    connection,
+                    &worker_workspace,
+                    worker_attachment,
+                    || {
+                        worker_shutdown.load(Ordering::Acquire)
+                            || process.lock().map_or(true, |current| {
+                                current.process_generation != attached_process.process_generation
+                            })
+                    },
+                )
                 .map_err(|_| ConnectionWorkerFailure::Local)
             })
             .map_err(|_| transport_error("Remote tunnel client worker could not start"))?;
@@ -771,6 +792,7 @@ fn bridge(
     mut websocket: tungstenite::WebSocket<TcpStream>,
     mut connection: Box<dyn RuntimeConnection>,
     host_workspace: &Path,
+    native_attachment: Arc<AtomicBool>,
     should_close: impl Fn() -> bool,
 ) -> Result<(), CodexError> {
     let stdin = connection
@@ -786,6 +808,7 @@ fn bridge(
     let stdout_worker = thread::spawn(move || read_chunks(stdout, sender));
     let stderr_worker = thread::spawn(move || drain(stderr));
     let mut metadata_normalizer = PathMetadataNormalizer::new(host_workspace);
+    metadata_normalizer.native_attachment = native_attachment;
 
     let proxy_stream = ProxyStream::new(stdin, receiver);
     let inner = client_with_config(
@@ -946,6 +969,7 @@ struct PathMetadataNormalizer {
     windows_client: bool,
     mode: PathTranslationMode,
     pending_requests: HashMap<String, String>,
+    native_attachment: Arc<AtomicBool>,
 }
 
 impl PathMetadataNormalizer {
@@ -966,6 +990,7 @@ impl PathMetadataNormalizer {
             windows_client,
             mode: PathTranslationMode::Unknown,
             pending_requests: HashMap::new(),
+            native_attachment: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1009,6 +1034,7 @@ impl PathMetadataNormalizer {
         let Ok(mut message) = serde_json::from_str::<Value>(input) else {
             return Ok(None);
         };
+        let mut attached = false;
         let method = message
             .get("method")
             .and_then(Value::as_str)
@@ -1031,6 +1057,18 @@ impl PathMetadataNormalizer {
                     .ok_or_else(incompatible_path_metadata)?;
                 self.observe_initialize(result)?;
             }
+            if self.mode != PathTranslationMode::Unknown
+                && matches!(
+                    method.as_str(),
+                    "thread/start" | "thread/resume" | "thread/fork"
+                )
+                && message
+                    .pointer("/result/thread/id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+            {
+                attached = true;
+            }
             let patterns = server_response_path_patterns(&method);
             (patterns, "result")
         };
@@ -1046,6 +1084,9 @@ impl PathMetadataNormalizer {
             })?
         {
             return Err(incompatible_path_metadata());
+        }
+        if attached {
+            self.native_attachment.store(true, Ordering::Release);
         }
         if !changed {
             return Ok(None);
@@ -1742,6 +1783,44 @@ pub fn register_remote_project<P: spacesuit_core::backend::RuntimeProvider + ?Si
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_attachment_requires_correlated_initialization_and_successful_thread_operation() {
+        use super::*;
+        for operation in ["thread/start", "thread/resume", "thread/fork"] {
+            let mut metadata = PathMetadataNormalizer::new(Path::new("/workspace"));
+            let observed = Arc::clone(&metadata.native_attachment);
+            let request =
+                serde_json::json!({"id": 2, "method": operation, "params": {}}).to_string();
+            let success = r#"{"id":2,"result":{"thread":{"id":"thread-a"}}}"#;
+            metadata.normalize_client_metadata(&request).unwrap();
+            metadata.normalize_server_metadata(success).unwrap();
+            assert!(!observed.load(Ordering::Acquire));
+            metadata
+                .normalize_client_metadata(r#"{"id":1,"method":"initialize","params":{}}"#)
+                .unwrap();
+            metadata
+                .normalize_server_metadata(
+                    r#"{"id":1,"result":{"platformFamily":"unix","platformOs":"linux"}}"#,
+                )
+                .unwrap();
+            metadata.normalize_server_metadata(success).unwrap();
+            assert!(!observed.load(Ordering::Acquire), "uncorrelated response");
+            metadata.normalize_client_metadata(&request).unwrap();
+            metadata
+                .normalize_server_metadata(r#"{"id":2,"error":{"code":-1}}"#)
+                .unwrap();
+            assert!(!observed.load(Ordering::Acquire), "failed operation");
+            metadata.normalize_client_metadata(&request).unwrap();
+            metadata
+                .normalize_server_metadata(r#"{"id":2,"result":{}}"#)
+                .unwrap();
+            assert!(!observed.load(Ordering::Acquire), "missing thread");
+            metadata.normalize_client_metadata(&request).unwrap();
+            metadata.normalize_server_metadata(success).unwrap();
+            assert!(observed.load(Ordering::Acquire));
+        }
+    }
+
     use super::{
         ConnectionWorkerFailure, PathMetadataNormalizer, constant_time_equal, generate_token,
         remote_client_disconnected, serve_accepted_connections,

@@ -512,7 +512,7 @@ fn run_registered_launch(
     );
     let workspace = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("current directory is unavailable"))?;
-    let native_client = request
+    let mut native_client = request
         .connect
         .then(|| native_client::prepare(None, None, &request.codex_arguments))
         .transpose()?;
@@ -563,6 +563,9 @@ fn run_registered_launch(
                 }
                 runtime::LaunchCompletion::Ready(environment) => environment,
             };
+            if let Some(client) = native_client.as_mut() {
+                client.apply_registered_configuration(&environment, &request.codex_arguments)?;
+            }
             progress.stage(LaunchStage::RegisteringClients);
             let launched = register_docker_clients(environment, provider, identity, &selector)?;
             progress.stop();
@@ -602,6 +605,9 @@ fn run_registered_launch(
                 }
                 runtime::LaunchCompletion::Ready(environment) => environment,
             };
+            if let Some(client) = native_client.as_mut() {
+                client.apply_registered_configuration(&environment, &request.codex_arguments)?;
+            }
             progress.stage(LaunchStage::RegisteringClients);
             let launched = register_kubernetes_clients(environment, provider, identity, &selector)?;
             progress.stop();
@@ -809,12 +815,21 @@ fn finish_runtime_launch<P: RuntimeProvider + 'static>(
         finish_pairing_attempt(attempt, request.pair)?;
     }
     if let Some(native_client) = native_client {
-        return native_client.run_with_environment(
+        let observation = native_client.observation(&launched.environment)?;
+        let attached = native_client.run_with_environment(
             launched.provider,
             launched.environment.resources,
             launched.environment.process,
             host_workspace,
-        );
+        )?;
+        if attached && native_client.unchanged(&observation)? {
+            let store = OperationsStore::for_current_user()?;
+            let _guard = super::lock_environment_set(&store)?;
+            let mut clients = launched.identity.client_registration()?;
+            clients.native_client = Some(observation);
+            launched.identity.record_client_registration(&clients)?;
+        }
+        return Ok(());
     }
     render_launch_result(
         &launched.environment.resources,

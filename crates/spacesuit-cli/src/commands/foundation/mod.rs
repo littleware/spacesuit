@@ -34,6 +34,7 @@ pub(crate) use launch::{
     resolve_project_root,
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
+pub(crate) use native_client::observe_native_compatibility;
 pub(crate) use ssh_prepare::SshPrepareCommand;
 
 pub(crate) fn lock_environment_set(

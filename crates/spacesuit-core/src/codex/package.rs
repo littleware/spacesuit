@@ -32,7 +32,6 @@ pub fn runtime_facts_command() -> Vec<String> {
     ]
     .into_iter()
     .chain(ROOT_PATHS.iter().map(|(path, _)| *path))
-    .chain(["/run/spacesuit/radio/inbox", "/run/spacesuit/radio/outbox"])
     .map(str::to_owned)
     .collect()
 }
@@ -68,11 +67,26 @@ pub fn valid_root_protection_check(checks: &[u8]) -> bool {
             .is_some_and(|digest| {
                 digest.len() == 24 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
             });
-    target_matches
-        && modes.lines().eq(ROOT_PATHS
-            .iter()
-            .map(|(_, mode)| *mode)
-            .chain(["1000:700", "1000:700"]))
+    target_matches && modes.lines().eq(ROOT_PATHS.iter().map(|(_, mode)| *mode))
+}
+
+/// Private runtime directories are inspected as their owner; root in a
+/// capability-restricted container cannot traverse these mode-0700 parents.
+pub fn private_directory_check_command() -> Vec<String> {
+    [
+        "stat",
+        "--dereference",
+        "--format=%u:%a",
+        "--",
+        "/run/spacesuit/radio/inbox",
+        "/run/spacesuit/radio/outbox",
+    ]
+    .map(str::to_owned)
+    .into()
+}
+
+pub fn valid_private_directory_check(checks: &[u8]) -> bool {
+    std::str::from_utf8(checks).is_ok_and(|modes| modes.lines().eq(["1000:700", "1000:700"]))
 }
 
 const CODEX_PROTECTION_CHECK_SCRIPT: &str = r#"set -eu
@@ -358,7 +372,20 @@ mod protection_tests {
     use super::*;
 
     const IMAGE: &str = "codex-package-image\n\0\
-0:555\n0:555\n0:444\n0:444\n0:555\n1000:700\n1000:700\n";
+0:555\n0:555\n0:444\n0:444\n0:555\n";
+
+    #[test]
+    fn private_directories_require_the_runtime_owner_and_private_modes() {
+        assert!(valid_private_directory_check(b"1000:700\n1000:700\n"));
+        for invalid in [
+            b"0:700\n1000:700\n".as_slice(),
+            b"1000:777\n1000:700\n",
+            b"1000:700\n",
+            b"1000:700\n1000:700\n1000:700\n",
+        ] {
+            assert!(!valid_private_directory_check(invalid));
+        }
+    }
 
     #[test]
     fn protection_checks_require_complete_expected_structure_owners_and_modes() {
@@ -372,8 +399,6 @@ mod protection_tests {
             IMAGE.replacen("0:555", "1000:555", 1),
             IMAGE.replacen("0:555", "0:755", 1),
             IMAGE.replacen("0:444", "0:644", 1),
-            IMAGE.replacen("1000:700", "0:700", 1),
-            IMAGE.replacen("1000:700", "1000:777", 1),
             IMAGE.replace("codex-package-image", "../outside-package"),
             IMAGE.replace("codex-package-image", "codex-package-runtime-invalid"),
             IMAGE.replacen("0:555\n", "", 1),
