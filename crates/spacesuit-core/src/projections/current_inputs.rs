@@ -176,7 +176,8 @@ impl Selection {
                         selection.sources.push(json!({"environment": variable.get("target"), "source": variable.get("source")}));
                     }
                 }
-                ProjectionDeclaration::Context(value) => {
+                ProjectionDeclaration::Context(value)
+                | ProjectionDeclaration::SshContext { value, .. } => {
                     let visibility = if matches!(
                         value.get("kind").and_then(Value::as_str),
                         Some("instructions" | "skills")

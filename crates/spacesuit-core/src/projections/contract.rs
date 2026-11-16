@@ -124,6 +124,7 @@ pub(crate) enum ProjectionDeclaration {
     Mount { value: Value, writable: bool },
     Environment(Value),
     Context(Value),
+    SshContext { value: Value, host: String },
     Secret(Value),
     CodexConfiguration(Value),
     PersonalCodexInstructions,

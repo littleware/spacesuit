@@ -481,7 +481,7 @@ pub(super) fn derive(
             .declarations
             .push(ProjectionDeclaration::PersonalCodexInstructions);
     }
-    collect_declarations(value, &mut derived)?;
+    collect_declarations(configuration, &mut derived)?;
     Ok(derived)
 }
 
@@ -597,9 +597,10 @@ fn derive_codex_configuration(
 }
 
 fn collect_declarations(
-    value: &Value,
+    configuration: &ConfigurationDocument,
     derived: &mut DerivedConfiguration,
 ) -> Result<(), ProjectionError> {
+    let value = configuration.resolved_value();
     if enabled(value.pointer("/capabilities/hostInputs")) {
         for (pointer, kind) in [
             (
@@ -653,7 +654,17 @@ fn collect_declarations(
                         ProjectionDeclaration::Environment(item.clone())
                     }
                     ProjectionDeclarationKind::Context => {
-                        ProjectionDeclaration::Context(item.clone())
+                        match configuration.ssh_authentication_host(text(item, "id")?) {
+                            Some(host)
+                                if item.get("kind").and_then(Value::as_str) == Some("ssh") =>
+                            {
+                                ProjectionDeclaration::SshContext {
+                                    value: item.clone(),
+                                    host: host.to_owned(),
+                                }
+                            }
+                            _ => ProjectionDeclaration::Context(item.clone()),
+                        }
                     }
                 });
             }
@@ -1179,6 +1190,99 @@ mod tests {
 
     fn source_test_directory() -> TestDirectory {
         TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"))
+    }
+
+    #[test]
+    fn configured_ssh_key_is_usable_at_native_paths_with_exact_host_scope() {
+        // TC-ACC-PROJECTIONS-001 / FR-PROJECTIONS-002-CONTEXT AC-4.
+        let directory = source_test_directory();
+        let source = directory.path().join("ssh");
+        fs::create_dir_all(&source).unwrap();
+        let key_name = "personal key%${HOME}";
+        fs::write(source.join(key_name), b"selected-key-canary").unwrap();
+        fs::write(source.join("known_hosts"), b"selected-host-canary").unwrap();
+        fs::write(source.join("config"), b"ambient configuration").unwrap();
+        fs::write(source.join("id_ed25519"), b"unselected-key-canary").unwrap();
+        let mut value = json!({
+            "schema_version": "1",
+            "project": {"name": "ssh-projection"},
+            "workspace": {"mode": "local-only"},
+            "agents": {"codex": {"personal_instructions": false}},
+            "authentication": {"hosts": {"git.example.test": {
+                "private_key_file": source.join(key_name).to_string_lossy(),
+                "known_hosts_file": source.join("known_hosts").to_string_lossy()
+            }}}
+        });
+        let configuration = document(&value);
+        let claims = projection_target_claims(&configuration).unwrap();
+        let plan = compile_test_plan_with_claims(&configuration, &claims);
+        let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
+        let prepared = prepare_projection_set(manifest, directory.path()).unwrap();
+        super::validate_prepared_projections(&configuration, &prepared, plan.fingerprint(), None)
+            .unwrap();
+        let ssh_files = prepared
+            .files
+            .iter()
+            .filter(|file| file.target_path().contains("/.ssh/"))
+            .collect::<Vec<_>>();
+        assert_eq!(ssh_files.len(), 3);
+        for file in &ssh_files {
+            assert_eq!(file.permissions, 0o400);
+        }
+        let file = |name: &str| {
+            ssh_files
+                .iter()
+                .find(|file| file.target_path().ends_with(&format!("/{name}")))
+                .unwrap()
+        };
+        file("id_spacesuit")
+            .content
+            .expose(|bytes| assert_eq!(bytes, b"selected-key-canary"));
+        file("known_hosts")
+            .content
+            .expose(|bytes| assert_eq!(bytes, b"selected-host-canary"));
+        file("config").content.expose(|bytes| {
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert!(
+                text.starts_with("Host git.example.test\n  IdentityFile ~/.ssh/id_spacesuit\n")
+            );
+            assert!(text.contains(
+                "Host *\n  IdentityFile none\n  IdentitiesOnly yes\n  IdentityAgent none\n"
+            ));
+            assert!(text.contains("StrictHostKeyChecking yes\n"));
+        });
+
+        value["authentication"]["hosts"]["*.example.test"] =
+            value["authentication"]["hosts"]["git.example.test"].take();
+        value["authentication"]["hosts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("git.example.test");
+        let configuration = document(&value);
+        let plan = compile_test_plan_with_claims(
+            &configuration,
+            &projection_target_claims(&configuration).unwrap(),
+        );
+        let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
+        assert!(prepare_projection_set(manifest, directory.path()).is_err());
+
+        value.as_object_mut().unwrap().remove("authentication");
+        let configuration = document(&value);
+        let plan = compile_test_plan_with_claims(
+            &configuration,
+            &projection_target_claims(&configuration).unwrap(),
+        );
+        let prepared = prepare_projection_set(
+            compile_projection_manifest(&configuration, &plan).unwrap(),
+            directory.path(),
+        )
+        .unwrap();
+        assert!(
+            prepared
+                .files
+                .iter()
+                .all(|file| !file.target_path().contains("/.ssh/"))
+        );
     }
 
     const MINIMAL: &str =

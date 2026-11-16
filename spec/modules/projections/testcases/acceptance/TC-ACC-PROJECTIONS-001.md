@@ -44,7 +44,12 @@ automated_by: [crates/spacesuit-core/src/configuration/project.rs::tests::person
    host credentials.
 5. Exercise independently opt-in SSH agent, read-only key, config, and
    known_hosts projections; prove host-key verification cannot be disabled and
-   no SSH state appears without opt-in. Exercise projected and independent
+   no SSH state appears without opt-in. Select a non-default key filename from
+   an SSH directory containing unrelated agent sockets and links. Verify ordinary
+   in-environment Git access selects that key for its configured host without a
+   project-authored SSH command or generated configuration. Unselected entries
+   must not be traversed, selected links must fail, and an unrelated host must
+   not inherit the key or an ambient agent. Exercise projected and independent
    persistent GitHub CLI auth as mutually exclusive provider-owned modes.
 6. Materialize literal, explicit-host, default-or-required, dotenv,
    structured-JSON, file-content, excluded, and opaque-secret environment
