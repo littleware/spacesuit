@@ -15,6 +15,51 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## T004 full conversation correction (2026-11-16)
+
+The owner authorized contract, implementation, tests, PR merge and installation.
+Use the existing accepted WP-021 gates. First pass full trusted validation of
+this amendment, then implement and qualify the message path.
+
+Expected footprint: Radio driver normalization, controller, existing state and
+Slack rendering plus colocated tests; directly affected requirements, designs,
+acceptance tests and the two existing IFCs/shared Codex bundle. No new service,
+process, dependency, transcript store or environment image change. Add normalized
+DriverConversationMessage records and provider conversation-message output with
+speaker, stable source identity and ordered delivery sequence. Capture completed
+native items and recover available messages from authenticated thread read/resume.
+Do not publish a potentially incomplete final active snapshot item; its completion
+or a later authoritative snapshot supplies the completed text.
+
+Retain source-identity/content digests in the existing per-binding journal and
+stage them atomically with the existing outbox. Recover orphaned outbox metadata;
+retry in message sequence order. Do not discard an older message to deliver a
+newer one after a failed provider receipt. Native client IDs matching existing
+Radio commands suppress input echoes; text equality never establishes ownership.
+Long messages split mechanically within the existing text bound with stable part
+identities. Reject crossed threads, identity/content conflicts and unavailable
+required content visibly. Only user-facing message items are normalized; hidden
+reasoning, tool traces and compaction are not published as conversation replies.
+Native successful terminal events settle work and result files, without a second
+copy of already delivered message text or a fabricated no-response answer.
+
+Deploy driver/controller/provider consumers together. Existing records deserialize
+unchanged; absent message metadata starts native history reconciliation. Older
+unkeyed historical final posts may repeat once during this initial upgrade;
+new keyed messages must not repeat on ordinary recovery. Preserve old pending
+output and its identities. Rollback must preserve the new journal and use a
+compatible Hub, never discard checkpoints or replay commands.
+
+Validation: focused native-message, controller persistence/recovery and Slack
+rendering tests; full workspace tests, formatting and strict Clippy; trusted full
+specification tooling validation. Installed Apple Silicon/OrbStack proof compares all native
+user/assistant text against actual Slack message bodies in a synthetic task,
+including multiple replies, a Slack continuation, a second native client,
+compaction and Hub reconnect. Keep the owner's active task untouched. Record
+physical iPhone interaction separately when available; shared API simulation
+cannot claim physical-device verification. Retain concise counts and outcomes.
+
+
 ## T004 native-task discovery regression repair (2026-11-15)
 
 FR-RADIO-008 already requires every registered environment's Codex tasks to

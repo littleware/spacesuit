@@ -27,6 +27,23 @@ automated_by: []
 
 # TC-ACC-RADIO-001: Operate one Slack Radio conversation end to end
 
+## Full conversation regression (2026-11-16)
+
+Compare exact user and assistant text in native history and the real Slack
+thread, not only task discovery, status or final completion. Include Desktop,
+CLI and Remote-originated input, multiple commentary messages, multiple final
+messages, Unicode/Markdown and a message exceeding one normalized text part.
+A Slack reply continues the same native thread without a second input echo.
+Repeat identical text with different IDs; both must appear. Replay the same
+item; it must not reappear. Interrupt connectivity between messages and during
+provider delivery, restart the Hub and verify ordered recovery without new
+native work. Inject crossed thread identities and changed text under a completed
+item identity; reject visibly. Compaction-only turns produce no no-response final
+or Reply ready notification. Preserve all original native task/root identities.
+Record actual Desktop, Slack and physical Remote observations separately from
+shared-surface automated coverage; missing physical interaction remains unproved.
+
+
 ## Preconditions
 
 - G1 has accepted the official local Codex experience and G1R has accepted one
@@ -60,7 +77,8 @@ automated_by: []
    that the Hub starts one Codex thread and atomically creates one immutable
    provider attachment, then observe bounded progress in Mission Control and
    receive a final response that asks for input in the attached conversation.
-   Verify repeated progress creates no new conversation replies. Reply to
+   Verify token deltas do not create repeated replies and every completed
+   assistant message appears with its full original text. Reply to
    resume the same opaque Codex thread. Request
    `status` and verify the exact Codex status is returned while Hub/provider/
    session health remains separately labeled. Steer a live turn, interrupt it,

@@ -390,6 +390,16 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             &[ProviderOutboundEnvelope],
         ) -> Result<(), RadioError>,
     {
+        let envelopes = if envelopes.iter().any(|envelope| {
+            matches!(
+                envelope.presentation,
+                crate::OutboundPresentation::ConversationMessage { .. }
+            )
+        }) {
+            self.controller.recover_pending_outbound(observed_at)?
+        } else {
+            envelopes
+        };
         before_delivery(&self.controller, &mut self.provider, &envelopes)?;
         self.deliver(envelopes, observed_at)
     }
@@ -406,6 +416,17 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                 .provider
                 .present(&envelope, &artifacts, observed_at.clone())?;
             self.controller.record_delivery(&receipt)?;
+            if matches!(
+                envelope.presentation,
+                crate::OutboundPresentation::ConversationMessage { .. }
+            ) && receipt.state != crate::DeliveryState::Delivered
+            {
+                return Err(RadioError::new(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    "native conversation delivery is pending; later messages remain queued",
+                ));
+            }
         }
         Ok(count)
     }
@@ -1560,5 +1581,92 @@ mod tests {
             controller.core().job(&id("job-after-gap")).unwrap().state,
             JobState::Failed
         );
+    }
+    // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003: a failed earlier post cannot be overtaken.
+    #[test]
+    fn conversation_delivery_retries_older_messages_before_new_output() {
+        struct MessageDriver(Vec<crate::DriverConversationMessage>);
+        impl CodexDriverPort for MessageDriver {
+            fn request_user_input_qualified(&self) -> bool {
+                false
+            }
+            fn route_binding(&self) -> &DriverRouteBinding {
+                driver_route()
+            }
+            fn dispatch(
+                &mut self,
+                envelope: DriverCommandEnvelope,
+            ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+                NoopDriver.dispatch(envelope)
+            }
+            fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+                Ok(None)
+            }
+            fn take_conversation_messages(&mut self) -> Vec<crate::DriverConversationMessage> {
+                std::mem::take(&mut self.0)
+            }
+        }
+        let root = TestRoot::new();
+        let mut binding = binding();
+        let thread = OpaqueRef::new("native-conversation-thread").unwrap();
+        binding.codex_thread_ref = Some(thread.clone());
+        let message = |index| crate::DriverConversationMessage {
+            thread_ref: thread.clone(),
+            turn_ref: OpaqueRef::new("native-conversation-turn").unwrap(),
+            item_ref: OpaqueRef::new(format!("native-conversation-item-{index}")).unwrap(),
+            part_index: 0,
+            role: crate::ConversationRole::Assistant,
+            final_response: false,
+            text: BoundedText::new(format!("message {index}")).unwrap(),
+            client_message_id: None,
+        };
+        let controller = RadioController::create(
+            RadioCore::new(binding),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(
+                root.path().join("spool"),
+                &MemoryKeyStore(Mutex::new(None)),
+                true,
+            )
+            .unwrap(),
+            root.path().join("staging"),
+            MessageDriver(vec![message(1), message(2)]),
+        )
+        .unwrap();
+        let provider = FakeProvider {
+            presentation_error: Some(RadioError::new(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "test provider unavailable",
+            )),
+            ..FakeProvider::default()
+        };
+        let mut service = RadioService::new(controller, provider).unwrap();
+        assert!(service.step(timestamp()).unwrap_err().retryable);
+        let older = service
+            .controller
+            .recover_pending_outbound(&timestamp())
+            .unwrap();
+        assert_eq!(older.len(), 2);
+        service.controller.driver_mut().0.push(message(3));
+        service
+            .step_with_pre_delivery(timestamp(), |_, _, output| {
+                let text: Vec<_> = output
+                    .iter()
+                    .filter_map(|envelope| match &envelope.presentation {
+                        crate::OutboundPresentation::ConversationMessage { text, .. } => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(text, ["message 1", "message 2", "message 3"]);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(service.provider.presented.len(), 3);
+        assert_eq!(service.provider.presented[0], older[0].presentation_id);
+        assert_eq!(service.provider.presented[1], older[1].presentation_id);
+        assert_eq!(service.controller.core().pending_outbound().count(), 0);
     }
 }

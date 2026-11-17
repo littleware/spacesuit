@@ -54,8 +54,19 @@ pub(crate) fn provider_questions(
         .collect()
 }
 
+#[path = "controller_conversation.rs"]
+mod conversation;
+
 pub trait CodexDriverPort {
     fn request_user_input_qualified(&self) -> bool;
+
+    fn conversation_delivery(&self) -> bool {
+        false
+    }
+
+    fn take_conversation_messages(&mut self) -> Vec<crate::DriverConversationMessage> {
+        Vec::new()
+    }
 
     fn route_binding(&self) -> &DriverRouteBinding;
 
@@ -194,6 +205,14 @@ impl CodexDriverPort for NativeCodexDriver {
         plan_fingerprint: &Digest,
     ) -> Result<(), RadioError> {
         Self::restore_result_drop(self, command_id, job_id, binding_id, plan_fingerprint)
+    }
+
+    fn conversation_delivery(&self) -> bool {
+        true
+    }
+
+    fn take_conversation_messages(&mut self) -> Vec<crate::DriverConversationMessage> {
+        Self::take_conversation_messages(self)
     }
 
     fn request_user_input_qualified(&self) -> bool {
@@ -1431,6 +1450,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
+        outbound.extend(self.stage_conversation_messages(&observed_at)?);
         Ok(outbound)
     }
 
@@ -1444,6 +1464,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
+        outbound.extend(self.stage_conversation_messages(&observed_at)?);
         Ok(outbound)
     }
 
@@ -1491,6 +1512,10 @@ impl<D: CodexDriverPort> RadioController<D> {
             }
         }
         self.driver.reconcile_result_artifacts(&retained_results)?;
+        outbound.sort_by_key(|envelope| match &envelope.presentation {
+            OutboundPresentation::ConversationMessage { sequence, .. } => *sequence,
+            _ => 0,
+        });
         Ok(outbound)
     }
 
@@ -1777,6 +1802,21 @@ impl<D: CodexDriverPort> RadioController<D> {
     }
 
     fn process_event(
+        &mut self,
+        event: DriverEventEnvelope,
+        observed_at: &RadioTimestamp,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        if matches!(event.event, DriverEvent::Accepted { .. }) {
+            let mut output = self.process_control_event(event, observed_at)?;
+            output.extend(self.stage_conversation_messages(observed_at)?);
+            return Ok(output);
+        }
+        let mut output = self.stage_conversation_messages(observed_at)?;
+        output.extend(self.process_control_event(event, observed_at)?);
+        Ok(output)
+    }
+
+    fn process_control_event(
         &mut self,
         event: DriverEventEnvelope,
         observed_at: &RadioTimestamp,
@@ -2242,22 +2282,33 @@ impl<D: CodexDriverPort> RadioController<D> {
                     DriverTerminalOutcome::Interrupted => JobState::Interrupted,
                 };
                 self.core.finish_active_turn(terminal)?;
-                output = Some((
-                    if *outcome == DriverTerminalOutcome::Succeeded {
-                        OutboundPresentation::Final {
-                            text: text.clone(),
-                            attachments,
-                        }
-                    } else {
-                        OutboundPresentation::Failure { text: text.clone() }
-                    },
-                    if *outcome == DriverTerminalOutcome::Succeeded {
-                        NotificationHint::Normal
-                    } else {
-                        NotificationHint::Attention
-                    },
-                    "terminal",
-                ));
+                if self.driver.conversation_delivery()
+                    && *outcome == DriverTerminalOutcome::Succeeded
+                    && attachments.is_none()
+                {
+                    self.state_store.write(&self.core)?;
+                } else {
+                    output = Some((
+                        if *outcome == DriverTerminalOutcome::Succeeded {
+                            OutboundPresentation::Final {
+                                text: if self.driver.conversation_delivery() {
+                                    bounded("Files from Codex.")?
+                                } else {
+                                    text.clone()
+                                },
+                                attachments,
+                            }
+                        } else {
+                            OutboundPresentation::Failure { text: text.clone() }
+                        },
+                        if *outcome == DriverTerminalOutcome::Succeeded {
+                            NotificationHint::Normal
+                        } else {
+                            NotificationHint::Attention
+                        },
+                        "terminal",
+                    ));
+                }
             }
         }
         // A terminal core must not become durable before its required output.
@@ -2425,6 +2476,12 @@ impl<D: CodexDriverPort> RadioController<D> {
                     .thread_ref
                     .as_ref()
                     .is_some_and(|thread| self.driver.peer_only_turn(thread, target))
+                {
+                    self.state_store.write(&self.core)?;
+                    return Ok(Vec::new());
+                }
+                if self.driver.conversation_delivery()
+                    && *outcome == DriverTerminalOutcome::Succeeded
                 {
                     self.state_store.write(&self.core)?;
                     return Ok(Vec::new());
@@ -2814,6 +2871,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         &mut self,
         envelope: &ProviderOutboundEnvelope,
     ) -> Result<(), RadioError> {
+        self.register_conversation_checkpoint(&envelope.presentation)?;
         if self.core.job(&envelope.job_id).is_some() {
             return self.core.register_pending_outbound(
                 envelope.presentation_id.clone(),
@@ -3860,6 +3918,10 @@ mod tests {
     }
 
     impl CodexDriverPort for ResultDriver {
+        fn conversation_delivery(&self) -> bool {
+            true
+        }
+
         fn request_user_input_qualified(&self) -> bool {
             self.inner.request_user_input_qualified()
         }
@@ -6590,7 +6652,7 @@ mod tests {
 
     // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: routine progress stays in Home.
     #[test]
-    fn routine_progress_preserves_work_without_staging_conversation_replies() {
+    fn token_deltas_preserve_work_without_staging_partial_conversation_replies() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
         let binding = binding();
@@ -7960,8 +8022,8 @@ mod tests {
             &output[1].presentation,
             OutboundPresentation::Final {
                 attachments: Some(attachments),
-                ..
-            } if attachments.len() == 1
+                text,
+            } if attachments.len() == 1 && text.as_str() == "Files from Codex."
         ));
         assert_eq!(state.lock().unwrap().prepared, 1);
         let sources = controller.result_artifact_sources(&output[1]).unwrap();
@@ -7986,5 +8048,178 @@ mod tests {
 
         assert!(!result_path.exists());
         assert_eq!(state.lock().unwrap().cleaned, 1);
+    }
+    // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003: text parity, durable identity and restart recovery.
+    #[test]
+    fn conversation_messages_recover_in_order_without_replaying_or_copying_content_to_state() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = attachment_controller(&root, &keys, FakeDriver::active());
+        let input = ingress(controller.core.binding());
+        controller.ingest(input, timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        let thread = controller.core.binding().codex_thread_ref.clone().unwrap();
+        let message = |index, role, text: &str| crate::DriverConversationMessage {
+            thread_ref: thread.clone(),
+            turn_ref: opaque("native-conversation-turn"),
+            item_ref: opaque(&format!("native-message-item-{index}")),
+            part_index: 0,
+            role,
+            text: BoundedText::new(text).unwrap(),
+            final_response: role == crate::ConversationRole::Assistant,
+            client_message_id: None,
+        };
+        let first = message(1, crate::ConversationRole::User, "Conversation input **Ω**");
+        let second = message(
+            2,
+            crate::ConversationRole::Assistant,
+            "Conversation reply **Ω**",
+        );
+        let a = controller
+            .stage_conversation_message(first.clone(), &timestamp())
+            .unwrap()
+            .unwrap();
+        let b = controller
+            .stage_conversation_message(second.clone(), &timestamp())
+            .unwrap()
+            .unwrap();
+        assert!(
+            controller
+                .stage_conversation_message(first.clone(), &timestamp())
+                .unwrap()
+                .is_none()
+        );
+        let bytes = controller.core.snapshot_bytes().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("Conversation input"));
+        controller.core = crate::RadioCore::restore(&bytes).unwrap();
+        let pending = controller.recover_pending_outbound(&timestamp()).unwrap();
+        let messages: Vec<_> = pending
+            .into_iter()
+            .filter(|p| {
+                matches!(
+                    p.presentation,
+                    OutboundPresentation::ConversationMessage { .. }
+                )
+            })
+            .collect();
+        assert_eq!(messages, vec![a.clone(), b.clone()]);
+        controller
+            .record_delivery(
+                &ProviderDeliveryReceipt::new(
+                    a.presentation_id.clone(),
+                    a.job_id.clone(),
+                    a.command_id.clone(),
+                    DeliveryState::Delivered,
+                    Some(id("delivery-receipt-a")),
+                    timestamp(),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        controller
+            .record_delivery(
+                &ProviderDeliveryReceipt::new(
+                    b.presentation_id.clone(),
+                    b.job_id.clone(),
+                    b.command_id.clone(),
+                    DeliveryState::Delivered,
+                    Some(id("delivery-receipt-b")),
+                    timestamp(),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        controller.core = controller.state_store.read().unwrap().unwrap();
+        assert!(
+            controller
+                .stage_conversation_message(first.clone(), &timestamp())
+                .unwrap()
+                .is_none()
+        );
+        let mut conflicting = first.clone();
+        conflicting.text = BoundedText::new("changed body").unwrap();
+        assert_eq!(
+            controller
+                .stage_conversation_message(conflicting, &timestamp())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Integrity
+        );
+        let mut crossed = first;
+        crossed.thread_ref = opaque("another-native-conversation");
+        assert_eq!(
+            controller
+                .stage_conversation_message(crossed, &timestamp())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Integrity
+        );
+        // Equal text never means equal input: only native identity deduplicates.
+        assert!(
+            controller
+                .stage_conversation_message(
+                    message(
+                        3,
+                        crate::ConversationRole::Assistant,
+                        "Conversation reply **Ω**"
+                    ),
+                    &timestamp()
+                )
+                .unwrap()
+                .is_some()
+        );
+        // Only a proven native client-message ID suppresses a Slack input echo.
+        let command = controller.driver.dispatched[0].command_id.as_str();
+        let mut echo = message(4, crate::ConversationRole::User, "do the work");
+        echo.client_message_id = Some(BoundedText::new(command).unwrap());
+        assert!(
+            controller
+                .stage_conversation_message(echo, &timestamp())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn conversation_checkpoint_recovers_an_orphaned_outbox() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = attachment_controller(&root, &keys, FakeDriver::active());
+        controller
+            .ingest(ingress(controller.core.binding()), timestamp())
+            .unwrap();
+        controller.pump(timestamp()).unwrap();
+        let before = controller.core.snapshot_bytes().unwrap();
+        let message = crate::DriverConversationMessage {
+            thread_ref: controller.core.binding().codex_thread_ref.clone().unwrap(),
+            turn_ref: opaque("native-conversation-turn"),
+            item_ref: opaque("native-message-item-one"),
+            part_index: 0,
+            role: crate::ConversationRole::Assistant,
+            text: BoundedText::new("Recovered reply").unwrap(),
+            final_response: true,
+            client_message_id: None,
+        };
+        let expected = controller
+            .stage_conversation_message(message.clone(), &timestamp())
+            .unwrap()
+            .unwrap();
+        // Model a crash after outbox fsync and before the updated state becomes durable.
+        controller.core = crate::RadioCore::restore(&before).unwrap();
+        assert!(
+            controller
+                .recover_pending_outbound(&timestamp())
+                .unwrap()
+                .contains(&expected)
+        );
+        controller.core = controller.state_store.read().unwrap().unwrap();
+        assert!(
+            controller
+                .stage_conversation_message(message, &timestamp())
+                .unwrap()
+                .is_none()
+        );
     }
 }

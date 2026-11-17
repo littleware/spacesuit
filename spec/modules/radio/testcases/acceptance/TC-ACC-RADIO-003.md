@@ -27,6 +27,23 @@ automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_
 
 # TC-ACC-RADIO-003: Operate the multi-project Mission Control journey
 
+## Full conversation regression (2026-11-16)
+
+Compare exact user and assistant text in native history and the real Slack
+thread, not only task discovery, status or final completion. Include Desktop,
+CLI and Remote-originated input, multiple commentary messages, multiple final
+messages, Unicode/Markdown and a message exceeding one normalized text part.
+A Slack reply continues the same native thread without a second input echo.
+Repeat identical text with different IDs; both must appear. Replay the same
+item; it must not reappear. Interrupt connectivity between messages and during
+provider delivery, restart the Hub and verify ordered recovery without new
+native work. Inject crossed thread identities and changed text under a completed
+item identity; reject visibly. Compaction-only turns produce no no-response final
+or Reply ready notification. Preserve all original native task/root identities.
+Record actual Desktop, Slack and physical Remote observations separately from
+shared-surface automated coverage; missing physical interaction remains unproved.
+
+
 ## Preconditions
 
 - WP-021's declared hard dependencies and entry gates are accepted, and the
@@ -214,9 +231,9 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    completion events under each notification policy. Verify App Home always
    updates and only selected events publish notification-eligible messages.
    Drive repeated native agent-message deltas through the accepted exact turn;
-   verify bounded Home text changes and no new progress outbox record or
-   provider conversation post is created, including after time advances and
-   during environment drain. Reject a stale or cross-turn progress event before
+   verify bounded Home text changes without posting each token delta. Complete
+   each assistant message and verify full text in the provider conversation,
+   including during environment drain. Reject a stale or cross-turn progress event before
    accepting its effect. Deliver the authoritative terminal answer and pending
    requests normally, preserving ordered retry. Recover an already durable
    progress envelope with its original identity and expiry; do not rewrite or

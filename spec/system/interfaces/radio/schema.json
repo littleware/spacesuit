@@ -947,6 +947,42 @@
           "additionalProperties": false,
           "required": [
             "kind",
+            "messageId",
+            "sequence",
+            "role",
+            "finalResponse",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "conversation-message"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "role": {
+              "enum": [
+                "user",
+                "assistant"
+              ]
+            },
+            "finalResponse": {
+              "type": "boolean"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
             "text"
           ],
           "properties": {

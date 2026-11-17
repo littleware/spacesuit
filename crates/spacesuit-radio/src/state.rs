@@ -450,6 +450,8 @@ struct RadioCoreSnapshot {
     native_settings_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_native_settings: Option<PendingNativeSettings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    conversation_messages: BTreeMap<RadioId, (Digest, u64)>,
 }
 
 /// The provider-neutral, single-binding Radio authority core.
@@ -478,6 +480,7 @@ pub struct RadioCore {
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
     native_settings_revision: u64,
     pending_native_settings: Option<PendingNativeSettings>,
+    conversation_messages: BTreeMap<RadioId, (Digest, u64)>,
 }
 
 impl RadioCore {
@@ -504,6 +507,7 @@ impl RadioCore {
             pending_outbound: BTreeMap::new(),
             native_settings_revision: 0,
             pending_native_settings: None,
+            conversation_messages: BTreeMap::new(),
         }
     }
 
@@ -2485,6 +2489,7 @@ impl RadioCore {
             pending_outbound: self.pending_outbound.values().cloned().collect(),
             native_settings_revision: self.native_settings_revision,
             pending_native_settings: self.pending_native_settings.clone(),
+            conversation_messages: self.conversation_messages.clone(),
         };
         serde_json::to_vec(&snapshot)
             .map_err(|_| state_integrity("Radio state could not be serialized"))
@@ -2672,6 +2677,18 @@ impl RadioCore {
             }
         }
 
+        let conversation_sequences: BTreeSet<_> = snapshot
+            .conversation_messages
+            .values()
+            .map(|(_, sequence)| *sequence)
+            .collect();
+        if conversation_sequences.contains(&0)
+            || conversation_sequences.len() != snapshot.conversation_messages.len()
+        {
+            return Err(state_integrity(
+                "conversation delivery sequences are invalid",
+            ));
+        }
         Ok(Self {
             binding: snapshot.binding,
             current_plan_fingerprint: snapshot.current_plan_fingerprint,
@@ -2692,10 +2709,57 @@ impl RadioCore {
             pending_outbound,
             native_settings_revision: snapshot.native_settings_revision,
             pending_native_settings: snapshot.pending_native_settings,
+            conversation_messages: snapshot.conversation_messages,
         })
     }
 
     #[must_use]
+    pub(crate) fn conversation_message(&self, id: &RadioId) -> Option<&(Digest, u64)> {
+        self.conversation_messages.get(id)
+    }
+
+    pub(crate) fn next_conversation_sequence(&self) -> Result<u64, RadioError> {
+        self.conversation_messages
+            .values()
+            .map(|(_, sequence)| *sequence)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "conversation sequence exhausted",
+                )
+            })
+    }
+
+    pub(crate) fn record_conversation_message(
+        &mut self,
+        id: RadioId,
+        digest: Digest,
+        sequence: u64,
+    ) -> Result<(), RadioError> {
+        if sequence == 0
+            || self
+                .conversation_messages
+                .get(&id)
+                .is_some_and(|prior| prior != &(digest.clone(), sequence))
+            || self
+                .conversation_messages
+                .iter()
+                .any(|(key, (_, saved))| key != &id && *saved == sequence)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "native message identity or sequence changed",
+            ));
+        }
+        self.conversation_messages.insert(id, (digest, sequence));
+        Ok(())
+    }
+
     pub fn job(&self, job_id: &RadioId) -> Option<&RadioJob> {
         self.jobs.get(job_id)
     }

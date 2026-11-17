@@ -1080,6 +1080,9 @@ impl PeerTurnInputs {
             self.inbox = true;
         }
     }
+    pub(super) fn is_peer_turn(&self, thread: &str, turn: &str) -> bool {
+        self.thread == thread && self.turn == turn && self.peer_only()
+    }
     fn peer_only(&self) -> bool {
         self.inbox && !self.user
     }

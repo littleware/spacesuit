@@ -1044,6 +1044,49 @@
         }
       ]
     },
+    "DriverConversationMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threadRef",
+        "turnRef",
+        "itemRef",
+        "partIndex",
+        "role",
+        "finalResponse",
+        "text"
+      ],
+      "properties": {
+        "threadRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        },
+        "turnRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        },
+        "itemRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        },
+        "partIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "finalResponse": {
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/$defs/BoundedText"
+        },
+        "clientMessageId": {
+          "$ref": "#/$defs/BoundedText"
+        }
+      }
+    },
     "DriverEvent": {
       "oneOf": [
         {

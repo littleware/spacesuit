@@ -1129,6 +1129,21 @@ pub enum DriverSelectionKind {
     Effort,
 }
 
+/// Original user-facing text from the exact authoritative native task.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriverConversationMessage {
+    pub thread_ref: OpaqueRef,
+    pub turn_ref: OpaqueRef,
+    pub item_ref: OpaqueRef,
+    pub part_index: u64,
+    pub role: crate::ConversationRole,
+    pub final_response: bool,
+    pub text: BoundedText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_message_id: Option<BoundedText>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DriverEvent {

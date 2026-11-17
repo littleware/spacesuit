@@ -35,6 +35,30 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+## Owner-directed full conversation delivery (2026-11-16)
+
+The owner requires all user messages and assistant replies in each attached
+native task to appear in its Slack conversation, regardless of whether input
+originated in Desktop, CLI, iPhone Remote or Slack. This supersedes the
+September 6 suppression of assistant commentary in task conversations.
+
+Given an attached task, when any supported client supplies user input or Codex
+completes an assistant message, then deliver its original text with truthful
+speaker attribution in that same provider thread. Include commentary and every
+final response, preserve message order, and never substitute an activity summary.
+Recover available native history on first attachment and reconnect without
+starting work. Suppress an echo only when native client-message identity proves
+that the original input is already represented by the same Radio job. Identical
+text with distinct native identities remains distinct. Compaction and other
+internal activity are not user messages or final answers.
+
+Notification selection controls deliberate owner mentions, not conversation
+completeness. Native history remains authoritative. Only delivery identities and
+digests extend the existing journal; message bodies use the existing expiring
+encrypted outbox. Existing storage/transport limits fail visibly, never report
+successful complete delivery after dropping text. Split long text losslessly.
+
+
 ## Issue 180 structured questions (2026-10-07)
 
 The owner authorized full implementation and testing, including the bounded
@@ -241,7 +265,7 @@ This reuses existing projection versioning and adds no credential store.
   Exact current project/provider authority and a durable control revision
   reject stale and replayed selections before mutation. This changes no public
   interface, store, process, progress-delivery behavior or event classification.
-- Apply the separate 2026-09-06 routine-progress amendment from the approved
+- Apply the separate 2026-09-06 routine-progress amendment (superseded for completed messages on 2026-11-16) from the approved
   interface design: repeated progress updates the existing bounded Home
   projection and stages no new conversation reply. Preserve exact event
   validation, final answers, actionable requests, active-turn controls and

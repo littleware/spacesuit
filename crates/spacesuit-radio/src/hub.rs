@@ -1488,7 +1488,14 @@ fn notification_owner_for<'a>(
                 | OutboundPresentation::Status { .. }
         );
     let completed = envelope.notification_hint == NotificationHint::Normal
-        && matches!(&envelope.presentation, OutboundPresentation::Final { .. });
+        && matches!(
+            &envelope.presentation,
+            OutboundPresentation::Final { .. }
+                | OutboundPresentation::ConversationMessage {
+                    final_response: true,
+                    ..
+                }
+        );
     match policy {
         ProjectNotificationPolicy::Off => None,
         ProjectNotificationPolicy::NeedsAttention if needs_attention => Some(owner_user_id),
@@ -22291,7 +22298,7 @@ mod tests {
                     assert_eq!(context.project.as_ref(), "Project One");
                     assert_eq!(context.task.as_ref(), "Current task <@owner-2> & title");
                     assert!(matches!(pending, [ProviderOutboundEnvelope {
-                    presentation: OutboundPresentation::Final {text, ..}, ..
+                    presentation: OutboundPresentation::ConversationMessage {text, final_response: true, ..}, ..
                 }] if text.as_str() == "The complete saved answer."));
                     saved = Some(pending[0].clone());
                     Ok(())
@@ -22536,7 +22543,7 @@ mod tests {
     // TC-ACC-RADIO-003: native progress refreshes Home without a conversation post.
     #[cfg(unix)]
     #[test]
-    fn native_progress_updates_home_without_posts_and_preserves_the_terminal_answer() {
+    fn native_deltas_update_home_and_complete_messages_reach_the_conversation() {
         use std::net::TcpListener;
 
         let test_name = "native-progress-home";
@@ -22715,7 +22722,7 @@ mod tests {
             .pump_for_environment_drain(terminal_at.clone())
             .unwrap();
         assert!(matches!(&terminal[..], [ProviderOutboundEnvelope {
-            presentation: OutboundPresentation::Final { text, .. }, ..
+            presentation: OutboundPresentation::ConversationMessage { text, final_response: true, .. }, ..
         }] if text.as_str() == final_text));
         assert_eq!(
             controller.recover_pending_outbound(&terminal_at).unwrap(),
