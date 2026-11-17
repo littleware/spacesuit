@@ -2,6 +2,12 @@ use super::{NativeCodexDriver, collaboration};
 use crate::{ConversationRole, DriverConversationMessage, OpaqueRef, RadioError};
 use serde_json::Value;
 
+pub(super) struct PendingConversationMessage {
+    turn: String,
+    item: String,
+    completed: Option<Vec<DriverConversationMessage>>,
+}
+
 impl NativeCodexDriver {
     pub(crate) fn take_conversation_messages(&mut self) -> Vec<DriverConversationMessage> {
         self.conversation_messages.drain(..).collect()
@@ -32,17 +38,26 @@ impl NativeCodexDriver {
             let Some(items) = turn.get("items").and_then(Value::as_array) else {
                 continue;
             };
+            if turn.get("status").and_then(Value::as_str) != Some("inProgress") {
+                self.pending_conversation_messages
+                    .retain(|pending| pending.turn != turn_id);
+            }
+            let mut blocked = false;
             for (index, item) in items.iter().enumerate() {
                 // A read can observe the last message while tokens are still arriving.
                 // Only a completed item or a later item/terminal snapshot seals it.
-                if turn.get("status").and_then(Value::as_str) == Some("inProgress")
-                    && item.get("completedAtMs").is_none_or(Value::is_null)
-                    && index + 1 == items.len()
+                let incomplete = turn.get("status").and_then(Value::as_str) == Some("inProgress")
                     && item.get("type").and_then(Value::as_str) == Some("agentMessage")
-                {
-                    continue;
+                    && match item.get("completedAtMs") {
+                        Some(value) => value.is_null(),
+                        None => index + 1 == items.len(),
+                    };
+                blocked |= incomplete;
+                if blocked {
+                    self.queue_conversation_item(&thread, turn_id, item, !incomplete)?;
+                } else {
+                    history.extend(normalize(&thread, turn_id, item)?);
                 }
-                history.extend(normalize(&thread, turn_id, item)?);
             }
         }
         // Responses may race live notifications. Replay native order before those
@@ -52,7 +67,11 @@ impl NativeCodexDriver {
         Ok(())
     }
 
-    pub(super) fn observe_conversation_item(&mut self, params: &Value) -> Result<(), RadioError> {
+    pub(super) fn observe_conversation_item(
+        &mut self,
+        params: &Value,
+        completed: bool,
+    ) -> Result<(), RadioError> {
         let Some((thread, _)) = self.attached_thread.as_ref() else {
             return Ok(());
         };
@@ -69,9 +88,66 @@ impl NativeCodexDriver {
         {
             return Ok(());
         }
+        let thread = thread.clone();
         if let Some(item) = params.get("item") {
+            self.queue_conversation_item(&thread, turn, item, completed)?;
+        }
+        Ok(())
+    }
+    fn queue_conversation_item(
+        &mut self,
+        thread: &OpaqueRef,
+        turn: &str,
+        item: &Value,
+        completed: bool,
+    ) -> Result<(), RadioError> {
+        if !matches!(
+            item.get("type").and_then(Value::as_str),
+            Some("userMessage" | "agentMessage")
+        ) {
+            return Ok(());
+        }
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                super::driver_error(
+                    crate::RadioErrorCode::DriverSession,
+                    false,
+                    "native message omitted its identity",
+                )
+            })?;
+        let normalized = completed
+            .then(|| normalize(thread, turn, item))
+            .transpose()?;
+        if let Some(pending) = self
+            .pending_conversation_messages
+            .iter_mut()
+            .find(|pending| pending.turn == turn && pending.item == id)
+        {
+            if normalized.is_some() {
+                pending.completed = normalized;
+            }
+        } else {
+            self.pending_conversation_messages
+                .push_back(PendingConversationMessage {
+                    turn: turn.to_owned(),
+                    item: id.to_owned(),
+                    completed: normalized,
+                });
+        }
+        while self
+            .pending_conversation_messages
+            .front()
+            .is_some_and(|pending| pending.completed.is_some())
+        {
+            let pending = self
+                .pending_conversation_messages
+                .pop_front()
+                .expect("checked pending message");
             self.conversation_messages
-                .extend(normalize(thread, turn, item)?);
+                .extend(pending.completed.expect("checked completed message"));
         }
         Ok(())
     }

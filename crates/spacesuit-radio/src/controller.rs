@@ -2291,7 +2291,11 @@ impl<D: CodexDriverPort> RadioController<D> {
                     output = Some((
                         if *outcome == DriverTerminalOutcome::Succeeded {
                             OutboundPresentation::Final {
-                                text: text.clone(),
+                                text: if self.driver.conversation_delivery() {
+                                    bounded("Files from Codex.")?
+                                } else {
+                                    text.clone()
+                                },
                                 attachments,
                             }
                         } else {
@@ -3914,6 +3918,10 @@ mod tests {
     }
 
     impl CodexDriverPort for ResultDriver {
+        fn conversation_delivery(&self) -> bool {
+            true
+        }
+
         fn request_user_input_qualified(&self) -> bool {
             self.inner.request_user_input_qualified()
         }
@@ -8014,8 +8022,8 @@ mod tests {
             &output[1].presentation,
             OutboundPresentation::Final {
                 attachments: Some(attachments),
-                ..
-            } if attachments.len() == 1
+                text,
+            } if attachments.len() == 1 && text.as_str() == "Files from Codex."
         ));
         assert_eq!(state.lock().unwrap().prepared, 1);
         let sources = controller.result_artifact_sources(&output[1]).unwrap();

@@ -1004,6 +1004,7 @@ pub struct NativeCodexDriver {
     pending_display_usage: Arc<Mutex<PendingDisplayUsage>>,
     buffered_events: VecDeque<DriverEventEnvelope>,
     conversation_messages: VecDeque<crate::DriverConversationMessage>,
+    pending_conversation_messages: VecDeque<conversation::PendingConversationMessage>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
     new_thread_permissions: Option<String>,
@@ -1376,6 +1377,7 @@ impl NativeCodexDriver {
         self.pending.clear();
         self.buffered_events.clear();
         self.conversation_messages.clear();
+        self.pending_conversation_messages.clear();
         self.attached_thread = None;
         self.peer_inputs = None;
         self.peer_terminals.clear();
@@ -1847,6 +1849,7 @@ impl NativeCodexDriver {
             pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             conversation_messages: VecDeque::new(),
+            pending_conversation_messages: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
             new_thread_permissions: None,
@@ -3732,9 +3735,7 @@ impl NativeCodexDriver {
         match method {
             "item/started" | "item/completed" => {
                 self.observe_peer_item_notification(&params);
-                if method == "item/completed" {
-                    self.observe_conversation_item(&params)?;
-                }
+                self.observe_conversation_item(&params, method == "item/completed")?;
                 Ok(None)
             }
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
@@ -4900,6 +4901,7 @@ impl NativeCodexDriver {
             pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             conversation_messages: VecDeque::new(),
+            pending_conversation_messages: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
             new_thread_permissions: Some(":danger-full-access".to_owned()),
@@ -10035,5 +10037,36 @@ mod tests {
         ));
         assert!(driver.peer_only_turn(&thread, &target));
         assert!(driver.take_conversation_messages().is_empty());
+    }
+    // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003: interleaved steer keeps native order.
+    #[test]
+    fn conversation_completion_preserves_started_order_across_interleaved_user_input() {
+        let (mut driver, _, _) = driver(Vec::new());
+        let thread = "native-conversation-thread";
+        let turn = "native-conversation-turn";
+        driver.attached_thread = Some((OpaqueRef::new(thread).unwrap(), 1));
+        let assistant = json!({"type":"agentMessage","id":"reply","phase":"commentary","text":"Complete commentary"});
+        let user = json!({"type":"userMessage","id":"steer","content":[{"type":"text","text":"Additional user input"}]});
+        for (method, item) in [
+            ("item/started", assistant.clone()),
+            ("item/started", user.clone()),
+            ("item/completed", user),
+        ] {
+            driver
+                .process_unsolicited(
+                    json!({"method":method,"params":{"threadId":thread,"turnId":turn,"item":item}}),
+                )
+                .unwrap();
+            assert!(driver.take_conversation_messages().is_empty());
+        }
+        driver.process_unsolicited(json!({"method":"item/completed","params":{"threadId":thread,"turnId":turn,"item":assistant}})).unwrap();
+        let messages = driver.take_conversation_messages();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Complete commentary", "Additional user input"]
+        );
     }
 }
