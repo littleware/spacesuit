@@ -1083,7 +1083,7 @@
           "$ref": "#/$defs/BoundedText"
         },
         "clientMessageId": {
-          "$ref": "#/$defs/OpaqueRef"
+          "$ref": "#/$defs/BoundedText"
         }
       }
     },

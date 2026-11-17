@@ -29,32 +29,13 @@
     "QuestionChoiceDetails": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "version",
-        "allowOther",
-        "optionDescriptions"
-      ],
+      "required": ["version", "allowOther", "optionDescriptions"],
       "properties": {
-        "version": {
-          "const": 1
-        },
-        "allowOther": {
-          "type": "boolean"
-        },
+        "version": { "const": 1 },
+        "allowOther": { "type": "boolean" },
         "optionDescriptions": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 20,
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/BoundedText"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
+          "type": "array", "minItems": 1, "maxItems": 20,
+          "items": { "anyOf": [{ "$ref": "#/$defs/BoundedText" }, { "type": "null" }] }
         }
       }
     },
@@ -441,9 +422,7 @@
         "responseMode"
       ],
       "properties": {
-        "choiceDetails": {
-          "$ref": "#/$defs/QuestionChoiceDetails"
-        },
+        "choiceDetails": { "$ref": "#/$defs/QuestionChoiceDetails" },
         "questionId": {
           "$ref": "#/$defs/Id"
         },
@@ -488,18 +467,7 @@
           },
           "else": {
             "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "options"
-                  ]
-                },
-                {
-                  "required": [
-                    "choiceDetails"
-                  ]
-                }
-              ]
+              "anyOf": [{ "required": ["options"] }, { "required": ["choiceDetails"] }]
             }
           }
         }
@@ -979,6 +947,42 @@
           "additionalProperties": false,
           "required": [
             "kind",
+            "messageId",
+            "sequence",
+            "role",
+            "finalResponse",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "conversation-message"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "role": {
+              "enum": [
+                "user",
+                "assistant"
+              ]
+            },
+            "finalResponse": {
+              "type": "boolean"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
             "text"
           ],
           "properties": {
@@ -1113,42 +1117,6 @@
             },
             "selectedModelId": {
               "$ref": "#/$defs/Id"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "messageId",
-            "sequence",
-            "role",
-            "finalResponse",
-            "text"
-          ],
-          "properties": {
-            "kind": {
-              "const": "conversation-message"
-            },
-            "messageId": {
-              "$ref": "#/$defs/RadioId"
-            },
-            "sequence": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "role": {
-              "enum": [
-                "user",
-                "assistant"
-              ]
-            },
-            "finalResponse": {
-              "type": "boolean"
-            },
-            "text": {
-              "$ref": "#/$defs/BoundedText"
             }
           }
         }

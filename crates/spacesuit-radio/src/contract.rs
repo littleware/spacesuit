@@ -1382,6 +1382,13 @@ impl ProviderAcknowledgement {
     deny_unknown_fields
 )]
 pub enum OutboundPresentation {
+    ConversationMessage {
+        message_id: RadioId,
+        sequence: u64,
+        role: ConversationRole,
+        final_response: bool,
+        text: BoundedText,
+    },
     Receipt {
         text: BoundedText,
     },
@@ -1423,12 +1430,20 @@ pub enum OutboundPresentation {
     },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConversationRole {
+    User,
+    Assistant,
+}
+
 impl OutboundPresentation {
     #[must_use]
     pub const fn requires_command_id(&self) -> bool {
         matches!(
             self,
-            Self::Progress { .. }
+            Self::ConversationMessage { .. }
+                | Self::Progress { .. }
                 | Self::Final { .. }
                 | Self::Failure { .. }
                 | Self::Status { .. }
@@ -1441,6 +1456,14 @@ impl OutboundPresentation {
 
     fn validate(&self) -> Result<(), RadioError> {
         match self {
+            Self::ConversationMessage {
+                sequence,
+                role,
+                final_response,
+                ..
+            } if *sequence == 0 || (*role == ConversationRole::User && *final_response) => Err(
+                malformed("conversation message has invalid sequence or speaker"),
+            ),
             Self::ModelCatalog {
                 models,
                 selected_model_id,

@@ -42,6 +42,8 @@ const PENDING_DISPLAY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[path = "driver_collaboration.rs"]
 pub(crate) mod collaboration;
+#[path = "driver_conversation.rs"]
+mod conversation;
 
 /// Inert normalized content; eligibility always comes from current request authority.
 pub(crate) enum PendingRequestDisplay {
@@ -1001,6 +1003,7 @@ pub struct NativeCodexDriver {
     pending_display_budget: Option<Arc<PendingDisplayBudget>>,
     pending_display_usage: Arc<Mutex<PendingDisplayUsage>>,
     buffered_events: VecDeque<DriverEventEnvelope>,
+    conversation_messages: VecDeque<crate::DriverConversationMessage>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
     new_thread_permissions: Option<String>,
@@ -1372,6 +1375,7 @@ impl NativeCodexDriver {
         self.active = None;
         self.pending.clear();
         self.buffered_events.clear();
+        self.conversation_messages.clear();
         self.attached_thread = None;
         self.peer_inputs = None;
         self.peer_terminals.clear();
@@ -1842,6 +1846,7 @@ impl NativeCodexDriver {
             pending_display_budget: None,
             pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
+            conversation_messages: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
             new_thread_permissions: None,
@@ -2434,7 +2439,9 @@ impl NativeCodexDriver {
             .or_else(|| previous.as_ref().and_then(|runtime| runtime.title.clone()));
         let returned_turns = response.pointer("/thread/turns").and_then(Value::as_array);
         let latest_turn = returned_turns.and_then(|turns| turns.last());
-        let latest_peer_only = latest_turn.is_some_and(collaboration::peer_only_snapshot);
+        let latest_peer_only = latest_turn.is_some_and(|turn| {
+            collaboration::peer_only_snapshot(turn) || conversation::internal_only_snapshot(turn)
+        });
         let latest_turn_status = latest_turn
             .and_then(|turn| turn.get("status"))
             .and_then(Value::as_str);
@@ -3725,6 +3732,9 @@ impl NativeCodexDriver {
         match method {
             "item/started" | "item/completed" => {
                 self.observe_peer_item_notification(&params);
+                if method == "item/completed" {
+                    self.observe_conversation_item(&params)?;
+                }
                 Ok(None)
             }
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
@@ -4206,7 +4216,13 @@ impl NativeCodexDriver {
         if let Some(turn) = params.get("turn") {
             self.observe_peer_turn(&thread_ref, turn);
         }
-        let peer_only = self.peer_only_turn(&thread_ref, &self.active_target()?);
+        self.observe_conversation_snapshot(
+            &json!({"thread":{"id":thread_ref.as_str(),"turns":[params["turn"].clone()]}}),
+        )?;
+        let peer_only = self.peer_only_turn(&thread_ref, &self.active_target()?)
+            || params
+                .get("turn")
+                .is_some_and(conversation::internal_only_snapshot);
         if peer_only {
             self.peer_terminals
                 .insert((thread_ref, self.active_target()?.turn_ref));
@@ -4233,11 +4249,7 @@ impl NativeCodexDriver {
                 })
             });
         let (outcome, error_code, fallback) = match status {
-            "completed" => (
-                DriverTerminalOutcome::Succeeded,
-                None,
-                "The official Codex turn completed without a text response.",
-            ),
+            "completed" => (DriverTerminalOutcome::Succeeded, None, "Turn completed."),
             "interrupted" => (
                 DriverTerminalOutcome::Interrupted,
                 None,
@@ -4271,7 +4283,10 @@ impl NativeCodexDriver {
             text,
             "Radio could not deliver the original response because it exceeds the 65,536-character text limit. Open the task in Codex to read it.",
         );
-        let latest = concise_mission_control_text(text.as_str());
+        let has_response = final_text.is_some();
+        let latest = has_response
+            .then(|| concise_mission_control_text(text.as_str()))
+            .flatten();
         let event = self.event_for_active(DriverEvent::Terminal {
             target,
             outcome,
@@ -4288,7 +4303,8 @@ impl NativeCodexDriver {
                 runtime.latest = latest;
             }
             runtime.terminal_failed = !peer_only && outcome == DriverTerminalOutcome::Failed;
-            runtime.terminal_completed = !peer_only && outcome == DriverTerminalOutcome::Succeeded;
+            runtime.terminal_completed =
+                !peer_only && has_response && outcome == DriverTerminalOutcome::Succeeded;
             runtime.updated_at = Some(now());
         }
         Ok(event)
@@ -4789,6 +4805,9 @@ impl NativeCodexDriver {
                         && value.get("error").is_none()
                         && let Some(result) = value.get("result")
                     {
+                        if matches!(method, "thread/read" | "thread/resume") {
+                            self.observe_conversation_snapshot(result)?;
+                        }
                         return Ok(result.clone());
                     }
                     if valid_response_envelope
@@ -4880,6 +4899,7 @@ impl NativeCodexDriver {
             pending_display_budget: Some(PendingDisplayBudget::new()),
             pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
+            conversation_messages: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
             new_thread_permissions: Some(":danger-full-access".to_owned()),
@@ -6182,10 +6202,7 @@ mod tests {
             assert_eq!(outcome, crate::DriverTerminalOutcome::Succeeded);
             assert!(error_code.is_none());
             if final_answer.is_empty() {
-                assert_eq!(
-                    text.as_str(),
-                    "The official Codex turn completed without a text response."
-                );
+                assert!(driver.take_conversation_messages().is_empty());
             } else if final_answer.chars().count() <= 65_536 {
                 assert_eq!(text.as_str(), final_answer);
             } else {
@@ -9137,7 +9154,7 @@ mod tests {
         let command = id("command-unacknowledged");
         let matching = json!({"id":"native-turn-0001","status":"completed","items":[
             {"type":"userMessage","clientId":command.as_str()},
-            {"type":"agentMessage","text":"must not be adopted without proof"}
+            {"type":"agentMessage","id":"message-fixture","text":"must not be adopted without proof"}
         ]});
         let mut wrong_command = matching.clone();
         wrong_command["items"][0]["clientId"] = json!("command-other");
@@ -9928,5 +9945,95 @@ mod tests {
         assert_eq!(sent.len(), 4);
         assert_eq!(sent[3]["method"], "turn/interrupt");
         assert!(sent.iter().all(|frame| frame.get("result").is_none()));
+    }
+    // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003: client origin never changes message visibility.
+    #[test]
+    fn native_conversation_items_include_all_speakers_and_exclude_internal_activity() {
+        let (mut driver, _, _) = driver(Vec::new());
+        let thread = "native-conversation-thread";
+        let turn = "native-conversation-turn";
+        driver.attached_thread = Some((OpaqueRef::new(thread).unwrap(), 1));
+        for (id, item) in [
+            (
+                "short",
+                json!({"type":"userMessage","id":"short","clientId":"desktop-input","content":[{"type":"text","text":"Original **input** Ω"}]}),
+            ),
+            (
+                "commentary",
+                json!({"type":"agentMessage","id":"commentary","phase":"commentary","text":"First update"}),
+            ),
+            (
+                "final",
+                json!({"type":"agentMessage","id":"final","phase":"final_answer","text":"Complete result"}),
+            ),
+            (
+                "compact",
+                json!({"type":"contextCompaction","id":"compact"}),
+            ),
+            (
+                "reasoning",
+                json!({"type":"reasoning","id":"reasoning","text":"private"}),
+            ),
+        ] {
+            driver.process_unsolicited(json!({"method":"item/started","params":{"threadId":thread,"turnId":turn,"item":item}})).unwrap();
+            assert!(driver.take_conversation_messages().is_empty(), "{id}");
+            driver.process_unsolicited(json!({"method":"item/completed","params":{"threadId":thread,"turnId":turn,"item":item}})).unwrap();
+            let messages = driver.take_conversation_messages();
+            if matches!(id, "compact" | "reasoning") {
+                assert!(messages.is_empty());
+            } else {
+                assert_eq!(messages.len(), 1);
+                assert_eq!(
+                    messages[0].role,
+                    if id == "short" {
+                        crate::ConversationRole::User
+                    } else {
+                        crate::ConversationRole::Assistant
+                    }
+                );
+                assert_eq!(messages[0].final_response, id == "final");
+            }
+        }
+        let long = "Ω".repeat(70_000);
+        driver
+            .observe_conversation_snapshot(
+                &json!({"thread":{"id":thread,"turns":[{"id":turn,"status":"completed","items":[
+                    {"type":"agentMessage","id":"long","text":long,"phase":"final_answer"}
+                ]}]}}),
+            )
+            .unwrap();
+        let messages = driver.take_conversation_messages();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages.iter().map(|m| m.text.as_str()).collect::<String>(),
+            long
+        );
+        assert_eq!(messages[1].part_index, 1);
+        driver.observe_conversation_snapshot(&json!({"thread":{"id":thread,"turns":[{"id":turn,"status":"inProgress","items":[
+            {"type":"agentMessage","id":"partial","text":"still streaming","phase":"commentary"}
+        ]}]}})).unwrap();
+        assert!(driver.take_conversation_messages().is_empty());
+    }
+
+    #[test]
+    fn compaction_turn_is_internal_and_has_no_conversation_reply() {
+        let (mut driver, _, _) = driver(Vec::new());
+        let thread = OpaqueRef::new("native-conversation-thread").unwrap();
+        let turn = OpaqueRef::new("native-compaction-turn").unwrap();
+        driver.attached_thread = Some((thread.clone(), 1));
+        let started = driver.process_unsolicited(json!({"method":"turn/started","params":{"threadId":thread.as_str(),"turn":{"id":turn.as_str(),"items":[]}}})).unwrap().unwrap();
+        let DriverEvent::ActiveTurnObserved { turn: target } = started.event else {
+            panic!("expected active turn")
+        };
+        let terminal = driver.process_unsolicited(json!({"method":"turn/completed","params":{"threadId":thread.as_str(),"turn":{"id":turn.as_str(),"status":"completed","items":[{"type":"contextCompaction","id":"compact"}]}}})).unwrap().unwrap();
+        assert!(matches!(
+            terminal.event,
+            DriverEvent::Terminal {
+                outcome: crate::DriverTerminalOutcome::Succeeded,
+                ..
+            }
+        ));
+        assert!(driver.peer_only_turn(&thread, &target));
+        assert!(driver.take_conversation_messages().is_empty());
     }
 }

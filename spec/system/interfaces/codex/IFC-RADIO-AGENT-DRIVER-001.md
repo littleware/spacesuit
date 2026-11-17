@@ -20,9 +20,10 @@ deprecation_date: null
 
 ## Version 10: completed conversation messages
 
-Add DriverConversationMessage: exact threadRef, turnRef, itemRef, nonnegative
+Add DriverConversationMessage: exact threadRef, turnRef, opaque digest itemRef
+(derived from the native item ID without assuming its format), nonnegative
 partIndex, role (user/assistant), finalResponse boolean, original bounded text
-and optional native clientMessageId. The driver supplies these through its
+and optional bounded native clientMessageId. The driver supplies these through its
 conversation-message drain alongside existing turn-control events. Completed
 items and authenticated read/resume history feed the same normalization. Skip
 incomplete streaming snapshot tails and internal/tool/compaction items. Split

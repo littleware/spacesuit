@@ -6126,6 +6126,7 @@ fn render_message_requests_with_owner_notification(
     let question_preview;
     let (text, notification_hint, interaction) = match &envelope.presentation {
         OutboundPresentation::Receipt { text }
+        | OutboundPresentation::ConversationMessage { text, .. }
         | OutboundPresentation::Progress { text }
         | OutboundPresentation::Final { text, .. }
         | OutboundPresentation::Failure { text }
@@ -6179,7 +6180,10 @@ fn render_message_requests_with_owner_notification(
         .map_or(MAX_SLACK_MESSAGE_CHARACTERS, |prefix| {
             MAX_SLACK_MESSAGE_CHARACTERS.saturating_sub(prefix.chars().count())
         });
-    let is_final = matches!(envelope.presentation, OutboundPresentation::Final { .. });
+    let is_final = matches!(
+        envelope.presentation,
+        OutboundPresentation::Final { .. } | OutboundPresentation::ConversationMessage { .. }
+    );
     let chunks = if is_final {
         split_final_text(text)
     } else {
@@ -6231,6 +6235,13 @@ fn render_message_requests_with_owner_notification(
         if is_final {
             request["parse"] = json!("none");
             let mut blocks = Vec::new();
+            if let OutboundPresentation::ConversationMessage { role, .. } = &envelope.presentation {
+                let speaker = match role {
+                    crate::ConversationRole::User => "You",
+                    crate::ConversationRole::Assistant => "Codex",
+                };
+                blocks.push(json!({"type":"context","elements":[{"type":"plain_text","text":speaker,"emoji":false}]}));
+            }
             if let Some(prefix) = notification_prefix
                 .as_ref()
                 .filter(|_| provider_mentions_owner)
@@ -14996,5 +15007,51 @@ mod tests {
         let unavailable = validate_http_status_code(503, None).unwrap_err();
         assert_eq!(unavailable.code, RadioErrorCode::ProviderUnavailable);
         assert!(unavailable.retryable);
+    }
+    // FR-RADIO-004-AGENT-DRIVER / TC-ACC-RADIO-003: original content survives native splitting.
+    #[test]
+    fn conversation_message_rendering_preserves_text_speaker_and_stable_parts() {
+        for (role, label) in [
+            (crate::ConversationRole::User, "You"),
+            (crate::ConversationRole::Assistant, "Codex"),
+        ] {
+            for source in [
+                "## Original\n\n```rust\nlet x = 1;\n```\nΩ".to_owned(),
+                "<@U123> <!here> literal".to_owned(),
+                "Ω".repeat(32_000),
+            ] {
+                let envelope = notification_context_envelope(
+                    OutboundPresentation::ConversationMessage {
+                        message_id: RadioId::new("native-message-source").unwrap(),
+                        sequence: 1,
+                        role,
+                        final_response: role == crate::ConversationRole::Assistant,
+                        text: BoundedText::new(source.clone()).unwrap(),
+                    },
+                    NotificationHint::None,
+                );
+                let requests = render_message_requests(&envelope).unwrap();
+                assert_eq!(requests, render_message_requests(&envelope).unwrap());
+                let mut text = String::new();
+                for request in requests {
+                    assert_eq!(request["blocks"][0]["elements"][0]["text"], label);
+                    assert_eq!(request["link_names"], false);
+                    for block in request["blocks"].as_array().unwrap() {
+                        match block["type"].as_str() {
+                            Some("markdown") => text.push_str(block["text"].as_str().unwrap()),
+                            Some("section") => {
+                                text.push_str(block["text"]["text"].as_str().unwrap())
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                assert_eq!(text, source);
+                assert!(
+                    ProviderOutboundEnvelope::from_json(&serde_json::to_value(envelope).unwrap())
+                        .is_ok()
+                );
+            }
+        }
     }
 }

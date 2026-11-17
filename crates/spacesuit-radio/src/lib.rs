@@ -59,8 +59,8 @@ pub use attachment::{
 pub use codex_command_catalog::PINNED_CODEX_COMMAND_SOURCE_REVISION;
 pub use contract::{
     AcceptedProviderCapabilities, AcknowledgementDisposition, ActionKind, ActionSource,
-    ApprovalDecision, BoundedText, DeliveryState, InboundAction, InboundAttachment,
-    IngressTransport, JOB_ADMISSION_TTL_SECONDS, MAX_AGGREGATE_ATTACHMENT_BYTES,
+    ApprovalDecision, BoundedText, ConversationRole, DeliveryState, InboundAction,
+    InboundAttachment, IngressTransport, JOB_ADMISSION_TTL_SECONDS, MAX_AGGREGATE_ATTACHMENT_BYTES,
     MAX_AGGREGATE_RESULT_BYTES, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS,
     MAX_INGRESS_RETENTION_SECONDS, MAX_PENDING_OUTBOUND_RETENTION_SECONDS, MAX_QUEUED_JOBS,
     MAX_RESULT_FILE_BYTES, MAX_RESULT_FILES, MAX_SPOOL_BYTES_PER_BINDING,
@@ -80,14 +80,14 @@ pub use driver::{
 pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
     DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverBinding,
-    DriverCommand, DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
-    DriverModelOption, DriverModelServiceTier, DriverOperationState, DriverPreflightErrorCode,
-    DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
-    DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
-    DriverThreadOperation, DriverThreadRecord, DriverThreadState, ExistingDriverThreadBinding,
-    InnerApprovalCapability, InteractiveQuestion, NewDriverThreadBinding,
-    PendingDriverRouteBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
-    accepted_driver_compatibility,
+    DriverCommand, DriverCommandEnvelope, DriverControlState, DriverConversationMessage,
+    DriverEvent, DriverEventEnvelope, DriverModelOption, DriverModelServiceTier,
+    DriverOperationState, DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer,
+    DriverRouteBinding, DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode,
+    DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord, DriverThreadState,
+    ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
+    NewDriverThreadBinding, PendingDriverRouteBinding, QuestionResponseMode,
+    RequestUserInputCapability, TurnTarget, accepted_driver_compatibility,
 };
 pub use environment_session::{EnvironmentAppServerPoll, EnvironmentSession};
 pub use error::{RadioError, RadioErrorCode};
